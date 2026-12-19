@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/about.js" defer></script>
+</head>
+<body>
+  <main class="centered">
+    <section class="about-card">
+      <div class="logo"><svg class="icon" viewBox="0 0 16 16"><path d="M8 2.8 13.2 8 8 13.2 2.8 8Z"/></svg></div>
+      <h1 id="title"></h1>
+      <p class="tagline" data-i18n="about.tagline"></p>
+      <div class="version" id="version"></div>
+
+      <dl class="stats" aria-live="polite">
+        <div><dt data-i18n="about.openTabs"></dt><dd id="stat-tabs">–</dd></div>
+        <div><dt data-i18n="about.awakeTabs"></dt><dd id="stat-awake">–</dd></div>
+        <div><dt data-i18n="about.sleepingTabs"></dt><dd id="stat-sleeping">–</dd></div>
+        <div><dt data-i18n="about.blocked"></dt><dd id="stat-blocked">–</dd></div>
+        <div><dt data-i18n="about.memorySaver"></dt><dd id="stat-saver">–</dd></div>
+        <div><dt data-i18n="about.engine"></dt><dd id="stat-engine"></dd></div>
+      </dl>
+
+      <p class="license" id="license"></p>
+      <div class="links-row">
+        <a id="repo" data-i18n="about.repository"></a>
+        <a id="settings-link" data-i18n="about.settings"></a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

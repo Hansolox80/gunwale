@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-layout="standard" data-density="comfortable" data-corners="balanced">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/shared/shortcuts.js"></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header id="bar">
+    <div class="row" id="tab-row">
+      <div id="tabs" role="tablist"></div>
+      <button id="new-tab" class="icon-btn" data-i18n-title="chrome.newTab">
+        <svg class="icon" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>
+      </button>
+      <div class="spacer" id="tab-spacer"></div>
+      <button id="sleep-indicator" class="pill" hidden>
+        <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
+        <span id="sleep-count">0</span>
+      </button>
+    </div>
+    <div class="row" id="tool-row">
+      <div class="nav">
+        <button id="back" class="icon-btn" data-i18n-title="chrome.back" disabled>
+          <svg class="icon" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+        </button>
+        <button id="forward" class="icon-btn" data-i18n-title="chrome.forward" disabled>
+          <svg class="icon" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
+        </button>
+        <button id="reload" class="icon-btn" data-i18n-title="chrome.reload">
+          <svg class="icon icon-reload" viewBox="0 0 16 16"><path d="M12.8 6.2A5 5 0 1 0 13 9"/><path d="M13 3v3.4H9.6"/></svg>
+          <svg class="icon icon-stop" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
+        </button>
+        <button id="home" class="icon-btn" data-i18n-title="chrome.home" hidden>
+          <svg class="icon" viewBox="0 0 16 16"><path d="M3 7.2 8 3l5 4.2V13H9.6V9.8H6.4V13H3Z"/></svg>
+        </button>
+      </div>
+      <form id="omnibox" autocomplete="off">
+        <span id="security" class="security" data-state="none">
+          <svg class="icon sec-secure" viewBox="0 0 16 16"><rect x="4" y="7.2" width="8" height="6" rx="1.4"/><path d="M5.8 7.2V5.6a2.2 2.2 0 0 1 4.4 0v1.6"/></svg>
+          <svg class="icon sec-insecure" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8v.01"/></svg>
+          <svg class="icon sec-internal" viewBox="0 0 16 16"><path d="M8 2.8 13.2 8 8 13.2 2.8 8Z"/></svg>
+          <svg class="icon sec-none" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
+        </span>
+        <input id="address" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
+               data-i18n-placeholder="chrome.addressPlaceholder">
+      </form>
+      <button id="settings" class="icon-btn" data-i18n-title="chrome.settings">
+        <svg class="icon" viewBox="0 0 16 16"><path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>
+      </button>
+    </div>
+    <div id="progress" aria-hidden="true"><div id="progress-fill"></div></div>
+  </header>
+</body>
+</html>

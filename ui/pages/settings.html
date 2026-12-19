@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/settings.js" defer></script>
+</head>
+<body>
+  <div class="settings">
+    <aside class="sidebar">
+      <h1 data-i18n="settings.title"></h1>
+      <nav>
+        <a href="#appearance" data-section="appearance">
+          <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11" /><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" stroke="none"/></svg>
+          <span data-i18n="settings.nav.appearance"></span>
+        </a>
+        <a href="#performance" data-section="performance">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
+          <span data-i18n="settings.nav.performance"></span>
+        </a>
+        <a href="#privacy" data-section="privacy">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5 3.5 4.3v3.4c0 2.9 1.9 5 4.5 5.8 2.6-.8 4.5-2.9 4.5-5.8V4.3Z"/></svg>
+          <span data-i18n="settings.nav.privacy"></span>
+        </a>
+        <a href="#about" data-section="about">
+          <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.3v3.5M8 5.2v.01"/></svg>
+          <span data-i18n="settings.nav.about"></span>
+        </a>
+      </nav>
+    </aside>
+
+    <main class="content">
+      <!-- Appearance -->
+      <section class="section" id="appearance" hidden>
+        <header>
+          <h2 data-i18n="settings.nav.appearance"></h2>
+          <p data-i18n="settings.appearance.description"></p>
+        </header>
+
+        <div class="group-title" data-i18n="settings.appearance.theme"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.accent"></div>
+              <div class="hint" data-i18n="settings.appearance.accentHint"></div>
+            </div>
+            <div class="swatches" id="swatches">
+              <label class="color-picker" id="custom-color-wrap" data-i18n-title="settings.appearance.customColor">
+                <input type="color" id="custom-color">
+              </label>
+            </div>
+          </div>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.corners"></div>
+              <div class="hint" data-i18n="settings.appearance.cornersHint"></div>
+            </div>
+            <div class="segmented" role="radiogroup">
+              <label><input type="radio" name="appearance.cornerStyle" value="sharp"><span data-i18n="settings.appearance.sharp"></span></label>
+              <label><input type="radio" name="appearance.cornerStyle" value="balanced"><span data-i18n="settings.appearance.balanced"></span></label>
+              <label><input type="radio" name="appearance.cornerStyle" value="rounded"><span data-i18n="settings.appearance.rounded"></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.appearance.layout"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.layoutMode"></div>
+              <div class="hint" data-i18n="settings.appearance.layoutHint"></div>
+            </div>
+            <div class="segmented" role="radiogroup">
+              <label><input type="radio" name="appearance.layout" value="standard"><span data-i18n="settings.appearance.standard"></span></label>
+              <label><input type="radio" name="appearance.layout" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
+            </div>
+          </div>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.density"></div>
+              <div class="hint" data-i18n="settings.appearance.densityHint"></div>
+            </div>
+            <div class="segmented" role="radiogroup">
+              <label><input type="radio" name="appearance.density" value="comfortable"><span data-i18n="settings.appearance.comfortable"></span></label>
+              <label><input type="radio" name="appearance.density" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.appearance.toolbar"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text"><div class="label" data-i18n="settings.appearance.showHome"></div></div>
+            <input type="checkbox" class="switch" data-bind="appearance.showHomeButton">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.showMemory"></div>
+              <div class="hint" data-i18n="settings.appearance.showMemoryHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="appearance.showMemoryIndicator">
+          </label>
+          <label class="setting">
+            <div class="text"><div class="label" data-i18n="settings.appearance.showBadge"></div></div>
+            <input type="checkbox" class="switch" data-bind="appearance.showNewTabBadge">
+          </label>
+        </div>
+      </section>
+
+      <!-- Performance & Memory -->
+      <section class="section" id="performance" hidden>
+        <header>
+          <h2 data-i18n="settings.nav.performance"></h2>
+          <p data-i18n="settings.performance.description"></p>
+        </header>
+
+        <div class="group-title" data-i18n="settings.performance.memory"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.memorySaver"></div>
+              <div class="hint" data-i18n="settings.performance.memorySaverHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="performance.memorySaver">
+          </label>
+          <div class="setting" data-requires="performance.memorySaver">
+            <div class="text"><div class="label" data-i18n="settings.performance.sleepAfter"></div></div>
+            <select class="field" data-bind="performance.sleepAfter">
+              <option value="5m" data-i18n="settings.performance.options.5m"></option>
+              <option value="10m" data-i18n="settings.performance.options.10m"></option>
+              <option value="15m" data-i18n="settings.performance.options.15m"></option>
+              <option value="30m" data-i18n="settings.performance.options.30m"></option>
+              <option value="1h" data-i18n="settings.performance.options.1h"></option>
+              <option value="never" data-i18n="settings.performance.options.never"></option>
+            </select>
+          </div>
+          <label class="setting" data-requires="performance.memorySaver">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.keepPinned"></div>
+              <div class="hint" data-i18n="settings.performance.keepPinnedHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="performance.keepPinnedAwake">
+          </label>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.sleepNow"></div>
+              <div class="hint" id="tab-status"></div>
+            </div>
+            <button class="btn" id="sleep-now" type="button" data-i18n="settings.performance.sleepNowButton"></button>
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.performance.system"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.hardware"></div>
+              <div class="hint" data-i18n="settings.performance.hardwareHint"></div>
+              <div class="hint warn" id="restart-hint" data-i18n="settings.performance.restartRequired" hidden></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="performance.hardwareAcceleration">
+          </label>
+        </div>
+
+        <div class="group-title" data-i18n="settings.performance.startup"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.restore"></div>
+              <div class="hint" data-i18n="settings.performance.restoreHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="performance.restoreTabs">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.performance.closeWindow"></div>
+              <div class="hint" data-i18n="settings.performance.closeWindowHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="tabs.closeWindowWithLastTab">
+          </label>
+        </div>
+      </section>
+
+      <!-- Search & Privacy -->
+      <section class="section" id="privacy" hidden>
+        <header>
+          <h2 data-i18n="settings.nav.privacy"></h2>
+          <p data-i18n="settings.privacy.description"></p>
+        </header>
+
+        <div class="group-title" data-i18n="settings.privacy.search"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.searchEngine"></div>
+              <div class="hint" data-i18n="settings.privacy.searchEngineHint"></div>
+            </div>
+            <select class="field" id="engine">
+              <option value="duckDuckGo" data-i18n="settings.privacy.engines.duckDuckGo"></option>
+              <option value="google" data-i18n="settings.privacy.engines.google"></option>
+              <option value="brave" data-i18n="settings.privacy.engines.brave"></option>
+              <option value="startpage" data-i18n="settings.privacy.engines.startpage"></option>
+              <option value="custom" data-i18n="settings.privacy.engines.custom"></option>
+            </select>
+          </div>
+          <div class="setting stack" id="custom-engine" hidden>
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.customUrl"></div>
+              <div class="hint" id="custom-hint" data-i18n="settings.privacy.customUrlHint"></div>
+            </div>
+            <input class="field" id="custom-url" type="text" spellcheck="false" placeholder="https://">
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.privacy.protection"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.adBlocker"></div>
+              <div class="hint" data-i18n="settings.privacy.adBlockerHint"></div>
+              <div class="hint" id="blocked-count"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.adBlocker">
+          </label>
+        </div>
+
+        <div class="group-title" data-i18n="settings.privacy.data"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.clearData"></div>
+              <div class="hint" data-i18n="settings.privacy.clearDataHint"></div>
+            </div>
+            <button class="btn danger" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- About -->
+      <section class="section" id="about" hidden>
+        <header>
+          <h2 data-i18n="settings.nav.about"></h2>
+          <p data-i18n="settings.about.description"></p>
+        </header>
+
+        <div class="card spaced-lg">
+          <div class="setting">
+            <div class="text"><div class="label" data-i18n="settings.about.version"></div></div>
+            <span class="kv" id="about-version"></span>
+          </div>
+          <div class="setting">
+            <div class="text"><div class="label" data-i18n="settings.about.license"></div></div>
+            <span class="kv" data-i18n="settings.about.licenseValue"></span>
+          </div>
+          <div class="setting">
+            <div class="text"><div class="label" data-i18n="settings.about.repository"></div></div>
+            <a class="kv" id="about-repo"></a>
+          </div>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.about.language"></div>
+              <div class="hint" data-i18n="settings.about.languageHint"></div>
+            </div>
+            <select class="field" id="language" disabled></select>
+          </div>
+          <div class="setting">
+            <div class="text"><div class="label" id="about-page-label"></div></div>
+            <a class="btn" id="about-page" data-i18n="settings.about.openAbout"></a>
+          </div>
+        </div>
+
+        <div class="card spaced">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.about.reset"></div>
+              <div class="hint" data-i18n="settings.about.resetHint"></div>
+            </div>
+            <button class="btn danger" id="reset" type="button" data-i18n="settings.about.resetButton"></button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>

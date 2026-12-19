@@ -1,0 +1,351 @@
+//! Omnibox logic: decide whether typed text is a URL or a search, normalise
+//! URLs, build search URLs and classify connection security.
+//!
+//! Everything here is pure and covered by unit tests.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::branding::PROTOCOL_SCHEME;
+
+/// Search engines offered in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchEngine {
+    #[default]
+    DuckDuckGo,
+    Google,
+    Brave,
+    Startpage,
+    Custom,
+}
+
+impl SearchEngine {
+    /// Query template; `%s` is replaced by the URL-encoded query.
+    pub fn template(self) -> &'static str {
+        match self {
+            SearchEngine::DuckDuckGo => "https://duckduckgo.com/?q=%s",
+            SearchEngine::Google => "https://www.google.com/search?q=%s",
+            SearchEngine::Brave => "https://search.brave.com/search?q=%s",
+            SearchEngine::Startpage => "https://www.startpage.com/do/search?q=%s",
+            // Custom engines fall back to DuckDuckGo when their template is invalid.
+            SearchEngine::Custom => "https://duckduckgo.com/?q=%s",
+        }
+    }
+}
+
+/// What the omnibox decided to do with the input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OmniboxTarget {
+    /// Load this (normalised) URL.
+    Url(String),
+    /// Run a search; the value is the full search URL.
+    Search(String),
+}
+
+impl OmniboxTarget {
+    pub fn into_url(self) -> String {
+        match self {
+            OmniboxTarget::Url(u) | OmniboxTarget::Search(u) => u,
+        }
+    }
+}
+
+/// Connection security indicator shown next to the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Security {
+    Secure,
+    Insecure,
+    Internal,
+    None,
+}
+
+/// Resolve omnibox input. Returns `None` for empty input.
+pub fn resolve_input(input: &str, engine: SearchEngine, custom_template: &str) -> Option<OmniboxTarget> {
+    let text = input.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(url) = normalize_url(text) {
+        return Some(OmniboxTarget::Url(url));
+    }
+    Some(OmniboxTarget::Search(search_url(engine, custom_template, text)))
+}
+
+/// Build a search URL for `query`.
+pub fn search_url(engine: SearchEngine, custom_template: &str, query: &str) -> String {
+    let template = if engine == SearchEngine::Custom && is_valid_custom_template(custom_template) {
+        custom_template.trim()
+    } else {
+        engine.template()
+    };
+    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    if template.contains("%s") { template.replacen("%s", &encoded, 1) } else { format!("{template}{encoded}") }
+}
+
+/// A custom search template must be an http(s) URL.
+pub fn is_valid_custom_template(template: &str) -> bool {
+    let t = template.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let probe = t.replace("%s", "test");
+    matches!(Url::parse(&probe), Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some())
+}
+
+/// If `text` looks like a URL, return it normalised (with a scheme).
+pub fn normalize_url(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(char::is_whitespace) {
+        return None;
+    }
+
+    // Explicit schemes we accept as-is.
+    let lower = text.to_ascii_lowercase();
+    let internal_prefix = format!("{PROTOCOL_SCHEME}:");
+    if lower.starts_with(&internal_prefix) {
+        return normalize_internal(text);
+    }
+    if lower == "about:blank" {
+        return Some("about:blank".to_string());
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") {
+        let url = Url::parse(text).ok()?;
+        if url.scheme() != "file" && url.host().is_none() {
+            return None;
+        }
+        return Some(url.to_string());
+    }
+
+    // No scheme: split off host[:port] from the rest.
+    let split_at = text.find(['/', '?', '#']).unwrap_or(text.len());
+    let (authority, rest) = text.split_at(split_at);
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port) = split_host_port(authority)?;
+    if let Some(port) = port {
+        if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
+            return None;
+        }
+    }
+
+    let scheme = if is_local_host(host) {
+        "http"
+    } else if host.parse::<Ipv4Addr>().is_ok() || is_plausible_domain(host) {
+        "https"
+    } else if port.is_some() && is_plausible_hostname_label(host) {
+        // e.g. `devbox:8080` on a local network.
+        "http"
+    } else {
+        return None;
+    };
+
+    let candidate = format!("{scheme}://{authority}{rest}");
+    let url = Url::parse(&candidate).ok()?;
+    url.host()?;
+    Some(url.to_string())
+}
+
+fn normalize_internal(text: &str) -> Option<String> {
+    // Accept `mbrowser://settings`, `mbrowser:settings`, `MBROWSER://About/`.
+    let after = &text[PROTOCOL_SCHEME.len() + 1..];
+    let after = after.trim_start_matches('/');
+    let host: String = after.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let rest = &after[host.len()..];
+    Some(format!("{PROTOCOL_SCHEME}://{host}{rest}"))
+}
+
+fn split_host_port(authority: &str) -> Option<(&str, Option<&str>)> {
+    if let Some(stripped) = authority.strip_prefix('[') {
+        // IPv6 literal: [::1]:8080
+        let end = stripped.find(']')?;
+        let host = &authority[..end + 2];
+        let after = &stripped[end + 1..];
+        let port = match after.strip_prefix(':') {
+            Some(p) => Some(p),
+            None if after.is_empty() => None,
+            None => return None,
+        };
+        return Some((host, port));
+    }
+    match authority.rsplit_once(':') {
+        Some((h, p)) => Some((h, Some(p))),
+        None => Some((authority, None)),
+    }
+}
+
+/// `localhost`, loopback, private and link-local addresses get `http://`.
+pub fn is_local_host(host: &str) -> bool {
+    let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") {
+        return true;
+    }
+    match h.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => is_local_v4(v4),
+        Ok(IpAddr::V6(v6)) => is_local_v6(v6),
+        Err(_) => false,
+    }
+}
+
+fn is_local_v4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
+fn is_local_v6(ip: Ipv6Addr) -> bool {
+    let first = ip.segments()[0];
+    ip.is_loopback() || ip.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+}
+
+fn is_plausible_hostname_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+}
+
+/// A domain needs at least two labels and an alphabetic TLD (or punycode).
+fn is_plausible_domain(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 || !labels.iter().all(|l| is_plausible_hostname_label(l)) {
+        return false;
+    }
+    let tld = labels[labels.len() - 1];
+    tld.starts_with("xn--") || (tld.chars().count() >= 2 && tld.chars().all(char::is_alphabetic))
+}
+
+/// Classify a (display) URL for the address bar security indicator.
+pub fn security_of(url: &str) -> Security {
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        Security::Secure
+    } else if lower.starts_with("http://") {
+        Security::Insecure
+    } else if lower.starts_with(&format!("{PROTOCOL_SCHEME}:")) {
+        Security::Internal
+    } else {
+        Security::None
+    }
+}
+
+/// Best-effort hostname of a URL, used for monogram icons and blocking.
+pub fn host_of(url: &str) -> Option<String> {
+    Url::parse(url).ok()?.host_str().map(|h| h.trim_start_matches("www.").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(input: &str) -> Option<String> {
+        normalize_url(input)
+    }
+
+    #[test]
+    fn bare_domains_get_https() {
+        assert_eq!(url("example.com").as_deref(), Some("https://example.com/"));
+        assert_eq!(url("Example.COM/path?q=1").as_deref(), Some("https://example.com/path?q=1"));
+        assert_eq!(url("sub.domain.co.uk").as_deref(), Some("https://sub.domain.co.uk/"));
+        assert_eq!(url("example.com:8443").as_deref(), Some("https://example.com:8443/"));
+    }
+
+    #[test]
+    fn local_hosts_get_http() {
+        assert_eq!(url("localhost").as_deref(), Some("http://localhost/"));
+        assert_eq!(url("localhost:3000").as_deref(), Some("http://localhost:3000/"));
+        assert_eq!(url("localhost:3000/api").as_deref(), Some("http://localhost:3000/api"));
+        assert_eq!(url("127.0.0.1:8080").as_deref(), Some("http://127.0.0.1:8080/"));
+        assert_eq!(url("192.168.1.10").as_deref(), Some("http://192.168.1.10/"));
+        assert_eq!(url("[::1]:8080").as_deref(), Some("http://[::1]:8080/"));
+        assert_eq!(url("devbox:8080").as_deref(), Some("http://devbox:8080/"));
+        assert_eq!(url("printer.local").as_deref(), Some("http://printer.local/"));
+    }
+
+    #[test]
+    fn public_ip_gets_https() {
+        assert_eq!(url("8.8.8.8").as_deref(), Some("https://8.8.8.8/"));
+    }
+
+    #[test]
+    fn explicit_schemes_are_kept() {
+        assert_eq!(url("https://example.com").as_deref(), Some("https://example.com/"));
+        assert_eq!(url("http://example.com/a").as_deref(), Some("http://example.com/a"));
+        assert_eq!(url("HTTPS://Example.com").as_deref(), Some("https://example.com/"));
+        assert_eq!(url("about:blank").as_deref(), Some("about:blank"));
+        assert!(url("file:///tmp/a.html").is_some());
+        assert!(url("https://").is_none());
+    }
+
+    #[test]
+    fn internal_urls_are_normalised() {
+        let s = PROTOCOL_SCHEME;
+        assert_eq!(url(&format!("{s}://settings")), Some(format!("{s}://settings")));
+        assert_eq!(url(&format!("{s}:about")), Some(format!("{s}://about")));
+        assert_eq!(url(&format!("{}://NewTab", s.to_uppercase())), Some(format!("{s}://newtab")));
+        assert_eq!(url(&format!("{s}://")), None);
+    }
+
+    #[test]
+    fn non_urls_become_searches() {
+        for q in ["hello world", "rust", "3.14", "what is rust?", "foo:bar", "user@example.com", "a."] {
+            assert!(url(q).is_none(), "{q:?} should not be a URL");
+        }
+    }
+
+    #[test]
+    fn resolve_input_dispatches() {
+        assert_eq!(resolve_input("   ", SearchEngine::DuckDuckGo, ""), None);
+        assert_eq!(
+            resolve_input("example.com", SearchEngine::Google, ""),
+            Some(OmniboxTarget::Url("https://example.com/".into()))
+        );
+        assert_eq!(
+            resolve_input("rust lang", SearchEngine::Google, ""),
+            Some(OmniboxTarget::Search("https://www.google.com/search?q=rust+lang".into()))
+        );
+    }
+
+    #[test]
+    fn search_urls_encode_queries() {
+        assert_eq!(search_url(SearchEngine::DuckDuckGo, "", "a&b=c"), "https://duckduckgo.com/?q=a%26b%3Dc");
+        assert_eq!(search_url(SearchEngine::Brave, "", "café"), "https://search.brave.com/search?q=caf%C3%A9");
+        assert!(search_url(SearchEngine::Startpage, "", "x").starts_with("https://www.startpage.com/"));
+    }
+
+    #[test]
+    fn custom_search_templates() {
+        assert_eq!(
+            search_url(SearchEngine::Custom, "https://kagi.com/search?q=%s", "rust"),
+            "https://kagi.com/search?q=rust"
+        );
+        assert_eq!(
+            search_url(SearchEngine::Custom, "https://example.org/find?term=", "rust"),
+            "https://example.org/find?term=rust"
+        );
+        // Invalid template falls back to DuckDuckGo.
+        assert_eq!(search_url(SearchEngine::Custom, "javascript:alert(%s)", "x"), "https://duckduckgo.com/?q=x");
+        assert!(!is_valid_custom_template(""));
+    }
+
+    #[test]
+    fn security_classification() {
+        assert_eq!(security_of("https://a.com"), Security::Secure);
+        assert_eq!(security_of("http://a.com"), Security::Insecure);
+        assert_eq!(security_of(&format!("{PROTOCOL_SCHEME}://newtab")), Security::Internal);
+        assert_eq!(security_of("about:blank"), Security::None);
+    }
+
+    #[test]
+    fn host_extraction() {
+        assert_eq!(host_of("https://www.example.com/x").as_deref(), Some("example.com"));
+        assert_eq!(host_of("not a url"), None);
+    }
+}

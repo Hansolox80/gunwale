@@ -1,0 +1,36 @@
+[package]
+name = "mbrowser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+muda = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+url = "2.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

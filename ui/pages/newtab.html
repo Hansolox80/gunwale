@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/newtab.js" defer></script>
+</head>
+<body>
+  <main class="newtab">
+    <div class="wordmark" id="wordmark"></div>
+
+    <form class="search" id="search" autocomplete="off">
+      <svg class="icon" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
+      <input id="query" type="text" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder" autofocus>
+    </form>
+
+    <div class="links-header">
+      <span data-i18n="newtab.quickLinks"></span>
+      <button class="btn ghost" id="edit-links" type="button" data-i18n="newtab.edit"></button>
+    </div>
+    <div class="links" id="links"></div>
+
+    <form class="link-form" id="link-form" autocomplete="off" hidden>
+      <input class="field" id="link-title" type="text" maxlength="40" data-i18n-placeholder="newtab.linkTitle">
+      <input class="field" id="link-url" type="text" spellcheck="false" data-i18n-placeholder="newtab.linkUrlPlaceholder">
+      <button class="btn ghost" type="button" id="link-cancel" data-i18n="newtab.cancel"></button>
+      <button class="btn primary" type="submit" data-i18n="newtab.save"></button>
+    </form>
+
+    <div class="badge" id="badge" hidden>
+      <span>
+        <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
+        <span id="badge-text"></span>
+      </span>
+    </div>
+  </main>
+</body>
+</html>

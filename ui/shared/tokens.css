@@ -1,0 +1,138 @@
+/* Design tokens shared by the top bar and every internal page.
+   Dark by default. Accent, corner style and density are switched at runtime
+   through CSS custom properties and data attributes on <html>. */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-chrome: #0d0f12;
+  --bg-page: #0d0f12;
+  --bg-surface: #16191f;
+  --bg-hover: #1f242d;
+  --bg-active: #262c37;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  /* Text */
+  --text-primary: #eef1f6;
+  --text-secondary: #8b93a1;
+  --text-tertiary: #5d6472;
+
+  /* Accent (overridden from settings). --accent-rgb feeds translucent tints. */
+  --accent: #5e8bff;
+  --accent-rgb: 94, 139, 255;
+  --accent-soft: rgba(var(--accent-rgb), 0.16);
+  --accent-contrast: #ffffff;
+  --focus-ring: 0 0 0 2px rgba(var(--accent-rgb), 0.55);
+
+  /* Status */
+  --warning: #e8b45a;
+  --danger: #ff6b6b;
+  --success: #4cc38a;
+
+  /* Sleeping tabs */
+  --sleep-opacity: 0.5;
+  --sleep-dot: var(--text-secondary);
+
+  /* Shape: "balanced" by default */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius: 7px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  /* Type */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  /* Motion: short, cheap, only colour/opacity properties */
+  --ease: 120ms ease;
+}
+
+:root[data-corners="sharp"] {
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+  --radius-pill: 4px;
+}
+
+:root[data-corners="rounded"] {
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+::selection {
+  background: rgba(var(--accent-rgb), 0.35);
+}
+
+svg.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
