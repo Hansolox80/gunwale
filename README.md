@@ -1,86 +1,239 @@
+<div align="center">
+
 # mBrowser
 
-> Provisional name. A calm, lightweight desktop browser that respects your memory.
+**A calm, lightweight desktop browser that respects your memory.**
 
-mBrowser is an open-source (MIT) web browser written in Rust. Instead of shipping
-its own copy of Chromium, it uses the web engine already on your system
-(WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a
-minimalist dark interface built with plain HTML, CSS and JavaScript.
+[![License: MIT](https://img.shields.io/badge/license-MIT-5e8bff.svg)](LICENSE)
+![Rust](https://img.shields.io/badge/rust-2024_edition-orange.svg)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
+![Status](https://img.shields.io/badge/status-Phase%201%20MVP-yellow.svg)
 
-## Highlights
+</div>
 
-- **Memory Saver.** Tabs you haven't used for a while (5 min to 1 h, or never) go to
-  sleep: their page is unloaded and its memory released. Click a sleeping tab and
-  it comes back instantly. Restored sessions open with every tab asleep.
-- **One shared profile.** All tabs share the same engine profile, cache and cookies
-  instead of multiplying memory per tab.
-- **Clean dark UI.** Standard or Compact layout, accent color presets plus a free
-  color picker, Sharp / Balanced / Rounded corners, Comfortable / Compact density.
-- **Smart address bar.** Knows `example.com`, `localhost:3000`, `127.0.0.1:8080` and
-  internal pages, and searches everything else with DuckDuckGo, Google, Brave
-  Search, Startpage or your own search address.
-- **Built-in Ad & Tracker Blocker** (first version: blocks known ad and tracking sites).
-- **No telemetry, no background preloading, no Electron, no Node.js.**
+> **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
 
-## Running
+mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 2.4 MB.
+
+![New Tab](docs/screenshots/newtab.png)
+
+## Table of contents
+
+- [Why mBrowser](#why-mbrowser)
+- [Features](#features)
+- [Getting started](#getting-started)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Settings](#settings)
+- [Where your data lives](#where-your-data-lives)
+- [How it works](#how-it-works)
+- [Security model](#security-model)
+- [Project layout](#project-layout)
+- [Development](#development)
+- [Known limitations](#known-limitations)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Why mBrowser
+
+| Goal | How |
+|------|-----|
+| **Far less memory** | One shared engine profile for all tabs; inactive tabs are *destroyed*, not just hidden. |
+| **A refined interface** | Minimalist dark design with a small set of design tokens, short transitions, no blur effects. |
+| **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background preloading. |
+| **Yours to customize** | Accent color, corner style, layout and density, all from Settings. |
+
+## Features
+
+### Tabs
+- New, close, switch, and **reopen closed tab** (a stack of the last 25).
+- **Pin / Unpin** tabs (compact, always on the left).
+- Live title, address and loading state, with a 2 px accent progress bar.
+- `target="_blank"` and `window.open` links open as tabs inside the browser, never as stray windows.
+- Right-click menu: Duplicate Tab, Pin / Unpin Tab, Put Tab to Sleep, Close Tab, Close Other Tabs.
+- Middle-click closes a tab; double-click empty tab-bar space opens one.
+
+### Memory Saver
+- Background tabs that stay inactive longer than your limit (5, 10, 15, 30 minutes, 1 hour, or never) **have their web view destroyed**, freeing the engine's memory for them.
+- Sleeping tabs keep their title and address, are dimmed, and show a small moon badge.
+- Click a sleeping tab and it wakes and reloads transparently.
+- Pinned tabs can stay awake (on by default). **Sleep Inactive Tabs Now** is available from Settings and from the moon indicator in the tab bar.
+- With *Restore previous tabs on startup*, the whole session reopens **asleep** except the active tab, so startup is instant and nearly free.
+
+### Address bar
+- Recognizes `example.com`, `localhost:3000`, `127.0.0.1:8080`, `192.168.x.x`, `[::1]:8080`, full `https://` URLs and internal `mbrowser://` pages.
+- Adds `https://` when the scheme is missing, and `http://` for `localhost` and private network addresses.
+- Anything else is searched with your default engine: DuckDuckGo, Google, Brave Search, Startpage, or a custom address.
+- A discreet indicator shows a lock for HTTPS and a neutral warning for HTTP.
+
+### Internal pages
+- `mbrowser://newtab`: centered search box, editable Quick Links, and an optional Memory Saver badge.
+- `mbrowser://settings`: Appearance, Performance & Memory, Search & Privacy, About.
+- `mbrowser://about`: version, license, and a plain summary of open, awake and sleeping tabs.
+
+### Appearance
+- **Standard** layout (tabs row plus address row) or **Compact** (everything on one row).
+- Accent color presets plus a free color picker.
+- Corner style: Sharp, Balanced, Rounded. Density: Comfortable or Compact.
+- Show or hide the Home button and the Memory Saver indicator.
+- Native dark title bar on Windows (DWM), so no white frame breaks the theme.
+
+### Privacy
+- Built-in **Ad & Tracker Blocker** (first version: blocks navigations to known ad and tracking domains).
+- **Clear Cache & Cookies** from Settings.
+- No telemetry of any kind.
+
+## Getting started
+
+### Requirements
+
+| OS | Requirement |
+|----|-------------|
+| Windows | Windows 10 or 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11). |
+| Linux | WebKitGTK 4.1. Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`. Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel`. |
+| macOS | macOS 11 or newer (WKWebView is built in). |
+
+You also need [Rust](https://rustup.rs) 1.85 or newer.
+
+### Build and run
 
 ```sh
-cargo run            # debug build, developer tools enabled
-cargo run --release  # optimised build
+git clone https://github.com/Hansolox80/mbrowser.git
+cd mbrowser
+cargo run              # debug build, developer tools enabled
+cargo run --release    # optimized build
 ```
 
-### System requirements
-
-| OS      | What you need |
-|---------|---------------|
-| Windows | Windows 10/11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11). |
-| Linux   | `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev` (Debian/Ubuntu) or the equivalent `webkit2gtk4.1-devel` packages on Fedora. |
-| macOS   | macOS 11+ (WKWebView is built in). |
-
-Rust 1.85 or newer (edition 2024).
+Set `RUST_LOG=debug` for verbose logs.
 
 ## Keyboard shortcuts
 
-These work everywhere, including while a website has focus (use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd> on macOS).
+These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 
 | Shortcut | Action |
 |----------|--------|
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | New tab |
 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen closed tab |
-| <kbd>Ctrl</kbd>+<kbd>L</kbd> | Focus the address bar |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | Focus and select the address bar |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | Reload |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous tab |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>8</kbd> | Go to tab 1 … 8 |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd> | Go to tab 1 to 8 |
 | <kbd>Ctrl</kbd>+<kbd>9</kbd> | Go to the last tab |
 | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Back / forward |
-| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
-| <kbd>F11</kbd> | Fullscreen |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Open Settings |
+| <kbd>F11</kbd> | Toggle fullscreen |
 
-Right-click a tab for Duplicate, Pin / Unpin, Put Tab to Sleep, Close and Close Other Tabs.
-Middle-click closes a tab; double-click empty space in the tab bar opens one.
+## Settings
+
+| Section | Options |
+|---------|---------|
+| **Appearance** | Accent color, Corner style, Layout mode, Density, Show Home button, Show Memory Saver indicator, New Tab badge |
+| **Performance & Memory** | Memory Saver, Sleep inactive tabs after, Keep pinned tabs awake, Sleep Inactive Tabs Now, Hardware Acceleration (needs a restart), Restore previous tabs, Close window with the last tab |
+| **Search & Privacy** | Default Search Engine (and custom address), Built-in Ad & Tracker Blocker, Clear browsing data |
+| **About** | Version, license, repository, language, reset all settings |
+
+![Settings](docs/screenshots/settings.png)
 
 ## Where your data lives
 
-Preferences (`config.json`) and the last session (`session.json`) are stored in your
-system's standard configuration folder (for example `~/.config/mbrowser` on Linux,
-`%APPDATA%\mBrowser Project\mBrowser\config` on Windows). Both are written
-atomically, so a crash can't corrupt them. The web profile (cookies, cache) lives in
-the matching local data folder.
+| What | File | Example (Linux) |
+|------|------|-----------------|
+| Preferences | `config.json` | `~/.config/mbrowser/config.json` |
+| Last session | `session.json` | `~/.config/mbrowser/session.json` |
+| Web profile (cookies, cache) | engine data folder | `~/.local/share/mbrowser/web-data` |
+
+On Windows the files are under `%APPDATA%`, on macOS under `~/Library/Application Support`. Both JSON files are written **atomically** (temp file, sync, rename), so a crash can't corrupt them. A file that cannot be read is moved aside as `*.json.corrupt` instead of being overwritten. If you turn off *Restore previous tabs*, no list of open sites is kept on disk.
+
+## How it works
+
+```
+┌───────────────────────── window (tao) ─────────────────────────┐
+│  Top bar web view   mbrowser://chrome   y = 0                  │
+│  ───────────────────────────────────────────────────────────── │
+│  Tab web view (only the active one is visible)  y = bar height │
+│  Sleeping tabs have no web view at all                         │
+└────────────────────────────────────────────────────────────────┘
+        all web views share ONE WebContext (one profile)
+```
+
+- **Shared profile.** Every tab uses a single `WebContext`, so the engine reuses its network process, cache and cookie jar.
+- **Top bar in plain web tech.** Tabs, address bar and controls are vanilla HTML/CSS/JS embedded in the binary with `include_str!` and served by a custom protocol.
+- **Pure core.** Tab state, Memory Saver decisions, omnibox parsing, IPC authorization, config and protocol logic do not depend on the web engine, so they are unit-tested directly.
+- **No threads for timers.** Memory Saver runs off the event loop's own wake-up time (every 30 seconds).
+- **Layout.** Bounds are recomputed on resize, DPI change, layout switch and fullscreen.
+- **Platform code** lives only in `src/platform/` (GTK container on Linux, child windows on Windows and macOS).
+- **Translations.** All UI text comes from `ui/locales/en.json`. Adding a language is one new JSON file plus one line in `src/i18n.rs`.
+
+## Security model
+
+- Privileged commands (tabs, navigation, preferences) are accepted only from the top bar and from mBrowser's own internal pages.
+- The sender of each message is assigned by Rust when the web view is created, never claimed by the page.
+- **Websites can only send keyboard shortcuts**, and only with a secret per-tab token kept inside a closure of the injected script. Synthetic key events are ignored.
+- A tab can never load the top-bar page. Internal pages are served with a strict Content Security Policy (no inline scripts, no framing).
+- Every command is checked against a capability table (`src/ipc.rs`) with unit tests. A hostile test page that tried `newTab`, `saveConfig`, token guessing and fake key events was rejected in every case.
 
 ## Project layout
 
-See [`CLAUDE.md`](CLAUDE.md) for the architecture, security model and conventions.
+```
+src/
+  main.rs        entry point and event loop
+  branding.rs    product name, scheme and IDs (rename here)
+  app.rs         central state and command dispatch
+  config.rs      config.json and session.json
+  tabs.rs        tab model and state machine
+  memory.rs      Memory Saver logic
+  navigation.rs  omnibox parser and search
+  webview.rs     window and web view management
+  protocol.rs    internal mbrowser:// protocol
+  ipc.rs         typed messages and authorization
+  i18n.rs        locale loading
+  adblock.rs     ad and tracker filter
+  storage.rs     history and bookmarks foundation
+  platform/      Windows, Linux, macOS specifics
+ui/
+  locales/en.json  every UI string
+  shared/          design tokens and helpers
+  chrome/          top bar
+  pages/           new tab, settings, about
+```
+
+See [`CLAUDE.md`](CLAUDE.md) for the full architecture notes and conventions.
 
 ## Development
 
 ```sh
 cargo check
-cargo clippy --all-targets
-cargo test
-RUST_LOG=debug cargo run
+cargo clippy --all-targets   # must be warning-free
+cargo test                   # 68 unit tests
 ```
+
+Cross-check other platforms from Linux:
+
+```sh
+rustup target add x86_64-pc-windows-msvc x86_64-apple-darwin
+cargo clippy --all-targets --target x86_64-pc-windows-msvc
+CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-darwin \
+  cargo clippy --all-targets --target x86_64-apple-darwin
+```
+
+## Known limitations
+
+- Windows and macOS builds compile and pass lint, but have not been run yet. Reports are welcome.
+- The Ad & Tracker Blocker only acts on navigations and frames, not on every script or image.
+- Popups open as tabs without `window.opener`, so some OAuth sign-in flows may not work.
+- A waking tab reloads from scratch (scroll position and form input are lost). A tab playing audio can still be put to sleep.
+- No favicons yet (a site initial is shown), no tab drag and drop, no history or bookmarks UI, no downloads UI, no zoom, and no find-in-page on Linux.
+
+## Roadmap
+
+- **Phase 2:** subresource ad blocking with EasyList, history and bookmarks, popups that keep `window.opener`, favicons, tab reordering, find in page, zoom, downloads.
+- **Later:** additional languages (starting with pt-BR), extensions, sync.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets` and `cargo test`, keep the UI in English via `ui/locales/en.json`, and keep memory use low: no background preloading and no per-tab duplication of engine resources.
 
 ## License
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE).
