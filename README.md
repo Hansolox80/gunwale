@@ -7,13 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-5e8bff.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
-![Status](https://img.shields.io/badge/status-Phase%201%20MVP-yellow.svg)
+![Status](https://img.shields.io/badge/status-Phase%202-yellow.svg)
 
 </div>
 
 > **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
 
-mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 2.4 MB.
+mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 8.7 MB.
 
 ![New Tab](docs/screenshots/newtab.png)
 
@@ -82,6 +82,14 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 - Built-in **Ad & Tracker Blocker** (first version: blocks navigations to known ad and tracking domains).
 - **Clear Cache & Cookies** from Settings.
 - No telemetry of any kind.
+
+### Phase 2 additions
+- **Ad & Tracker Blocker** for subresources (EasyList-style rules), with a shield icon per site: pause for one site and see how many requests were blocked.
+- **Favicons**, bookmarks (star, optional bookmarks bar), history with search, suggestions in the address bar.
+- **Find in page**, per-site zoom, tab drag-and-drop reordering.
+- **Downloads** with a progress indicator, popover and page; folder is configurable.
+- Tabs playing audio never sleep and show a sound indicator with mute; sleeping tabs restore their scroll position.
+- A lazy New Tab: no web view is created until you navigate.
 
 ## Getting started
 
@@ -179,7 +187,7 @@ On Windows the files are under `%APPDATA%`, on macOS under `~/Library/Applicatio
 src/
   main.rs        entry point and event loop
   branding.rs    product name, scheme and IDs (rename here)
-  app.rs         central state and command dispatch
+  app/           central state, command dispatch, overlay panels, pages
   config.rs      config.json and session.json
   tabs.rs        tab model and state machine
   memory.rs      Memory Saver logic
@@ -189,7 +197,8 @@ src/
   ipc.rs         typed messages and authorization
   i18n.rs        locale loading
   adblock.rs     ad and tracker filter
-  storage.rs     history and bookmarks foundation
+  storage.rs     SQLite: history, bookmarks, zoom, favicons, downloads
+  favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/      Windows, Linux, macOS specifics
 ui/
   locales/en.json  every UI string
@@ -205,7 +214,7 @@ See [`CLAUDE.md`](CLAUDE.md) for the full architecture notes and conventions.
 ```sh
 cargo check
 cargo clippy --all-targets   # must be warning-free
-cargo test                   # 68 unit tests
+cargo test                   # 117 unit tests
 ```
 
 Cross-check other platforms from Linux:
@@ -219,16 +228,16 @@ CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-da
 
 ## Known limitations
 
-- Windows and macOS builds compile and pass lint, but have not been run yet. Reports are welcome.
-- The Ad & Tracker Blocker only acts on navigations and frames, not on every script or image.
-- Popups open as tabs without `window.opener`, so some OAuth sign-in flows may not work.
-- A waking tab reloads from scratch (scroll position and form input are lost). A tab playing audio can still be put to sleep.
-- No favicons yet (a site initial is shown), no tab drag and drop, no history or bookmarks UI, no downloads UI, no zoom, and no find-in-page on Linux.
+- Windows and macOS builds compile and pass lint, but have not been run yet.
+- Ad & Tracker Blocking of subresources works on Windows (code) and Linux (verified); macOS is not wired yet.
+- A plain `window.open(url)` opens a tab and loses `window.opener`; popups with size features keep it.
+- Linux cold start with hardware acceleration on is slower than Phase 1 (about 1.2 s vs 0.7 s in our software-rendered test setup). See `benchmarks/README.md`.
+- 5-tab memory is unchanged from Phase 1; the engine's per-process floor dominates.
 
 ## Roadmap
 
-- **Phase 2:** subresource ad blocking with EasyList, history and bookmarks, popups that keep `window.opener`, favicons, tab reordering, find in page, zoom, downloads.
-- **Later:** additional languages (starting with pt-BR), extensions, sync.
+- **Phase 3:** pt-BR and other languages, installers, themes, macOS blocking rules, live verification on Windows and macOS.
+- **Later:** extensions, sync.
 
 ## Contributing
 

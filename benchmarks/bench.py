@@ -493,6 +493,8 @@ def main():
     ap.add_argument("--skip", default="", help="comma list: startup,tabs,pageload")
     ap.add_argument("--hwaccel", choices=["on", "off"], default="on",
                     help="Hardware Acceleration setting written to config.json (default: on, the app default)")
+    ap.add_argument("--adblock", choices=["on", "off"], default="on",
+                    help="Ad & Tracker Blocker setting (Phase 2+; ignored by Phase 1 builds). Default: on, the app default")
     args = ap.parse_args()
 
     binary = str(Path(args.bin).resolve())
@@ -508,12 +510,14 @@ def main():
     x11 = X11(disp)
     server = Server()
     # Only the setting under test is written; everything else stays default.
-    config = {"performance": {"hardwareAcceleration": args.hwaccel == "on"}}
+    config = {"performance": {"hardwareAcceleration": args.hwaccel == "on"},
+              "privacy": {"adBlocker": args.adblock == "on"}}
 
     result = {
         "label": args.label,
         "binary": binary,
         "hardware_acceleration": args.hwaccel,
+        "ad_blocker": args.adblock,
         "binary_mb": round(os.path.getsize(binary) / (1024 * 1024), 2),
         "date": time.strftime("%Y-%m-%d %H:%M:%S"),
         "host": {
