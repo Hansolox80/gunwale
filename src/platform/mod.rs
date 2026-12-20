@@ -48,10 +48,44 @@ pub struct EngineOptions {
     pub hardware_acceleration: bool,
     /// True for the top bar and overlay web views (our own UI).
     pub is_chrome: bool,
+    /// True for isolated Private Browsing windows.
+    pub is_private: bool,
+    /// True when the active theme is dark; false for Clean Light.
+    pub dark_theme: bool,
+    /// Restrict third-party cookies natively where supported.
+    pub block_third_party_cookies: bool,
+    /// Disable WebGL natively where supported.
+    pub block_webgl: bool,
+    /// Restrict WebRTC IP leaks natively where supported.
+    pub webrtc_ip_protection: bool,
+}
+
+/// Native window chrome colors for title bar / DWM / GTK / NSAppearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowThemeColors {
+    pub bg: (u8, u8, u8),
+    pub text: (u8, u8, u8),
+    pub dark: bool,
+}
+
+impl Default for WindowThemeColors {
+    fn default() -> Self {
+        Self { bg: (13, 15, 18), text: (0xee, 0xf1, 0xf6), dark: true }
+    }
 }
 
 /// Background colour painted before any page content (matches `--bg-chrome`).
 pub const DARK_BACKGROUND: (u8, u8, u8, u8) = (13, 15, 18, 255);
+
+/// Per-request privacy flags evaluated by native request/permission hooks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PrivacyRequestPolicy {
+    pub gpc: bool,
+    pub dnt: bool,
+    pub strict_referrer: bool,
+    pub clipboard_permissions_guard: bool,
+    pub block_beacon_ping: bool,
+}
 
 /// Something the engine reported about a tab.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +102,8 @@ pub enum TabSignal {
     CloseRequested,
     /// The engine changed the zoom by itself (WebView2's Ctrl+Scroll / keys).
     ZoomChanged(f64),
+    /// An HTTPS-Only upgrade failed (TLS/connection error); offer HTTP fallback warning.
+    HttpsUpgradeFailed(String),
 }
 
 /// `(url, page_url, type) -> block?` (also counts blocked requests).
@@ -85,6 +121,8 @@ pub struct TabHooks {
     pub block: BlockFn,
     /// Should the content filter be active on this page URL?
     pub filter_active: Rc<dyn Fn(&str) -> bool>,
+    /// Current live privacy request/permission policy.
+    pub privacy_policy: Rc<dyn Fn() -> PrivacyRequestPolicy>,
 }
 
 /// Download callbacks (engines with native download hooks).
@@ -106,4 +144,6 @@ pub struct DownloadHooks {
 pub struct ClearKinds {
     pub cache: bool,
     pub cookies: bool,
+    /// Optional Unix timestamp cutoff (when set, clear only data at or after this time).
+    pub since_epoch_secs: Option<i64>,
 }

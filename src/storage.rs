@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::favicons::{self, FaviconCache, SharedFavicons};
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 /// History rows kept (oldest visits are dropped first).
 pub const MAX_HISTORY: usize = 50_000;
 /// Download records kept on the Downloads page.
@@ -116,6 +116,9 @@ pub struct ClearSelection {
     pub downloads: bool,
     pub zoom: bool,
     pub favicons: bool,
+    pub bookmarks: bool,
+    /// When set, only entries at or after this Unix timestamp are deleted.
+    pub since: Option<i64>,
 }
 
 /// Escape `%`, `_` and `\` for a `LIKE ... ESCAPE '\'` pattern.
@@ -159,9 +162,10 @@ impl Store {
         // WAL: readers never block the writer; NORMAL sync is safe with WAL.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "temp_store", "MEMORY")?;
-        // Keep SQLite's page cache small (~1 MB); the data set is tiny.
-        conn.pragma_update(None, "cache_size", -1024)?;
+        // Keep SQLite memory lean: file-backed temp tables, ~512 KB cache, no mmap.
+        conn.pragma_update(None, "temp_store", "FILE")?;
+        conn.pragma_update(None, "cache_size", -512)?;
+        conn.pragma_update(None, "mmap_size", 0)?;
         let store = Self { conn };
         store.migrate()?;
         Ok(store)
@@ -208,7 +212,21 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 2 {
+            self.conn.execute_batch(
+                "BEGIN;
+                 CREATE INDEX IF NOT EXISTS downloads_state ON downloads(state);
+                 CREATE INDEX IF NOT EXISTS favicons_fetched_at ON favicons(fetched_at);
+                 PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
+        }
         Ok(())
+    }
+
+    /// Release unused SQLite heap buffers back to the allocator.
+    pub fn shrink_memory(&self) {
+        let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
     }
 
     // ---------------------------------------------------------------- history
@@ -268,8 +286,9 @@ impl Store {
             })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let icons = self.all_favicon_keys()?;
         for e in &mut out {
-            e.favicon = self.favicon_key_for_url(&e.url)?;
+            e.favicon = favicons::origin_of(&e.url).and_then(|o| icons.get(&o).cloned());
         }
         Ok(out)
     }
@@ -330,8 +349,9 @@ impl Store {
             |r| Ok(Suggestion { url: r.get(0)?, title: r.get(1)?, bookmarked: r.get(2)?, favicon: None }),
         )?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let icons = self.all_favicon_keys()?;
         for s in &mut out {
-            s.favicon = self.favicon_key_for_url(&s.url)?;
+            s.favicon = favicons::origin_of(&s.url).and_then(|o| icons.get(&o).cloned());
         }
         Ok(out)
     }
@@ -372,8 +392,9 @@ impl Store {
             Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added_at: r.get(2)?, favicon: None })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let icons = self.all_favicon_keys()?;
         for b in &mut out {
-            b.favicon = self.favicon_key_for_url(&b.url)?;
+            b.favicon = favicons::origin_of(&b.url).and_then(|o| icons.get(&o).cloned());
         }
         Ok(out)
     }
@@ -429,10 +450,94 @@ impl Store {
             .optional()
     }
 
-    fn favicon_key_for_url(&self, url: &str) -> rusqlite::Result<Option<String>> {
-        match favicons::origin_of(url) {
-            Some(origin) => self.favicon_key(&origin),
-            None => Ok(None),
+    fn all_favicon_keys(&self) -> rusqlite::Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self.conn.prepare_cached("SELECT origin, key FROM favicons")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut map = std::collections::HashMap::new();
+        for pair in rows {
+            let (origin, key) = pair?;
+            map.insert(origin, key);
+        }
+        Ok(map)
+    }
+
+    /// Batch-import bookmarks inside one transaction, deduplicating by URL.
+    /// Returns `(inserted, skipped)`.
+    pub fn import_bookmarks_batch(&self, items: &[(String, String, i64)]) -> rusqlite::Result<(usize, usize)> {
+        if items.is_empty() {
+            return Ok((0, 0));
+        }
+        let mut inserted = 0usize;
+        let mut skipped = 0usize;
+        self.conn.execute_batch("BEGIN")?;
+        let res = (|| -> rusqlite::Result<()> {
+            let mut position: i64 =
+                self.conn.query_row("SELECT COALESCE(MAX(position), 0) FROM bookmarks", [], |r| r.get(0))?;
+            let mut stmt = self.conn.prepare_cached(
+                "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (url, title, added_at) in items {
+                if !is_recordable(url) {
+                    skipped += 1;
+                    continue;
+                }
+                position += 1;
+                let n = stmt.execute(params![url, title, added_at, position])?;
+                if n > 0 {
+                    inserted += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok((inserted, skipped))
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    /// Batch-import history entries inside one transaction, preserving max visit counts and latest timestamps.
+    pub fn import_history_batch(&self, items: &[(String, String, i64, i64)]) -> rusqlite::Result<usize> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let mut imported = 0usize;
+        self.conn.execute_batch("BEGIN")?;
+        let res = (|| -> rusqlite::Result<()> {
+            let mut stmt = self.conn.prepare_cached(
+                "INSERT INTO history (url, title, visit_count, last_visit) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(url) DO UPDATE SET
+                     visit_count = MAX(visit_count, excluded.visit_count),
+                     last_visit = MAX(last_visit, excluded.last_visit),
+                     title = CASE WHEN title = '' AND excluded.title <> '' THEN excluded.title ELSE title END",
+            )?;
+            for (url, title, visits, last_visit) in items {
+                if !is_recordable(url) {
+                    continue;
+                }
+                let visits = (*visits).max(1);
+                stmt.execute(params![url, title, visits, last_visit])?;
+                imported += 1;
+            }
+            self.prune_history()?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(imported)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
         }
     }
 
@@ -535,19 +640,46 @@ impl Store {
 
     pub fn clear(&self, what: ClearSelection) -> rusqlite::Result<()> {
         if what.history {
-            self.conn.execute("DELETE FROM history", [])?;
+            match what.since {
+                Some(cutoff) => {
+                    self.conn.execute("DELETE FROM history WHERE last_visit >= ?1", params![cutoff])?;
+                }
+                None => {
+                    self.conn.execute("DELETE FROM history", [])?;
+                }
+            }
         }
         if what.downloads {
-            self.conn.execute("DELETE FROM downloads WHERE state <> 'inProgress'", [])?;
+            match what.since {
+                Some(cutoff) => {
+                    self.conn.execute(
+                        "DELETE FROM downloads WHERE state <> 'inProgress' AND started_at >= ?1",
+                        params![cutoff],
+                    )?;
+                }
+                None => {
+                    self.conn.execute("DELETE FROM downloads WHERE state <> 'inProgress'", [])?;
+                }
+            }
         }
         if what.zoom {
             self.conn.execute("DELETE FROM zoom", [])?;
         }
         if what.favicons {
-            self.conn.execute("DELETE FROM favicons", [])?;
+            match what.since {
+                Some(cutoff) => {
+                    self.conn.execute("DELETE FROM favicons WHERE fetched_at >= ?1", params![cutoff])?;
+                }
+                None => {
+                    self.conn.execute("DELETE FROM favicons", [])?;
+                }
+            }
+        }
+        if what.bookmarks {
+            self.conn.execute("DELETE FROM bookmarks", [])?;
         }
         // Give the space back and keep the WAL from growing.
-        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")?;
         Ok(())
     }
 }
@@ -617,6 +749,12 @@ pub enum Answer {
     },
     /// Bookmarks changed (added, renamed or removed).
     BookmarksChanged,
+    /// Batch import finished.
+    Imported {
+        bookmarks_imported: usize,
+        bookmarks_skipped: usize,
+        history_imported: usize,
+    },
     Cleared,
 }
 
@@ -695,6 +833,12 @@ pub enum Job {
         tag: Tag,
         what: ClearSelection,
     },
+    /// Batch import from another browser or Netscape HTML.
+    ImportBatch {
+        tag: Tag,
+        bookmarks: Vec<(String, String, i64)>,
+        history: Vec<(String, String, i64, i64)>,
+    },
     /// Atomic file write (config.json / session.json).
     SaveFile {
         path: PathBuf,
@@ -771,6 +915,7 @@ pub fn spawn(
                 if let Err(e) = s.prune_favicons(now, FAVICON_TTL * 2, FAVICON_DISK_BUDGET) {
                     tracing::warn!("favicon cleanup failed: {e}");
                 }
+                s.shrink_memory();
             }
             run(store, rx, &cache, &sink, &fetch);
         })
@@ -903,7 +1048,26 @@ fn handle(
             {
                 *c = FaviconCache::default();
             }
+            if what.bookmarks {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
             sink(StorageEvent { tag, answer: Answer::Cleared });
+        }
+        Job::ImportBatch { tag, bookmarks, history } => {
+            let (bm_in, bm_skip) = store.import_bookmarks_batch(&bookmarks)?;
+            let hist_in = store.import_history_batch(&history)?;
+            if bm_in > 0 {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+            store.shrink_memory();
+            sink(StorageEvent {
+                tag,
+                answer: Answer::Imported {
+                    bookmarks_imported: bm_in,
+                    bookmarks_skipped: bm_skip,
+                    history_imported: hist_in,
+                },
+            });
         }
         Job::LoadFavicon { .. } | Job::SaveFile { .. } | Job::Shutdown => {}
     }

@@ -17,12 +17,27 @@
   var loaded = false;
 
   L.initPage("bookmarks");
+  var pages = MB.meta.pages || {};
+  var importExportLink = $("import-export-link");
+  if (importExportLink && pages.settings) {
+    importExportLink.href = pages.settings + "#migration";
+  }
 
   var CLOSE_ICON = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
   var EDIT_ICON = '<svg class="icon" viewBox="0 0 16 16"><path d="m10.6 3.2 2.2 2.2-7 7H3.6v-2.2Z"/></svg>';
 
   function request() {
     MB.send({ cmd: "getBookmarks", query: text });
+  }
+
+  function sameBookmarks(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].url !== b[i].url || a[i].title !== b[i].title || a[i].favicon !== b[i].favicon) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function iconButton(svg, titleKey, onClick) {
@@ -131,15 +146,33 @@
     }
   });
 
+  window.mbOnLocaleChange = function () {
+    document.title = MB.t("bookmarks.title");
+    var navLinks = document.querySelectorAll("#page-nav a");
+    ["history", "bookmarks", "downloads", "settings"].forEach(function (name, i) {
+      if (navLinks[i]) navLinks[i].textContent = MB.t("pages." + name);
+    });
+    render();
+  };
+
   window.mbReceive = function (msg) {
     if (!msg) return;
+    if (msg.type === "locale" && msg.strings) {
+      MB.setLocale(msg.strings, msg.meta || {});
+      return;
+    }
     if (msg.type === "state") {
       MB.applyAppearance(msg.appearance);
     } else if (msg.type === "bookmarks") {
-      items = Array.isArray(msg.items) ? msg.items : [];
+      var nextItems = Array.isArray(msg.items) ? msg.items : [];
+      var unchanged = loaded && sameBookmarks(items, nextItems);
+      items = nextItems;
       loaded = true;
-      if (editing && !items.some(function (b) { return b.url === editing; })) editing = null;
-      render();
+      if (editing && !items.some(function (b) { return b.url === editing; })) {
+        editing = null;
+        unchanged = false;
+      }
+      if (!unchanged) render();
     } else if (msg.type === "bookmarksChanged") {
       if (!editing) request();
     }

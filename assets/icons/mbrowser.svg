@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="mBrowser">
+  <!-- Rounded dark container aligned with design.md (bg-chrome #0d0f12, bg-active border #262c37) -->
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="#0d0f12" stroke="#262c37" stroke-width="6"/>
+
+  <!-- Centered geometric diamond aperture in default accent (#5e8bff) -->
+  <path
+    fill="#5e8bff"
+    fill-rule="evenodd"
+    d="M128 44 L212 128 L128 212 L44 128 Z M128 76 L76 128 L128 180 L180 128 Z"
+  />
+
+  <!-- Crisp inner compass-aperture highlight (#eef1f6) -->
+  <polygon
+    fill="#eef1f6"
+    points="128,98 139.5,116.5 158,128 139.5,139.5 128,158 116.5,139.5 98,128 116.5,116.5"
+  />
+</svg>

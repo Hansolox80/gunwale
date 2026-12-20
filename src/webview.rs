@@ -11,13 +11,9 @@
 //!   use, shares the top bar's web process where the engine allows it, and is
 //!   dropped again after a minute of not being shown.
 //!
-//! Every web view shares a single [`WebContext`] (one profile directory), so
-//! the engine reuses its network process, cache and cookie jar.
-//!
-//! A tab's view has a fixed *kind*: internal pages (Settings, History...) run
-//! in views related to the top bar, websites in their own. Moving between the
-//! two recreates the view (see `UserEvent::CrossNavigate`), so a website can
-//! never end up inside a privileged process and vice versa.
+//! Every web view inside one window shares a single [`WebContext`] (one profile
+//! directory), so the engine reuses its network process, cache and cookie jar.
+//! Private windows each use their own isolated ephemeral [`WebContext`].
 //!
 //! Security: only the top bar, the overlay and our internal pages can drive
 //! privileged commands (see `ipc.rs`). Website tabs get native hooks plus a
@@ -26,27 +22,43 @@
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
-use tao::window::{Theme, Window, WindowBuilder};
+use tao::window::{Icon, Theme, Window, WindowBuilder, WindowId};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
 use crate::app::{ScriptKind, UserEvent};
-use crate::branding::{self, PROTOCOL_SCHEME};
+use crate::branding::PROTOCOL_SCHEME;
 use crate::config::Paths;
 use crate::favicons::SharedFavicons;
 use crate::ipc::Source;
-use crate::platform::{self, ClearKinds, DARK_BACKGROUND, DownloadHooks, Engine, EngineOptions, TabHooks, WebViewHost};
+use crate::platform::{
+    self, ClearKinds, DownloadHooks, Engine, EngineOptions, TabHooks, WebViewHost, WindowThemeColors,
+};
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
 use crate::tabs::TabId;
 
 const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/mbrowser-32.png");
 
 /// The overlay is dropped after being hidden for this long.
 const OVERLAY_IDLE: Duration = Duration::from_secs(60);
+
+/// Decode the embedded 32x32 PNG window icon once (490 bytes compressed).
+fn window_icon() -> Option<Icon> {
+    static DECODED: OnceLock<Option<(Vec<u8>, u32, u32)>> = OnceLock::new();
+    let cached = DECODED.get_or_init(|| {
+        let img = image::load_from_memory(WINDOW_ICON_PNG).ok()?.to_rgba8();
+        let (w, h) = img.dimensions();
+        Some((img.into_raw(), w, h))
+    });
+    cached.as_ref().and_then(|(rgba, w, h)| Icon::from_rgba(rgba.clone(), *w, *h).ok())
+}
 
 /// Inputs that decide where views go (logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +79,7 @@ impl Layout {
 /// What a tab's web view may load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewKind {
-    /// Settings, History, Bookmarks, Downloads, About.
+    /// Settings, History, Bookmarks, Downloads, About, HttpsWarning.
     Internal,
     /// Any website.
     Web,
@@ -86,6 +98,14 @@ pub struct LogicalRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// Engine-level privacy toggles applied when creating a tab web view.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TabPrivacyOptions {
+    pub block_third_party_cookies: bool,
+    pub block_webgl: bool,
+    pub webrtc_ip_protection: bool,
 }
 
 struct TabView {
@@ -112,9 +132,13 @@ pub struct Views {
     context: WebContext,
     host: WebViewHost,
     pub window: Window,
+    window_id: WindowId,
     proxy: EventLoopProxy<UserEvent>,
     hardware_acceleration: bool,
-    language: String,
+    is_private: bool,
+    dark_theme: bool,
+    bg_rgba: (u8, u8, u8, u8),
+    language: Arc<RwLock<String>>,
     favicons: SharedFavicons,
     storage: StorageHandle,
     downloads: DownloadHooks,
@@ -199,40 +223,57 @@ impl Views {
         target: &EventLoopWindowTarget<UserEvent>,
         proxy: EventLoopProxy<UserEvent>,
         paths: &Paths,
+        web_data_dir: PathBuf,
         layout: Layout,
         hardware_acceleration: bool,
+        is_private: bool,
+        theme_colors: WindowThemeColors,
+        title: &str,
         language: &str,
         favicons: SharedFavicons,
         storage: StorageHandle,
         downloads: DownloadHooks,
     ) -> Result<Self, ViewError> {
-        let window = WindowBuilder::new()
-            .with_title(branding::APP_NAME)
+        let bg_rgba = (theme_colors.bg.0, theme_colors.bg.1, theme_colors.bg.2, 255);
+        let mut wb = WindowBuilder::new()
+            .with_title(title)
             .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
-            .with_theme(Some(Theme::Dark))
-            .with_background_color(DARK_BACKGROUND)
-            .build(target)
-            .map_err(ViewError::Window)?;
-        platform::apply_window_theme(&window);
+            .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
+            .with_background_color(bg_rgba);
+        if let Some(icon) = window_icon() {
+            wb = wb.with_window_icon(Some(icon));
+        }
+        let window = wb.build(target).map_err(ViewError::Window)?;
+        let window_id = window.id();
+        platform::apply_window_theme(&window, theme_colors);
         let host = WebViewHost::new(&window);
-        let mut context = WebContext::new(Some(paths.web_data_dir.clone()));
-        let language = language.to_string();
+        let mut context = WebContext::new(Some(web_data_dir));
+        let language = Arc::new(RwLock::new(language.to_string()));
 
         let chrome = {
-            let options = EngineOptions { hardware_acceleration, is_chrome: true };
+            let options = EngineOptions {
+                hardware_acceleration,
+                is_chrome: true,
+                is_private,
+                dark_theme: theme_colors.dark,
+                block_third_party_cookies: false,
+                block_webgl: false,
+                webrtc_ip_protection: false,
+            };
             let ipc_proxy = proxy.clone();
             let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
             let builder = WebViewBuilder::new_with_web_context(&mut context);
-            let builder = with_protocol(builder, &language, register, &favicons, &storage)
+            let builder = with_protocol(builder, Arc::clone(&language), register, &favicons, &storage)
                 .with_url(InternalPage::Chrome.load_url())
                 .with_bounds(chrome_rect(&window, layout))
-                .with_background_color(DARK_BACKGROUND)
+                .with_background_color(bg_rgba)
                 .with_devtools(cfg!(debug_assertions))
                 .with_hotkeys_zoom(false)
                 .with_clipboard(true)
                 .with_ipc_handler(move |req| {
                     let _ = ipc_proxy.send_event(UserEvent::Ipc {
+                        window: window_id,
                         source: Source::Chrome,
                         url: req.uri().to_string(),
                         body: req.into_body(),
@@ -254,13 +295,34 @@ impl Views {
             context,
             host,
             window,
+            window_id,
             proxy,
             hardware_acceleration,
+            is_private,
+            dark_theme: theme_colors.dark,
+            bg_rgba,
             language,
             favicons,
             storage,
             downloads,
         })
+    }
+
+    pub fn window_id(&self) -> WindowId {
+        self.window_id
+    }
+
+    pub fn set_window_theme(&mut self, colors: WindowThemeColors) {
+        self.dark_theme = colors.dark;
+        self.bg_rgba = (colors.bg.0, colors.bg.1, colors.bg.2, 255);
+        self.window.set_theme(Some(if colors.dark { Theme::Dark } else { Theme::Light }));
+        platform::apply_window_theme(&self.window, colors);
+    }
+
+    pub fn set_language(&self, lang: &str) {
+        if let Ok(mut guard) = self.language.write() {
+            *guard = lang.to_string();
+        }
     }
 
     pub fn engine(&self) -> &Engine {
@@ -293,6 +355,7 @@ impl Views {
 
     /// Create the web view for a tab (new tab, waking a sleeping one, or a
     /// move between internal pages and websites).
+    #[allow(clippy::too_many_arguments)]
     pub fn create_tab_view(
         &mut self,
         id: TabId,
@@ -300,12 +363,23 @@ impl Views {
         visible: bool,
         layout: Layout,
         hooks: TabHooks,
+        privacy_opts: TabPrivacyOptions,
+        privacy_script: &str,
     ) -> Result<(), ViewError> {
         let kind = ViewKind::for_url(display_url);
         let token = new_token();
-        let options = EngineOptions { hardware_acceleration: self.hardware_acceleration, is_chrome: false };
+        let options = EngineOptions {
+            hardware_acceleration: self.hardware_acceleration,
+            is_chrome: false,
+            is_private: self.is_private,
+            dark_theme: self.dark_theme,
+            block_third_party_cookies: privacy_opts.block_third_party_cookies,
+            block_webgl: privacy_opts.block_webgl,
+            webrtc_ip_protection: privacy_opts.webrtc_ip_protection,
+        };
         let bounds = content_rect(&self.window, layout);
         let load_url = protocol::to_load_url(display_url);
+        let window_id = self.window_id;
 
         let ipc_proxy = self.proxy.clone();
         let title_proxy = self.proxy.clone();
@@ -314,26 +388,27 @@ impl Views {
 
         let register = !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
-        let mut builder = with_protocol(builder, &self.language, register, &self.favicons, &self.storage)
+        let mut builder = with_protocol(builder, Arc::clone(&self.language), register, &self.favicons, &self.storage)
             .with_url(load_url)
             .with_bounds(bounds)
             .with_visible(visible)
             .with_focused(visible)
-            .with_background_color(DARK_BACKGROUND)
+            .with_background_color(self.bg_rgba)
             .with_clipboard(true)
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
+                    window: window_id,
                     source: Source::Tab(id),
                     url: req.uri().to_string(),
                     body: req.into_body(),
                 });
             })
             .with_document_title_changed_handler(move |title| {
-                let _ = title_proxy.send_event(UserEvent::TitleChanged { tab: id, title });
+                let _ = title_proxy.send_event(UserEvent::TitleChanged { window: window_id, tab: id, title });
             })
             .with_on_page_load_handler(move |event, url| {
                 let finished = matches!(event, PageLoadEvent::Finished);
-                let _ = load_proxy.send_event(UserEvent::PageLoad { tab: id, finished, url });
+                let _ = load_proxy.send_event(UserEvent::PageLoad { window: window_id, tab: id, finished, url });
             });
 
         builder = match kind {
@@ -348,7 +423,7 @@ impl Views {
                         if protocol::loads_in_internal_view(&url) || url == "about:blank" {
                             return true;
                         }
-                        let _ = nav_proxy.send_event(UserEvent::CrossNavigate { tab: id, url });
+                        let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: id, url });
                         false
                     })
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
@@ -361,6 +436,10 @@ impl Views {
                     .with_initialization_script_for_main_only(shortcut_script(&token), true)
                     // Websites can never navigate to our internal pages.
                     .with_navigation_handler(|url| !protocol::is_internal(&url));
+                // Performance rule: inject zero bytes when privacy script is empty.
+                if !privacy_script.is_empty() {
+                    builder = builder.with_initialization_script(privacy_script);
+                }
                 if !platform::NATIVE_POPUPS {
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         // A sized window.open() (sign-in popups) keeps a real
@@ -368,7 +447,11 @@ impl Views {
                         if features.size.is_some() && cfg!(target_os = "windows") {
                             return NewWindowResponse::Allow;
                         }
-                        let _ = window_proxy.send_event(UserEvent::NewWindowRequested { opener: id, url });
+                        let _ = window_proxy.send_event(UserEvent::NewWindowRequested {
+                            window: window_id,
+                            opener: id,
+                            url,
+                        });
                         NewWindowResponse::Deny
                     });
                 }
@@ -395,13 +478,17 @@ impl Views {
         self.tabs.remove(&id).is_some()
     }
 
-    pub fn set_tab_visible(&self, id: TabId, visible: bool) {
+    pub fn set_tab_visible(&self, id: TabId, visible: bool, can_suspend: bool) {
         if let Some(t) = self.tabs.get(&id) {
+            if visible {
+                platform::set_background(&t.view, false, false);
+            }
             if let Err(e) = t.view.set_visible(visible) {
                 tracing::warn!("set_visible failed for tab {id}: {e}");
             }
-            platform::set_background(&t.view, !visible);
-            if visible {
+            if !visible {
+                platform::set_background(&t.view, true, can_suspend);
+            } else {
                 let _ = t.view.focus();
             }
         }
@@ -455,8 +542,9 @@ impl Views {
     pub fn eval_tab_with_result(&self, id: TabId, js: &str, kind: ScriptKind) -> bool {
         let Some(t) = self.tabs.get(&id) else { return false };
         let proxy = self.proxy.clone();
+        let window_id = self.window_id;
         let result = t.view.evaluate_script_with_callback(js, move |result| {
-            let _ = proxy.send_event(UserEvent::Script { tab: id, kind, result });
+            let _ = proxy.send_event(UserEvent::Script { window: window_id, tab: id, kind, result });
         });
         if let Err(e) = result {
             tracing::debug!("tab {id} script failed: {e}");
@@ -513,11 +601,20 @@ impl Views {
         if self.overlay.is_some() {
             return Ok(false);
         }
-        let options = EngineOptions { hardware_acceleration: self.hardware_acceleration, is_chrome: true };
+        let options = EngineOptions {
+            hardware_acceleration: self.hardware_acceleration,
+            is_chrome: true,
+            is_private: self.is_private,
+            dark_theme: self.dark_theme,
+            block_third_party_cookies: false,
+            block_webgl: false,
+            webrtc_ip_protection: false,
+        };
         let ipc_proxy = self.proxy.clone();
+        let window_id = self.window_id;
         let register = !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
-        let builder = with_protocol(builder, &self.language, register, &self.favicons, &self.storage)
+        let builder = with_protocol(builder, Arc::clone(&self.language), register, &self.favicons, &self.storage)
             .with_url(InternalPage::Overlay.load_url())
             .with_bounds(Rect {
                 position: PhysicalPosition::new(0, 0).into(),
@@ -525,12 +622,13 @@ impl Views {
             })
             .with_visible(false)
             .with_focused(false)
-            .with_background_color(DARK_BACKGROUND)
+            .with_background_color(self.bg_rgba)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
             .with_clipboard(true)
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
+                    window: window_id,
                     source: Source::Overlay,
                     url: req.uri().to_string(),
                     body: req.into_body(),
@@ -619,7 +717,7 @@ impl Views {
 /// thread, so the UI thread never waits for disk.
 fn with_protocol<'a>(
     builder: WebViewBuilder<'a>,
-    language: &str,
+    language: Arc<RwLock<String>>,
     register: bool,
     favicons: &SharedFavicons,
     storage: &StorageHandle,
@@ -627,7 +725,6 @@ fn with_protocol<'a>(
     if !register {
         return builder;
     }
-    let lang = language.to_string();
     let favicons = favicons.clone();
     let storage = storage.clone();
     builder.with_asynchronous_custom_protocol(PROTOCOL_SCHEME.to_string(), move |_id, request, responder| {
@@ -643,6 +740,7 @@ fn with_protocol<'a>(
             }
             return;
         }
+        let lang = language.read().map(|g| g.clone()).unwrap_or_else(|_| "en".to_string());
         responder.respond(protocol::handle(&request, &lang));
     })
 }
@@ -727,10 +825,16 @@ mod tests {
         let page = |p: InternalPage| p.display_url();
         assert_eq!(ViewKind::for_url(&page(InternalPage::Settings)), ViewKind::Internal);
         assert_eq!(ViewKind::for_url(&page(InternalPage::History)), ViewKind::Internal);
+        assert_eq!(ViewKind::for_url(&page(InternalPage::HttpsWarning)), ViewKind::Internal);
         assert_eq!(ViewKind::for_url(&page(InternalPage::Chrome)), ViewKind::Web);
         assert_eq!(ViewKind::for_url(&page(InternalPage::NewTab)), ViewKind::Web);
         assert_eq!(ViewKind::for_url("https://example.com/"), ViewKind::Web);
         // Unknown internal pages show the "not found" page in an internal view.
         assert_eq!(ViewKind::for_url(&format!("{PROTOCOL_SCHEME}://nope")), ViewKind::Internal);
+    }
+
+    #[test]
+    fn window_icon_decodes_cleanly() {
+        assert!(window_icon().is_some());
     }
 }

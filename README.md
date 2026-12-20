@@ -7,13 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-5e8bff.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
-![Status](https://img.shields.io/badge/status-Phase%202-yellow.svg)
+![Status](https://img.shields.io/badge/status-Phase%203-5e8bff.svg)
 
 </div>
 
 > **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
 
-mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 7.5 MB on Windows (about 8.7 MB on Linux).
+mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a calm, minimalist interface built with plain HTML, CSS and JavaScript. The release binary is **8.31 MB** on Windows (including embedded icons, 6 themes, English & Portuguese locales, and the full Phase 3 privacy, migration, userscripts and update suite).
 
 ![New Tab](docs/screenshots/newtab.png)
 
@@ -28,6 +28,7 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 - [Where your data lives](#where-your-data-lives)
 - [How it works](#how-it-works)
 - [Security model](#security-model)
+- [Packaging & releases](#packaging--releases)
 - [Project layout](#project-layout)
 - [Development](#development)
 - [Known limitations](#known-limitations)
@@ -39,98 +40,97 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 
 | Goal | How |
 |------|-----|
-| **Far less memory** | One shared engine profile for all tabs; inactive tabs are *destroyed*, not just hidden. |
-| **A refined interface** | Minimalist dark design with a small set of design tokens, short transitions, no blur effects. |
-| **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background preloading. |
-| **Yours to customize** | Accent color, corner style, layout and density, all from Settings. |
+| **Far less memory** | One shared engine profile for all tabs; background tabs are throttled/suspended immediately, and inactive tabs are *destroyed* by Memory Saver. |
+| **Near-zero idle CPU & GPU** | Event-driven Rust loop (`ControlFlow::Wait`), zero polling timers, zero CSS blur/animations in idle UI (`0.04%` CPU and `0%` GPU idle). |
+| **Lightweight privacy built in** | Ad & Tracker Blocker, Resist Fingerprinting, granular API blocks, HTTPS-Only mode, tracking-parameter stripping, and truly isolated Private Browsing — injecting 0 bytes of JS for disabled protections. |
+| **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background update daemon. |
+| **Yours to customize** | 6 pure-CSS themes (including OLED Pure Black and Clean Light), accent color, corner style, layout, density, lightweight per-site CSS/JS, and live language switching (`en` / `pt-BR`). |
 
 ## Benchmarks (Windows)
 
-Measured on Windows (`DisplayVersion 25H2`, build `26200.9711`, WebView2 Runtime `159.0.4402.72`) with the `mbrowser.exe` release binary (`7.52 MB`), clean isolated profiles, an 8 s settle window, and identical local pages (`benchmarks/pages/simple.html`). Values are summed across each browser's full process tree.
+### Phase 2 vs. Phase 3 head-to-head (`benchmarks/phase3_bench.ps1`)
 
-### RAM — `Working Set - Private` (MB)
+Measured back-to-back on the same Windows machine with clean isolated profiles, identical local test pages (`benchmarks/pages/tab1..5.html`), an 8 s settle window, and 10 s CPU/GPU sampling windows (`updates.autoCheck = false`). Values are summed across each browser's full process tree.
 
-| Browser | Version | 0 tabs (idle) | 5 tabs (active) | 10 tabs (active) |
-|---|---|---:|---:|---:|
-| **mBrowser** | `0.1.0` (WebView2 `159.0.4402.72`) | **89.4 MB** (7 procs) | **148.7 MB** (12 procs) | **202.1 MB** (17 procs) |
-| **Google Chrome** | `159.0.8154.113` | 178.9 MB (11 procs) | 246.3 MB (15 procs) | 316.4 MB (20 procs) |
-| **Microsoft Edge** | `159.0.4402.72` | 233.7 MB (15 procs) | 305.4 MB (19 procs) | 357.1 MB (21 procs) |
-| **Mozilla Firefox** | `162.0.1` | 531.4 MB (10 procs) | 586.4 MB (13 procs) | 623.9 MB (13 procs) |
+| Metric | Phase 2 (`7.52 MB`) | Phase 3 (`8.31 MB`) | Delta / Note |
+|---|---:|---:|---|
+| **Release binary** | `7.52 MB` | **`8.31 MB`** | `+0.79 MB` (icons, `pt-BR`, 6 themes, Privacy, Private Mode, Migration, Updater, Userscripts) |
+| **Cold start — window mapped (`window_ms`)** | `72 ms` | **`76 ms`** | Median of 3 runs after 1 warm-up |
+| **Cold start — top bar painted (`top_bar_ms`)** | `909 ms` | **`828 ms`** | **−81 ms (−8.9% faster)** |
+| **0 tabs idle — Rust process Private WS** | `5.50 MB` | **`5.56 MB`** | Strictly within `≤ 5–6 MB` target |
+| **0 tabs idle — Total Private WS / Working Set** | `142.75 MB` / `350.53 MB` (`7` procs) | **`146.09 MB` / `353.30 MB`** (`7` procs) | Engine baseline dominates (`140.53 MB` WebView2) |
+| **0 tabs idle — CPU / GPU (10 s avg)** | `0.02%` (`0.00%` Rust) / `0.0%` GPU | **`0.04%` (`0.00%` Rust) / `0.0%` GPU** | Far below `< 0.5%` CPU and `~0%` GPU targets (`0 MB` VRAM) |
+| **5 active tabs — Total Private WS / WS** | `343.98 MB` / `527.07 MB` (`12` procs, `5/5`) | **`361.96 MB` / `534.76 MB`** (`12` procs, `5/5`) | Rust process `6.15 MB`; Phase 3 runs Standard Privacy Suite active on all 5 tabs |
+| **5 active tabs — Idle CPU / GPU (10 s)** | `0.05%` / `0.0%` | **`0.11%` / `0.0%`** | `0.01%` Rust CPU |
+| **5 active tabs — Tab switching CPU / GPU (10 s)** | `0.23%` / `0.0%` | **`0.09%` / `0.0%`** | **2.5× lower CPU** (cached tab DOM refs + background suspend) |
+| **5 active tabs — Continuous scroll CPU / GPU (10 s)** | `0.18%` (`0.00%` Rust) / `0.0%` | **`0.06%` (`0.00%` Rust) / `0.0%`** | **3× lower CPU**, `0%` Rust CPU |
+| **10 active tabs — Private WS / WS (`17` procs)** | `476.51 MB` / `509.20 MB` | **`488.69 MB` / `594.12 MB`** | All 10 tab renderers active (`7 + 10 = 17` procs) |
+| **10 tabs after *Sleep Now* — Private WS / WS** | `211.54 MB` / `444.49 MB` (`8` procs) | **`218.14 MB` / `452.08 MB`** (`8` procs) | **−270.55 MB (−55.4%)** and `17 → 8` procs instantly |
+| **50-tab open/close churn — Rust Private WS** | `5.41 → 5.60 MB` (`+0.19 MB`) | **`5.71 → 5.91 MB` (`+0.20 MB`)** | Zero memory leak; stays `< 6 MB` after 50 cycles |
 
-### RAM — `Working Set` sum (MB)
+Raw JSON files: [`benchmarks/results/phase2-baseline-windows.json`](benchmarks/results/phase2-baseline-windows.json) and [`benchmarks/results/phase3-final-windows.json`](benchmarks/results/phase3-final-windows.json).
 
-| Browser | 0 tabs (idle) | 5 tabs (active) | 10 tabs (active) |
-|---|---:|---:|---:|
-| **mBrowser** | **360.8 MB** | **549.9 MB** | **725.8 MB** |
-| **Google Chrome** | 585.4 MB | 820.6 MB | 1074.6 MB |
-| **Microsoft Edge** | 772.8 MB | 999.4 MB | 1121.8 MB |
-| **Mozilla Firefox** | 934.2 MB | 1193.5 MB | 1159.7 MB |
+### Cross-browser RAM comparison (Phase 2 reference, `benchmarks/pages/simple.html`)
 
-> **Fairness note:** All 5 / 10 tabs were **actively loaded** in every browser (Memory Saver disabled and all restored tabs woken for mBrowser, verified as `5/5` and `10/10` hits on the local HTTP server). mBrowser ran with its built-in **Ad & Tracker Blocker ON** (app default); the local test pages contain no ads or trackers.
+Measured on Windows (`DisplayVersion 25H2`, build `26200.9711`, WebView2 Runtime `159.0.4402.72`) with clean isolated profiles and all tabs actively loaded (Memory Saver disabled):
 
-### Startup & idle breakdown (`mbrowser.exe`, median of 5 runs after 1 warm-up)
+| Browser | Version | 0 tabs Private WS | 5 tabs Private WS | 10 tabs Private WS | 10 tabs Total WS |
+|---|---|---:|---:|---:|---:|
+| **mBrowser** | `0.1.0` (WebView2 `159.0.4402.72`) | **89.4 MB** (`7` procs) | **148.7 MB** (`12` procs) | **202.1 MB** (`17` procs) | **725.8 MB** |
+| **Google Chrome** | `159.0.8154.113` | 178.9 MB (`11` procs) | 246.3 MB (`15` procs) | 316.4 MB (`20` procs) | 1074.6 MB |
+| **Microsoft Edge** | `159.0.4402.72` | 233.7 MB (`15` procs) | 305.4 MB (`19` procs) | 357.1 MB (`21` procs) | 1121.8 MB |
+| **Mozilla Firefox** | `162.0.1` | 531.4 MB (`10` procs) | 586.4 MB (`13` procs) | 623.9 MB (`13` procs) | 1159.7 MB |
 
-> **Why idle differs from the table above (`189.4 MB` / 8 procs vs. `89.4 MB` / 7 procs):** the comparison table above was measured in a separate `10 s` settle run with `memorySaver: false` and `7` WebView2 processes (`89.4 MB` private), whereas this earlier cold-start breakdown ran with a `6 s` settle window and default settings, where an extra engine process was active (`8` procs total, `189.4 MB` private). Both are kept verbatim rather than averaged or adjusted.
-
-| Metric | `hwaccel on` | `hwaccel off` |
-|---|---:|---:|
-| Release binary | 7.52 MB | 7.52 MB |
-| Window mapped (`window_ms`) | 67 ms | 69 ms |
-| Top bar painted (`top_bar_ms`) | 801 ms | 757 ms |
-| Browser private WS (`browser_private_mb`) | 5.6 MB | 5.6 MB |
-| Engine private WS (`engine_private_mb`) | 183.7 MB | 186.8 MB |
-| Total private WS (`private_mb`) | 189.4 MB | 192.3 MB |
-| Total working set (`working_set_mb`) | 537.5 MB | 541.4 MB |
-| Processes | 8 | 8 |
-
-Raw JSON files: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/results/browser-comparison-windows.json), [`benchmarks/results/phase2-windows-hwaccel-on.json`](benchmarks/results/phase2-windows-hwaccel-on.json) and [`benchmarks/results/phase2-windows-hwaccel-off.json`](benchmarks/results/phase2-windows-hwaccel-off.json).
+Raw JSON: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/results/browser-comparison-windows.json).
 
 ## Features
 
-### Tabs
-- New, close, switch, and **reopen closed tab** (a stack of the last 25).
-- **Pin / Unpin** tabs (compact, always on the left).
-- Live title, address and loading state, with a 2 px accent progress bar.
-- `target="_blank"` and `window.open` links open as tabs inside the browser, never as stray windows.
-- Right-click menu: Duplicate Tab, Pin / Unpin Tab, Put Tab to Sleep, Close Tab, Close Other Tabs.
-- Middle-click closes a tab; double-click empty tab-bar space opens one.
-- Drag-and-drop tab reordering, **favicons**, and **per-site zoom**.
-- Tabs playing audio never sleep and show a sound indicator with mute.
+### Tabs & Memory Saver
+- New, close, switch, pin/unpin, drag-and-drop reorder, duplicate, mute audio indicator, favicons, per-site zoom, and **reopen closed tab** (stack of 25).
+- `target="_blank"` and plain `window.open` links open as tabs inside the browser; sized sign-in popups remain popups with `window.opener`.
+- **Background tab throttling:** hidden non-audio tabs drop to low memory priority (`MemoryUsageLevel::Low`) and suspend (`TrySuspend`) as soon as page load completes on Windows, resuming instantly on focus.
+- **Memory Saver:** inactive tabs past your threshold (5 / 10 / 15 / 30 min, 1 hour, or never) have their web view destroyed completely, preserving URL, title, and scroll position. **Sleep Inactive Tabs Now** is one click away from the moon pill in the tab bar or Settings.
+- **Lazy New Tab & lazy startup:** restored sessions reopen asleep except for the active tab, and New Tab draws inside the top-bar view without spawning an extra web view.
 
-### Memory Saver
-- Background tabs that stay inactive longer than your limit (5, 10, 15, 30 minutes, 1 hour, or never) **have their web view destroyed**, freeing the engine's memory for them.
-- Sleeping tabs keep their title, address, and scroll position, are dimmed, and show a small moon badge.
-- Click a sleeping tab and it wakes and reloads transparently.
-- Pinned tabs can stay awake (on by default). **Sleep Inactive Tabs Now** is available from Settings and from the moon indicator in the tab bar.
-- With *Restore previous tabs on startup*, the whole session reopens **asleep** except the active tab, so startup is instant and nearly free.
-- Lazy New Tab: no web view is created until you navigate.
+### Lightweight Privacy Suite (`src/privacy.rs`)
+Configured via **Quick Profiles** (**Standard**, **Strict**, **Custom**) in `mbrowser://settings`, individual toggles, and **per-site exceptions** in the address-bar Shield popover:
+- **Ad & Tracker Blocker:** Brave's `adblock` engine with native subresource blocking on Windows (`WebResourceRequested`), Linux (`UserContentFilterStore`, compiled lazily off the UI thread), and macOS (`WKContentRuleListStore`).
+- **Resist Fingerprinting:** deterministic per-session noise on Canvas (`toDataURL`, `toBlob`, `getImageData`) and AudioContext (`getChannelData`, `AnalyserNode`), hardware/system normalization (`hardwareConcurrency`, `deviceMemory`, `screen.colorDepth`), `performance.now()` precision reduction, WebGL vendor/renderer masking, and empty `navigator.plugins` / `mimeTypes`.
+- **Granular API Blocks:** individual toggles for **Block WebGL**, **Block WebGPU**, **WebRTC IP Leak Protection**, **Block Hardware & Sensor APIs** (Battery, Gamepad, DeviceOrientation/Motion, WebUSB, WebBluetooth, WebSerial, WebHID, Idle Detection), **Block Hyperlink Auditing & Beacons** (`<a ping>`, tracker `sendBeacon`), and **Clipboard & Permissions Guard** (blocks silent clipboard reads and denies intrusive permission prompts by default).
+- **Network & Safe Browsing:** **HTTPS-Only Mode** (upgrades `http://` to `https://` except `localhost`/LAN, falling back to a clean `mbrowser://https-warning` interstitial with *Go Back*, *Continue once*, or *Always allow HTTP for this site*), **Strip URL Tracking Parameters** (`utm_*`, `fbclid`, `gclid`, `msclkid`, `mc_cid`, `igshid`, `si`, etc. stripped in Rust before navigation), **Strict Referrer Policy**, **Global Privacy Control (`Sec-GPC: 1`)**, **Do Not Track**, and native **Third-Party Cookie Blocking**.
+- **Zero-overhead rule:** the injected protection script is built dynamically containing **only enabled blocks** — disabled toggles add 0 bytes to pages.
 
-### Address bar
-- Recognizes `example.com`, `localhost:3000`, `127.0.0.1:8080`, `192.168.x.x`, `[::1]:8080`, full `https://` URLs and internal `mbrowser://` pages.
-- Adds `https://` when the scheme is missing, and `http://` for `localhost` and private network addresses.
-- Anything else is searched with your default engine: DuckDuckGo, Google, Brave Search, Startpage, or a custom address.
-- History and bookmark suggestions as you type, plus **find in page**.
-- A discreet indicator shows a lock for HTTPS and a neutral warning for HTTP.
+### Isolated Private Browsing (`src/private_mode.rs`)
+Open with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, the toolbar icon, or `mbrowser --private`:
+- **100% isolated profile:** each private window gets a dedicated ephemeral engine context (`WebsiteDataManager::new_ephemeral` on Linux, `.with_incognito(true)` + unique temporary directory on Windows/macOS) with automatic cleanup on close and defensive orphan cleanup on startup.
+- **Zero persistent writes:** private windows never write history, favicons, zoom preferences, downloads history, or `session.json` to `storage.sqlite3` or `config/`.
+- **Hardened by default:** automatically enables Ad & Tracker Blocker, Resist Fingerprinting, URL tracking parameter stripping, Strict Referrer, HTTPS-Only, WebRTC IP protection, and third-party cookie blocking without touching your normal profile settings.
+- **Calm visual cue:** subtle Private pill + tinted chrome + dedicated Private New Tab explaining what Private Browsing protects (and what your ISP/network can still see).
 
-### Internal pages
-- `mbrowser://newtab`: centered search box, editable Quick Links, and an optional Memory Saver badge.
-- `mbrowser://settings`: Appearance, Performance & Memory, Search & Privacy, About.
-- `mbrowser://bookmarks`: saved bookmarks (also available as an optional bookmarks bar).
-- `mbrowser://history`: browsing history with search.
-- `mbrowser://downloads`: downloads list and progress (folder is configurable; also accessible from the toolbar popover).
-- `mbrowser://about`: version, license, and a plain summary of open, awake and sleeping tabs.
+### Multi-Browser Migration & Safe Data Deletion (`src/migration.rs`)
+- **Auto-detects installed browsers & profiles** across Windows, Linux, and macOS:
+  - *Chromium family:* Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Chromium.
+  - *Gecko family:* Mozilla Firefox, LibreWolf, Waterfox, Zen Browser.
+- **Selective import:** choose Bookmarks, Browsing History, and/or Quick Links. Always reads from a **safe temporary read-only copy** of the source SQLite database (including `-wal`/`-shm`), so it works even while the other browser is open and never touches source files.
+- **Universal import/export:** Netscape HTML Bookmarks (`.html`) and portable JSON configuration + userscripts backup (`.json`).
+- **Double confirmation on destructive actions:** granular **Clear Browsing Data** (time range `1h` / `24h` / `7d` / `all` + 6 categories) requires a 2-step modal with explicit acknowledgement; **Delete All Bookmarks**, **Reset All Settings**, and **Factory Reset** require typing `DELETE` or `RESET` in step 2.
 
-### Appearance
-- **Standard** layout (tabs row plus address row) or **Compact** (everything on one row).
-- Accent color presets plus a free color picker.
-- Corner style: Sharp, Balanced, Rounded. Density: Comfortable or Compact.
-- Show or hide the Home button and the Memory Saver indicator.
-- Native dark title bar on Windows (DWM), so no white frame breaks the theme.
+### Lightweight Update Checker (`src/updater.rs`)
+- No background daemon and no forced downloads.
+- Checks GitHub Releases at most **once every 24 hours** (~15 s after startup so cold start is unaffected), sending `If-None-Match` with cached `ETag` (`304 Not Modified` = 0 response bytes).
+- Can be turned off in **Settings → About**, triggered manually (*Check for updates now*), or dismissed per release (*Skip this version*) from the discreet top-bar pill.
 
-### Privacy
-- Built-in **Ad & Tracker Blocker** powered by Brave's `adblock` engine with EasyList-style subresource rules, plus a per-site shield icon to pause blocking for one site and see how many requests were blocked.
-- **Clear Cache & Cookies** from Settings.
-- No telemetry of any kind.
+### Site Scripts & Styles (`src/userscripts.rs`)
+- Lightweight per-domain **Custom CSS** and **Custom JS** rules (`*.youtube.com`, `github.com`, `*`) managed in **Settings → Site Scripts & Styles**.
+- Zero RAM cost when empty or disabled; scripts execute strictly inside the isolated web page context with **zero access to browser IPC or tokens**.
+
+### Themes & Internationalization (`en` + `pt-BR`)
+- **6 pure-CSS themes** (0 MB extra RAM, no blur effects): **Default Dark**, **OLED Pure Black** (`#000000`), **Graphite**, **Midnight**, **Nord Dark**, and **Clean Light** — all synced with accent color, corner style, density, and native window title bars (DWM on Windows, GTK dark preference on Linux, `NSAppearance` on macOS).
+- **Full `en` & `pt-BR` localization** with instant live switching from Settings without restarting, enforced by an automated unit test verifying 100% key parity across both locale files (405 keys).
+
+### Address bar & Internal pages
+- Smart omnibox with history/bookmark suggestions, find in page, security badge, zoom indicator, shield popover, and bookmark star.
+- Internal pages: `mbrowser://newtab`, `mbrowser://settings`, `mbrowser://bookmarks`, `mbrowser://history`, `mbrowser://downloads`, `mbrowser://about`, and `mbrowser://https-warning`.
 
 ## Getting started
 
@@ -149,8 +149,9 @@ You also need [Rust](https://rustup.rs) 1.85 or newer.
 ```sh
 git clone https://github.com/Hansolox80/mbrowser.git
 cd mbrowser
-cargo run              # debug build, developer tools enabled
-cargo run --release    # optimized build
+cargo run                 # debug build, developer tools enabled
+cargo run --release       # optimized build
+cargo run -- --private    # launch directly into a Private window
 ```
 
 Set `RUST_LOG=debug` for verbose logs.
@@ -164,6 +165,7 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | New tab |
 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close tab |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen closed tab |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | New Private window |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Focus and select the address bar |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | Reload |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>F3</kbd> | Find in page |
@@ -184,10 +186,12 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 
 | Section | Options |
 |---------|---------|
-| **Appearance** | Accent color, Corner style, Layout mode, Density, Show Home button, Show Memory Saver indicator, New Tab badge |
-| **Performance & Memory** | Memory Saver, Sleep inactive tabs after, Keep pinned tabs awake, Sleep Inactive Tabs Now, Hardware Acceleration (needs a restart), Restore previous tabs, Close window with the last tab |
-| **Search & Privacy** | Default Search Engine (and custom address), Built-in Ad & Tracker Blocker, Clear browsing data |
-| **About** | Version, license, repository, language, reset all settings |
+| **Appearance** | Theme (6 palettes), Language (`English` / `Português (Brasil)`), Accent color, Corner style, Layout mode, Density, Bookmarks bar, Home button, Memory Saver indicator, New Tab badge |
+| **Performance & Memory** | Memory Saver, Sleep inactive tabs after, Keep pinned tabs awake, Sleep Inactive Tabs Now, Hardware Acceleration (needs restart), Restore previous tabs, Close window with last tab |
+| **Search & Privacy** | Default Search Engine, Privacy Profile (`Standard` / `Strict` / `Custom`), Ad & Tracker Blocker, Resist Fingerprinting, WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard blocks, HTTPS-Only, Strip URL tracking params, Strict Referrer, GPC, DNT, Block 3rd-party cookies, Clear Browsing Data (2-step), Delete All Bookmarks / Factory Reset (2-step) |
+| **Import & Export** | Auto-detect & import from Chromium/Gecko browsers, Netscape HTML Bookmarks import/export, Portable JSON config/userscripts backup |
+| **Site Scripts & Styles** | Per-domain Custom CSS & isolated JS rules |
+| **About** | Version, license, repository, Automatic update checks + *Check now*, Reset all settings (2-step) |
 
 ![Settings](docs/screenshots/settings.png)
 
@@ -197,10 +201,11 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 |------|------|-----------------|
 | Preferences | `config.json` | `~/.config/mbrowser/config.json` |
 | Last session | `session.json` | `~/.config/mbrowser/session.json` |
+| Site scripts & styles (created only if used) | `userscripts.json` | `~/.config/mbrowser/userscripts.json` |
 | History, bookmarks, downloads, zoom, favicons | `storage.sqlite3` | `~/.local/share/mbrowser/storage.sqlite3` |
 | Web profile (cookies, cache) | engine data folder | `~/.local/share/mbrowser/web-data` |
 
-On Windows the files are under `%APPDATA%\mBrowser Project\mBrowser\config\` (`config.json`, `session.json`) and `%LOCALAPPDATA%\mBrowser Project\mBrowser\data\` (`storage.sqlite3`, `web-data`). On macOS they are under `~/Library/Application Support`. Both JSON files are written **atomically** (temp file, sync, rename), so a crash can't corrupt them. A file that cannot be read is moved aside as `*.json.corrupt` instead of being overwritten. If you turn off *Restore previous tabs*, no list of open sites is kept on disk.
+On Windows the files live under `%APPDATA%\mBrowser Project\mBrowser\config\` and `%LOCALAPPDATA%\mBrowser Project\mBrowser\data\`. On macOS they live under `~/Library/Application Support`. All JSON files are written **atomically** (temp file, sync, rename) and tolerate UTF-8 BOMs. Private windows use an ephemeral temp profile that is deleted on close and never touch any of the files above.
 
 ## How it works
 
@@ -209,88 +214,84 @@ On Windows the files are under `%APPDATA%\mBrowser Project\mBrowser\config\` (`c
 │  Top bar web view   mbrowser://chrome   y = 0                  │
 │  ───────────────────────────────────────────────────────────── │
 │  Tab web view (only the active one is visible)  y = bar height │
-│  Sleeping tabs have no web view at all                         │
+│  Hidden tabs are throttled/suspended; sleeping tabs are gone   │
 └────────────────────────────────────────────────────────────────┘
-        all web views share ONE WebContext (one profile)
+   Normal windows share ONE WebContext; each Private window gets
+   its own isolated ephemeral WebContext destroyed on close.
 ```
 
-- **Shared profile.** Every tab uses a single `WebContext`, so the engine reuses its network process, cache and cookie jar.
-- **Top bar in plain web tech.** Tabs, address bar and controls are vanilla HTML/CSS/JS embedded in the binary with `include_str!` and served by a custom protocol.
-- **Pure core.** Tab state, Memory Saver decisions, omnibox parsing, IPC authorization, config and protocol logic do not depend on the web engine, so they are unit-tested directly.
-- **No threads for timers.** Memory Saver runs off the event loop's own wake-up time (every 30 seconds).
-- **Layout.** Bounds are recomputed on resize, DPI change, layout switch and fullscreen.
-- **Platform code** lives only in `src/platform/` (GTK container on Linux, child windows on Windows and macOS).
-- **Translations.** All UI text comes from `ui/locales/en.json`. Adding a language is one new JSON file plus one line in `src/i18n.rs`.
+- **Shared profile & lazy subsystems.** Normal tabs share one `WebContext`; `adblock`, `migration`, `updater`, and `userscripts` stay idle/unallocated until actually needed. SQLite runs with lean memory limits (`PRAGMA cache_size=-512`, `mmap_size=0`, `shrink_memory`).
+- **Zero-idle event loop.** Uses `ControlFlow::Wait` when idle (only waking on user input, Memory Saver tick, or deferred update timer).
+- **Pure core.** Privacy rules, Private Mode storage policy, migration parsers, updater semver/ETag logic, userscript matching, Memory Saver, omnibox, IPC authorization, config, and protocol logic are engine-free and directly unit-tested.
+- **Translations.** All UI text comes from `ui/locales/{en,pt-BR}.json`. Adding a language is one JSON file plus one entry in `src/i18n.rs`.
 
 ## Security model
 
-- Privileged commands (tabs, navigation, preferences) are accepted only from the top bar and from mBrowser's own internal pages.
-- The sender of each message is assigned by Rust when the web view is created, never claimed by the page.
-- **Websites can only send keyboard shortcuts**, and only with a secret per-tab token kept inside a closure of the injected script. Synthetic key events are ignored.
-- A tab can never load the top-bar page. Internal pages are served with a strict Content Security Policy (no inline scripts, no framing).
-- Every command is checked against a capability table (`src/ipc.rs`) with unit tests. A hostile test page that tried `newTab`, `saveConfig`, token guessing and fake key events was rejected in every case.
+- Privileged commands (tabs, navigation, privacy, migration, userscripts, data deletion, updater, private windows) are accepted only from the top bar and from internal pages with narrow per-page capability grants (`src/ipc.rs`).
+- The sender identity of every IPC message is assigned by Rust when the web view is created, never claimed by the page.
+- **Websites and userscripts can never invoke privileged IPC commands.** Websites can only forward real keyboard shortcuts using a per-tab secret token locked inside a closure; synthetic events are ignored.
+- Internal pages are served with a strict Content Security Policy (no inline scripts, no framing), verified by automated tests.
+
+## Packaging & releases
+
+Reproducible packaging recipes live in [`packaging/`](packaging/):
+- **Windows:** NSIS installer (`packaging/windows/installer.nsi`) with per-user or per-machine install and optional `http`/`https` Default Browser registration, plus portable `.zip` (`packaging/windows/make_portable.ps1`).
+- **Linux:** freedesktop `.desktop` entry (`packaging/linux/mbrowser.desktop`), `.deb` package builder (`packaging/linux/build_deb.sh`), and `AppImage` builder (`packaging/linux/build_appimage.sh`).
+- **macOS:** `.app` bundle & `.dmg` script (`packaging/macos/build_app.sh`).
+- **CI/CD:** `.github/workflows/ci.yml` runs `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and locale parity on Windows, Linux, and macOS; `.github/workflows/release.yml` builds and publishes release artifacts automatically on `v*` tags.
 
 ## Project layout
 
 ```
+assets/icons/          SVG, PNG and Windows .ico app icons (embedded via build.rs)
+packaging/             Windows NSIS/portable, Linux .desktop/.deb/AppImage, macOS .app
+.github/workflows/     ci.yml and release.yml
 src/
-  main.rs        entry point and event loop
-  branding.rs    product name, scheme and IDs (rename here)
-  app/           central state, command dispatch, overlay panels, pages
-  config.rs      config.json and session.json
-  tabs.rs        tab model and state machine
-  memory.rs      Memory Saver logic
-  navigation.rs  omnibox parser and search
-  webview.rs     window and web view management
-  protocol.rs    internal mbrowser:// protocol
-  ipc.rs         typed messages and authorization
-  i18n.rs        locale loading
-  adblock.rs     ad and tracker filter
-  storage.rs     SQLite: history, bookmarks, zoom, favicons, downloads
-  favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
-  platform/      Windows, Linux, macOS specifics
+  main.rs              entry point, multi-window (Normal + Private) event loop
+  branding.rs          product name, scheme, repo owner/name and IDs (rename here)
+  app/                 central state, command dispatch, overlay panels, pages
+  config.rs            config.json (themes, privacy, updates) and session.json
+  privacy.rs           privacy presets, fingerprinting/API scripts, HTTPS-Only, tracking strip
+  private_mode.rs      StoragePolicy, isolated ephemeral profiles, orphan cleanup
+  migration.rs         multi-browser detector, temp-copy SQLite reader, Netscape/JSON I/O
+  updater.rs           lightweight GitHub Releases ETag/304 checker
+  userscripts.rs       per-domain CSS/JS matcher and isolated injector
+  tabs.rs, memory.rs, navigation.rs, webview.rs, protocol.rs, ipc.rs
+  i18n.rs, adblock.rs, storage.rs, favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
+  platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/en.json  every UI string
-  shared/          design tokens and helpers
-  chrome/          top bar
-  pages/           settings, about, history, bookmarks, downloads, notfound
+  locales/             en.json and pt-BR.json (405 keys, exact parity tested)
+  shared/              6-theme design tokens, common helpers, shortcuts table
+  chrome/              top bar and lazy New Tab (Normal + Private)
+  overlay/             suggestions, bookmark, shield (per-site privacy), downloads, find
+  pages/               settings, about, history, bookmarks, downloads, https_warning, notfound
 ```
 
-See [`CLAUDE.md`](CLAUDE.md) for the full architecture notes and conventions.
+See [`CLAUDE.md`](CLAUDE.md) and [`design.md`](design.md) for architecture and visual conventions.
 
 ## Development
 
 ```sh
 cargo check
-cargo clippy --all-targets   # must be warning-free
-cargo test                   # 117 unit tests
-```
-
-Cross-check other platforms from Linux:
-
-```sh
-rustup target add x86_64-pc-windows-msvc x86_64-apple-darwin
-cargo clippy --all-targets --target x86_64-pc-windows-msvc
-CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-darwin \
-  cargo clippy --all-targets --target x86_64-apple-darwin
+cargo clippy --all-targets -- -D warnings   # 0 warnings on Windows, Linux & macOS
+cargo test                                  # 152 unit tests
 ```
 
 ## Known limitations
 
-- macOS builds compile and pass lint, but have not been run yet. (Windows has been built and benchmarked on build `26200.9711` with WebView2 `159.0.4402.72`.)
-- Ad & Tracker Blocking of subresources works on Windows (code) and Linux (verified); macOS is not wired yet.
-- A plain `window.open(url)` opens a tab and loses `window.opener`; popups with size features keep it.
-- Linux cold start with hardware acceleration on is slower than Phase 1 (about 1.2 s vs 0.7 s in our software-rendered test setup). See `benchmarks/README.md`.
-- 5-tab memory is unchanged from Phase 1; the engine's per-process floor dominates.
+- macOS builds and `WKContentRuleListStore` integration pass `cargo clippy --all-targets --target x86_64-apple-darwin -- -D warnings`, but have not been interactively benchmarked on physical macOS hardware yet.
+- Linux cold-start lazy content-filter compilation and `HardwareAccelerationPolicy::OnDemand` pass `cargo clippy --all-targets --target x86_64-unknown-linux-gnu -- -D warnings`; live Linux cold-start timing should be re-measured on Linux hardware/CI.
+- A plain `window.open(url)` opens a tab and loses `window.opener`; sized popups keep it.
+- WebView2's baseline multi-process floor (~140 MB private on modern Windows) dominates total idle RAM even while the Rust browser process stays at `5.56 MB`.
 
 ## Roadmap
 
-- **Phase 3:** pt-BR and other languages, installers, themes, macOS blocking rules, live verification on macOS, further daily-use testing on Windows.
-- **Later:** extensions, sync.
+- **Phase 3 (Complete):** Lightweight Privacy Suite, Isolated Private Browsing, Multi-Browser Migration + 2-step data deletion, Lightweight Updater, Userscripts/Custom CSS, 6 Themes, full `pt-BR` localization, macOS `WKContentRuleListStore`, native icons, packaging, and GitHub Actions CI/Release.
+- **Later:** Additional languages, end-to-end encrypted optional sync, live macOS/Linux benchmark verification, and signed installers.
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets` and `cargo test`, keep the UI in English via `ui/locales/en.json`, and keep memory use low: no background preloading and no per-tab duplication of engine resources.
+Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep all UI strings in `ui/locales/en.json` and `ui/locales/pt-BR.json` in exact parity, follow [`design.md`](design.md), and keep memory/CPU overhead near zero.
 
 ## License
 

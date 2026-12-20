@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, QuickLink};
 use crate::protocol::{self, InternalPage};
 use crate::tabs::TabId;
+use crate::userscripts::UserScriptRule;
 
 /// Which web view a message came from (set by Rust, not by the page).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub enum Capability {
     Downloads,
     /// `scheme://about`: read-only stats.
     About,
+    /// `scheme://https-warning`: HTTPS-Only interstitial actions.
+    HttpsWarning,
     /// Any website: keyboard shortcuts only.
     Web,
 }
@@ -66,6 +69,7 @@ impl Capability {
                 Some(InternalPage::Bookmarks) => Capability::Bookmarks,
                 Some(InternalPage::Downloads) => Capability::Downloads,
                 Some(InternalPage::About) => Capability::About,
+                Some(InternalPage::HttpsWarning) => Capability::HttpsWarning,
                 // A tab can never hold chrome or overlay privileges, even if
                 // it somehow managed to load those pages. The New Tab page is
                 // drawn by the top bar, never inside a tab.
@@ -80,6 +84,7 @@ impl Capability {
 #[serde(rename_all = "kebab-case")]
 pub enum Shortcut {
     NewTab,
+    NewPrivateWindow,
     CloseTab,
     ReopenClosedTab,
     FocusAddressBar,
@@ -182,7 +187,7 @@ impl TabAction {
 
 /// Every message a web UI can send.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "cmd", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(tag = "cmd", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum IpcMessage {
     // --- top bar -----------------------------------------------------------
     /// The UI finished loading and wants its initial state.
@@ -248,6 +253,14 @@ pub enum IpcMessage {
     OpenPage {
         page: PageName,
     },
+    /// Open a new isolated Private Browsing window.
+    NewPrivateWindow,
+    /// Open the latest release page from the top-bar update pill.
+    OpenUpdateRelease,
+    /// Dismiss the top-bar update pill for a version.
+    DismissUpdate {
+        version: String,
+    },
     // --- top bar + overlay --------------------------------------------------
     /// Omnibox / search box / suggestion submission.
     Navigate {
@@ -282,6 +295,17 @@ pub enum IpcMessage {
     SetSitePaused {
         paused: bool,
     },
+    /// Shield popover: per-site privacy exceptions for the active tab's host.
+    SetSiteException {
+        #[serde(default)]
+        pause_adblock: Option<bool>,
+        #[serde(default)]
+        allow_fingerprinting: Option<bool>,
+        #[serde(default)]
+        allow_webgl: Option<bool>,
+        #[serde(default)]
+        allow_http: Option<bool>,
+    },
     // --- keyboard shortcuts (any sender; websites need the token) ----------
     Shortcut {
         action: Shortcut,
@@ -304,6 +328,61 @@ pub enum IpcMessage {
         cookies: bool,
         #[serde(default)]
         downloads: bool,
+        #[serde(default)]
+        favicons: bool,
+        #[serde(default)]
+        site_prefs: bool,
+        #[serde(default)]
+        range: ClearRange,
+    },
+    /// Permanently delete all bookmarks (double-confirmed with word `"DELETE"`).
+    DeleteAllBookmarks {
+        confirm: String,
+    },
+    /// Factory reset profile (double-confirmed with word `"RESET"`).
+    FactoryReset {
+        confirm: String,
+    },
+    /// Scan installed browsers for migration.
+    DetectBrowsers,
+    /// Import data from a detected browser profile.
+    ImportFromBrowser {
+        browser_id: String,
+        #[serde(default = "default_true")]
+        bookmarks: bool,
+        #[serde(default)]
+        history: bool,
+        #[serde(default)]
+        quick_links: bool,
+    },
+    /// Export bookmarks as standard Netscape HTML (saved into downloads folder).
+    ExportBookmarksHtml,
+    /// Import bookmarks from Netscape HTML text.
+    ImportBookmarksHtml {
+        html: String,
+    },
+    /// Export portable settings + theme + privacy + userscripts JSON.
+    ExportPortableConfig,
+    /// Import portable settings + rules JSON.
+    ImportPortableConfig {
+        json: String,
+    },
+    /// Load per-site userscript & custom CSS rules.
+    GetUserscripts,
+    /// Save per-site userscript & custom CSS rules.
+    SaveUserscripts {
+        rules: Vec<UserScriptRule>,
+    },
+    /// Trigger an on-demand lightweight GitHub Releases update check.
+    CheckForUpdates,
+    /// Skip notification for a specific version.
+    SkipUpdateVersion {
+        version: String,
+    },
+    /// HTTPS-Only interstitial button click.
+    HttpsWarningAction {
+        action: HttpsWarningAction,
+        url: String,
     },
     // --- history / bookmarks / downloads pages -----------------------------
     GetHistory {
@@ -343,6 +422,40 @@ pub enum IpcMessage {
 
 fn default_true() -> bool {
     true
+}
+
+/// Time range for granular Clear Browsing Data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ClearRange {
+    #[serde(rename = "1h")]
+    LastHour,
+    #[serde(rename = "24h")]
+    Last24Hours,
+    #[serde(rename = "7d")]
+    Last7Days,
+    #[default]
+    #[serde(rename = "all")]
+    All,
+}
+
+impl ClearRange {
+    pub fn cutoff_since(self, now_secs: i64) -> Option<i64> {
+        match self {
+            Self::LastHour => Some(now_secs.saturating_sub(3_600)),
+            Self::Last24Hours => Some(now_secs.saturating_sub(86_400)),
+            Self::Last7Days => Some(now_secs.saturating_sub(7 * 86_400)),
+            Self::All => None,
+        }
+    }
+}
+
+/// User action on the HTTPS-Only interstitial page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HttpsWarningAction {
+    Back,
+    ContinueOnce,
+    AllowSite,
 }
 
 /// Popovers shown in the overlay view.
@@ -388,8 +501,10 @@ pub enum Denied {
 /// Parse and authorise a raw message. `tab_token` is the secret of the
 /// sending tab (if the sender is a tab).
 pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result<IpcMessage, Denied> {
-    // Cap the size: no legitimate UI message comes close.
-    if body.len() > 64 * 1024 {
+    // Settings may import Netscape HTML bookmarks or portable config JSON;
+    // every other capability stays tightly bounded at 64 KB.
+    let limit = if cap == Capability::Settings { 2 * 1024 * 1024 } else { 64 * 1024 };
+    if body.len() > limit {
         return Err(Denied::Malformed);
     }
     let msg: IpcMessage = serde_json::from_str(body).map_err(|_| Denied::Malformed)?;
@@ -414,6 +529,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             msg,
             M::Ready
                 | M::NewTab { .. }
+                | M::NewPrivateWindow
+                | M::OpenUpdateRelease
+                | M::DismissUpdate { .. }
                 | M::ActivateTab { .. }
                 | M::CloseTab { .. }
                 | M::ReopenClosedTab
@@ -449,6 +567,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SaveBookmark { .. }
                 | M::RemoveBookmark { .. }
                 | M::SetSitePaused { .. }
+                | M::SetSiteException { .. }
                 | M::OpenDownload { .. }
                 | M::ShowDownload { .. }
                 | M::OpenPage { .. }
@@ -460,6 +579,19 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SaveConfig { .. }
                 | M::ResetConfig
                 | M::ClearBrowsingData { .. }
+                | M::DeleteAllBookmarks { .. }
+                | M::FactoryReset { .. }
+                | M::DetectBrowsers
+                | M::ImportFromBrowser { .. }
+                | M::ExportBookmarksHtml
+                | M::ImportBookmarksHtml { .. }
+                | M::ExportPortableConfig
+                | M::ImportPortableConfig { .. }
+                | M::GetUserscripts
+                | M::SaveUserscripts { .. }
+                | M::CheckForUpdates
+                | M::SkipUpdateVersion { .. }
+                | M::OpenUpdateRelease
                 | M::SleepInactiveTabs
                 | M::Shortcut { .. }
         ),
@@ -472,6 +604,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::GetBookmarks { .. }
                 | M::RenameBookmark { .. }
                 | M::RemoveBookmark { .. }
+                | M::OpenPage { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Downloads => matches!(
@@ -485,6 +618,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::Shortcut { .. }
         ),
         Capability::About => matches!(msg, M::GetState | M::Shortcut { .. }),
+        Capability::HttpsWarning => {
+            matches!(msg, M::GetState | M::HttpsWarningAction { .. } | M::Shortcut { .. })
+        }
         Capability::Web => matches!(msg, M::Shortcut { .. }),
     }
 }
@@ -605,7 +741,70 @@ mod tests {
     #[test]
     fn clear_browsing_data_defaults() {
         let msg = authorize(Capability::Settings, r#"{"cmd":"clearBrowsingData"}"#, None).unwrap();
-        assert_eq!(msg, IpcMessage::ClearBrowsingData { history: true, cache: true, cookies: true, downloads: false });
+        assert_eq!(
+            msg,
+            IpcMessage::ClearBrowsingData {
+                history: true,
+                cache: true,
+                cookies: true,
+                downloads: false,
+                favicons: false,
+                site_prefs: false,
+                range: ClearRange::All,
+            }
+        );
+    }
+
+    /// Every Phase 3 feature (migration, destructive resets, privacy exceptions,
+    /// userscripts, updater, private windows, HTTPS warning bypass) MUST be
+    /// completely unreachable from websites and userscripts even with a valid token.
+    #[test]
+    fn websites_and_userscripts_cannot_use_any_phase3_command() {
+        for body in [
+            r#"{"cmd":"newPrivateWindow"}"#,
+            r#"{"cmd":"openUpdateRelease"}"#,
+            r#"{"cmd":"dismissUpdate","version":"9.9.9"}"#,
+            r#"{"cmd":"setSiteException","allowFingerprinting":true,"allowWebgl":true,"allowHttp":true}"#,
+            r#"{"cmd":"deleteAllBookmarks","confirm":"DELETE"}"#,
+            r#"{"cmd":"factoryReset","confirm":"RESET"}"#,
+            r#"{"cmd":"detectBrowsers"}"#,
+            r#"{"cmd":"importFromBrowser","browserId":"chrome:Default","bookmarks":true,"history":true}"#,
+            r#"{"cmd":"exportBookmarksHtml"}"#,
+            r#"{"cmd":"importBookmarksHtml","html":"<a href='https://a.com'>a</a>"}"#,
+            r#"{"cmd":"exportPortableConfig"}"#,
+            r#"{"cmd":"importPortableConfig","json":"{}"}"#,
+            r#"{"cmd":"getUserscripts"}"#,
+            r#"{"cmd":"saveUserscripts","rules":[]}"#,
+            r#"{"cmd":"checkForUpdates"}"#,
+            r#"{"cmd":"skipUpdateVersion","version":"1.0.0"}"#,
+            r#"{"cmd":"httpsWarningAction","action":"allowSite","url":"http://example.com/"}"#,
+        ] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+            let with_token = body.replacen('}', r#","token":"t"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
+        }
+        // Cross-capability checks: Settings cannot trigger HTTPS warning or private window directly;
+        // HttpsWarning cannot touch Settings or Migration.
+        assert_eq!(
+            authorize(Capability::HttpsWarning, r#"{"cmd":"detectBrowsers"}"#, None),
+            Err(Denied::NotAllowed)
+        );
+        assert_eq!(
+            authorize(Capability::HttpsWarning, r#"{"cmd":"factoryReset","confirm":"RESET"}"#, None),
+            Err(Denied::NotAllowed)
+        );
+        assert!(
+            authorize(
+                Capability::HttpsWarning,
+                r#"{"cmd":"httpsWarningAction","action":"continueOnce","url":"http://a.com/"}"#,
+                None
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            authorize(Capability::History, r#"{"cmd":"saveUserscripts","rules":[]}"#, None),
+            Err(Denied::NotAllowed)
+        );
     }
 
     #[test]

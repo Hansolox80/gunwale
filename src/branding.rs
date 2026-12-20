@@ -26,8 +26,24 @@ pub const QUALIFIER: &str = "dev";
 /// Application version, taken from `Cargo.toml`.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Source repository (placeholder until the project is published).
-pub const REPOSITORY_URL: &str = "https://github.com/your-org/your-browser";
+/// GitHub repository owner (used by the lightweight update checker and links).
+pub const REPO_OWNER: &str = "Hansolox80";
+
+/// GitHub repository name (used by the lightweight update checker and links).
+pub const REPO_NAME: &str = "mbrowser";
+
+/// Source repository URL.
+pub const REPOSITORY_URL: &str = "https://github.com/Hansolox80/mbrowser";
+
+/// GitHub Releases API endpoint for checking the latest version.
+pub fn releases_api_url() -> String {
+    format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest")
+}
+
+/// Human-facing GitHub Releases page URL.
+pub fn releases_page_url() -> String {
+    format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest")
+}
 
 /// License identifier shown on the About page.
 pub const LICENSE: &str = "MIT";

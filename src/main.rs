@@ -1,19 +1,23 @@
-//! Entry point: logging, preferences, the storage thread, the `tao` event
-//! loop and orchestration.
+//! Entry point: logging, preferences, the storage thread, multi-window
+//! `tao` event loop (normal + isolated Private Browsing windows) and
+//! zero-idle-CPU wakeup scheduling.
 
 // No console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use mbrowser::app::{Browser, UserEvent};
 use mbrowser::config::{self, Paths, Session};
 use mbrowser::favicons::{self, Fetcher};
+use mbrowser::private_mode;
 use mbrowser::storage::{self, StorageHandle};
 use mbrowser::{branding, platform};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::WindowId;
 
 fn init_logging() {
     use tracing_subscriber::EnvFilter;
@@ -44,7 +48,15 @@ fn main() {
     init_logging();
     tracing::info!("{} {} starting", branding::APP_NAME, branding::APP_VERSION);
 
-    let session: Session = if config.performance.restore_tabs {
+    // Defensive cleanup of any orphaned private browsing directories from prior crashes.
+    let cleaned = private_mode::cleanup_orphaned_profiles();
+    if cleaned > 0 {
+        tracing::info!("cleaned up {cleaned} orphaned private session folder(s)");
+    }
+
+    let launch_private = std::env::args().any(|a| a == "--private");
+
+    let session: Session = if !launch_private && config.performance.restore_tabs {
         config::load_json_or_default(&paths.session_file())
     } else {
         Session::default()
@@ -60,71 +72,167 @@ fn main() {
     let fetcher: Mutex<Option<Fetcher>> = Mutex::new(None);
     let sink_proxy = event_loop.create_proxy();
     let fetch_handle = Arc::clone(&storage_handle);
-    let mut storage_thread = storage::spawn(
-        paths.storage_file(),
-        favicon_cache.clone(),
-        move |event| {
-            let _ = sink_proxy.send_event(UserEvent::Storage(event));
-        },
-        move |origin, url| {
-            let Ok(mut slot) = fetcher.lock() else { return };
-            if slot.is_none() {
-                let Some(handle) = fetch_handle.get() else { return };
-                *slot = Some(favicons::spawn_fetcher(handle.clone()));
-            }
-            if let Some(f) = slot.as_ref() {
-                f.fetch(origin, url);
-            }
-        },
-    );
-    let _ = storage_handle.set(storage_thread.handle.clone());
+    let mut storage_thread = if launch_private {
+        None
+    } else {
+        let st = storage::spawn(
+            paths.storage_file(),
+            favicon_cache.clone(),
+            move |event| {
+                let _ = sink_proxy.send_event(UserEvent::Storage(event));
+            },
+            move |origin, url| {
+                let Ok(mut slot) = fetcher.lock() else { return };
+                if slot.is_none() {
+                    let Some(handle) = fetch_handle.get() else { return };
+                    *slot = Some(favicons::spawn_fetcher(handle.clone()));
+                }
+                if let Some(f) = slot.as_ref() {
+                    f.fetch(origin, url);
+                }
+            },
+        );
+        let _ = storage_handle.set(st.handle.clone());
+        Some(st)
+    };
 
-    let browser = Browser::new(
-        &event_loop,
-        event_loop.create_proxy(),
-        paths,
-        config,
-        session,
-        storage_thread.handle.clone(),
-        favicon_cache,
-    );
-    let mut browser = match browser {
+    let first_window = if launch_private {
+        Browser::new_private(&event_loop, event_loop.create_proxy(), paths.clone(), &config)
+    } else {
+        let handle = storage_thread.as_ref().map_or_else(StorageHandle::disconnected, |s| s.handle.clone());
+        Browser::new(&event_loop, event_loop.create_proxy(), paths.clone(), config.clone(), session, handle, favicon_cache)
+    };
+    let first_window = match first_window {
         Ok(b) => b,
         Err(e) => {
             tracing::error!("{e}");
             eprintln!("{}: {e}", branding::APP_NAME);
-            storage_thread.shutdown();
+            if let Some(mut st) = storage_thread.take() {
+                st.shutdown();
+            }
             std::process::exit(1);
         }
     };
 
-    let mut finish = move |browser: &mut Browser| {
-        browser.shutdown();
-        // Flushes the session/config writes queued by `shutdown`.
-        storage_thread.shutdown();
+    let mut windows: HashMap<WindowId, Browser> = HashMap::new();
+    let mut primary_window_id: Option<WindowId> = (!launch_private).then_some(first_window.window_id());
+    let mut focused_window: WindowId = first_window.window_id();
+    windows.insert(first_window.window_id(), first_window);
+
+    let proxy = event_loop.create_proxy();
+    let close_window = |windows: &mut HashMap<WindowId, Browser>,
+                        primary: &mut Option<WindowId>,
+                        id: WindowId| {
+        if let Some(mut browser) = windows.remove(&id) {
+            browser.shutdown();
+            let private_profile = browser.take_private_profile();
+            // Drop all web views & WebContext BEFORE removing the ephemeral directory.
+            drop(browser);
+            if let Some(profile) = private_profile {
+                profile.cleanup_async();
+            }
+            if *primary == Some(id) {
+                *primary = None;
+            }
+        }
     };
 
-    event_loop.run(move |event, _target, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         match event {
-            Event::WindowEvent { event, .. } => match event {
+            Event::WindowEvent { window_id, event, .. } => match event {
                 WindowEvent::CloseRequested => {
-                    finish(&mut browser);
-                    *control_flow = ControlFlow::Exit;
-                    return;
+                    close_window(&mut windows, &mut primary_window_id, window_id);
                 }
-                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => browser.relayout(),
+                WindowEvent::Focused(true) => {
+                    focused_window = window_id;
+                }
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    if let Some(b) = windows.get_mut(&window_id) {
+                        b.relayout();
+                    }
+                }
                 _ => {}
             },
-            Event::UserEvent(user_event) => browser.handle_user_event(user_event),
-            Event::MainEventsCleared => browser.flush(),
+            Event::UserEvent(user_event) => match user_event {
+                UserEvent::OpenPrivateWindow => {
+                    let base_cfg = primary_window_id
+                        .and_then(|id| windows.get(&id))
+                        .or_else(|| windows.get(&focused_window))
+                        .map(|b| b.config().clone())
+                        .unwrap_or_else(|| config.clone());
+                    match Browser::new_private(target, proxy.clone(), paths.clone(), &base_cfg) {
+                        Ok(priv_win) => {
+                            let id = priv_win.window_id();
+                            focused_window = id;
+                            windows.insert(id, priv_win);
+                        }
+                        Err(e) => tracing::error!("could not open private window: {e}"),
+                    }
+                }
+                UserEvent::Storage(ev) => {
+                    if let Some(id) = primary_window_id
+                        && let Some(b) = windows.get_mut(&id)
+                    {
+                        b.handle_user_event(UserEvent::Storage(ev));
+                    }
+                }
+                UserEvent::Menu(menu_id) => {
+                    if let Some(b) = windows.get_mut(&focused_window) {
+                        b.handle_user_event(UserEvent::Menu(menu_id));
+                    }
+                }
+                other => {
+                    if let Some(win_id) = event_window_id(&other)
+                        && let Some(b) = windows.get_mut(&win_id)
+                    {
+                        b.handle_user_event(other);
+                    }
+                }
+            },
+            Event::MainEventsCleared => {
+                for b in windows.values_mut() {
+                    b.flush();
+                }
+            }
             _ => {}
         }
 
-        if browser.exit_requested() {
-            finish(&mut browser);
+        let exiting: Vec<WindowId> =
+            windows.iter().filter(|(_, b)| b.exit_requested()).map(|(&id, _)| id).collect();
+        for id in exiting {
+            close_window(&mut windows, &mut primary_window_id, id);
+        }
+
+        if windows.is_empty() {
+            if let Some(mut st) = storage_thread.take() {
+                st.shutdown();
+            }
             *control_flow = ControlFlow::Exit;
             return;
         }
-        *control_flow = ControlFlow::WaitUntil(browser.tick(Instant::now()));
+
+        let now = Instant::now();
+        let next_wake = windows.values_mut().filter_map(|b| b.tick(now)).min();
+        *control_flow = match next_wake {
+            Some(when) => ControlFlow::WaitUntil(when),
+            None => ControlFlow::Wait,
+        };
     });
+}
+
+fn event_window_id(event: &UserEvent) -> Option<WindowId> {
+    match event {
+        UserEvent::Ipc { window, .. }
+        | UserEvent::TitleChanged { window, .. }
+        | UserEvent::PageLoad { window, .. }
+        | UserEvent::NewWindowRequested { window, .. }
+        | UserEvent::CrossNavigate { window, .. }
+        | UserEvent::Tab { window, .. }
+        | UserEvent::Script { window, .. }
+        | UserEvent::Download { window, .. }
+        | UserEvent::DataCleared { window, .. }
+        | UserEvent::UpdateChecked { window, .. }
+        | UserEvent::MigrationLoaded { window, .. } => Some(*window),
+        UserEvent::Storage(_) | UserEvent::Menu(_) | UserEvent::OpenPrivateWindow => None,
+    }
 }

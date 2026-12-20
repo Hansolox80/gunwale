@@ -27,6 +27,14 @@
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5 3.5 4.3v3.4c0 2.9 1.9 5 4.5 5.8 2.6-.8 4.5-2.9 4.5-5.8V4.3Z"/></svg>
           <span data-i18n="settings.nav.privacy"></span>
         </a>
+        <a href="#migration" data-section="migration">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>
+          <span data-i18n="settings.nav.migration"></span>
+        </a>
+        <a href="#scripts" data-section="scripts">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5 13.5 8l-3 3.5M9 3.5 7 12.5"/></svg>
+          <span data-i18n="settings.nav.scripts"></span>
+        </a>
         <a href="#downloads" data-section="downloads">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M3 13h10"/></svg>
           <span data-i18n="settings.nav.downloads"></span>
@@ -48,6 +56,56 @@
 
         <div class="group-title" data-i18n="settings.appearance.theme"></div>
         <div class="card">
+          <div class="setting stack">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.colorTheme"></div>
+              <div class="hint" data-i18n="settings.appearance.colorThemeHint"></div>
+            </div>
+            <div class="theme-grid" id="theme-grid" role="radiogroup">
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="default-dark">
+                <span class="theme-preview" data-theme-preview="default-dark" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.default-dark"></span>
+              </button>
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="oled-black">
+                <span class="theme-preview" data-theme-preview="oled-black" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.oled-black"></span>
+              </button>
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="graphite">
+                <span class="theme-preview" data-theme-preview="graphite" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.graphite"></span>
+              </button>
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="midnight">
+                <span class="theme-preview" data-theme-preview="midnight" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.midnight"></span>
+              </button>
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="nord-dark">
+                <span class="theme-preview" data-theme-preview="nord-dark" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.nord-dark"></span>
+              </button>
+              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="clean-light">
+                <span class="theme-preview" data-theme-preview="clean-light" aria-hidden="true">
+                  <span class="theme-preview-bar"></span>
+                  <span class="theme-preview-body"><span></span></span>
+                </span>
+                <span class="theme-name" data-i18n="settings.appearance.themes.clean-light"></span>
+              </button>
+            </div>
+          </div>
           <div class="setting">
             <div class="text">
               <div class="label" data-i18n="settings.appearance.accent"></div>
@@ -120,6 +178,17 @@
             </div>
             <input type="checkbox" class="switch" data-bind="appearance.showBookmarksBar">
           </label>
+        </div>
+
+        <div class="group-title" data-i18n="settings.appearance.language"></div>
+        <div class="card">
+          <div class="setting" id="appearance-language">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.language"></div>
+              <div class="hint" data-i18n="settings.appearance.languageHint"></div>
+            </div>
+            <select class="field" id="language-select"></select>
+          </div>
         </div>
       </section>
 
@@ -230,6 +299,20 @@
 
         <div class="group-title" data-i18n="settings.privacy.protection"></div>
         <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.profile"></div>
+              <div class="hint" data-i18n="settings.privacy.profileHint"></div>
+            </div>
+            <div class="segmented" role="radiogroup">
+              <label><input type="radio" name="privacy.profile" value="standard"><span data-i18n="settings.privacy.profiles.standard"></span></label>
+              <label><input type="radio" name="privacy.profile" value="strict"><span data-i18n="settings.privacy.profiles.strict"></span></label>
+              <label><input type="radio" name="privacy.profile" value="custom"><span data-i18n="settings.privacy.profiles.custom"></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card spaced">
           <label class="setting">
             <div class="text">
               <div class="label" data-i18n="settings.privacy.adBlocker"></div>
@@ -247,8 +330,118 @@
           </div>
         </div>
 
+        <div class="group-title" data-i18n="settings.privacy.fingerprintingGroup"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.resistFingerprinting"></div>
+              <div class="hint" data-i18n="settings.privacy.resistFingerprintingHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.resistFingerprinting">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.blockWebgl"></div>
+              <div class="hint" data-i18n="settings.privacy.blockWebglHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.blockWebgl">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.blockWebgpu"></div>
+              <div class="hint" data-i18n="settings.privacy.blockWebgpuHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.blockWebgpu">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.webrtcProtection"></div>
+              <div class="hint" data-i18n="settings.privacy.webrtcProtectionHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.webrtcIpProtection">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.blockSensors"></div>
+              <div class="hint" data-i18n="settings.privacy.blockSensorsHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.blockHardwareSensors">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.blockBeacons"></div>
+              <div class="hint" data-i18n="settings.privacy.blockBeaconsHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.blockBeaconPing">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.clipboardGuard"></div>
+              <div class="hint" data-i18n="settings.privacy.clipboardGuardHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.clipboardPermissionsGuard">
+          </label>
+        </div>
+
+        <div class="group-title" data-i18n="settings.privacy.networkGroup"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.httpsOnly"></div>
+              <div class="hint" data-i18n="settings.privacy.httpsOnlyHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.httpsOnly">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.stripTracking"></div>
+              <div class="hint" data-i18n="settings.privacy.stripTrackingHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.stripTrackingParams">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.strictReferrer"></div>
+              <div class="hint" data-i18n="settings.privacy.strictReferrerHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.strictReferrer">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.gpc"></div>
+              <div class="hint" data-i18n="settings.privacy.gpcHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.globalPrivacyControl">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.dnt"></div>
+              <div class="hint" data-i18n="settings.privacy.dntHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.doNotTrack">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.blockThirdPartyCookies"></div>
+              <div class="hint" data-i18n="settings.privacy.blockThirdPartyCookiesHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="privacy.blockThirdPartyCookies">
+          </label>
+        </div>
+
         <div class="group-title" data-i18n="settings.privacy.data"></div>
         <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.timeRange"></div>
+            </div>
+            <select class="field" id="clear-range">
+              <option value="1h" data-i18n="settings.privacy.ranges.1h"></option>
+              <option value="24h" data-i18n="settings.privacy.ranges.24h"></option>
+              <option value="7d" data-i18n="settings.privacy.ranges.7d"></option>
+              <option value="all" data-i18n="settings.privacy.ranges.all" selected></option>
+            </select>
+          </div>
           <div class="setting stack">
             <div class="text">
               <div class="label" data-i18n="settings.privacy.clearData"></div>
@@ -259,12 +452,133 @@
               <label><input type="checkbox" class="check" value="cache" checked><span data-i18n="settings.privacy.clearCache"></span></label>
               <label><input type="checkbox" class="check" value="cookies"><span data-i18n="settings.privacy.clearCookies"></span></label>
               <label><input type="checkbox" class="check" value="downloads"><span data-i18n="settings.privacy.clearDownloads"></span></label>
+              <label><input type="checkbox" class="check" value="favicons"><span data-i18n="settings.privacy.clearFavicons"></span></label>
+              <label><input type="checkbox" class="check" value="sitePrefs"><span data-i18n="settings.privacy.clearSitePrefs"></span></label>
             </div>
             <div class="actions-row">
               <button class="btn danger" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
             </div>
           </div>
         </div>
+
+        <div class="group-title" data-i18n="settings.privacy.dangerZone"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.deleteAllBookmarks"></div>
+              <div class="hint" data-i18n="settings.privacy.deleteAllBookmarksHint"></div>
+            </div>
+            <button class="btn danger" id="delete-all-bookmarks" type="button" data-i18n="settings.privacy.deleteAllBookmarksButton"></button>
+          </div>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.factoryReset"></div>
+              <div class="hint" data-i18n="settings.privacy.factoryResetHint"></div>
+            </div>
+            <button class="btn danger" id="factory-reset" type="button" data-i18n="settings.privacy.factoryResetButton"></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Import & Export -->
+      <section class="section" id="migration" hidden>
+        <header>
+          <h2 data-i18n="settings.migration.title"></h2>
+          <p data-i18n="settings.migration.description"></p>
+        </header>
+
+        <div class="group-title" data-i18n="settings.migration.browsersGroup"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.migration.sourceBrowser"></div>
+              <div class="hint" id="browsers-hint"></div>
+            </div>
+            <div class="inline-controls">
+              <select class="field" id="browser-select" hidden></select>
+              <button class="btn" id="scan-browsers" type="button" data-i18n="settings.migration.detectButton"></button>
+            </div>
+          </div>
+          <div class="setting stack">
+            <div class="checks" id="import-kinds">
+              <label><input type="checkbox" class="check" id="imp-bookmarks" checked><span data-i18n="settings.migration.importBookmarks"></span></label>
+              <label><input type="checkbox" class="check" id="imp-history"><span data-i18n="settings.migration.importHistory"></span></label>
+              <label><input type="checkbox" class="check" id="imp-quicklinks"><span data-i18n="settings.migration.importQuickLinks"></span></label>
+            </div>
+            <div class="hint" id="import-status" hidden></div>
+            <div class="actions-row">
+              <button class="btn primary" id="import-browser" type="button" data-i18n="settings.migration.importButton" disabled></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.migration.filesGroup"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.migration.netscapeTitle"></div>
+              <div class="hint" data-i18n="settings.migration.netscapeHint"></div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" id="export-html" type="button" data-i18n="settings.migration.exportHtml"></button>
+              <button class="btn" id="import-html" type="button" data-i18n="settings.migration.importHtml"></button>
+              <input type="file" id="import-html-file" accept=".html,.htm" hidden>
+            </div>
+          </div>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.migration.portableTitle"></div>
+              <div class="hint" data-i18n="settings.migration.portableHint"></div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" id="export-json" type="button" data-i18n="settings.migration.exportJson"></button>
+              <button class="btn" id="import-json" type="button" data-i18n="settings.migration.importJson"></button>
+              <input type="file" id="import-json-file" accept=".json" hidden>
+            </div>
+          </div>
+        </div>
+        <p class="status-line" id="files-status" hidden></p>
+      </section>
+
+      <!-- Site Scripts & Styles -->
+      <section class="section" id="scripts" hidden>
+        <header>
+          <h2 data-i18n="settings.scripts.title"></h2>
+          <p data-i18n="settings.scripts.description"></p>
+        </header>
+
+        <div class="notice-box" data-i18n="settings.scripts.securityNotice"></div>
+
+        <div class="section-toolbar">
+          <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
+        </div>
+
+        <div class="card rule-editor" id="script-editor" hidden>
+          <div class="rule-fields">
+            <div class="field-group">
+              <label for="rule-name" data-i18n="settings.scripts.nameLabel"></label>
+              <input class="field" id="rule-name" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.scripts.namePlaceholder">
+            </div>
+            <div class="field-group">
+              <label for="rule-pattern" data-i18n="settings.scripts.patternLabel"></label>
+              <input class="field" id="rule-pattern" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.scripts.patternPlaceholder">
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="rule-css" data-i18n="settings.scripts.cssLabel"></label>
+            <textarea class="field code-field" id="rule-css" spellcheck="false"></textarea>
+          </div>
+          <div class="field-group">
+            <label for="rule-js" data-i18n="settings.scripts.jsLabel"></label>
+            <textarea class="field code-field" id="rule-js" spellcheck="false"></textarea>
+          </div>
+          <div class="actions-row btn-row">
+            <button class="btn ghost" id="rule-cancel" type="button" data-i18n="settings.scripts.cancel"></button>
+            <button class="btn primary" id="rule-save" type="button" data-i18n="settings.scripts.saveRule"></button>
+          </div>
+        </div>
+
+        <div class="rule-list" id="script-list"></div>
       </section>
 
       <!-- Downloads -->
@@ -314,13 +628,37 @@
           <div class="setting">
             <div class="text">
               <div class="label" data-i18n="settings.about.language"></div>
-              <div class="hint" data-i18n="settings.about.languageHint"></div>
+              <div class="hint" data-i18n="settings.appearance.languageHint"></div>
             </div>
-            <select class="field" id="language" disabled></select>
+            <select class="field" id="language"></select>
           </div>
           <div class="setting">
             <div class="text"><div class="label" id="about-page-label"></div></div>
             <a class="btn" id="about-page" data-i18n="settings.about.openAbout"></a>
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.about.updatesGroup"></div>
+        <div class="card">
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.about.autoUpdate"></div>
+              <div class="hint" data-i18n="settings.about.autoUpdateHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="updates.autoCheck">
+          </label>
+          <div class="setting">
+            <div class="text">
+              <div class="label" id="update-status"></div>
+            </div>
+            <button class="btn" id="check-updates" type="button" data-i18n="settings.about.checkUpdatesButton"></button>
+          </div>
+          <div class="setting stack" id="update-details" hidden>
+            <div class="update-notes" id="update-notes" hidden></div>
+            <div class="btn-row">
+              <button class="btn primary" id="update-download" type="button" data-i18n="settings.about.updateDownload"></button>
+              <button class="btn ghost" id="update-skip" type="button" data-i18n="settings.about.updateSkip"></button>
+            </div>
           </div>
         </div>
 
@@ -336,6 +674,27 @@
       </section>
     </main>
   </div>
+
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
+      <h3 id="modal-title"></h3>
+      <p class="modal-desc" id="modal-desc"></p>
+      <ul class="modal-list" id="modal-list" hidden></ul>
+      <label class="modal-check" id="modal-check-row" hidden>
+        <input type="checkbox" class="check" id="modal-ack">
+        <span id="modal-ack-label"></span>
+      </label>
+      <div class="modal-type" id="modal-type-row" hidden>
+        <label for="modal-type-input" id="modal-type-label"></label>
+        <input class="field" id="modal-type-input" type="text" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="modal-cancel" type="button" data-i18n="modal.cancel"></button>
+        <button class="btn danger confirm" id="modal-confirm" type="button" disabled></button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status"></div>
 </body>
 </html>

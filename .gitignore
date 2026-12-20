@@ -1,3 +1,6 @@
 /target
 *.json.corrupt
 .DS_Store
+__pycache__/
+*.pyc
+/dist

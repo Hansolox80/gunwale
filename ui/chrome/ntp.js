@@ -9,6 +9,8 @@
   var links = [];
   var editing = false;
   var shown = false;
+  var lastInfo = null;
+  var lastPrivate = null;
 
   var ICON_PLUS = '<svg class="icon" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
@@ -171,14 +173,33 @@
           ntp.hidden = true;
           shown = false;
           editing = false;
+          lastInfo = null;
+          lastPrivate = null;
           closeForm();
         }
         return;
       }
-      var next = Array.isArray(info.quickLinks) ? info.quickLinks.slice() : [];
-      if (!shown || !sameLinks(next, links)) {
-        links = next;
-        renderLinks();
+      lastInfo = info;
+      var isPrivate = !!info.isPrivate;
+      var modeChanged = !shown || lastPrivate !== isPrivate;
+      lastPrivate = isPrivate;
+
+      if (modeChanged) {
+        $("links-header").hidden = isPrivate;
+        $("links").hidden = isPrivate;
+        $("ntp-private").hidden = !isPrivate;
+        if (isPrivate) {
+          editing = false;
+          closeForm();
+        }
+      }
+
+      if (!isPrivate) {
+        var next = Array.isArray(info.quickLinks) ? info.quickLinks.slice() : [];
+        if (modeChanged || !sameLinks(next, links)) {
+          links = next;
+          renderLinks();
+        }
       }
       renderBadge(info);
       if (!shown) {
@@ -186,6 +207,12 @@
         shown = true;
         $("ntp-query").value = "";
       }
+    },
+    refreshLocale: function () {
+      $("wordmark").textContent = MB.meta.appName || "";
+      if (!shown || !lastInfo) return;
+      if (!lastInfo.isPrivate) renderLinks();
+      renderBadge(lastInfo);
     },
   };
 })();

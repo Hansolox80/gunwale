@@ -68,7 +68,7 @@ pub(super) struct FindState {
 fn panel_width(panel: Panel) -> f64 {
     match panel {
         Panel::Bookmark => 320.0,
-        Panel::Shield => 320.0,
+        Panel::Shield => 340.0,
         Panel::Downloads => 360.0,
     }
 }
@@ -92,6 +92,7 @@ impl Browser {
         // The page lays the panel out at this width before the view is
         // placed, so the height it reports is the final one.
         content["width"] = json!(anchor.width);
+        content["appearance"] = json!(self.config.appearance);
         let js = format!("window.ov && window.ov.show({content});");
         if self.overlay.ready {
             self.views.eval_overlay(&js);
@@ -173,6 +174,11 @@ impl Browser {
         let width = width.clamp(200.0, (w - x).max(200.0));
         self.overlay.anchor_hint = Some(LogicalRect { x, y: (y + 4.0).min(h), width, height: 0.0 });
         self.overlay.suggest_text = text.clone();
+        if self.is_private() {
+            // Private windows never read persistent history/bookmarks for suggestions.
+            self.show_suggestions(&text, Vec::new());
+            return;
+        }
         self.query(QueryTarget::Suggest, Query::Suggest { text, limit: SUGGESTIONS });
     }
 
@@ -211,6 +217,9 @@ impl Browser {
 
     pub(super) fn open_panel(&mut self, panel: Panel, x: f64, y: f64) {
         if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        if panel == Panel::Bookmark && self.is_private() {
             return;
         }
         let kind = match panel {
@@ -268,6 +277,7 @@ impl Browser {
                 let bookmark = self.bookmarks.iter().find(|b| b.url == active.url);
                 json!({
                     "panel": "bookmark",
+                    "appearance": self.config.appearance,
                     "url": active.url,
                     "title": bookmark.map_or(active.title.as_str(), |b| b.title.as_str()),
                     "bookmarked": bookmark.is_some(),
@@ -275,19 +285,39 @@ impl Browser {
             }
             PanelKind::Shield => {
                 let host = AdBlocker::site_key(&active.url).unwrap_or_default();
+                let p = &self.config.privacy;
+                let ex = if host.is_empty() {
+                    crate::privacy::SiteException::default()
+                } else {
+                    p.exception_for(&host)
+                };
                 json!({
                     "panel": "shield",
+                    "appearance": self.config.appearance,
                     "host": host,
-                    "enabled": self.config.privacy.ad_blocker,
-                    "paused": self.config.privacy.paused_sites.contains(&host),
+                    "enabled": p.ad_blocker,
+                    "paused": p.paused_sites.contains(&host) || ex.pause_adblock,
                     "blockedPage": active.blocked,
                     "blockedTotal": self.adblock.blocked_count(),
+                    "protections": {
+                        "resistFingerprinting": p.resist_fingerprinting,
+                        "blockWebgl": p.block_webgl,
+                        "httpsOnly": p.https_only,
+                        "webrtcIpProtection": p.webrtc_ip_protection,
+                        "stripTrackingParams": p.strip_tracking_params,
+                    },
+                    "exceptions": {
+                        "pauseAdblock": ex.pause_adblock || p.paused_sites.contains(&host),
+                        "allowFingerprinting": ex.allow_fingerprinting,
+                        "allowWebgl": ex.allow_webgl,
+                        "allowHttp": ex.allow_http,
+                    },
                 })
             }
             PanelKind::Downloads => {
                 let items: Vec<serde_json::Value> =
                     self.downloads.borrow().items().iter().take(6).map(super::pages::download_json).collect();
-                json!({ "panel": "downloads", "items": items })
+                json!({ "panel": "downloads", "appearance": self.config.appearance, "items": items })
             }
             PanelKind::Suggestions | PanelKind::Find => return None,
         })
@@ -311,6 +341,9 @@ impl Browser {
     // ------------------------------------------------------------------
 
     fn add_bookmark(&mut self, url: &str, title: &str) {
+        if self.is_private() {
+            return;
+        }
         self.storage.send(Job::AddBookmark { url: url.to_string(), title: title.to_string() });
         if self.bookmark_urls.insert(url.to_string()) {
             let favicon = crate::favicons::origin_of(url).and_then(|o| self.favicon_keys.get(&o).cloned());
@@ -321,6 +354,9 @@ impl Browser {
     }
 
     pub(super) fn save_bookmark(&mut self, title: &str) {
+        if self.is_private() {
+            return;
+        }
         let Some(url) = self.tabs.active().filter(|t| is_web(&t.url)).map(|t| t.url.clone()) else { return };
         let title = title.trim();
         if self.bookmark_urls.contains(&url) {
@@ -331,6 +367,9 @@ impl Browser {
     }
 
     pub(super) fn rename_bookmark(&mut self, url: &str, title: &str) {
+        if self.is_private() {
+            return;
+        }
         let title = title.trim();
         if title.is_empty() {
             return;
@@ -343,6 +382,9 @@ impl Browser {
     }
 
     pub(super) fn remove_bookmark(&mut self, url: &str) {
+        if self.is_private() {
+            return;
+        }
         self.storage.send(Job::RemoveBookmark { url: url.to_string() });
         self.bookmark_urls.remove(url);
         self.bookmarks.retain(|b| b.url != url);
@@ -350,13 +392,16 @@ impl Browser {
     }
 
     // ------------------------------------------------------------------
-    // Blocker shield
+    // Blocker shield & per-site privacy exceptions
     // ------------------------------------------------------------------
 
     pub(super) fn set_site_paused(&mut self, paused: bool) {
         let Some(id) = self.tabs.active_id() else { return };
         let Some(host) = self.tabs.get(id).and_then(|t| AdBlocker::site_key(&t.url)) else { return };
         let mut next = self.config.clone();
+        let mut ex = next.privacy.exception_for(&host);
+        ex.pause_adblock = paused;
+        next.privacy.set_site_exception(&host, ex);
         next.privacy.paused_sites.retain(|h| *h != host);
         if paused {
             next.privacy.paused_sites.push(host);
@@ -365,6 +410,45 @@ impl Browser {
         self.apply_config(next);
         // Reload so the page loads with (or without) its blocked content.
         self.reload();
+        self.overlay.refresh_pending = true;
+    }
+
+    pub(super) fn set_site_exception(
+        &mut self,
+        pause_adblock: Option<bool>,
+        allow_fingerprinting: Option<bool>,
+        allow_webgl: Option<bool>,
+        allow_http: Option<bool>,
+    ) {
+        let Some(id) = self.tabs.active_id() else { return };
+        let Some((url, host)) = self.tabs.get(id).and_then(|t| AdBlocker::site_key(&t.url).map(|h| (t.url.clone(), h)))
+        else {
+            return;
+        };
+        let mut next = self.config.clone();
+        let mut ex = next.privacy.exception_for(&host);
+        let need_recreate = allow_fingerprinting.is_some() || allow_webgl.is_some();
+        if let Some(v) = pause_adblock {
+            ex.pause_adblock = v;
+        }
+        if let Some(v) = allow_fingerprinting {
+            ex.allow_fingerprinting = v;
+        }
+        if let Some(v) = allow_webgl {
+            ex.allow_webgl = v;
+        }
+        if let Some(v) = allow_http {
+            ex.allow_http = v;
+        }
+        next.privacy.set_site_exception(&host, ex);
+        self.apply_config(next);
+        if need_recreate {
+            // Recreate the tab view so initialization scripts & WebGL settings reflect the new exception.
+            self.views.destroy_tab_view(id);
+            self.create_view(id, &url, true);
+        } else {
+            self.reload();
+        }
         self.overlay.refresh_pending = true;
     }
 
