@@ -1,6 +1,7 @@
 //! Small scripts Rust runs inside website tabs on demand (never preloaded):
-//! find in page, the pre-sleep probe (scroll position + playing media) and
-//! scroll restoration after a sleeping tab wakes up.
+//! find in page, the pre-sleep probe (scroll position + playing media),
+//! scroll restoration after a sleeping tab wakes up and the blocked-resource
+//! scan used to count blocked ads where the engine doesn't report them.
 //!
 //! They run only when the user asks for them (Ctrl+F) or when a tab is about
 //! to sleep / has just woken, and results come back through the engine's
@@ -8,6 +9,8 @@
 //! new way to talk to the browser.
 
 use serde::Deserialize;
+
+use crate::adblock::ResourceType;
 
 /// Escape a string as a JavaScript string literal.
 pub fn js_string(text: &str) -> String {
@@ -33,8 +36,13 @@ const FIND_BODY: &str = r#"function (query, step) {
     S = window.__mbFindState = { q: "", ranges: [], i: -1, sheet: null };
     S.clear = function () {
       if (window.CSS && CSS.highlights) {
-        CSS.highlights.delete("mb-find");
-        CSS.highlights.delete("mb-find-current");
+        // Empty the highlights before removing them: WebKit repaints the
+        // ranges when a highlight changes, not always when it is deleted.
+        ["mb-find", "mb-find-current"].forEach(function (name) {
+          var h = CSS.highlights.get(name);
+          if (h) h.clear();
+          CSS.highlights.delete(name);
+        });
       }
       S.ranges = [];
       S.i = -1;
@@ -142,6 +150,45 @@ pub struct SleepProbe {
     pub playing_media: bool,
 }
 
+/// Lists the resources the page references (scripts, images, frames, styles,
+/// media) as `[url, kind]` pairs. Used where the engine blocks requests
+/// natively without reporting them, to count what was blocked on the page.
+/// The page can't gain anything by lying: the answer only feeds the
+/// blocked counter of its own tab.
+pub const BLOCK_PROBE: &str = "(function(){var out=[],seen={};\
+function add(u,k){if(typeof u!=='string'||!/^https?:/i.test(u)||seen[u])return;seen[u]=1;if(out.length<800)out.push([u,k]);}\
+try{var q=document.querySelectorAll('script[src],img,iframe[src],frame[src],link[href],source[src],video[src],audio[src],embed[src],object[data],input[type=image]');\
+for(var i=0;i<q.length;i++){var e=q[i],t=e.tagName;\
+if(t==='SCRIPT')add(e.src,'s');\
+else if(t==='IMG'||t==='INPUT'){add(e.src,'i');add(e.currentSrc,'i');}\
+else if(t==='IFRAME'||t==='FRAME')add(e.src,'f');\
+else if(t==='LINK'){var r=(e.rel||'').toLowerCase(),a=(e.as||'').toLowerCase();\
+if(r.indexOf('stylesheet')>=0)add(e.href,'c');\
+else if(/preload|prefetch/.test(r))add(e.href,a==='script'?'s':a==='style'?'c':a==='image'?'i':a==='font'?'n':'o');}\
+else if(t==='OBJECT'||t==='EMBED')add(t==='OBJECT'?e.data:e.src,'o');\
+else add(e.src,'m');}}catch(_){}return out;})()";
+
+/// Parse [`BLOCK_PROBE`]'s answer (malformed entries are skipped).
+pub fn parse_block_probe(json: &str) -> Vec<(String, ResourceType)> {
+    let Ok(list) = serde_json::from_str::<Vec<(String, String)>>(json) else { return Vec::new() };
+    list.into_iter()
+        .take(800)
+        .filter(|(url, _)| url.len() <= 4096 && (url.starts_with("http://") || url.starts_with("https://")))
+        .map(|(url, kind)| {
+            let kind = match kind.as_str() {
+                "s" => ResourceType::Script,
+                "i" => ResourceType::Image,
+                "f" => ResourceType::Subdocument,
+                "c" => ResourceType::Stylesheet,
+                "n" => ResourceType::Font,
+                "m" => ResourceType::Media,
+                _ => ResourceType::Other,
+            };
+            (url, kind)
+        })
+        .collect()
+}
+
 pub fn parse_sleep_probe(json: &str) -> Option<SleepProbe> {
     let (x, y, playing): (f64, f64, bool) = serde_json::from_str(json).ok()?;
     if !(x.is_finite() && y.is_finite()) {
@@ -193,5 +240,23 @@ mod tests {
     fn scroll_restore_is_numeric_only() {
         let s = restore_scroll(-5.0, 1200.4);
         assert!(s.ends_with("(0,1200)"));
+    }
+
+    #[test]
+    fn block_probe_answers_are_parsed_defensively() {
+        let list = parse_block_probe(
+            r#"[["https://ads.example/a.js","s"],["https://x.example/p.gif","i"],["javascript:alert(1)","s"],["https://f.example/","f"],[1,2]]"#,
+        );
+        // A malformed entry makes the whole answer invalid: nothing is counted.
+        assert!(list.is_empty());
+        let list = parse_block_probe(
+            r#"[["https://ads.example/a.js","s"],["https://x.example/p.gif","i"],["javascript:alert(1)","s"],["https://f.example/","zz"]]"#,
+        );
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].1, ResourceType::Script);
+        assert_eq!(list[1].1, ResourceType::Image);
+        assert_eq!(list[2].1, ResourceType::Other);
+        assert!(parse_block_probe("null").is_empty());
+        assert!(parse_block_probe("not json").is_empty());
     }
 }

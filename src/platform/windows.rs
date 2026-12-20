@@ -37,6 +37,10 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
+/// Ads and trackers are blocked in `WebResourceRequested`.
+pub const CONTENT_BLOCKING: bool = true;
+/// Blocked requests are counted where they are blocked.
+pub const BLOCK_COUNT_PROBE: bool = false;
 
 // DWM attributes (not all are in older SDK headers).
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -138,6 +142,11 @@ pub fn raise(view: &WebView) {
     {
         tracing::debug!("could not raise the overlay: {e}");
     }
+}
+
+/// Give a view the keyboard focus.
+pub fn focus_view(view: &WebView) {
+    let _ = view.focus();
 }
 
 pub fn open_path(path: &Path) -> bool {

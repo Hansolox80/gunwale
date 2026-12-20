@@ -17,7 +17,21 @@
     "sleepingTab": "Sleeping, click to wake",
     "sleepingTabsOne": "1 tab is sleeping to save memory. Click to put other inactive tabs to sleep.",
     "sleepingTabsOther": "{count} tabs are sleeping to save memory. Click to put other inactive tabs to sleep.",
-    "pinned": "Pinned"
+    "pinned": "Pinned",
+    "bookmarkPage": "Bookmark this page",
+    "editBookmark": "Edit bookmark",
+    "blocker": "Ad & Tracker Blocker",
+    "blockerOne": "Ad & Tracker Blocker · 1 blocked on this page",
+    "blockerOther": "Ad & Tracker Blocker · {count} blocked on this page",
+    "blockerPaused": "Ad & Tracker Blocker is paused on this site",
+    "zoom": "Zoom {percent}% · Click to reset",
+    "downloads": "Downloads",
+    "downloadsActiveOne": "1 download in progress",
+    "downloadsActiveOther": "{count} downloads in progress",
+    "playingAudio": "Playing audio · Click to mute",
+    "muted": "Muted · Click to unmute",
+    "bookmarksEmpty": "Bookmarks you add with the star appear here",
+    "bookmarks": "Bookmarks"
   },
   "tabMenu": {
     "duplicateTab": "Duplicate Tab",
@@ -25,7 +39,9 @@
     "unpinTab": "Unpin Tab",
     "sleepTab": "Put Tab to Sleep",
     "closeTab": "Close Tab",
-    "closeOtherTabs": "Close Other Tabs"
+    "closeOtherTabs": "Close Other Tabs",
+    "muteTab": "Mute Tab",
+    "unmuteTab": "Unmute Tab"
   },
   "newtab": {
     "title": "New Tab",
@@ -43,7 +59,8 @@
     "invalidUrl": "Enter a valid web address",
     "badgeNone": "Memory Saver is on",
     "badgeOne": "1 tab sleeping · Memory Saver is on",
-    "badgeOther": "{count} tabs sleeping · Memory Saver is on"
+    "badgeOther": "{count} tabs sleeping · Memory Saver is on",
+    "memorySaverOn": "Memory Saver is on"
   },
   "settings": {
     "title": "Settings",
@@ -52,7 +69,8 @@
       "appearance": "Appearance",
       "performance": "Performance & Memory",
       "privacy": "Search & Privacy",
-      "about": "About"
+      "about": "About",
+      "downloads": "Downloads"
     },
     "appearance": {
       "description": "Make {app} look and feel the way you like.",
@@ -77,7 +95,9 @@
       "showHome": "Show Home button",
       "showMemory": "Show Memory Saver indicator",
       "showMemoryHint": "A small moon in the tab bar shows how many tabs are sleeping.",
-      "showBadge": "Show Memory Saver badge on New Tab"
+      "showBadge": "Show Memory Saver badge on New Tab",
+      "showBookmarksBar": "Show bookmarks bar",
+      "showBookmarksBarHint": "Keep your bookmarks one click away, below the address bar."
     },
     "performance": {
       "description": "Keep {app} light, even with lots of tabs open.",
@@ -126,15 +146,24 @@
       "customUrlInvalid": "Enter a web address that starts with https://",
       "protection": "Protection",
       "adBlocker": "Built-in Ad & Tracker Blocker",
-      "adBlockerHint": "Blocks known ad and tracking sites from loading. Full filter lists are coming soon.",
+      "adBlockerHint": "Blocks ads and trackers inside pages before they load, so sites open faster and follow you less.",
       "blockedCount": "{count} blocked this session",
       "data": "Browsing data",
       "clearData": "Clear browsing data",
-      "clearDataHint": "Removes cookies, cache and site data. You'll be signed out of most sites.",
-      "clearButton": "Clear Cache & Cookies",
+      "clearDataHint": "Choose what to remove. Clearing cookies signs you out of most sites.",
+      "clearButton": "Clear browsing data",
       "clearConfirm": "Click again to confirm",
       "cleared": "Browsing data cleared",
-      "clearFailed": "Couldn't clear browsing data"
+      "clearFailed": "Couldn't clear browsing data",
+      "pausedSites": "Paused sites",
+      "pausedSitesHint": "The blocker is paused on these sites. Use the shield in the address bar to change this on any site.",
+      "pausedNone": "No paused sites",
+      "resume": "Resume",
+      "clearHistory": "Browsing history",
+      "clearCache": "Cached images and files",
+      "clearCookies": "Cookies and site data",
+      "clearDownloads": "Download list",
+      "clearNothing": "Choose something to clear"
     },
     "about": {
       "description": "Version, license and language.",
@@ -149,6 +178,16 @@
       "resetHint": "Restore every setting to its default value. Your open tabs are not affected.",
       "resetButton": "Reset",
       "resetConfirm": "Click again to reset"
+    },
+    "downloads": {
+      "title": "Downloads",
+      "folder": "Download location",
+      "folderHint": "Files are saved here. Leave empty to use your Downloads folder.",
+      "folderInvalid": "Enter a full folder path",
+      "history": "History, bookmarks and downloads",
+      "openHistory": "History",
+      "openBookmarks": "Bookmarks",
+      "openDownloads": "Downloads"
     }
   },
   "about": {
@@ -177,5 +216,81 @@
     "title": "Page not found",
     "message": "This {app} page doesn't exist.",
     "back": "Open a New Tab"
+  },
+  "overlay": {
+    "searchWith": "Search with {engine}",
+    "searchWeb": "Search the web",
+    "openAddress": "Open address",
+    "findPlaceholder": "Find in page",
+    "findCount": "{current} of {total}",
+    "findNone": "No results",
+    "findPrevious": "Previous match (Shift+Enter)",
+    "findNext": "Next match (Enter)",
+    "close": "Close (Esc)",
+    "bookmarkAdded": "Bookmark added",
+    "bookmarkEdit": "Edit bookmark",
+    "bookmarkName": "Name",
+    "done": "Done",
+    "remove": "Remove",
+    "shieldTitle": "Ad & Tracker Blocker",
+    "shieldOn": "On for {host}",
+    "shieldPaused": "Paused on {host}",
+    "shieldOff": "The blocker is turned off",
+    "shieldBlockedOne": "1 ad or tracker blocked on this page",
+    "shieldBlockedOther": "{count} ads and trackers blocked on this page",
+    "shieldSession": "{count} blocked this session",
+    "shieldPause": "Pause on this site",
+    "shieldResume": "Resume on this site",
+    "shieldSettings": "Blocker settings",
+    "downloadsTitle": "Downloads",
+    "downloadsEmpty": "No downloads yet",
+    "downloadsAll": "Show all downloads",
+    "open": "Open",
+    "showInFolder": "Show in folder"
+  },
+  "downloads": {
+    "title": "Downloads",
+    "empty": "Files you download appear here.",
+    "open": "Open",
+    "showInFolder": "Show in folder",
+    "remove": "Remove from list",
+    "clearList": "Clear list",
+    "stateInProgress": "Downloading…",
+    "stateCompleted": "Done",
+    "stateFailed": "Failed",
+    "stateCancelled": "Cancelled",
+    "progress": "{received} of {total}",
+    "progressUnknown": "{received}",
+    "bytes": "{n} B",
+    "kb": "{n} KB",
+    "mb": "{n} MB",
+    "gb": "{n} GB"
+  },
+  "history": {
+    "title": "History",
+    "search": "Search history",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "empty": "Pages you visit appear here.",
+    "noResults": "No pages match your search.",
+    "remove": "Remove from history",
+    "clear": "Clear browsing data…",
+    "loadMore": "Show more"
+  },
+  "bookmarks": {
+    "title": "Bookmarks",
+    "search": "Search bookmarks",
+    "empty": "Click the star in the address bar to bookmark a page.",
+    "noResults": "No bookmarks match your search.",
+    "rename": "Rename",
+    "remove": "Remove",
+    "save": "Save",
+    "cancel": "Cancel"
+  },
+  "pages": {
+    "history": "History",
+    "bookmarks": "Bookmarks",
+    "downloads": "Downloads",
+    "settings": "Settings"
   }
 }

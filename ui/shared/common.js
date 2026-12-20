@@ -108,8 +108,14 @@
     return h % 360;
   }
 
+  // Internal URLs, in display form (scheme://host) or in the form WebView2
+  // loads them (https://scheme.host).
   function isInternal(url) {
-    return typeof url === "string" && url.indexOf((META.scheme || "") + "://") === 0;
+    if (typeof url !== "string" || !META.scheme) return false;
+    var lower = url.toLowerCase();
+    return lower.indexOf(META.scheme + "://") === 0 ||
+      lower.indexOf("https://" + META.scheme + ".") === 0 ||
+      lower.indexOf("http://" + META.scheme + ".") === 0;
   }
 
   window.MB = {

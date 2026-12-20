@@ -73,6 +73,30 @@ pub fn file_name_from_url(url: &str) -> String {
     sanitize_file_name(&name)
 }
 
+/// File name offered by a `Content-Disposition` header (`filename*=` wins
+/// over `filename=`), sanitized; empty when the header has none.
+pub fn file_name_from_disposition(header: &str) -> String {
+    let mut plain = None;
+    let mut extended = None;
+    for part in header.split(';').skip(1) {
+        let Some((key, value)) = part.split_once('=') else { continue };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "filename*" => {
+                // RFC 5987: charset'language'percent-encoded
+                let encoded = value.splitn(3, '\'').nth(2).unwrap_or(value);
+                extended = Some(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned());
+            }
+            "filename" => plain = Some(value.trim_matches('"').to_string()),
+            _ => {}
+        }
+    }
+    match extended.or(plain) {
+        Some(name) if !name.trim().is_empty() => sanitize_file_name(&name),
+        _ => String::new(),
+    }
+}
+
 /// First free path for `file_name` in `dir`: `name.ext`, `name (1).ext`, ...
 /// `taken` covers files on disk; `reserved` covers downloads still running.
 pub fn unique_path(dir: &Path, file_name: &str, taken: impl Fn(&Path) -> bool, reserved: &HashSet<PathBuf>) -> PathBuf {
@@ -170,8 +194,16 @@ impl Downloads {
             item.file_name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             item.path = p;
         }
-        if success && let Some(t) = item.total {
-            item.received = item.received.max(t);
+        if success {
+            // Small files finish before any progress report: the size on
+            // disk is the truth.
+            if let Ok(meta) = std::fs::metadata(&item.path) {
+                item.received = item.received.max(meta.len());
+            }
+            if let Some(t) = item.total {
+                item.received = item.received.max(t);
+            }
+            item.total = Some(item.received);
         }
         Some(item)
     }
@@ -212,6 +244,21 @@ pub fn download_dir(configured: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disposition_file_names() {
+        assert_eq!(file_name_from_disposition(r#"attachment; filename="report final.pdf""#), "report final.pdf");
+        assert_eq!(file_name_from_disposition("attachment; filename=a.zip"), "a.zip");
+        assert_eq!(
+            file_name_from_disposition(
+                r#"attachment; filename="fallback.txt"; filename*=UTF-8''na%C3%AFve%20caf%C3%A9.txt"#
+            ),
+            "naïve café.txt"
+        );
+        assert_eq!(file_name_from_disposition(r#"attachment; filename="../../etc/passwd""#), "passwd");
+        assert_eq!(file_name_from_disposition("inline"), "");
+        assert_eq!(file_name_from_disposition(""), "");
+    }
 
     #[test]
     fn file_names_are_sanitized() {

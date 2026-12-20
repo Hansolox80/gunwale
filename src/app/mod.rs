@@ -36,7 +36,7 @@ use crate::ipc::{self, Capability, IpcMessage, Shortcut, Source, TabAction};
 use crate::memory;
 use crate::navigation;
 use crate::page_scripts::{self, SleepProbe};
-use crate::platform::{DownloadHooks, TabHooks, TabSignal};
+use crate::platform::{self, DownloadHooks, TabHooks, TabSignal};
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Bookmark, DownloadRecord, Job, Query, StorageEvent, StorageHandle, Tag};
 use crate::tabs::{Activation, Placement, TabId, TabManager, TabState};
@@ -56,6 +56,9 @@ pub enum ScriptKind {
     Favicon,
     SleepProbe,
     Find,
+    /// Resources referenced by the page (blocked counter, see
+    /// `platform::BLOCK_COUNT_PROBE`).
+    BlockProbe,
 }
 
 /// Download progress reported by the engine hooks.
@@ -152,6 +155,9 @@ pub struct Browser {
     zoom_levels: HashMap<String, f64>,
     /// Origin -> favicon key.
     favicon_keys: HashMap<String, String>,
+    /// Blocked resources already counted per tab since its page started
+    /// loading (only where the engine doesn't report blocked requests).
+    blocked_urls: HashMap<TabId, HashSet<String>>,
     bookmarks: Vec<Bookmark>,
     bookmark_urls: HashSet<String>,
     /// Hardware acceleration as applied at startup (changes need a restart).
@@ -270,6 +276,7 @@ impl Browser {
             stored_downloads: Vec::new(),
             zoom_levels: HashMap::new(),
             favicon_keys: HashMap::new(),
+            blocked_urls: HashMap::new(),
             bookmarks: Vec::new(),
             bookmark_urls: HashSet::new(),
             fullscreen: false,
@@ -441,6 +448,7 @@ impl Browser {
             self.close_find();
         }
         self.pending_sleep.remove(&id);
+        self.blocked_urls.remove(&id);
         if let Some(outcome) = self.tabs.close(id, Instant::now()) {
             self.views.destroy_tab_view(id);
             if let Some(act) = outcome.activation {
@@ -547,7 +555,12 @@ impl Browser {
             self.close_find();
         }
         self.tabs.set_url(id, display_url);
-        self.tabs.set_title(id, "");
+        // Same internal page, other `#section`: no title event will follow.
+        let same_internal_page =
+            protocol::page_of(&old_url).is_some() && protocol::page_of(&old_url) == protocol::page_of(display_url);
+        if !same_internal_page {
+            self.tabs.set_title(id, "");
+        }
         self.refresh_favicon(id);
         let target_kind = ViewKind::for_url(display_url);
         let current_kind = self.views.kind(id);
@@ -863,6 +876,7 @@ impl Browser {
                 t.blocked = 0;
                 t.playing_audio = false;
             }
+            self.blocked_urls.remove(&tab);
             if self.find.tab == Some(tab) {
                 self.close_find();
             }
@@ -872,6 +886,7 @@ impl Browser {
             let title = t.title.clone();
             let scroll = t.scroll;
             if is_web(&url) {
+                self.probe_blocked(tab);
                 self.storage.send(Job::RecordVisit { url, title });
                 self.views.eval_tab_with_result(tab, favicons::DISCOVERY_SCRIPT, ScriptKind::Favicon);
             }
@@ -948,6 +963,55 @@ impl Browser {
                 self.storage.send(Job::CheckFavicon { origin, icon_url });
             }
             ScriptKind::Find => self.on_find_result(tab, result),
+            ScriptKind::BlockProbe => self.on_block_probe(tab, result),
+        }
+    }
+
+    /// Keyboard focus to the active page (or the top bar on the New Tab
+    /// page, which it draws).
+    fn focus_active(&self) {
+        match self.tabs.active_id() {
+            Some(id) if self.views.has_view(id) => self.views.focus_tab(id),
+            _ => self.views.focus_chrome(),
+        }
+    }
+
+    /// Scan the page for resources the native filter blocked (engines that
+    /// block without telling us). Runs at load end and when the shield opens.
+    pub(super) fn probe_blocked(&mut self, tab: TabId) {
+        if !platform::BLOCK_COUNT_PROBE {
+            return;
+        }
+        let Some(url) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
+        if is_web(&url) && !self.adblock.is_inactive_on(&url) && self.views.has_view(tab) {
+            self.views.eval_tab_with_result(tab, page_scripts::BLOCK_PROBE, ScriptKind::BlockProbe);
+        }
+    }
+
+    fn on_block_probe(&mut self, tab: TabId, result: &str) {
+        let Some(page) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
+        if self.adblock.is_inactive_on(&page) {
+            return;
+        }
+        let seen = self.blocked_urls.entry(tab).or_default();
+        let before = seen.len();
+        for (url, kind) in page_scripts::parse_block_probe(result) {
+            if !seen.contains(&url) && self.adblock.check(&url, &page, kind) {
+                seen.insert(url);
+            }
+        }
+        if seen.len() == before {
+            return;
+        }
+        let count = u32::try_from(seen.len()).unwrap_or(u32::MAX);
+        if let Some(t) = self.tabs.get_mut(tab) {
+            t.blocked = count;
+        }
+        if self.tabs.active_id() == Some(tab) {
+            self.chrome_dirty = true;
+            if self.overlay.panel == Some(overlay::PanelKind::Shield) {
+                self.overlay.refresh_pending = true;
+            }
         }
     }
 
@@ -1002,9 +1066,7 @@ impl Browser {
             }
             IpcMessage::FocusPage => {
                 self.hide_overlay();
-                if let Some(id) = self.tabs.active_id() {
-                    self.views.focus_tab(id);
-                }
+                self.focus_active();
             }
             IpcMessage::MoveTab { id, index } => {
                 if self.tabs.move_tab(id, index) {
@@ -1035,7 +1097,12 @@ impl Browser {
                     self.views.focus_tab(id);
                 }
             }
-            IpcMessage::CloseOverlay => self.hide_overlay(),
+            IpcMessage::CloseOverlay { focus } => {
+                self.hide_overlay();
+                if focus {
+                    self.focus_active();
+                }
+            }
             IpcMessage::OverlayReady => self.overlay_ready(),
             IpcMessage::OverlaySize { height } => self.overlay_size(height),
             IpcMessage::Find { text, forward } => self.find_text(text, forward),

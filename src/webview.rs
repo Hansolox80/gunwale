@@ -340,6 +340,7 @@ impl Views {
             ViewKind::Internal => {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
+                    .with_initialization_script_for_main_only(shortcut_script(&token), true)
                     .with_navigation_handler(move |url| {
                         // Internal views only ever show internal pages; anything
                         // else (a link to a website, the New Tab page) moves the
@@ -566,7 +567,7 @@ impl Views {
         }
         platform::raise(&o.view);
         if focus {
-            let _ = o.view.focus();
+            platform::focus_view(&o.view);
         }
     }
 
@@ -582,7 +583,7 @@ impl Views {
 
     pub fn focus_overlay(&self) {
         if let Some(o) = &self.overlay {
-            let _ = o.view.focus();
+            platform::focus_view(&o.view);
         }
     }
 

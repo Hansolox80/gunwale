@@ -23,6 +23,9 @@ pub const NATIVE_DOWNLOADS: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;
+/// Not yet: WKContentRuleListStore needs a wry hook (Phase 3).
+pub const CONTENT_BLOCKING: bool = false;
+pub const BLOCK_COUNT_PROBE: bool = false;
 
 pub struct WebViewHost;
 
@@ -62,6 +65,11 @@ pub fn raise(_view: &WebView) {}
 
 pub fn open_path(path: &Path) -> bool {
     std::process::Command::new("open").arg(path).spawn().is_ok()
+}
+
+/// Give a view the keyboard focus.
+pub fn focus_view(view: &WebView) {
+    let _ = view.focus();
 }
 
 pub fn reveal_path(path: &Path) -> bool {

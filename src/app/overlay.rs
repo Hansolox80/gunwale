@@ -5,6 +5,8 @@
 //! renders it and reports its height (`overlaySize`), and only then is the
 //! view placed and shown, so it never flashes at the wrong size.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
 
 use super::{Browser, QueryTarget, is_new_tab, is_web};
@@ -22,6 +24,8 @@ use crate::webview::LogicalRect;
 const SUGGESTIONS: usize = 6;
 const FIND_WIDTH: f64 = 380.0;
 const MARGIN: f64 = 8.0;
+/// A popover closed this recently by losing focus counts as "toggled off".
+const REOPEN_GUARD: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PanelKind {
@@ -48,6 +52,9 @@ pub(super) struct OverlayState {
     anchor_hint: Option<LogicalRect>,
     /// The panel's data changed while it was open (re-render on flush).
     pub refresh_pending: bool,
+    /// Which popover closed last, and when: a click on its button that
+    /// blurred (and so closed) the popover must not open it again.
+    closed: Option<(PanelKind, Instant)>,
 }
 
 #[derive(Debug, Default)]
@@ -61,13 +68,13 @@ pub(super) struct FindState {
 fn panel_width(panel: Panel) -> f64 {
     match panel {
         Panel::Bookmark => 320.0,
-        Panel::Shield => 300.0,
+        Panel::Shield => 320.0,
         Panel::Downloads => 360.0,
     }
 }
 
 impl Browser {
-    fn show_panel(&mut self, kind: PanelKind, anchor: LogicalRect, content: serde_json::Value) {
+    fn show_panel(&mut self, kind: PanelKind, anchor: LogicalRect, mut content: serde_json::Value) {
         match self.views.ensure_overlay() {
             Ok(true) => self.overlay.ready = false,
             Ok(false) => {}
@@ -82,6 +89,9 @@ impl Browser {
         }
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
+        // The page lays the panel out at this width before the view is
+        // placed, so the height it reports is the final one.
+        content["width"] = json!(anchor.width);
         let js = format!("window.ov && window.ov.show({content});");
         if self.overlay.ready {
             self.views.eval_overlay(&js);
@@ -128,6 +138,7 @@ impl Browser {
 
     pub(super) fn hide_overlay(&mut self) {
         let Some(kind) = self.overlay.panel.take() else { return };
+        self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.anchor = None;
         self.overlay.pending = None;
         self.views.hide_overlay();
@@ -212,6 +223,9 @@ impl Browser {
             self.hide_overlay();
             return;
         }
+        if self.overlay.closed.is_some_and(|(k, at)| k == kind && at.elapsed() < REOPEN_GUARD) {
+            return;
+        }
         let (w, _) = self.views.window_size();
         let width = panel_width(panel).min(w - 2.0 * MARGIN);
         let anchor = LogicalRect {
@@ -220,6 +234,7 @@ impl Browser {
             width,
             height: 0.0,
         };
+        let mut is_new = false;
         if kind == PanelKind::Bookmark {
             // The star adds the bookmark right away; the popover edits it.
             let Some((url, title)) =
@@ -230,9 +245,18 @@ impl Browser {
             if !self.bookmark_urls.contains(&url) {
                 let title = if title.is_empty() { url.clone() } else { title };
                 self.add_bookmark(&url, &title);
+                is_new = true;
             }
         }
-        let Some(content) = self.panel_content(kind) else { return };
+        if kind == PanelKind::Shield
+            && let Some(id) = self.tabs.active_id()
+        {
+            self.probe_blocked(id); // late-loaded ads; the panel refreshes
+        }
+        let Some(mut content) = self.panel_content(kind) else { return };
+        if kind == PanelKind::Bookmark {
+            content["isNew"] = json!(is_new);
+        }
         self.show_panel(kind, anchor, content);
     }
 
@@ -373,7 +397,9 @@ impl Browser {
             "current": self.find.current,
         });
         self.show_panel(PanelKind::Find, anchor, content);
-        self.views.focus_overlay();
+        if self.views.overlay_visible() {
+            self.views.focus_overlay(); // already on screen: just take the keyboard
+        }
     }
 
     pub(super) fn find_text(&mut self, text: String, forward: bool) {

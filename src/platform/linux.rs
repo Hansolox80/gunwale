@@ -27,22 +27,29 @@ use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
-    CacheModel, DownloadExt, LoadEvent, NavigationType, SettingsExt, URIRequestExt, URIResponseExt,
-    UserContentManagerExt, WebContextExt, WebResourceExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
-    WindowPropertiesExt,
+    CacheModel, DownloadExt, LoadEvent, NavigationType, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt,
+    WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal};
-use crate::adblock::{self, ResourceType};
+use crate::adblock;
 use crate::config::Paths;
 
 /// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
 pub const NATIVE_POPUPS: bool = true;
 /// Downloads are handled natively on the shared context.
 pub const NATIVE_DOWNLOADS: bool = true;
-/// Child views can be re-ordered (the overlay is raised when shown).
-pub const CAN_RAISE: bool = true;
+/// Web views have no window of their own inside the `gtk::Fixed`: they are
+/// drawn in the order they were added, so a view can't be raised. The
+/// overlay is recreated instead when a tab view was added after it.
+pub const CAN_RAISE: bool = false;
+/// Ads and trackers are blocked natively (WebKit content filters).
+pub const CONTENT_BLOCKING: bool = true;
+/// WebKit does not report requests its content filter blocked, so the
+/// per-page counter comes from a scan of the page's resources.
+pub const BLOCK_COUNT_PROBE: bool = true;
 
 pub struct WebViewHost {
     fixed: gtk::Fixed,
@@ -105,10 +112,16 @@ pub fn set_background(_view: &WebView, _background: bool) {
 }
 
 /// Bring a child web view above its siblings (the overlay).
-pub fn raise(view: &WebView) {
-    if let Some(window) = view.webview().window() {
-        window.raise();
-    }
+pub fn raise(_view: &WebView) {
+    // See CAN_RAISE.
+}
+
+/// Give a view the keyboard focus. A view that was just made visible is not
+/// mapped yet, so GTK would ignore the request: retry once GTK is idle.
+pub fn focus_view(view: &WebView) {
+    let wv = view.webview();
+    wv.grab_focus();
+    glib::idle_add_local_once(move || wv.grab_focus());
 }
 
 /// Open a downloaded file with its default application.
@@ -430,6 +443,7 @@ impl Engine {
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         let wv = view.webview();
         tune_settings(&wv);
+        route_downloads(&wv);
 
         // Content filter: attach/detach per page (paused sites).
         let entry = TabEntry {
@@ -450,20 +464,6 @@ impl Engine {
                 if let Some(entry) = state.tabs.iter().find(|t| t.view.upgrade().as_ref() == Some(wv)) {
                     state.apply(entry, &url);
                 }
-            }
-        });
-
-        // Count what the native filter blocks (same rules, Rust matcher).
-        let block = Rc::clone(&hooks.block);
-        let signal = Rc::clone(&hooks.signal);
-        wv.connect_resource_load_started(move |wv, resource, _request| {
-            let Some(uri) = resource.uri() else { return };
-            let page = wv.uri().map(|u| u.to_string()).unwrap_or_default();
-            if uri.as_str() == page {
-                return;
-            }
-            if block(uri.as_str(), &page, ResourceType::guess_from_url(uri.as_str())) {
-                signal(TabSignal::Blocked);
             }
         });
 
@@ -585,15 +585,16 @@ fn on_create(
         }
         return None;
     }
-    Some(create_popup(opener, Rc::clone(signal)).upcast())
+    Some(create_popup(opener, Rc::clone(signal), url).upcast())
 }
 
 /// A scripted popup. It shares the opener's web process (and content filter),
 /// so `window.opener` keeps working. Shown once WebKit knows the requested
 /// window features; a plain `window.open(url)` turns into a tab instead.
-fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>) -> webkit2gtk::WebView {
+fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>, requested: String) -> webkit2gtk::WebView {
     let popup = webkit2gtk::WebView::with_related_view(opener);
     let toplevel = opener.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+    let opener_size = (opener.allocated_width(), opener.allocated_height());
     let tab_signal = Rc::clone(&signal);
     popup.connect_ready_to_show(move |popup| {
         let (mut width, mut height) = (520, 640);
@@ -603,12 +604,16 @@ fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>) -> 
             if geometry.width() > 100 && geometry.height() > 100 {
                 width = geometry.width().min(1600);
                 height = geometry.height().min(1200);
-                sized = true;
+                // A plain `window.open(url)` reports the opener's own size
+                // and every bar visible; a popup asks for less.
+                let smaller = geometry.width() + 8 < opener_size.0 || geometry.height() + 8 < opener_size.1;
+                sized = smaller;
             }
-            // Any feature string hides the toolbar unless it asks for it.
-            sized |= !props.is_toolbar_visible();
+            sized |= !(props.is_toolbar_visible() && props.is_menubar_visible() && props.is_locationbar_visible());
         }
-        let url = popup.uri().map(|u| u.to_string()).unwrap_or_default();
+        // The popup has not committed a page yet: the requested address is
+        // the one to open.
+        let url = popup.uri().map(|u| u.to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| requested.clone());
         if !sized && (url.starts_with("http://") || url.starts_with("https://")) {
             popup.stop_loading();
             tab_signal(TabSignal::OpenTab(url));
@@ -634,23 +639,85 @@ fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>) -> 
     popup
 }
 
+// File names announced by responses we sent to the download manager, by URL.
+// WebKitGTK picks the destination itself for these (it never asks
+// `decide-destination`), so the name is passed along to `download-started`.
+thread_local! {
+    static SUGGESTED_NAMES: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
+}
+
+/// WebKitGTK ignores responses it can't display (the page stays blank) and
+/// shows attachments inline when it can: send both to the download manager.
+fn route_downloads(wv: &webkit2gtk::WebView) {
+    wv.connect_decide_policy(|_, decision, kind| {
+        if kind != PolicyDecisionType::Response {
+            return false;
+        }
+        let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+        let Some(info) = response.response() else { return false };
+        let disposition = info.http_headers().and_then(|h| h.one("Content-Disposition"));
+        let attachment =
+            disposition.as_deref().is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
+        if attachment || !response.is_mime_type_supported() {
+            if let (Some(uri), Some(header)) = (info.uri(), disposition.as_deref()) {
+                let name = crate::downloads::file_name_from_disposition(header);
+                if !name.is_empty() {
+                    SUGGESTED_NAMES.with(|m| {
+                        let mut m = m.borrow_mut();
+                        if m.len() > 32 {
+                            m.clear();
+                        }
+                        m.insert(uri.to_string(), name);
+                    });
+                }
+            }
+            decision.download();
+            return true;
+        }
+        false
+    });
+}
+
 fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
     context.connect_download_started(move |_, download| {
         let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let failed = Rc::new(Cell::new(false));
 
+        // Decide the destination right away: WebKitGTK doesn't always ask.
+        // (`decide-destination` stays connected for versions that do.)
         let start = Rc::clone(&hooks.start);
-        let id_set = Rc::clone(&id);
-        download.connect_decide_destination(move |download, suggested| {
-            let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
-            match start(&url, suggested) {
-                Some((local, path)) => {
-                    id_set.set(Some(local));
-                    download.set_destination(&path.to_string_lossy());
+        // WebKitGTK sets its own destination once the response arrives;
+        // the one chosen here is put back before any data is written.
+        let wanted: Rc<RefCell<Option<String>>> = Rc::default();
+        let place = {
+            let id = Rc::clone(&id);
+            let wanted = Rc::clone(&wanted);
+            move |download: &webkit2gtk::Download, suggested: &str| -> bool {
+                if id.get().is_some() {
+                    return true;
                 }
-                None => download.cancel(),
+                let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+                match start(&url, suggested) {
+                    Some((local, path)) => {
+                        id.set(Some(local));
+                        download.set_destination(&path.to_string_lossy());
+                        wanted.replace(Some(path.to_string_lossy().into_owned()));
+                    }
+                    None => download.cancel(),
+                }
+                true
             }
-            true
+        };
+        let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+        let announced = SUGGESTED_NAMES.with(|m| m.borrow_mut().remove(&url));
+        let name = announced.unwrap_or_else(|| crate::downloads::file_name_from_url(&url));
+        place(download, &name);
+        download.connect_decide_destination(place);
+        download.connect_notify_local(Some("destination"), move |d, _| {
+            let Some(want) = wanted.borrow().clone() else { return };
+            if d.destination().as_deref() != Some(want.as_str()) {
+                d.set_destination(&want);
+            }
         });
 
         let progress = Rc::clone(&hooks.progress);

@@ -253,8 +253,13 @@ pub enum IpcMessage {
     Navigate {
         input: String,
     },
-    /// Hide the overlay (suggestions or popover).
-    CloseOverlay,
+    /// Hide the overlay (suggestions or popover). `focus`: give the keyboard
+    /// back to the page (closed with Escape or a button, not by a click
+    /// elsewhere, which already moved the focus).
+    CloseOverlay {
+        #[serde(default)]
+        focus: bool,
+    },
     // --- overlay ------------------------------------------------------------
     /// The overlay page is ready to receive content.
     OverlayReady,
@@ -430,7 +435,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SaveQuickLinks { .. }
                 | M::OpenPage { .. }
                 | M::Navigate { .. }
-                | M::CloseOverlay
+                | M::CloseOverlay { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Overlay => matches!(
@@ -438,7 +443,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             M::OverlayReady
                 | M::OverlaySize { .. }
                 | M::Navigate { .. }
-                | M::CloseOverlay
+                | M::CloseOverlay { .. }
                 | M::Find { .. }
                 | M::FindClose
                 | M::SaveBookmark { .. }

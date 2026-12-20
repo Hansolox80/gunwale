@@ -1,1 +1,27 @@
-
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/shared/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/shared/lists.js"></script>
+  <script src="/downloads.js" defer></script>
+</head>
+<body>
+  <main class="list-page">
+    <header class="list-header">
+      <nav id="page-nav" class="page-nav"></nav>
+      <div class="list-title-row">
+        <h1 data-i18n="downloads.title"></h1>
+        <button id="clear-list" class="btn ghost" type="button" data-i18n="downloads.clearList" hidden></button>
+      </div>
+    </header>
+    <section id="list" class="list" aria-live="polite"></section>
+    <p id="empty" class="list-empty" hidden></p>
+  </main>
+</body>
+</html>

@@ -260,8 +260,99 @@
     MB.send({ cmd: "sleepInactiveTabs" });
   });
 
+  // Clear browsing data: only what is ticked.
+  var clearHint = $("clear-hint");
+  function clearSelection() {
+    var what = { history: false, cache: false, cookies: false, downloads: false };
+    var any = false;
+    $("clear-kinds").querySelectorAll("input").forEach(function (c) {
+      what[c.value] = c.checked;
+      any = any || c.checked;
+    });
+    return any ? what : null;
+  }
+  function setClearError(on) {
+    clearHint.classList.toggle("error", on);
+    clearHint.textContent = MB.t(on ? "settings.privacy.clearNothing" : "settings.privacy.clearDataHint");
+  }
+  $("clear-kinds").addEventListener("change", function () { setClearError(false); });
   confirmButton($("clear-data"), "settings.privacy.clearConfirm", function () {
-    MB.send({ cmd: "clearBrowsingData" });
+    var what = clearSelection();
+    if (!what) {
+      setClearError(true);
+      return;
+    }
+    MB.send(Object.assign({ cmd: "clearBrowsingData" }, what));
+  });
+
+  // Sites where the blocker is paused.
+  function renderPausedSites() {
+    var listEl = $("paused-sites");
+    listEl.textContent = "";
+    var sites = (config.privacy && config.privacy.pausedSites) || [];
+    if (!sites.length) {
+      var none = document.createElement("li");
+      none.className = "chips-empty";
+      none.textContent = MB.t("settings.privacy.pausedNone");
+      listEl.appendChild(none);
+      return;
+    }
+    sites.forEach(function (host) {
+      var li = document.createElement("li");
+      li.className = "chip";
+      var name = document.createElement("span");
+      name.textContent = host;
+      var resume = document.createElement("button");
+      resume.type = "button";
+      resume.className = "chip-action";
+      resume.textContent = MB.t("settings.privacy.resume");
+      resume.addEventListener("click", function () {
+        if (!config) return;
+        config.privacy.pausedSites = config.privacy.pausedSites.filter(function (h) { return h !== host; });
+        renderPausedSites();
+        save(0);
+      });
+      li.appendChild(name);
+      li.appendChild(resume);
+      listEl.appendChild(li);
+    });
+  }
+
+  // Download folder: empty (system Downloads folder) or a full path.
+  var folder = $("download-folder");
+  var folderHint = $("folder-hint");
+  function isAbsolutePath(p) {
+    return /^\//.test(p) || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\]/.test(p);
+  }
+  function setFolderError(on) {
+    folder.classList.toggle("invalid", on);
+    folderHint.classList.toggle("error", on);
+    folderHint.textContent = MB.t(on ? "settings.downloads.folderInvalid" : "settings.downloads.folderHint");
+  }
+  function commitFolder() {
+    if (!config) return;
+    var value = folder.value.trim();
+    if (value && !isAbsolutePath(value)) {
+      setFolderError(true);
+      return;
+    }
+    setFolderError(false);
+    if ((config.downloads.folder || "") === value) return;
+    config.downloads.folder = value;
+    save(0);
+  }
+  folder.addEventListener("change", commitFolder);
+  folder.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") commitFolder();
+  });
+  folder.addEventListener("input", function () { setFolderError(false); });
+
+  // Links to the History, Bookmarks and Downloads pages.
+  ["history", "bookmarks", "downloads"].forEach(function (name) {
+    var a = document.createElement("a");
+    a.textContent = MB.t("settings.downloads.open" + name.charAt(0).toUpperCase() + name.slice(1));
+    a.href = (MB.meta.pages && MB.meta.pages[name]) || "#";
+    $("page-links").appendChild(a);
   });
 
   confirmButton($("reset"), "settings.about.resetConfirm", function () {
@@ -297,6 +388,9 @@
     renderAccent();
     renderBindings();
     renderSearch();
+    renderPausedSites();
+    if (document.activeElement !== folder) folder.value = (config.downloads && config.downloads.folder) || "";
+    folder.placeholder = msg.defaultDownloadFolder || "";
     $("restart-hint").hidden = !msg.restartRequired;
     var s = msg.stats;
     $("tab-status").textContent = MB.t("settings.performance.status", { awake: s.awake, sleeping: s.sleeping });

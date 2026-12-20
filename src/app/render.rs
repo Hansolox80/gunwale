@@ -31,9 +31,18 @@ struct TabInfo<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NewTabInfo<'a> {
-    quick_links: &'a [QuickLink],
+    quick_links: Vec<LinkInfo<'a>>,
     show_badge: bool,
     sleeping: usize,
+}
+
+/// A Quick Link with its site icon, if one is cached.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkInfo<'a> {
+    title: &'a str,
+    url: &'a str,
+    favicon: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -89,6 +98,13 @@ struct ChromeState<'a> {
 }
 
 impl Browser {
+    fn link_info<'a>(&self, link: &'a QuickLink) -> LinkInfo<'a> {
+        let favicon = crate::favicons::origin_of(&link.url)
+            .and_then(|o| self.favicon_keys.get(&o))
+            .map(|k| protocol::favicon_url(k));
+        LinkInfo { title: &link.title, url: &link.url, favicon }
+    }
+
     /// Push the top bar state if anything changed since the last push.
     pub fn flush(&mut self) {
         if self.downloads_dirty {
@@ -175,14 +191,14 @@ impl Browser {
             chrome_height: self.config.appearance.chrome_height(),
             appearance: &self.config.appearance,
             new_tab: is_new_tab(url).then(|| NewTabInfo {
-                quick_links: &self.config.quick_links,
+                quick_links: self.config.quick_links.iter().map(|l| self.link_info(l)).collect(),
                 show_badge: self.config.appearance.show_new_tab_badge && self.config.performance.memory_saver,
                 sleeping: self.tabs.sleeping_count(),
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
             bookmarkable: web,
             bookmarked: web && self.bookmark_urls.contains(url),
-            shield: (web && has_view).then(|| ShieldInfo {
+            shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),
                 blocked: active.map_or(0, |t| t.blocked),
             }),
