@@ -1,0 +1,86 @@
+{
+    "label":  "phase2",
+    "platform":  "windows",
+    "hardware_acceleration":  "off",
+    "ad_blocker":  "on",
+    "date":  "2026-12-20 01:21:00",
+    "binary_mb":  7.52,
+    "startup":  {
+                    "runs":  [
+                                 {
+                                     "window_ms":  184,
+                                     "top_bar_ms":  930,
+                                     "new_tab_ms":  268,
+                                     "painted_ms":  930,
+                                     "memory":  {
+                                                    "processes":  8,
+                                                    "browser_private_mb":  5.6,
+                                                    "engine_private_mb":  186,
+                                                    "private_mb":  191.6,
+                                                    "working_set_mb":  539.8
+                                                }
+                                 },
+                                 {
+                                     "window_ms":  69,
+                                     "top_bar_ms":  757,
+                                     "new_tab_ms":  122,
+                                     "painted_ms":  757,
+                                     "memory":  {
+                                                    "processes":  8,
+                                                    "browser_private_mb":  5.7,
+                                                    "engine_private_mb":  186.4,
+                                                    "private_mb":  192.1,
+                                                    "working_set_mb":  541.4
+                                                }
+                                 },
+                                 {
+                                     "window_ms":  60,
+                                     "top_bar_ms":  699,
+                                     "new_tab_ms":  128,
+                                     "painted_ms":  699,
+                                     "memory":  {
+                                                    "processes":  8,
+                                                    "browser_private_mb":  5.6,
+                                                    "engine_private_mb":  190.9,
+                                                    "private_mb":  196.5,
+                                                    "working_set_mb":  545.7
+                                                }
+                                 },
+                                 {
+                                     "window_ms":  62,
+                                     "top_bar_ms":  761,
+                                     "new_tab_ms":  129,
+                                     "painted_ms":  761,
+                                     "memory":  {
+                                                    "processes":  8,
+                                                    "browser_private_mb":  5.7,
+                                                    "engine_private_mb":  190.7,
+                                                    "private_mb":  196.4,
+                                                    "working_set_mb":  545.3
+                                                }
+                                 },
+                                 {
+                                     "window_ms":  76,
+                                     "top_bar_ms":  697,
+                                     "new_tab_ms":  129,
+                                     "painted_ms":  697,
+                                     "memory":  {
+                                                    "processes":  8,
+                                                    "browser_private_mb":  5.6,
+                                                    "engine_private_mb":  186.8,
+                                                    "private_mb":  192.3,
+                                                    "working_set_mb":  540.5
+                                                }
+                                 }
+                             ],
+                    "window_ms":  69,
+                    "top_bar_ms":  757,
+                    "new_tab_ms":  129,
+                    "painted_ms":  757,
+                    "browser_private_mb":  5.6,
+                    "engine_private_mb":  186.8,
+                    "private_mb":  192.3,
+                    "working_set_mb":  541.4,
+                    "processes":  8
+                }
+}

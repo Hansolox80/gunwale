@@ -26,6 +26,10 @@ ROWS = [
     ("New Tab idle: **total PSS (MB)**", ("startup", "total_pss_mb")),
     ("New Tab idle: total RSS sum (MB)", ("startup", "total_rss_mb")),
     ("New Tab idle: total USS (MB)", ("startup", "total_uss_mb")),
+    ("New Tab idle: browser private WS (MB)", ("startup", "browser_private_mb")),
+    ("New Tab idle: engine private WS (MB)", ("startup", "engine_private_mb")),
+    ("New Tab idle: **total private WS (MB)**", ("startup", "private_mb")),
+    ("New Tab idle: total working set sum (MB)", ("startup", "working_set_mb")),
     ("New Tab idle: processes", ("startup", "processes")),
     ("5 tabs loaded: total PSS (MB)", ("tabs", "five_tabs", "total_pss_mb")),
     ("5 tabs loaded: processes", ("tabs", "five_tabs", "processes")),
@@ -41,7 +45,7 @@ ROWS = [
 
 def main():
     files = sys.argv[1:]
-    data = [json.load(open(f)) for f in files]
+    data = [json.load(open(f, encoding="utf-8-sig")) for f in files]
     heads = [f"{d['label']} (accel {d.get('hardware_acceleration', 'on')})" for d in data]
     print("| Metric | " + " | ".join(heads) + " |")
     print("|---|" + "---:|" * len(data))

@@ -337,6 +337,12 @@ pub fn spawn_fetcher(storage: StorageHandle) -> Fetcher {
     let (tx, rx) = mpsc::channel::<(String, String)>();
     let spawned = std::thread::Builder::new().name("favicons".into()).spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
             .timeout_global(Some(Duration::from_secs(8)))
             .timeout_connect(Some(Duration::from_secs(4)))
             .max_redirects(4)
