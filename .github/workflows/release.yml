@@ -78,10 +78,19 @@ jobs:
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
           if (-not $makensis) {
             $candidate = "C:\Program Files (x86)\NSIS\makensis.exe"
-            if (Test-Path -LiteralPath $candidate) {
+            if (-not (Test-Path -LiteralPath $candidate)) {
+              Write-Host "Installing NSIS via Chocolatey..."
+              choco install nsis -y --no-progress
+              if ($LASTEXITCODE -ne 0) {
+                exit $LASTEXITCODE
+              }
+            }
+            $makensis = (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+            if (-not $makensis -and (Test-Path -LiteralPath $candidate)) {
               $makensis = $candidate
-            } else {
-              throw "makensis.exe not found on PATH or in C:\Program Files (x86)\NSIS"
+            }
+            if (-not $makensis) {
+              throw "makensis.exe not found after installing NSIS"
             }
           }
           $binPath = (Resolve-Path target/x86_64-pc-windows-msvc/release/mbrowser.exe).Path
