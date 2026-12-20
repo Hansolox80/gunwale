@@ -20,6 +20,7 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 ## Table of contents
 
 - [Why mBrowser](#why-mbrowser)
+- [Benchmarks (Windows)](#benchmarks-windows)
 - [Features](#features)
 - [Getting started](#getting-started)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -42,6 +43,45 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 | **A refined interface** | Minimalist dark design with a small set of design tokens, short transitions, no blur effects. |
 | **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background preloading. |
 | **Yours to customize** | Accent color, corner style, layout and density, all from Settings. |
+
+## Benchmarks (Windows)
+
+Measured on Windows (`DisplayVersion 25H2`, build `26200.9711`, WebView2 Runtime `159.0.4402.72`) with the `mbrowser.exe` release binary (`7.52 MB`), clean isolated profiles, an 8 s settle window, and identical local pages (`benchmarks/pages/simple.html`). Values are summed across each browser's full process tree.
+
+### RAM — `Working Set - Private` (MB)
+
+| Browser | Version | 0 tabs (idle) | 5 tabs | 10 tabs |
+|---|---|---:|---:|---:|
+| **mBrowser** | `0.1.0` (WebView2 `159.0.4402.72`) | **177.3 MB** (8 procs) | **181.3 MB\*** (8 procs) | **174.8 MB\*** (8 procs) |
+| **Google Chrome** | `159.0.8154.113` | 178.9 MB (11 procs) | 246.3 MB (15 procs) | 316.4 MB (20 procs) |
+| **Microsoft Edge** | `159.0.4402.72` | 233.7 MB (15 procs) | 305.4 MB (19 procs) | 357.1 MB (21 procs) |
+| **Mozilla Firefox** | `162.0.1` | 531.4 MB (10 procs) | 586.4 MB (13 procs) | 623.9 MB (13 procs) |
+
+### RAM — `Working Set` sum (MB)
+
+| Browser | 0 tabs (idle) | 5 tabs | 10 tabs |
+|---|---:|---:|---:|
+| **mBrowser** | **525.9 MB** | **535.1 MB\*** | **536.8 MB\*** |
+| **Google Chrome** | 585.4 MB | 820.6 MB | 1074.6 MB |
+| **Microsoft Edge** | 772.8 MB | 999.4 MB | 1121.8 MB |
+| **Mozilla Firefox** | 934.2 MB | 1193.5 MB | 1159.7 MB |
+
+> **\*Note:** On session restore (`session.json`), mBrowser loads only the active tab and keeps background tabs asleep until visited (4 sleeping in the 5-tab run, 9 sleeping in the 10-tab run). Chrome, Edge and Firefox had all 5 / 10 tabs actively loaded.
+
+### Startup & idle breakdown (`mbrowser.exe`, median of 5 runs after 1 warm-up)
+
+| Metric | `hwaccel on` | `hwaccel off` |
+|---|---:|---:|
+| Release binary | 7.52 MB | 7.52 MB |
+| Window mapped (`window_ms`) | 67 ms | 69 ms |
+| Top bar painted (`top_bar_ms`) | 801 ms | 757 ms |
+| Browser private WS (`browser_private_mb`) | 5.6 MB | 5.6 MB |
+| Engine private WS (`engine_private_mb`) | 183.7 MB | 186.8 MB |
+| Total private WS (`private_mb`) | 189.4 MB | 192.3 MB |
+| Total working set (`working_set_mb`) | 537.5 MB | 541.4 MB |
+| Processes | 8 | 8 |
+
+Raw JSON files: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/results/browser-comparison-windows.json), [`benchmarks/results/phase2-windows-hwaccel-on.json`](benchmarks/results/phase2-windows-hwaccel-on.json) and [`benchmarks/results/phase2-windows-hwaccel-off.json`](benchmarks/results/phase2-windows-hwaccel-off.json).
 
 ## Features
 
@@ -228,7 +268,7 @@ CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-da
 
 ## Known limitations
 
-- Windows and macOS builds compile and pass lint, but have not been run yet.
+- macOS builds compile and pass lint, but have not been run yet. (Windows has been built and benchmarked on build `26200.9711` with WebView2 `159.0.4402.72`.)
 - Ad & Tracker Blocking of subresources works on Windows (code) and Linux (verified); macOS is not wired yet.
 - A plain `window.open(url)` opens a tab and loses `window.opener`; popups with size features keep it.
 - Linux cold start with hardware acceleration on is slower than Phase 1 (about 1.2 s vs 0.7 s in our software-rendered test setup). See `benchmarks/README.md`.
