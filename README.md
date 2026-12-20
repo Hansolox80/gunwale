@@ -48,14 +48,14 @@ mBrowser is an open-source browser written in Rust. Instead of bundling a privat
 
 Real numbers, measured with the scripts in [`benchmarks/`](benchmarks/README.md). Memory is the **sum of PSS of the browser process and every helper process it started** (the only honest way to add processes that share libraries).
 
-**Environment:** cloud container, 4 vCPUs, Xvfb with software rendering (`llvmpipe`, no GPU), Linux 6.18, WebKitGTK 2.52.6, Google Chrome for Testing 158.0.8127.88, Chromium build 1243 (Playwright). Fresh profile every run, 6 s settle, 3 samples, median of 3 runs. Chrome and Chromium were started with `--disable-gpu` for the "off" columns.
+**Environment:** cloud container, 4 vCPUs, Xvfb display with software rendering (`llvmpipe`, no GPU), Linux 6.18, WebKitGTK 2.52.6, Google Chrome for Testing 158.0.8127.88, Chromium build 1243 (Playwright). Every browser runs as a normal **windowed** GUI app (not headless). Each run checks that the browser has a visible window before it is counted. Fresh profile every run, 6 s settle, 3 samples, median of 3 runs. Chrome and Chromium were started with `--disable-gpu` for the "off" columns; mBrowser's "off" column uses the Hardware Acceleration setting.
 
 | Median total PSS | mBrowser | Chrome 158 | Chromium 1243 |
 |---|---|---|---|
-| Idle, acceleration **off** | **200 MB** | 392 MB | 394 MB |
-| Idle, acceleration **on** | **338 MB** | 448 MB | 448 MB |
-| 5 tabs, acceleration **off** | **366 MB** | 479 MB | 479 MB |
-| 5 tabs, acceleration **on** | 1049 MB | **534 MB** | **533 MB** |
+| Idle, acceleration **off** | **200 MB** | 385 MB | 384 MB |
+| Idle, acceleration **on** | **338 MB** | 438 MB | 439 MB |
+| 5 tabs, acceleration **off** | **366 MB** | 469 MB | 471 MB |
+| 5 tabs, acceleration **on** | 1049 MB | **524 MB** | **524 MB** |
 
 <p align="center">
 <img src="docs/bench-idle-off.svg" width="48%"> <img src="docs/bench-idle-on.svg" width="48%"><br>
@@ -65,7 +65,8 @@ Real numbers, measured with the scripts in [`benchmarks/`](benchmarks/README.md)
 **Read this before quoting the table:**
 
 - mBrowser is clearly lighter when idle and, without GPU acceleration, with 5 tabs. **With acceleration on and several tabs it is heavier than Chrome**: WebKitGTK starts one web process per tab and, on this GPU-less machine, each costs about 130 MB more. A machine with a real GPU may behave differently; we have not measured one.
-- The 5 tabs are 5 small local pages from one server (`benchmarks/pages/tab1-5.html`). Chrome shares processes between same-site pages, which flatters Chrome slightly; real sites will differ.
+- The 5 tabs are 5 small local pages from one server (`benchmarks/pages/tab1-5.html`), opened the same way in every browser. Real sites will differ.
+- The idle state is each browser's own start page: mBrowser's New Tab, Chrome and Chromium's `about:blank`.
 - **Not measured:** Firefox, Edge and Brave are not installed in this environment and could not be downloaded, so they are not in the table. Edge and Brave are Chromium-based and would likely land close to the Chrome column, but that is a guess, not a measurement.
 - Windows and macOS were not measured at all.
 - Cold start on Linux with acceleration on is slower than before (about 1.25 s vs 0.72 s in our setup) and is a known open issue.
@@ -75,7 +76,7 @@ Reproduce:
 
 ```sh
 benchmarks/run_bench.sh phase2                       # mBrowser, acceleration on + off
-python3 benchmarks/compare_browsers.py chrome /usr/bin/google-chrome --gpu off   # any Chromium-based browser
+python3 benchmarks/compare_browsers.py chrome /usr/bin/google-chrome --gpu off --runs 3   # any Chromium-based browser
 ```
 
 Raw results: [`benchmarks/results/`](benchmarks/results/).

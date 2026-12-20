@@ -1,1 +1,1 @@
-{"name": "chrome-158", "binary": "/usr/bin/google-chrome", "gpu": "off", "idle_mb": [390.4, 391.6, 394.5], "five_tabs_mb": [479.4, 479.3, 477.3], "idle_median": 391.6, "five_tabs_median": 479.3}
+{"name": "chrome-158", "binary": "/usr/bin/google-chrome", "gpu": "off", "idle_mb": [384.8, 383.6, 385.1], "five_tabs_mb": [470.4, 469.1, 469.1], "idle_visible_windows": [1, 1, 1], "five_visible_windows": [1, 1, 1], "idle_median": 384.8, "five_tabs_median": 469.1}

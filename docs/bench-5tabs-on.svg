@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="228" viewBox="0 0 760 228" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="760" height="228" rx="14" fill="#0d0f14"/>
 <text x="24" y="38" fill="#e6e8ee" font-size="17" font-weight="600">5 tabs, hardware acceleration on</text>
-<text x="24" y="58" fill="#7d8497" font-size="12">Total PSS in MB, lower is better</text>
+<text x="24" y="58" fill="#7d8497" font-size="12">Median total PSS, windowed GUI runs, lower is better</text>
 <text x="24" y="99" fill="#aab0c0" font-size="13">mBrowser</text>
 <rect x="190" y="80" width="460" height="26" rx="6" fill="#5e8bff"/>
 <text x="660" y="98" fill="#e6e8ee" font-size="13" font-weight="600">1048.5 MB</text>
 <text x="24" y="145" fill="#aab0c0" font-size="13">Chromium 1243</text>
-<rect x="190" y="126" width="234" height="26" rx="6" fill="#4a5163"/>
-<text x="434" y="144" fill="#e6e8ee" font-size="13" font-weight="600">533 MB</text>
+<rect x="190" y="126" width="230" height="26" rx="6" fill="#4a5163"/>
+<text x="430" y="144" fill="#e6e8ee" font-size="13" font-weight="600">524 MB</text>
 <text x="24" y="191" fill="#aab0c0" font-size="13">Chrome 158</text>
-<rect x="190" y="172" width="234" height="26" rx="6" fill="#4a5163"/>
-<text x="434" y="190" fill="#e6e8ee" font-size="13" font-weight="600">534 MB</text>
+<rect x="190" y="172" width="230" height="26" rx="6" fill="#4a5163"/>
+<text x="430" y="190" fill="#e6e8ee" font-size="13" font-weight="600">523.8 MB</text>
 </svg>

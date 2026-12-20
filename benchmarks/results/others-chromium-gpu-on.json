@@ -1,1 +1,1 @@
-{"name": "chromium", "binary": "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", "gpu": "on", "idle_mb": [448.1, 448.2, 449.7], "five_tabs_mb": [532.9, 535.3, 533.0], "idle_median": 448.2, "five_tabs_median": 533.0}
+{"name": "chromium", "binary": "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", "gpu": "on", "idle_mb": [438.8, 438.6, 436.9], "five_tabs_mb": [523.8, 524.1, 524.0], "idle_visible_windows": [1, 1, 1], "five_visible_windows": [1, 1, 1], "idle_median": 438.6, "five_tabs_median": 524.0}
