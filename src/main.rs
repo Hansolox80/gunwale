@@ -1,13 +1,16 @@
-//! Entry point: logging, preferences, the `tao` event loop and orchestration.
+//! Entry point: logging, preferences, the storage thread, the `tao` event
+//! loop and orchestration.
 
 // No console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use mbrowser::app::{Browser, UserEvent};
 use mbrowser::config::{self, Paths, Session};
+use mbrowser::favicons::{self, Fetcher};
+use mbrowser::storage::{self, StorageHandle};
 use mbrowser::{branding, platform};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -50,20 +53,62 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     install_menu_handler(event_loop.create_proxy());
 
-    let mut browser = match Browser::new(&event_loop, event_loop.create_proxy(), paths, config, session) {
+    // Storage thread (SQLite + atomic file writes). The favicon downloader is
+    // only started the first time an icon actually needs fetching.
+    let favicon_cache = favicons::shared_cache();
+    let storage_handle: Arc<OnceLock<StorageHandle>> = Arc::new(OnceLock::new());
+    let fetcher: Mutex<Option<Fetcher>> = Mutex::new(None);
+    let sink_proxy = event_loop.create_proxy();
+    let fetch_handle = Arc::clone(&storage_handle);
+    let mut storage_thread = storage::spawn(
+        paths.storage_file(),
+        favicon_cache.clone(),
+        move |event| {
+            let _ = sink_proxy.send_event(UserEvent::Storage(event));
+        },
+        move |origin, url| {
+            let Ok(mut slot) = fetcher.lock() else { return };
+            if slot.is_none() {
+                let Some(handle) = fetch_handle.get() else { return };
+                *slot = Some(favicons::spawn_fetcher(handle.clone()));
+            }
+            if let Some(f) = slot.as_ref() {
+                f.fetch(origin, url);
+            }
+        },
+    );
+    let _ = storage_handle.set(storage_thread.handle.clone());
+
+    let browser = Browser::new(
+        &event_loop,
+        event_loop.create_proxy(),
+        paths,
+        config,
+        session,
+        storage_thread.handle.clone(),
+        favicon_cache,
+    );
+    let mut browser = match browser {
         Ok(b) => b,
         Err(e) => {
             tracing::error!("{e}");
             eprintln!("{}: {e}", branding::APP_NAME);
+            storage_thread.shutdown();
             std::process::exit(1);
         }
+    };
+
+    let mut finish = move |browser: &mut Browser| {
+        browser.shutdown();
+        // Flushes the session/config writes queued by `shutdown`.
+        storage_thread.shutdown();
     };
 
     event_loop.run(move |event, _target, control_flow| {
         match event {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => {
-                    browser.shutdown();
+                    finish(&mut browser);
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
@@ -76,7 +121,7 @@ fn main() {
         }
 
         if browser.exit_requested() {
-            browser.shutdown();
+            finish(&mut browser);
             *control_flow = ControlFlow::Exit;
             return;
         }

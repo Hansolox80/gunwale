@@ -29,23 +29,33 @@ src/
   main.rs        entry point: logging, config, tao event loop -> Browser
   lib.rs         module list (everything is testable as a library)
   branding.rs    ONLY place with the product name / scheme / IDs
-  app.rs         Browser: central state + command dispatch (IPC, events, timers)
+  app/           Browser: central state + command dispatch
+    mod.rs       IPC, events, timers, tab/webview lifecycle, script replies
+    overlay.rs   overlay panels (suggestions, find, bookmark, shield, downloads)
+    pages.rs     data for internal pages (history, bookmarks, downloads, settings)
+    render.rs    state snapshots sent to the top bar (tabs, NTP quick links)
   config.rs      config.json + session.json (serde, defaults, atomic writes)
-  tabs.rs        tab model: order, pinning, activation, sleeping, closed stack
-  memory.rs      Memory Saver decisions (which tabs sleep, when)
+  tabs.rs        tab model: order, pinning, activation, sleeping, closed stack, scroll
+  memory.rs      Memory Saver decisions (which tabs sleep, when; audio never sleeps)
   navigation.rs  omnibox: URL vs search, normalisation, security indicator
   webview.rs     window + web views (wry): creation, layout, visibility
-  protocol.rs    internal scheme: embedded assets, CSP, display<->load URLs
+  protocol.rs    internal scheme: embedded assets, CSP, favicon route, URL forms
   ipc.rs         typed messages + capability-based authorisation
   i18n.rs        locale loading (ui/locales/*.json), {app} placeholder
-  adblock.rs     ContentFilter trait + built-in domain blocklist
-  storage.rs     history/bookmarks foundation (Phase 2)
+  adblock.rs     ContentFilter trait + `adblock` crate engine (EasyList-style rules)
+  storage.rs     SQLite (history, bookmarks, zoom, favicons, downloads)
+  favicons.rs    async fetch, monogram fallback, LRU + disk TTL (14 days)
+  downloads.rs   download model, "name (1).ext" naming, Content-Disposition parsing
+  zoom.rs        per-domain zoom levels
+  page_scripts.rs  injected scripts (find, scroll, block probe) + reply parsers
   platform/      ALL OS-specific code (mod.rs = shared API)
 ui/
   locales/en.json   every UI string
   shared/           tokens.css (design tokens), common.js, shortcuts.js
-  chrome/           top bar (tabs + address bar + controls)
-  pages/            newtab / settings / about / notfound
+  chrome/           top bar: tabs + address bar + controls + the New Tab page
+                    (drawn inside the chrome view, no content view is created)
+  overlay/          transparent child view for popovers (suggestions, find, ...)
+  pages/            settings / about / notfound / history / bookmarks / downloads
 ```
 
 ### Window model
@@ -139,11 +149,41 @@ CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-da
 System dependencies: Windows needs the WebView2 Runtime (preinstalled on
 Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 
-## Roadmap notes (Phase 2)
+## Phase 2 notes
 
-- Subresource ad blocking (WebView2 `WebResourceRequested`, WebKit content
-  filters) behind `adblock::ContentFilter`, EasyList via the `adblock` crate.
-- History/bookmarks UI on top of `storage.rs`.
-- Keep `window.opener` for popups (`NewWindowResponse::Create` + related view).
-- Favicons, tab drag-and-drop, find in page, zoom, downloads UI.
-- Don't sleep tabs that play audio or have unsaved form input.
+- **Lazy New Tab.** A New Tab has no content web view: the top bar draws it
+  (`ui/chrome/ntp.js`) in an expanded full-window chrome view. A content view
+  is only created on the first real navigation.
+- **Overlay view.** Popovers live in one extra child web view (`ui/overlay`)
+  with its own `Capability::Overlay`. On Linux web views cannot be raised
+  (`platform::CAN_RAISE = false`), so the overlay is recreated when covered.
+- **Ad blocker.** WebView2: `WebResourceRequested` + `adblock` engine.
+  WebKitGTK: `UserContentFilterStore` (WebKit compiles the rules; blocked loads
+  are NOT reported, so the per-tab counter comes from `BLOCK_PROBE` scanning
+  page resources against the Rust matcher). macOS: not wired yet.
+- **Downloads (WebKitGTK).** WebKit shows a blank page for non-displayable
+  responses, so `platform::linux` answers `decide-policy` itself and calls
+  `decision.download()`; the destination is set in `download-started` and
+  re-set on `notify::destination` because WebKit overwrites it.
+- **Popups.** `target=_blank` and plain `window.open(url)` become tabs (the
+  opener is lost). `window.open` with size features opens an auxiliary window
+  that keeps `window.opener`.
+- **Storage schema** (`storage.rs`, SQLite, created with `IF NOT EXISTS`):
+  `history(url UNIQUE, title, visit_count, last_visit)`, `bookmarks(url UNIQUE,
+  title, added_at, position)`, `zoom(host, level)`, `favicons(origin, key, mime,
+  data, fetched_at)`, `downloads(url, path, file_name, state, received, total,
+  started_at, ...)`. All access is off the UI-critical path; never block the
+  event loop on I/O.
+- **Benchmarks.** `benchmarks/README.md` is the protocol: sum PSS of the browser
+  plus every engine descendant; always report hardware acceleration on AND off;
+  cold start measured from screen pixels. Cache model is configurable via
+  `MB_CACHE_MODEL`; no measurable memory difference was found, default kept.
+- **Cross-check trick.** Cross clippy needs a C compiler per target; a stub
+  (`CC_<target>`/`AR_<target>`) is enough for `cargo clippy`.
+
+## Roadmap notes (Phase 3)
+
+- pt-BR locale, installers, themes.
+- macOS content-rule blocker; run and verify Windows/macOS builds live.
+- Keep `window.opener` for plain `window.open` (needs related views).
+- Don't sleep tabs with unsaved form input.

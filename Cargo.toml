@@ -2,7 +2,7 @@
 name = "mbrowser"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
 license = "MIT"
 readme = "README.md"
@@ -18,12 +18,24 @@ directories = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 url = "2.5"
+percent-encoding = "2"
+# History, bookmarks, downloads, zoom and favicons (bundled: no system SQLite needed).
+rusqlite = { version = "0.44", features = ["bundled"] }
+# Ad & Tracker Blocker engine (Brave's Rust matcher, MPL-2.0).
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "single-thread", "content-blocking"] }
+# Favicon downloads on the worker thread, using the OS TLS stack (no bundled crypto).
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62"
 
 [dev-dependencies]
 tempfile = "3"

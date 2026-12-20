@@ -127,10 +127,10 @@ pub fn normalize_url(text: &str) -> Option<String> {
         return None;
     }
     let (host, port) = split_host_port(authority)?;
-    if let Some(port) = port {
-        if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
-            return None;
-        }
+    if let Some(port) = port
+        && (port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err())
+    {
+        return None;
     }
 
     let scheme = if is_local_host(host) {

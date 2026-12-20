@@ -16,23 +16,47 @@ use crate::i18n;
 /// Pages served by the internal protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InternalPage {
-    /// The top bar. Never loadable inside a tab.
+    /// The top bar (and the New Tab page it draws). Never loadable in a tab.
     Chrome,
+    /// Suggestions, find bar and popovers. Never loadable in a tab.
+    Overlay,
+    /// Display URL of the New Tab page; drawn by the top bar, not a document.
     NewTab,
     Settings,
+    History,
+    Bookmarks,
+    Downloads,
     About,
 }
 
 impl InternalPage {
-    pub const ALL: [InternalPage; 4] = [Self::Chrome, Self::NewTab, Self::Settings, Self::About];
+    pub const ALL: [InternalPage; 8] = [
+        Self::Chrome,
+        Self::Overlay,
+        Self::NewTab,
+        Self::Settings,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+        Self::About,
+    ];
 
     pub fn host(self) -> &'static str {
         match self {
             Self::Chrome => "chrome",
+            Self::Overlay => "overlay",
             Self::NewTab => "newtab",
             Self::Settings => "settings",
+            Self::History => "history",
+            Self::Bookmarks => "bookmarks",
+            Self::Downloads => "downloads",
             Self::About => "about",
         }
+    }
+
+    /// Pages that load inside a tab's web view.
+    pub fn opens_in_tab(self) -> bool {
+        matches!(self, Self::Settings | Self::History | Self::Bookmarks | Self::Downloads | Self::About)
     }
 
     pub fn from_host(host: &str) -> Option<Self> {
@@ -88,6 +112,28 @@ fn split_internal(url: &str) -> Option<(String, String)> {
     Some((host, path))
 }
 
+/// Host serving cached favicons: `<scheme>://favicon/<key>`.
+pub const FAVICON_HOST: &str = "favicon";
+
+/// URL of a cached favicon for the UI.
+pub fn favicon_url(key: &str) -> String {
+    load_url_for(FAVICON_HOST, &format!("/{key}"))
+}
+
+/// Origin of the favicon host as it appears in CSP source lists.
+fn favicon_origin() -> String {
+    load_url_for(FAVICON_HOST, "")
+}
+
+/// True for internal URLs a tab's internal view may show: our pages and the
+/// "not found" page for unknown hosts, but never the top bar, the overlay or
+/// the New Tab page (drawn by the top bar).
+pub fn loads_in_internal_view(url: &str) -> bool {
+    is_internal(url)
+        && !matches!(page_of(url), Some(InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab))
+        && split_internal(url).is_some_and(|(host, _)| host != FAVICON_HOST)
+}
+
 /// Which internal page (if any) a URL points to, in either form.
 pub fn page_of(url: &str) -> Option<InternalPage> {
     split_internal(url).and_then(|(host, _)| InternalPage::from_host(&host))
@@ -126,8 +172,17 @@ const CHROME_HTML: &str = include_str!("../ui/chrome/index.html");
 const CHROME_CSS: &str = include_str!("../ui/chrome/styles.css");
 const CHROME_JS: &str = include_str!("../ui/chrome/app.js");
 const PAGES_CSS: &str = include_str!("../ui/pages/pages.css");
-const NEWTAB_HTML: &str = include_str!("../ui/pages/newtab.html");
-const NEWTAB_JS: &str = include_str!("../ui/pages/newtab.js");
+const CHROME_NTP_JS: &str = include_str!("../ui/chrome/ntp.js");
+const OVERLAY_HTML: &str = include_str!("../ui/overlay/index.html");
+const OVERLAY_CSS: &str = include_str!("../ui/overlay/overlay.css");
+const OVERLAY_JS: &str = include_str!("../ui/overlay/overlay.js");
+const HISTORY_HTML: &str = include_str!("../ui/pages/history.html");
+const HISTORY_JS: &str = include_str!("../ui/pages/history.js");
+const BOOKMARKS_HTML: &str = include_str!("../ui/pages/bookmarks.html");
+const BOOKMARKS_JS: &str = include_str!("../ui/pages/bookmarks.js");
+const DOWNLOADS_HTML: &str = include_str!("../ui/pages/downloads.html");
+const DOWNLOADS_JS: &str = include_str!("../ui/pages/downloads.js");
+const LISTS_JS: &str = include_str!("../ui/pages/lists.js");
 const SETTINGS_HTML: &str = include_str!("../ui/pages/settings.html");
 const SETTINGS_JS: &str = include_str!("../ui/pages/settings.js");
 const ABOUT_HTML: &str = include_str!("../ui/pages/about.html");
@@ -141,9 +196,18 @@ const JS: &str = "text/javascript; charset=utf-8";
 
 /// Content Security Policy for every internal document: no inline scripts, no
 /// remote code, and no framing by other origins (blocks clickjacking).
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
-frame-ancestors 'none'";
+/// Images may also come from the favicon host (random-key cached icons).
+pub fn csp() -> String {
+    format!(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: {}; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+frame-ancestors 'none'",
+        favicon_origin()
+    )
+}
+
+/// CSP for favicons themselves: an SVG opened directly can run nothing.
+const FAVICON_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 /// Look up an asset for `page` at `path`. Shared assets are served on every
 /// host (including unknown ones, so the "not found" page can be translated).
@@ -155,6 +219,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         "/shared/tokens.css" => Some((Cow::Borrowed(TOKENS_CSS), CSS)),
         "/shared/common.js" => Some((Cow::Borrowed(COMMON_JS), JS)),
         "/shared/shortcuts.js" => Some((Cow::Borrowed(SHORTCUTS_JS), JS)),
+        "/shared/lists.js" => Some((Cow::Borrowed(LISTS_JS), JS)),
         "/i18n.js" => Some((Cow::Owned(i18n::script(lang)), JS)),
         _ => None,
     };
@@ -166,13 +231,20 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Chrome, "/" | "/index.html") => Some((CHROME_HTML, HTML)),
         (InternalPage::Chrome, "/styles.css") => Some((CHROME_CSS, CSS)),
         (InternalPage::Chrome, "/app.js") => Some((CHROME_JS, JS)),
-        (InternalPage::NewTab, "/" | "/index.html") => Some((NEWTAB_HTML, HTML)),
-        (InternalPage::NewTab, "/newtab.js") => Some((NEWTAB_JS, JS)),
+        (InternalPage::Chrome, "/ntp.js") => Some((CHROME_NTP_JS, JS)),
+        (InternalPage::Overlay, "/" | "/index.html") => Some((OVERLAY_HTML, HTML)),
+        (InternalPage::Overlay, "/overlay.css") => Some((OVERLAY_CSS, CSS)),
+        (InternalPage::Overlay, "/overlay.js") => Some((OVERLAY_JS, JS)),
         (InternalPage::Settings, "/" | "/index.html") => Some((SETTINGS_HTML, HTML)),
         (InternalPage::Settings, "/settings.js") => Some((SETTINGS_JS, JS)),
+        (InternalPage::History, "/" | "/index.html") => Some((HISTORY_HTML, HTML)),
+        (InternalPage::History, "/history.js") => Some((HISTORY_JS, JS)),
+        (InternalPage::Bookmarks, "/" | "/index.html") => Some((BOOKMARKS_HTML, HTML)),
+        (InternalPage::Bookmarks, "/bookmarks.js") => Some((BOOKMARKS_JS, JS)),
+        (InternalPage::Downloads, "/" | "/index.html") => Some((DOWNLOADS_HTML, HTML)),
+        (InternalPage::Downloads, "/downloads.js") => Some((DOWNLOADS_JS, JS)),
         (InternalPage::About, "/" | "/index.html") => Some((ABOUT_HTML, HTML)),
         (InternalPage::About, "/about.js") => Some((ABOUT_JS, JS)),
-        (InternalPage::NewTab | InternalPage::Settings | InternalPage::About, "/pages.css") => Some((PAGES_CSS, CSS)),
         _ => None,
     };
     found.map(|(body, mime)| (Cow::Borrowed(body), mime))
@@ -190,7 +262,7 @@ fn respond(status: StatusCode, mime: &str, body: Cow<'static, str>) -> Response<
         .header("X-Content-Type-Options", "nosniff")
         .header("Referrer-Policy", "no-referrer");
     if mime == HTML {
-        builder = builder.header("Content-Security-Policy", CSP).header("X-Frame-Options", "DENY");
+        builder = builder.header("Content-Security-Policy", csp()).header("X-Frame-Options", "DENY");
     }
     builder.body(bytes).unwrap_or_else(|e| {
         tracing::error!("failed to build protocol response: {e}");
@@ -211,6 +283,33 @@ pub fn handle(request: &Request<Vec<u8>>, lang: &str) -> Response<Cow<'static, [
     }
 }
 
+/// If `uri` is a favicon request, returns its key (validated).
+pub fn favicon_key_of(uri: &str) -> Option<String> {
+    let (host, path) = split_internal(uri)?;
+    if host != FAVICON_HOST {
+        return None;
+    }
+    let key = path.trim_start_matches('/').split(['?', '#']).next()?.to_string();
+    crate::favicons::is_valid_key(&key).then_some(key)
+}
+
+/// Response for a cached favicon (or 404).
+pub fn favicon_response(icon: Option<(String, Vec<u8>)>) -> Response<Cow<'static, [u8]>> {
+    let Some((mime, data)) = icon else {
+        return respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed(""));
+    };
+    let mime = if mime == "image/svg+xml" { "image/svg+xml" } else { "image/png" };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        // Keys never change meaning, but the icon behind a key can be refreshed.
+        .header(header::CACHE_CONTROL, "max-age=3600")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", FAVICON_CSP)
+        .body(Cow::Owned(data))
+        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&b""[..])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +324,8 @@ mod tests {
         assert_eq!(page_of(&s("://NewTab/")), Some(InternalPage::NewTab));
         assert_eq!(page_of(&format!("https://{PROTOCOL_SCHEME}.about/")), Some(InternalPage::About));
         assert_eq!(page_of(&format!("http://{PROTOCOL_SCHEME}.chrome/index.html")), Some(InternalPage::Chrome));
+        assert_eq!(page_of(&s("://history")), Some(InternalPage::History));
+        assert_eq!(page_of(&s("://overlay/")), Some(InternalPage::Overlay));
         assert_eq!(page_of(&s("://unknown")), None);
         assert!(is_internal(&s("://unknown")));
         assert_eq!(page_of("https://example.com/"), None);
@@ -249,7 +350,7 @@ mod tests {
 
     #[test]
     fn serves_pages_with_security_headers() {
-        for page in InternalPage::ALL {
+        for page in InternalPage::ALL.into_iter().filter(|p| *p != InternalPage::NewTab) {
             let res = get(&page.load_url());
             assert_eq!(res.status(), StatusCode::OK, "{page:?}");
             assert_eq!(res.headers()[header::CONTENT_TYPE], HTML);
@@ -265,8 +366,11 @@ mod tests {
         let res = get(&load_url_for("about", "/i18n.js"));
         assert!(String::from_utf8_lossy(res.body()).contains("MB_I18N"));
         // Chrome assets are not reachable from a tab page host and vice versa.
-        assert_eq!(get(&load_url_for("newtab", "/app.js")).status(), StatusCode::NOT_FOUND);
+        assert_eq!(get(&load_url_for("settings", "/app.js")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("chrome", "/settings.js")).status(), StatusCode::NOT_FOUND);
+        assert_eq!(get(&load_url_for("history", "/overlay.js")).status(), StatusCode::NOT_FOUND);
+        // The New Tab page is drawn by the top bar: nothing to load in a tab.
+        assert_eq!(get(&load_url_for("newtab", "/")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("nope", "/")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("settings", "/../../etc/passwd")).status(), StatusCode::NOT_FOUND);
     }
@@ -276,12 +380,20 @@ mod tests {
         for (name, body) in [
             ("chrome/index.html", CHROME_HTML),
             ("chrome/app.js", CHROME_JS),
-            ("pages/newtab.html", NEWTAB_HTML),
+            ("chrome/ntp.js", CHROME_NTP_JS),
+            ("overlay/index.html", OVERLAY_HTML),
+            ("overlay/overlay.js", OVERLAY_JS),
             ("pages/settings.html", SETTINGS_HTML),
             ("pages/about.html", ABOUT_HTML),
             ("pages/settings.js", SETTINGS_JS),
-            ("pages/newtab.js", NEWTAB_JS),
             ("pages/about.js", ABOUT_JS),
+            ("pages/history.html", HISTORY_HTML),
+            ("pages/history.js", HISTORY_JS),
+            ("pages/bookmarks.html", BOOKMARKS_HTML),
+            ("pages/bookmarks.js", BOOKMARKS_JS),
+            ("pages/downloads.html", DOWNLOADS_HTML),
+            ("pages/downloads.js", DOWNLOADS_JS),
+            ("pages/lists.js", LISTS_JS),
             ("shared/common.js", COMMON_JS),
             ("pages/notfound.html", NOT_FOUND_HTML),
             ("pages/notfound.js", NOT_FOUND_JS),
@@ -292,8 +404,30 @@ mod tests {
     }
 
     #[test]
+    fn favicon_urls_are_validated() {
+        let key = "0123456789abcdef";
+        assert_eq!(favicon_key_of(&favicon_url(key)).as_deref(), Some(key));
+        assert_eq!(favicon_key_of(&load_url_for("favicon", "/../../etc/passwd")), None);
+        assert_eq!(favicon_key_of(&load_url_for("settings", "/0123456789abcdef")), None);
+        let res = favicon_response(Some(("image/svg+xml".into(), b"<svg/>".to_vec())));
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert!(res.headers()["Content-Security-Policy"].to_str().unwrap().contains("sandbox"));
+        assert_eq!(favicon_response(None).status(), StatusCode::NOT_FOUND);
+        assert!(csp().contains(&favicon_origin()));
+    }
+
+    #[test]
     fn html_has_no_inline_scripts() {
-        for body in [CHROME_HTML, NEWTAB_HTML, SETTINGS_HTML, ABOUT_HTML, NOT_FOUND_HTML] {
+        for body in [
+            CHROME_HTML,
+            OVERLAY_HTML,
+            SETTINGS_HTML,
+            HISTORY_HTML,
+            BOOKMARKS_HTML,
+            DOWNLOADS_HTML,
+            ABOUT_HTML,
+            NOT_FOUND_HTML,
+        ] {
             for (i, _) in body.match_indices("<script") {
                 let tag_end = body[i..].find('>').unwrap() + i;
                 assert!(body[i..tag_end].contains("src="), "inline <script> would be blocked by the CSP");

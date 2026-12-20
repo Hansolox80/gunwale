@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title></title>
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/pages.css">
+  <link rel="stylesheet" href="/shared/pages.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/settings.js" defer></script>
@@ -26,6 +26,10 @@
         <a href="#privacy" data-section="privacy">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5 3.5 4.3v3.4c0 2.9 1.9 5 4.5 5.8 2.6-.8 4.5-2.9 4.5-5.8V4.3Z"/></svg>
           <span data-i18n="settings.nav.privacy"></span>
+        </a>
+        <a href="#downloads" data-section="downloads">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M3 13h10"/></svg>
+          <span data-i18n="settings.nav.downloads"></span>
         </a>
         <a href="#about" data-section="about">
           <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.3v3.5M8 5.2v.01"/></svg>
@@ -108,6 +112,13 @@
           <label class="setting">
             <div class="text"><div class="label" data-i18n="settings.appearance.showBadge"></div></div>
             <input type="checkbox" class="switch" data-bind="appearance.showNewTabBadge">
+          </label>
+          <label class="setting">
+            <div class="text">
+              <div class="label" data-i18n="settings.appearance.showBookmarksBar"></div>
+              <div class="hint" data-i18n="settings.appearance.showBookmarksBarHint"></div>
+            </div>
+            <input type="checkbox" class="switch" data-bind="appearance.showBookmarksBar">
           </label>
         </div>
       </section>
@@ -227,16 +238,55 @@
             </div>
             <input type="checkbox" class="switch" data-bind="privacy.adBlocker">
           </label>
+          <div class="setting stack" data-requires="privacy.adBlocker">
+            <div class="text">
+              <div class="label" data-i18n="settings.privacy.pausedSites"></div>
+              <div class="hint" data-i18n="settings.privacy.pausedSitesHint"></div>
+            </div>
+            <ul class="chips" id="paused-sites"></ul>
+          </div>
         </div>
 
         <div class="group-title" data-i18n="settings.privacy.data"></div>
         <div class="card">
-          <div class="setting">
+          <div class="setting stack">
             <div class="text">
               <div class="label" data-i18n="settings.privacy.clearData"></div>
-              <div class="hint" data-i18n="settings.privacy.clearDataHint"></div>
+              <div class="hint" id="clear-hint" data-i18n="settings.privacy.clearDataHint"></div>
             </div>
-            <button class="btn danger" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
+            <div class="checks" id="clear-kinds">
+              <label><input type="checkbox" class="check" value="history" checked><span data-i18n="settings.privacy.clearHistory"></span></label>
+              <label><input type="checkbox" class="check" value="cache" checked><span data-i18n="settings.privacy.clearCache"></span></label>
+              <label><input type="checkbox" class="check" value="cookies"><span data-i18n="settings.privacy.clearCookies"></span></label>
+              <label><input type="checkbox" class="check" value="downloads"><span data-i18n="settings.privacy.clearDownloads"></span></label>
+            </div>
+            <div class="actions-row">
+              <button class="btn danger" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Downloads -->
+      <section class="section" id="downloads" hidden>
+        <header>
+          <h2 data-i18n="settings.downloads.title"></h2>
+        </header>
+
+        <div class="card">
+          <div class="setting stack">
+            <div class="text">
+              <div class="label" data-i18n="settings.downloads.folder"></div>
+              <div class="hint" id="folder-hint" data-i18n="settings.downloads.folderHint"></div>
+            </div>
+            <input class="field" id="download-folder" type="text" spellcheck="false" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="group-title" data-i18n="settings.downloads.history"></div>
+        <div class="card">
+          <div class="setting">
+            <div class="links-row" id="page-links"></div>
           </div>
         </div>
       </section>

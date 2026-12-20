@@ -1,6 +1,10 @@
 /* Top bar. Heights MUST match Appearance::chrome_height() in src/config.rs:
      Standard + Comfortable: 40 + 42 = 82    Standard + Compact: 34 + 36 = 70
-     Compact  + Comfortable: 44              Compact  + Compact: 38          */
+     Compact  + Comfortable: 44              Compact  + Compact: 38
+     Bookmarks bar (optional): +30 comfortable / +26 compact.
+   The exact height also arrives in every state update (#top is sized from it).
+   While the active tab shows the New Tab page this web view fills the window
+   and #ntp is drawn below the bar. */
 
 :root {
   --tab-row-h: 40px;
@@ -10,6 +14,8 @@
   --tab-h: 30px;
   --gap: 6px;
   --pad-x: 8px;
+  --bm-row-h: 30px;
+  --chrome-h: 82px;
 }
 
 :root[data-density="compact"] {
@@ -20,6 +26,8 @@
   --tab-h: 26px;
   --gap: 4px;
   --pad-x: 6px;
+  --bm-row-h: 26px;
+  --chrome-h: 70px;
 }
 
 html,
@@ -31,13 +39,24 @@ body {
   -webkit-user-select: none;
 }
 
-#bar {
+#top {
   position: relative;
-  height: 100%;
+  height: var(--chrome-h);
   display: flex;
   flex-direction: column;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+#bar {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+:root[data-fullscreen] #top {
+  display: none;
 }
 
 .row {
@@ -54,7 +73,8 @@ body {
 }
 
 #tool-row {
-  height: calc(var(--tool-row-h) - 1px);
+  flex: 1 1 auto;
+  min-height: 0;
   padding-bottom: 2px;
 }
 
@@ -162,7 +182,7 @@ body {
   height: var(--tab-h);
   width: 200px;
   flex: 0 1 auto;
-  min-width: 72px;
+  min-width: 96px;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -211,6 +231,37 @@ body {
   background: hsl(var(--hue, 220) 18% 26%);
 }
 
+.tab-icon {
+  position: relative;
+  overflow: hidden;
+}
+
+.tab-icon.has-img {
+  background: transparent;
+}
+
+.tab-icon img {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+
+.tab-icon img.ready {
+  opacity: 1;
+}
+
+.tab-icon.has-img.img-ok .mono-letter {
+  opacity: 0;
+}
+
+.mono-letter {
+  transition: opacity var(--ease);
+}
+
 .tab-icon.internal {
   background: var(--accent-soft);
   color: var(--accent);
@@ -228,9 +279,14 @@ body {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: var(--text-sm);
-  /* Fade long titles instead of cutting them hard. */
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent);
+}
+
+/* Fade long titles instead of cutting them hard, but only titles that
+   actually overflow (set from JS), so short titles stay crisp. */
+.tab-title.overflow {
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
 }
 
 .tab-close {
@@ -261,6 +317,62 @@ body {
 .tab-close:hover {
   background: var(--bg-active);
   color: var(--text-primary);
+}
+
+/* Sound indicator: click to mute/unmute. */
+.tab-audio {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.tab-audio .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.tab-audio:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.tab-audio.muted {
+  color: var(--text-tertiary);
+}
+
+.tab.pinned .tab-audio {
+  position: absolute;
+  right: -2px;
+  top: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-chrome);
+}
+
+.tab.pinned .tab-audio .icon {
+  width: 10px;
+  height: 10px;
+}
+
+/* Drag to reorder: the dragged tab follows the pointer. */
+.tab.dragging {
+  z-index: 2;
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  pointer-events: none;
+}
+
+#tabs.reordering .tab:not(.dragging) {
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
 }
 
 /* Sleeping tabs: dimmed title + small moon badge on the icon. */
@@ -383,6 +495,154 @@ body {
   color: var(--accent);
 }
 
+/* Buttons inside the address bar: zoom badge, blocker shield, star. */
+.omni-btn {
+  height: calc(var(--ctl-h) - 8px);
+  min-width: calc(var(--ctl-h) - 8px);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-right: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.omni-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.omni-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.omni-btn + .omni-btn {
+  margin-left: 2px;
+}
+
+.badge-btn {
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+#shield.active {
+  color: var(--text-secondary);
+}
+
+#shield.active.blocking {
+  color: var(--accent);
+}
+
+#shield.paused {
+  color: var(--text-tertiary);
+}
+
+#shield.paused .icon {
+  opacity: 0.6;
+}
+
+#star.on {
+  color: var(--accent);
+}
+
+#star.on .icon {
+  fill: currentColor;
+}
+
+/* Downloads button with a progress ring. */
+#downloads {
+  position: relative;
+}
+
+#downloads .ring {
+  position: absolute;
+  inset: calc(50% - 11px) auto auto calc(50% - 11px);
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  stroke-dasharray: 53.4;
+  stroke-dashoffset: 53.4;
+  opacity: 0;
+}
+
+#downloads.active .ring {
+  opacity: 1;
+}
+
+#downloads.active {
+  color: var(--accent);
+}
+
+/* ---------- Bookmarks bar ---------- */
+
+#bookmarks-bar {
+  flex: none;
+  height: calc(var(--bm-row-h) - 1px);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--pad-x) 3px;
+  overflow: hidden;
+}
+
+.bm {
+  height: calc(var(--bm-row-h) - 6px);
+  max-width: 180px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.bm:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.bm span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bm .tab-icon {
+  width: 14px;
+  height: 14px;
+  font-size: 9px;
+}
+
+.bm .tab-icon img {
+  width: 14px;
+  height: 14px;
+}
+
+.bm-empty {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  padding-left: 4px;
+}
+
 /* ---------- Progress (2px, accent) ---------- */
 
 #progress {
@@ -411,7 +671,6 @@ body {
   align-items: center;
   gap: var(--gap);
   padding: 0 var(--pad-x);
-  height: var(--single-row-h);
 }
 
 :root[data-layout="compact"] .row {
@@ -424,8 +683,299 @@ body {
 :root[data-layout="compact"] #new-tab { order: 4; }
 :root[data-layout="compact"] #tab-spacer { order: 5; }
 :root[data-layout="compact"] #sleep-indicator { order: 6; }
-:root[data-layout="compact"] #settings { order: 7; }
+:root[data-layout="compact"] #downloads { order: 7; }
+:root[data-layout="compact"] #settings { order: 8; }
 
 :root[data-layout="compact"] .tab {
   width: 170px;
+}
+
+/* ---------- New Tab page (only while this view fills the window) ---------- */
+
+#ntp {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--chrome-h);
+  bottom: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16vh 24px 32px;
+  background: var(--bg-page);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:root[data-fullscreen] #ntp {
+  top: 0;
+}
+
+#ntp .wordmark {
+  margin-bottom: 26px;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+#ntp .search {
+  width: min(620px, 100%);
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  transition: border-color var(--ease);
+}
+
+#ntp .search:hover {
+  border-color: var(--border-strong);
+}
+
+#ntp .search:focus-within {
+  border-color: rgba(var(--accent-rgb), 0.7);
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.12);
+}
+
+#ntp .search .icon {
+  color: var(--text-tertiary);
+}
+
+#ntp .search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-lg);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#ntp .search input:focus {
+  box-shadow: none;
+}
+
+#ntp .search input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.links-header {
+  width: min(620px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 44px 0 10px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ghost-btn,
+.primary-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  white-space: nowrap;
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+.ghost-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.primary-btn {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.primary-btn:hover {
+  opacity: 0.9;
+}
+
+.links-header .ghost-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.links {
+  width: min(620px, 100%);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.link {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
+}
+
+.link:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.link .mono {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: hsl(var(--hue, 220) 20% 22%);
+  color: hsl(var(--hue, 220) 60% 82%);
+  font-weight: 650;
+  font-size: 15px;
+}
+
+.link .mono img {
+  position: absolute;
+  inset: 9px;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+
+.link .mono.img-ok {
+  background: var(--bg-active);
+}
+
+.link .mono.img-ok img {
+  opacity: 1;
+}
+
+.link .mono.img-ok .mono-letter {
+  opacity: 0;
+}
+
+.link .name {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-sm);
+}
+
+.link.add .mono {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.link .remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.link .remove .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.link-form {
+  width: min(620px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1.6fr auto auto;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.link-form .field {
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color var(--ease);
+}
+
+.link-form .field:focus {
+  border-color: rgba(var(--accent-rgb), 0.7);
+}
+
+.link-form .field.invalid {
+  border-color: var(--danger);
+}
+
+/* One pill: moon + text, a single border (no nested bordered element). */
+.ntp-badge {
+  margin-top: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.ntp-badge .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+
+/* Keep at least 40px between the links and the badge at the bottom. */
+#ntp .links,
+#ntp .link-form {
+  margin-bottom: 40px;
+}
+
+#ntp .links:has(+ .link-form:not([hidden])) {
+  margin-bottom: 0;
 }

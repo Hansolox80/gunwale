@@ -4,14 +4,52 @@
 //! in a `gtk::Fixed`, which lets us position several of them freely. The Fixed
 //! sits inside a `ScrolledWindow` with `External` policy so the children's size
 //! requests never stop the window from being resized smaller.
+//!
+//! Engine features used natively (no per-request work in Rust where WebKit
+//! can do it itself):
+//! * **Content blocker**: the rule list is compiled once into a WebKit
+//!   `UserContentFilter`, cached on disk by a `UserContentFilterStore`, and
+//!   attached to each tab's user content manager (removed on paused sites).
+//! * **Downloads**: one `download-started` handler on the shared context.
+//! * **Popups**: `window.open()` with a size gets a small related window that
+//!   keeps `window.opener` (OAuth sign-in flows); plain links open as tabs.
+//! * **Audio**, **mute**, **Ctrl+Scroll** zoom and selective data clearing.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, CString, c_char};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gtk::prelude::*;
+use gtk::{gdk, glib};
 use tao::dpi::LogicalPosition;
 use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix};
+use webkit2gtk::ffi as wk;
+use webkit2gtk::{
+    CacheModel, DownloadExt, LoadEvent, NavigationType, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt,
+    WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
+};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::EngineOptions;
+use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal};
+use crate::adblock;
+use crate::config::Paths;
+
+/// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
+pub const NATIVE_POPUPS: bool = true;
+/// Downloads are handled natively on the shared context.
+pub const NATIVE_DOWNLOADS: bool = true;
+/// Web views have no window of their own inside the `gtk::Fixed`: they are
+/// drawn in the order they were added, so a view can't be raised. The
+/// overlay is recreated instead when a tab view was added after it.
+pub const CAN_RAISE: bool = false;
+/// Ads and trackers are blocked natively (WebKit content filters).
+pub const CONTENT_BLOCKING: bool = true;
+/// WebKit does not report requests its content filter blocked, so the
+/// per-page counter comes from a scan of the page's resources.
+pub const BLOCK_COUNT_PROBE: bool = true;
 
 pub struct WebViewHost {
     fixed: gtk::Fixed,
@@ -57,6 +95,12 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, _options: EngineOptions) -
     builder
 }
 
+/// Internal pages and the overlay share the top bar's web process instead of
+/// starting one of their own (each WebKit web process costs ~60 MB).
+pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
+    builder.with_related_view(chrome.webview())
+}
+
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;
     let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
@@ -65,4 +109,651 @@ pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPo
 
 pub fn set_background(_view: &WebView, _background: bool) {
     // WebKitGTK throttles hidden views on its own.
+}
+
+/// Bring a child web view above its siblings (the overlay).
+pub fn raise(_view: &WebView) {
+    // See CAN_RAISE.
+}
+
+/// Give a view the keyboard focus. A view that was just made visible is not
+/// mapped yet, so GTK would ignore the request: retry once GTK is idle.
+pub fn focus_view(view: &WebView) {
+    let wv = view.webview();
+    wv.grab_focus();
+    glib::idle_add_local_once(move || wv.grab_focus());
+}
+
+/// Open a downloaded file with its default application.
+pub fn open_path(path: &Path) -> bool {
+    spawn_detached("xdg-open", &[path.as_os_str()])
+}
+
+/// Show a downloaded file in the file manager (its folder, at least).
+pub fn reveal_path(path: &Path) -> bool {
+    // org.freedesktop.FileManager1 selects the file where supported.
+    let uri = format!("file://{}", path.display());
+    let ok = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.FileManager1",
+            "--type=method_call",
+            "/org/freedesktop/FileManager1",
+            "org.freedesktop.FileManager1.ShowItems",
+            &format!("array:string:{uri}"),
+            "string:",
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    ok || path.parent().is_some_and(|dir| spawn_detached("xdg-open", &[dir.as_os_str()]))
+}
+
+fn spawn_detached(program: &str, args: &[&std::ffi::OsStr]) -> bool {
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("could not run {program}: {e}");
+            false
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Content filter (WebKit UserContentFilterStore, via FFI: not in the bindings)
+// ---------------------------------------------------------------------------
+
+/// Owned reference to a compiled `WebKitUserContentFilter`.
+struct Filter(*mut wk::WebKitUserContentFilter);
+
+impl Drop for Filter {
+    fn drop(&mut self) {
+        // SAFETY: we own one reference, taken when the filter was loaded/saved.
+        unsafe { wk::webkit_user_content_filter_unref(self.0) };
+    }
+}
+
+struct FilterStore(*mut wk::WebKitUserContentFilterStore);
+
+impl Drop for FilterStore {
+    fn drop(&mut self) {
+        // SAFETY: the store is a GObject we created and own.
+        unsafe { glib::gobject_ffi::g_object_unref(self.0.cast()) };
+    }
+}
+
+/// A tab registered with the engine (for filter updates).
+struct TabEntry {
+    view: glib::WeakRef<webkit2gtk::WebView>,
+    filter_active: Rc<dyn Fn(&str) -> bool>,
+    /// Whether our filter is currently attached to its content manager.
+    attached: Cell<bool>,
+}
+
+#[derive(Default)]
+struct FilterState {
+    filter: Option<Filter>,
+    tabs: Vec<TabEntry>,
+}
+
+impl FilterState {
+    fn prune(&mut self) {
+        self.tabs.retain(|t| t.view.upgrade().is_some());
+    }
+
+    /// Attach or detach the filter on one tab to match its current page.
+    fn apply(&self, entry: &TabEntry, page_url: &str) {
+        let Some(filter) = &self.filter else { return };
+        let Some(view) = entry.view.upgrade() else { return };
+        let Some(manager) = view.user_content_manager() else { return };
+        let want = (entry.filter_active)(page_url);
+        if want == entry.attached.get() {
+            return;
+        }
+        if want {
+            use glib::translate::ToGlibPtr;
+            let ptr: *mut wk::WebKitUserContentManager = manager.to_glib_none().0;
+            // SAFETY: both pointers are live; the manager takes its own reference.
+            unsafe { wk::webkit_user_content_manager_add_filter(ptr, filter.0) };
+        } else {
+            manager.remove_all_filters();
+        }
+        entry.attached.set(want);
+    }
+
+    fn apply_all(&self) {
+        for entry in &self.tabs {
+            let url = entry.view.upgrade().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
+            self.apply(entry, &url);
+        }
+    }
+}
+
+type SharedFilter = Rc<RefCell<FilterState>>;
+
+/// Context passed through the C async callbacks.
+struct LoadCtx {
+    store: Rc<FilterStore>,
+    state: SharedFilter,
+    identifier: CString,
+    rules: &'static str,
+}
+
+unsafe extern "C" fn on_filter_loaded(
+    _source: *mut glib::gobject_ffi::GObject,
+    result: *mut gtk::gio::ffi::GAsyncResult,
+    data: glib::ffi::gpointer,
+) {
+    // SAFETY: `data` is the Box<LoadCtx> leaked in `start_filter_load`.
+    let ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
+    let mut error = std::ptr::null_mut();
+    // SAFETY: valid store and result from GIO.
+    let filter = unsafe { wk::webkit_user_content_filter_store_load_finish(ctx.store.0, result, &mut error) };
+    if !error.is_null() {
+        // SAFETY: we own the error.
+        unsafe { glib::ffi::g_error_free(error) };
+    }
+    if filter.is_null() {
+        // Not cached yet (first run or a new list): compile and save it.
+        compile_filter(*ctx);
+        return;
+    }
+    tracing::debug!("content filter loaded from cache");
+    install_filter(&ctx.state, Filter(filter));
+    remove_stale_filters(&ctx.store, &ctx.identifier);
+}
+
+fn compile_filter(ctx: LoadCtx) {
+    let started = std::time::Instant::now();
+    let json = adblock::content_blocker_json(ctx.rules);
+    tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+    // SAFETY: g_bytes_new copies the buffer.
+    let bytes = unsafe { glib::ffi::g_bytes_new(json.as_ptr().cast(), json.len()) };
+    let store = ctx.store.0;
+    let identifier = ctx.identifier.as_ptr();
+    let data = Box::into_raw(Box::new(ctx));
+    // SAFETY: store and identifier stay alive inside the leaked context until
+    // the callback runs; WebKit takes its own reference to `bytes`.
+    unsafe {
+        wk::webkit_user_content_filter_store_save(
+            store,
+            identifier,
+            bytes,
+            std::ptr::null_mut(),
+            Some(on_filter_saved),
+            data.cast(),
+        );
+        glib::ffi::g_bytes_unref(bytes);
+    }
+}
+
+unsafe extern "C" fn on_filter_saved(
+    _source: *mut glib::gobject_ffi::GObject,
+    result: *mut gtk::gio::ffi::GAsyncResult,
+    data: glib::ffi::gpointer,
+) {
+    // SAFETY: `data` is the Box<LoadCtx> leaked in `compile_filter`.
+    let ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
+    let mut error = std::ptr::null_mut();
+    // SAFETY: valid store and result from GIO.
+    let filter = unsafe { wk::webkit_user_content_filter_store_save_finish(ctx.store.0, result, &mut error) };
+    if !error.is_null() {
+        // SAFETY: the error is a valid GError we own.
+        let message = unsafe { CStr::from_ptr((*error).message) }.to_string_lossy().into_owned();
+        tracing::error!("the content blocker could not be compiled: {message}");
+        // SAFETY: we own the error.
+        unsafe { glib::ffi::g_error_free(error) };
+    }
+    if filter.is_null() {
+        return;
+    }
+    tracing::info!("content blocker compiled and cached");
+    install_filter(&ctx.state, Filter(filter));
+    remove_stale_filters(&ctx.store, &ctx.identifier);
+}
+
+fn install_filter(state: &SharedFilter, filter: Filter) {
+    let mut s = state.borrow_mut();
+    s.filter = Some(filter);
+    s.prune();
+    s.apply_all();
+}
+
+struct StaleCtx {
+    store: Rc<FilterStore>,
+    keep: CString,
+}
+
+/// Delete compiled filters left over from older rule lists.
+fn remove_stale_filters(store: &Rc<FilterStore>, keep: &CStr) {
+    let ctx = Box::new(StaleCtx { store: Rc::clone(store), keep: keep.to_owned() });
+    // SAFETY: the context is reclaimed in the callback.
+    unsafe {
+        wk::webkit_user_content_filter_store_fetch_identifiers(
+            store.0,
+            std::ptr::null_mut(),
+            Some(on_identifiers),
+            Box::into_raw(ctx).cast(),
+        );
+    }
+}
+
+unsafe extern "C" fn on_identifiers(
+    _source: *mut glib::gobject_ffi::GObject,
+    result: *mut gtk::gio::ffi::GAsyncResult,
+    data: glib::ffi::gpointer,
+) {
+    // SAFETY: leaked in `remove_stale_filters`.
+    let ctx = unsafe { Box::from_raw(data.cast::<StaleCtx>()) };
+    // SAFETY: valid store/result; returns a NULL-terminated strv we own.
+    let ids = unsafe { wk::webkit_user_content_filter_store_fetch_identifiers_finish(ctx.store.0, result) };
+    if ids.is_null() {
+        return;
+    }
+    let mut i = 0;
+    loop {
+        // SAFETY: walking a NULL-terminated array of C strings.
+        let id = unsafe { *ids.add(i) };
+        if id.is_null() {
+            break;
+        }
+        // SAFETY: `id` is a valid C string inside the strv.
+        let name = unsafe { CStr::from_ptr(id) };
+        if name != ctx.keep.as_c_str() {
+            tracing::debug!("removing old content filter {name:?}");
+            // SAFETY: fire-and-forget removal; no callback data.
+            unsafe {
+                wk::webkit_user_content_filter_store_remove(
+                    ctx.store.0,
+                    id,
+                    std::ptr::null_mut(),
+                    None,
+                    std::ptr::null_mut(),
+                )
+            };
+        }
+        i += 1;
+    }
+    // SAFETY: frees the strv returned above.
+    unsafe { glib::ffi::g_strfreev(ids) };
+}
+
+fn start_filter_load(filters_dir: &Path, state: SharedFilter) {
+    if let Err(e) = std::fs::create_dir_all(filters_dir) {
+        tracing::warn!("could not create {}: {e}", filters_dir.display());
+    }
+    let Ok(path) = CString::new(filters_dir.to_string_lossy().as_bytes()) else { return };
+    // SAFETY: returns a new GObject reference we own.
+    let store = unsafe { wk::webkit_user_content_filter_store_new(path.as_ptr()) };
+    if store.is_null() {
+        tracing::error!("could not create the content filter store");
+        return;
+    }
+    let rules = adblock::BUILTIN_RULES;
+    let Ok(identifier) = CString::new(adblock::fingerprint(rules)) else { return };
+    let ctx = Box::new(LoadCtx { store: Rc::new(FilterStore(store)), state, identifier, rules });
+    let store_ptr = ctx.store.0;
+    let id_ptr = ctx.identifier.as_ptr();
+    // SAFETY: the context (owning store and identifier) lives until the callback.
+    unsafe {
+        wk::webkit_user_content_filter_store_load(
+            store_ptr,
+            id_ptr as *const c_char,
+            std::ptr::null_mut(),
+            Some(on_filter_loaded),
+            Box::into_raw(ctx).cast(),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Engine
+// ---------------------------------------------------------------------------
+
+/// Cache model, chosen from the benchmarks (see `benchmarks/README.md`).
+/// `MB_CACHE_MODEL=viewer|browser|document` overrides it for measurements.
+fn cache_model() -> CacheModel {
+    match std::env::var("MB_CACHE_MODEL").as_deref() {
+        Ok("viewer") => CacheModel::DocumentViewer,
+        Ok("browser") => CacheModel::WebBrowser,
+        Ok("document") => CacheModel::DocumentBrowser,
+        _ => CacheModel::DocumentBrowser,
+    }
+}
+
+pub struct Engine {
+    context: Option<webkit2gtk::WebContext>,
+    filter: SharedFilter,
+}
+
+impl Engine {
+    /// Per-window engine setup. `chrome` is the top bar (its context is the
+    /// shared profile context).
+    pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks) -> Self {
+        let context = chrome.webview().context();
+        if let Some(ctx) = &context {
+            ctx.set_cache_model(cache_model());
+            connect_downloads(ctx, downloads);
+        }
+        let filter: SharedFilter = Rc::default();
+        start_filter_load(&paths.filters_dir(), Rc::clone(&filter));
+        Self { context, filter }
+    }
+
+    /// Install native hooks on a website tab.
+    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+        let wv = view.webview();
+        tune_settings(&wv);
+        route_downloads(&wv);
+
+        // Content filter: attach/detach per page (paused sites).
+        let entry = TabEntry {
+            view: wv.downgrade(),
+            filter_active: Rc::clone(&hooks.filter_active),
+            attached: Cell::new(false),
+        };
+        {
+            let mut state = self.filter.borrow_mut();
+            state.prune();
+            state.tabs.push(entry);
+        }
+        let filter = Rc::clone(&self.filter);
+        wv.connect_load_changed(move |wv, event| {
+            if matches!(event, LoadEvent::Started | LoadEvent::Redirected | LoadEvent::Committed) {
+                let url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
+                let state = filter.borrow();
+                if let Some(entry) = state.tabs.iter().find(|t| t.view.upgrade().as_ref() == Some(wv)) {
+                    state.apply(entry, &url);
+                }
+            }
+        });
+
+        // Audio.
+        let signal = Rc::clone(&hooks.signal);
+        wv.connect_is_playing_audio_notify(move |wv| signal(TabSignal::PlayingAudio(wv.is_playing_audio())));
+
+        // Ctrl+Scroll zoom (smooth and discrete wheels).
+        let signal = Rc::clone(&hooks.signal);
+        wv.add_events(gdk::EventMask::SCROLL_MASK | gdk::EventMask::SMOOTH_SCROLL_MASK);
+        wv.connect_scroll_event(move |_, event| {
+            if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            let step = match event.direction() {
+                gdk::ScrollDirection::Up => 1,
+                gdk::ScrollDirection::Down => -1,
+                gdk::ScrollDirection::Smooth => {
+                    let (_, dy) = event.delta();
+                    if dy < 0.0 {
+                        1
+                    } else if dy > 0.0 {
+                        -1
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            };
+            if step != 0 {
+                signal(TabSignal::ZoomStep(step));
+            }
+            glib::Propagation::Stop
+        });
+
+        // window.close() from the page (wry destroys the widget itself).
+        let signal = Rc::clone(&hooks.signal);
+        wv.connect_close(move |_| signal(TabSignal::CloseRequested));
+
+        // New windows: links open as tabs; scripted popups get a real window.
+        let signal = Rc::clone(&hooks.signal);
+        wv.connect_create(move |wv, action| on_create(wv, action, &signal));
+    }
+
+    /// Re-evaluate the content filter on every tab (blocker switched on/off,
+    /// or a site paused/resumed).
+    pub fn refresh_filters(&self) {
+        let mut state = self.filter.borrow_mut();
+        state.prune();
+        state.apply_all();
+    }
+
+    pub fn set_muted(&self, view: &WebView, muted: bool) {
+        view.webview().set_is_muted(muted);
+    }
+
+    /// Remove engine data. `done(success)` may run on another thread.
+    pub fn clear_data(&self, _chrome: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+        let Some(manager) = self.context.as_ref().and_then(|c| c.website_data_manager()) else {
+            done(false);
+            return;
+        };
+        let mut types = WebsiteDataTypes::empty();
+        if kinds.cache {
+            types |= WebsiteDataTypes::MEMORY_CACHE
+                | WebsiteDataTypes::DISK_CACHE
+                | WebsiteDataTypes::OFFLINE_APPLICATION_CACHE
+                | WebsiteDataTypes::DOM_CACHE
+                | WebsiteDataTypes::SERVICE_WORKER_REGISTRATIONS;
+        }
+        if kinds.cookies {
+            types |= WebsiteDataTypes::COOKIES
+                | WebsiteDataTypes::LOCAL_STORAGE
+                | WebsiteDataTypes::SESSION_STORAGE
+                | WebsiteDataTypes::INDEXEDDB_DATABASES
+                | WebsiteDataTypes::WEBSQL_DATABASES
+                | WebsiteDataTypes::HSTS_CACHE
+                | WebsiteDataTypes::PLUGIN_DATA
+                | WebsiteDataTypes::DEVICE_ID_HASH_SALT
+                | WebsiteDataTypes::ITP;
+        }
+        if types.is_empty() {
+            done(true);
+            return;
+        }
+        manager.clear(types, glib::TimeSpan::from_seconds(0), None::<&gtk::gio::Cancellable>, move |result| {
+            if let Err(e) = &result {
+                tracing::warn!("clearing browsing data failed: {e}");
+            }
+            done(result.is_ok());
+        });
+    }
+}
+
+/// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings.
+fn tune_settings(wv: &webkit2gtk::WebView) {
+    if let Some(settings) = WebViewExt::settings(wv) {
+        settings.set_enable_hyperlink_auditing(false);
+        settings.set_enable_html5_database(false);
+        settings.set_enable_offline_web_application_cache(false);
+        settings.set_enable_back_forward_navigation_gestures(true);
+        settings.set_enable_smooth_scrolling(true);
+    }
+}
+
+/// `create` signal: `target="_blank"` links become tabs; `window.open()`
+/// becomes a small window if the page asked for a sized popup (sign-in
+/// flows), otherwise a tab.
+fn on_create(
+    opener: &webkit2gtk::WebView,
+    action: &webkit2gtk::NavigationAction,
+    signal: &Rc<dyn Fn(TabSignal)>,
+) -> Option<gtk::Widget> {
+    let action = action.clone();
+    let url = action.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+    if action.navigation_type() == NavigationType::LinkClicked {
+        if !url.is_empty() {
+            signal(TabSignal::OpenTab(url));
+        }
+        return None;
+    }
+    Some(create_popup(opener, Rc::clone(signal), url).upcast())
+}
+
+/// A scripted popup. It shares the opener's web process (and content filter),
+/// so `window.opener` keeps working. Shown once WebKit knows the requested
+/// window features; a plain `window.open(url)` turns into a tab instead.
+fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>, requested: String) -> webkit2gtk::WebView {
+    let popup = webkit2gtk::WebView::with_related_view(opener);
+    let toplevel = opener.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+    let opener_size = (opener.allocated_width(), opener.allocated_height());
+    let tab_signal = Rc::clone(&signal);
+    popup.connect_ready_to_show(move |popup| {
+        let (mut width, mut height) = (520, 640);
+        let mut sized = false;
+        if let Some(props) = popup.window_properties() {
+            let geometry = props.geometry();
+            if geometry.width() > 100 && geometry.height() > 100 {
+                width = geometry.width().min(1600);
+                height = geometry.height().min(1200);
+                // A plain `window.open(url)` reports the opener's own size
+                // and every bar visible; a popup asks for less.
+                let smaller = geometry.width() + 8 < opener_size.0 || geometry.height() + 8 < opener_size.1;
+                sized = smaller;
+            }
+            sized |= !(props.is_toolbar_visible() && props.is_menubar_visible() && props.is_locationbar_visible());
+        }
+        // The popup has not committed a page yet: the requested address is
+        // the one to open.
+        let url = popup.uri().map(|u| u.to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| requested.clone());
+        if !sized && (url.starts_with("http://") || url.starts_with("https://")) {
+            popup.stop_loading();
+            tab_signal(TabSignal::OpenTab(url));
+            // SAFETY: the popup was never shown; destroying it frees it.
+            unsafe { popup.destroy() };
+            return;
+        }
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_default_size(width, height);
+        if let Some(parent) = &toplevel {
+            window.set_transient_for(Some(parent));
+            window.set_position(gtk::WindowPosition::CenterOnParent);
+        }
+        window.add(popup);
+        let w = window.clone();
+        popup.connect_close(move |_| w.close());
+        let w = window.clone();
+        popup.connect_title_notify(move |p| w.set_title(p.title().as_deref().unwrap_or("")));
+        window.show_all();
+    });
+    // Nested popups from the popup itself.
+    popup.connect_create(move |p, action| on_create(p, action, &signal));
+    popup
+}
+
+// File names announced by responses we sent to the download manager, by URL.
+// WebKitGTK picks the destination itself for these (it never asks
+// `decide-destination`), so the name is passed along to `download-started`.
+thread_local! {
+    static SUGGESTED_NAMES: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
+}
+
+/// WebKitGTK ignores responses it can't display (the page stays blank) and
+/// shows attachments inline when it can: send both to the download manager.
+fn route_downloads(wv: &webkit2gtk::WebView) {
+    wv.connect_decide_policy(|_, decision, kind| {
+        if kind != PolicyDecisionType::Response {
+            return false;
+        }
+        let Some(response) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+        let Some(info) = response.response() else { return false };
+        let disposition = info.http_headers().and_then(|h| h.one("Content-Disposition"));
+        let attachment =
+            disposition.as_deref().is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
+        if attachment || !response.is_mime_type_supported() {
+            if let (Some(uri), Some(header)) = (info.uri(), disposition.as_deref()) {
+                let name = crate::downloads::file_name_from_disposition(header);
+                if !name.is_empty() {
+                    SUGGESTED_NAMES.with(|m| {
+                        let mut m = m.borrow_mut();
+                        if m.len() > 32 {
+                            m.clear();
+                        }
+                        m.insert(uri.to_string(), name);
+                    });
+                }
+            }
+            decision.download();
+            return true;
+        }
+        false
+    });
+}
+
+fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
+    context.connect_download_started(move |_, download| {
+        let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+        let failed = Rc::new(Cell::new(false));
+
+        // Decide the destination right away: WebKitGTK doesn't always ask.
+        // (`decide-destination` stays connected for versions that do.)
+        let start = Rc::clone(&hooks.start);
+        // WebKitGTK sets its own destination once the response arrives;
+        // the one chosen here is put back before any data is written.
+        let wanted: Rc<RefCell<Option<String>>> = Rc::default();
+        let place = {
+            let id = Rc::clone(&id);
+            let wanted = Rc::clone(&wanted);
+            move |download: &webkit2gtk::Download, suggested: &str| -> bool {
+                if id.get().is_some() {
+                    return true;
+                }
+                let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+                match start(&url, suggested) {
+                    Some((local, path)) => {
+                        id.set(Some(local));
+                        download.set_destination(&path.to_string_lossy());
+                        wanted.replace(Some(path.to_string_lossy().into_owned()));
+                    }
+                    None => download.cancel(),
+                }
+                true
+            }
+        };
+        let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+        let announced = SUGGESTED_NAMES.with(|m| m.borrow_mut().remove(&url));
+        let name = announced.unwrap_or_else(|| crate::downloads::file_name_from_url(&url));
+        place(download, &name);
+        download.connect_decide_destination(place);
+        download.connect_notify_local(Some("destination"), move |d, _| {
+            let Some(want) = wanted.borrow().clone() else { return };
+            if d.destination().as_deref() != Some(want.as_str()) {
+                d.set_destination(&want);
+            }
+        });
+
+        let progress = Rc::clone(&hooks.progress);
+        let id_progress = Rc::clone(&id);
+        let last_report = Rc::new(Cell::new(std::time::Instant::now()));
+        download.connect_received_data(move |download, _| {
+            let Some(local) = id_progress.get() else { return };
+            // Progress updates are throttled: the UI does not need more than ~5/s.
+            if last_report.get().elapsed() < std::time::Duration::from_millis(200) {
+                return;
+            }
+            last_report.set(std::time::Instant::now());
+            let total = download.response().map(|r| r.content_length()).filter(|&n| n > 0);
+            progress(local, download.received_data_length(), total);
+        });
+
+        let finish = Rc::clone(&hooks.finish);
+        let id_failed = Rc::clone(&id);
+        let failed_flag = Rc::clone(&failed);
+        let finish_failed = Rc::clone(&finish);
+        download.connect_failed(move |_, error| {
+            tracing::info!("download failed: {error}");
+            failed_flag.set(true);
+            if let Some(local) = id_failed.get() {
+                finish_failed(local, false, None);
+            }
+        });
+
+        download.connect_finished(move |download| {
+            if failed.get() {
+                return;
+            }
+            if let Some(local) = id.get() {
+                let path = download.destination().map(|d| PathBuf::from(d.as_str()));
+                finish(local, true, path);
+            }
+        });
+    });
 }

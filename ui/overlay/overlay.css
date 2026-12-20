@@ -1,0 +1,405 @@
+/* The overlay view: address bar suggestions, find bar and popovers.
+   The view is placed exactly over the panel, so the panel fills it and the
+   page background matches the panel surface. */
+
+html,
+body {
+  background: var(--bg-surface);
+  overflow: hidden;
+  user-select: none;
+}
+
+#panel {
+  /* Width comes from Rust (see overlay.js); height is measured and
+     reported back so the view is sized to fit. */
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+#panel[data-panel="suggestions"] {
+  padding: 4px;
+}
+
+#panel[data-panel="find"] {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+}
+
+#panel[data-panel="bookmark"],
+#panel[data-panel="shield"],
+#panel[data-panel="downloads"] {
+  padding: 14px;
+  gap: 12px;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-head .icon {
+  color: var(--accent);
+}
+
+.panel-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.panel-actions .spacer {
+  flex: 1;
+}
+
+/* ---------- Buttons and fields ---------- */
+
+.btn {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transition: background-color var(--ease), border-color var(--ease);
+}
+
+.btn:hover {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
+
+.btn.primary:hover {
+  opacity: 0.92;
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.btn.ghost:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color var(--ease), border-color var(--ease);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.field {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  user-select: text;
+  transition: border-color var(--ease);
+}
+
+.field:hover {
+  border-color: var(--border-strong);
+}
+
+.field:focus {
+  border-color: rgba(var(--accent-rgb), 0.7);
+}
+
+label.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* ---------- Suggestions ---------- */
+
+.suggestion {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  transition: background-color var(--ease);
+}
+
+.suggestion:hover {
+  background: var(--bg-hover);
+}
+
+.suggestion.selected {
+  background: var(--accent-soft);
+}
+
+.suggestion .lead {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.suggestion .lead img {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+
+.suggestion .lead img.loaded {
+  opacity: 1;
+}
+
+.suggestion .lead img.loaded + .icon {
+  opacity: 0;
+}
+
+.suggestion .title {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.suggestion .detail {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.suggestion .detail::before {
+  content: "—";
+  margin-right: 8px;
+  color: var(--text-tertiary);
+}
+
+.suggestion .detail:empty::before {
+  content: none;
+}
+
+.suggestion .kind {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Find bar ---------- */
+
+#panel[data-panel="find"] .find-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  user-select: text;
+}
+
+#panel[data-panel="find"] .find-input:focus-visible {
+  box-shadow: none;
+}
+
+#panel[data-panel="find"] .find-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.find-count {
+  flex: none;
+  min-width: 56px;
+  padding-right: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.find-count.none {
+  color: var(--danger);
+}
+
+.find-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--border-subtle);
+}
+
+/* ---------- Shield ---------- */
+
+.shield-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+}
+
+.shield-stat strong {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.shield-stat span {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+#panel[data-state="paused"] .panel-head .icon,
+#panel[data-state="off"] .panel-head .icon {
+  color: var(--text-tertiary);
+}
+
+/* ---------- Downloads ---------- */
+
+.dl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -6px;
+}
+
+.dl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--ease);
+}
+
+.dl:hover {
+  background: var(--bg-hover);
+}
+
+.dl > .icon {
+  color: var(--text-secondary);
+}
+
+.dl .body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dl .name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dl .status {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.dl .status.failed {
+  color: var(--danger);
+}
+
+.dl .bar {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.dl .bar > span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--ease);
+}
+
+.dl .bar.unknown > span {
+  opacity: 0.5;
+}
+
+.dl .actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+
+.dl:hover .actions,
+.dl:focus-within .actions {
+  opacity: 1;
+}
+
+.empty {
+  margin: 4px 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: center;
+}

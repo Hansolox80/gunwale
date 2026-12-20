@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/shared/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/shared/lists.js"></script>
+  <script src="/history.js" defer></script>
+</head>
+<body>
+  <main class="list-page">
+    <header class="list-header">
+      <nav id="page-nav" class="page-nav"></nav>
+      <h1 data-i18n="history.title"></h1>
+      <div class="list-tools">
+        <label class="list-search">
+          <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+          <input id="query" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="history.search">
+        </label>
+        <a id="clear-link" class="btn ghost" data-i18n="history.clear"></a>
+      </div>
+    </header>
+    <section id="list" class="list" aria-live="polite"></section>
+    <p id="empty" class="list-empty" hidden></p>
+    <div class="list-more"><button id="more" class="btn" type="button" data-i18n="history.loadMore" hidden></button></div>
+  </main>
+</body>
+</html>

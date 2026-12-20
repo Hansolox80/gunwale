@@ -1,8 +1,9 @@
-// Keyboard shortcut table shared by the top bar and every tab.
+// Keyboard shortcut table shared by the top bar, the overlay and every tab.
 //
-// The top bar loads this file with a <script> tag. For tabs, Rust wraps the
-// same source inside a closure together with the per-tab secret token, so
-// nothing here becomes visible to websites (see src/webview.rs).
+// The top bar and the overlay load this file with a <script> tag. For tabs,
+// Rust wraps the same source inside a closure together with the per-tab
+// secret token, so nothing here becomes visible to websites (see
+// src/webview.rs).
 //
 // Returns an action name understood by Rust (src/ipc.rs `Shortcut`) or null.
 function mbResolveShortcut(e, isMac) {
@@ -10,8 +11,10 @@ function mbResolveShortcut(e, isMac) {
   var code = e.code || "";
   var mod = isMac ? e.metaKey : e.ctrlKey;
 
+  if (key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) return "escape";
   if (key === "F11") return "toggle-fullscreen";
   if (key === "F5" && !e.altKey) return "reload";
+  if (key === "F3" && !e.altKey) return "find";
 
   // Ctrl+Tab / Ctrl+PageDown cycle tabs on every platform.
   if (e.ctrlKey && !e.altKey && (key === "Tab" || code === "Tab")) {
@@ -33,9 +36,18 @@ function mbResolveShortcut(e, isMac) {
 
   if (!mod || e.altKey) return null;
 
+  // Zoom: "+" usually needs Shift, so check it before the Shift shortcuts.
+  if (key === "+" || key === "=" || code === "NumpadAdd") return "zoom-in";
+  if (key === "-" || key === "_" || code === "NumpadSubtract") return "zoom-out";
+  if (!e.shiftKey && (key === "0" || code === "Digit0" || code === "Numpad0")) return "zoom-reset";
+
   var letter = key.length === 1 ? key.toLowerCase() : "";
+  if (!letter && /^Key[A-Z]$/.test(code)) letter = code.charAt(3).toLowerCase();
   if (e.shiftKey) {
-    return letter === "t" || (!letter && code === "KeyT") ? "reopen-closed-tab" : null;
+    if (letter === "t") return "reopen-closed-tab";
+    if (letter === "o") return "open-bookmarks";
+    if (isMac && letter === "j") return "open-downloads";
+    return null;
   }
 
   // Letters follow the user's keyboard layout (e.key); digits use the
@@ -45,8 +57,13 @@ function mbResolveShortcut(e, isMac) {
     case "w": return "close-tab";
     case "l": return "focus-address-bar";
     case "r": return "reload";
+    case "f": return "find";
+    case "p": return "print";
+    case "d": return "bookmark-page";
     case ",": return "open-settings";
   }
+  if (isMac ? letter === "y" : letter === "h") return "open-history";
+  if (!isMac && letter === "j") return "open-downloads";
   if (code === "Comma") return "open-settings";
   var digit = /^Digit([1-9])$/.exec(code) || /^Numpad([1-9])$/.exec(code);
   if (digit) return digit[1] === "9" ? "last-tab" : "tab-" + digit[1];
