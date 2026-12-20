@@ -48,11 +48,44 @@ python3 benchmarks/compare.py benchmarks/results/phase1-linux-hwaccel-on.json \
 
 Useful switches of `bench.py`: `--hwaccel on|off`, `--adblock on|off`,
 `--skip startup,tabs,pageload`, `--runs N`, `--settle SECONDS`.
+`MB_PROFILE_DIR=<folder>` moves all browser data into one folder (used by the Windows script).
 `MB_CACHE_MODEL=viewer|browser|document` selects the WebKitGTK cache model
 (see CLAUDE.md, "Memory").
 
-Windows: `benchmarks/run_bench.ps1` (see the header of the script for what it
-measures and how it differs).
+### Windows
+
+`bench.py`, `run_bench.sh` and `compare_browsers.py` are **Linux only** (they need
+X11, `xdotool` and `/proc`); on Windows `bench.py` stops with a message pointing
+here. Use the PowerShell script, from the repository root, in Windows
+PowerShell 5.1 or PowerShell 7 (Rust and the WebView2 Runtime installed):
+
+```powershell
+cargo build --release
+
+powershell -ExecutionPolicy Bypass -File benchmarks\run_bench.ps1 -Binary target\release\mbrowser.exe -Label phase2 -HardwareAcceleration on
+powershell -ExecutionPolicy Bypass -File benchmarks\run_bench.ps1 -Binary target\release\mbrowser.exe -Label phase2 -HardwareAcceleration off
+
+python benchmarks\compare.py benchmarks\results\phase2-windows-hwaccel-on.json benchmarks\results\phase2-windows-hwaccel-off.json
+```
+
+Do not touch the mouse or keyboard and keep the screen on while it runs: cold
+start is read from screen pixels. Each run uses a throw-away profile through
+`MB_PROFILE_DIR`, so your real settings, tabs and history are not used.
+
+What the Windows script measures: binary size, cold start until the window
+shows the top bar, and idle New Tab memory (sum of **private working sets**
+of the browser and every WebView2 helper process, plus the plain working-set
+sum and the process count). Windows has no PSS, so these numbers are
+comparable between Windows runs, not with the Linux PSS figures. Five-tab,
+Sleep Now and page-load scenarios are Linux only for now; `compare.py` shows
+them as "not measured on Windows".
+
+**Status:** the script has not been run on Windows by its author (no Windows
+machine was available). If it stops, it prints why and writes no file.
+Please send the output of a failed run.
+
+Add `-Runs N`, `-SettleSeconds N` or `-AdBlocker off` as needed. Results are
+written to `benchmarks\results\<label>-windows-hwaccel-<on|off>.json`.
 
 Each run uses a throw-away profile directory (`HOME`/`XDG_*` point to a temp
 folder), so results never depend on cached data from earlier runs.

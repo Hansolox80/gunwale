@@ -317,7 +317,29 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Environment variable that moves ALL browser data (config, session, web
+    /// profile, database) into one folder. Meant for benchmarks and tests that
+    /// need a clean profile; the OS folder APIs ignore `APPDATA`/`HOME` tricks
+    /// on Windows, so an explicit switch is needed.
+    pub const PROFILE_DIR_ENV: &'static str = "MB_PROFILE_DIR";
+
     pub fn resolve() -> Option<Self> {
+        match std::env::var_os(Self::PROFILE_DIR_ENV) {
+            Some(dir) if !dir.is_empty() => Some(Self::under(std::path::Path::new(&dir))),
+            _ => Self::resolve_os(),
+        }
+    }
+
+    /// All locations inside one root folder.
+    pub fn under(root: &std::path::Path) -> Self {
+        Self {
+            config_dir: root.join("config"),
+            web_data_dir: root.join("data").join("web-data"),
+            data_dir: root.join("data"),
+        }
+    }
+
+    fn resolve_os() -> Option<Self> {
         let dirs =
             directories::ProjectDirs::from(branding::QUALIFIER, branding::ORGANIZATION, branding::CONFIG_DIR_NAME)?;
         Some(Self {
@@ -397,6 +419,15 @@ pub fn load_config(path: &Path) -> Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_dir_keeps_everything_under_one_root() {
+        let root = std::path::Path::new("/tmp/mb-profile");
+        let p = super::Paths::under(root);
+        for path in [&p.config_dir, &p.web_data_dir, &p.data_dir, &p.storage_file(), &p.session_file()] {
+            assert!(path.starts_with(root), "{path:?} escapes the profile root");
+        }
+    }
+
     use super::*;
 
     #[test]

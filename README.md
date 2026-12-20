@@ -79,6 +79,14 @@ benchmarks/run_bench.sh phase2                       # mBrowser, acceleration on
 python3 benchmarks/compare_browsers.py chrome /usr/bin/google-chrome --gpu off --runs 3   # any Chromium-based browser
 ```
 
+On Windows (not yet verified by us, see [`benchmarks/README.md`](benchmarks/README.md#windows)):
+
+```powershell
+cargo build --release
+powershell -ExecutionPolicy Bypass -File benchmarks\run_bench.ps1 -Binary target\release\mbrowser.exe -Label phase2 -HardwareAcceleration on
+python benchmarks\compare.py benchmarks\results\phase2-windows-hwaccel-on.json
+```
+
 Raw results: [`benchmarks/results/`](benchmarks/results/).
 
 ## Table of contents

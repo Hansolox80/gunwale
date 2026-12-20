@@ -483,6 +483,12 @@ def start_display(args):
 
 
 def main():
+    if sys.platform == "win32":
+        sys.exit("bench.py needs Linux (X11/Xvfb, xdotool, /proc). On Windows run:\n"
+                 "  powershell -ExecutionPolicy Bypass -File benchmarks\\run_bench.ps1 "
+                 "-Binary target\\release\\mbrowser.exe -Label phase2\n"
+                 "then: python benchmarks\\compare.py benchmarks\\results\\phase2-windows-hwaccel-on.json\n"
+                 "See benchmarks/README.md.")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", required=True, help="path to the release binary")
     ap.add_argument("--label", required=True, help="name for this result set, e.g. phase1")
