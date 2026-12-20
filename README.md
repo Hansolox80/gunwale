@@ -195,6 +195,10 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 
 ![Settings](docs/screenshots/settings.png)
 
+![Search & Privacy](docs/screenshots/privacy.png)
+
+![Private Browsing](docs/screenshots/private.png)
+
 ## Where your data lives
 
 | What | File | Example (Linux) |
