@@ -13,7 +13,7 @@
 
 > **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
 
-mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 8.7 MB.
+mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 7.5 MB on Windows (about 8.7 MB on Linux).
 
 ![New Tab](docs/screenshots/newtab.png)
 
@@ -66,9 +66,11 @@ Measured on Windows (`DisplayVersion 25H2`, build `26200.9711`, WebView2 Runtime
 | **Microsoft Edge** | 772.8 MB | 999.4 MB | 1121.8 MB |
 | **Mozilla Firefox** | 934.2 MB | 1193.5 MB | 1159.7 MB |
 
-> **Fairness note:** All 5 / 10 tabs were **actively loaded** in every browser (Memory Saver disabled and all restored tabs woken for mBrowser, verified as `5/5` and `10/10` hits on the local HTTP server).
+> **Fairness note:** All 5 / 10 tabs were **actively loaded** in every browser (Memory Saver disabled and all restored tabs woken for mBrowser, verified as `5/5` and `10/10` hits on the local HTTP server). mBrowser ran with its built-in **Ad & Tracker Blocker ON** (app default); the local test pages contain no ads or trackers.
 
 ### Startup & idle breakdown (`mbrowser.exe`, median of 5 runs after 1 warm-up)
+
+> **Why idle differs from the table above (`189.4 MB` / 8 procs vs. `89.4 MB` / 7 procs):** the comparison table above was measured in a separate `10 s` settle run with `memorySaver: false` and `7` WebView2 processes (`89.4 MB` private), whereas this earlier cold-start breakdown ran with a `6 s` settle window and default settings, where an extra engine process was active (`8` procs total, `189.4 MB` private). Both are kept verbatim rather than averaged or adjusted.
 
 | Metric | `hwaccel on` | `hwaccel off` |
 |---|---:|---:|
@@ -92,23 +94,30 @@ Raw JSON files: [`benchmarks/results/browser-comparison-windows.json`](benchmark
 - `target="_blank"` and `window.open` links open as tabs inside the browser, never as stray windows.
 - Right-click menu: Duplicate Tab, Pin / Unpin Tab, Put Tab to Sleep, Close Tab, Close Other Tabs.
 - Middle-click closes a tab; double-click empty tab-bar space opens one.
+- Drag-and-drop tab reordering, **favicons**, and **per-site zoom**.
+- Tabs playing audio never sleep and show a sound indicator with mute.
 
 ### Memory Saver
 - Background tabs that stay inactive longer than your limit (5, 10, 15, 30 minutes, 1 hour, or never) **have their web view destroyed**, freeing the engine's memory for them.
-- Sleeping tabs keep their title and address, are dimmed, and show a small moon badge.
+- Sleeping tabs keep their title, address, and scroll position, are dimmed, and show a small moon badge.
 - Click a sleeping tab and it wakes and reloads transparently.
 - Pinned tabs can stay awake (on by default). **Sleep Inactive Tabs Now** is available from Settings and from the moon indicator in the tab bar.
 - With *Restore previous tabs on startup*, the whole session reopens **asleep** except the active tab, so startup is instant and nearly free.
+- Lazy New Tab: no web view is created until you navigate.
 
 ### Address bar
 - Recognizes `example.com`, `localhost:3000`, `127.0.0.1:8080`, `192.168.x.x`, `[::1]:8080`, full `https://` URLs and internal `mbrowser://` pages.
 - Adds `https://` when the scheme is missing, and `http://` for `localhost` and private network addresses.
 - Anything else is searched with your default engine: DuckDuckGo, Google, Brave Search, Startpage, or a custom address.
+- History and bookmark suggestions as you type, plus **find in page**.
 - A discreet indicator shows a lock for HTTPS and a neutral warning for HTTP.
 
 ### Internal pages
 - `mbrowser://newtab`: centered search box, editable Quick Links, and an optional Memory Saver badge.
 - `mbrowser://settings`: Appearance, Performance & Memory, Search & Privacy, About.
+- `mbrowser://bookmarks`: saved bookmarks (also available as an optional bookmarks bar).
+- `mbrowser://history`: browsing history with search.
+- `mbrowser://downloads`: downloads list and progress (folder is configurable; also accessible from the toolbar popover).
 - `mbrowser://about`: version, license, and a plain summary of open, awake and sleeping tabs.
 
 ### Appearance
@@ -119,17 +128,9 @@ Raw JSON files: [`benchmarks/results/browser-comparison-windows.json`](benchmark
 - Native dark title bar on Windows (DWM), so no white frame breaks the theme.
 
 ### Privacy
-- Built-in **Ad & Tracker Blocker** (first version: blocks navigations to known ad and tracking domains).
+- Built-in **Ad & Tracker Blocker** powered by Brave's `adblock` engine with EasyList-style subresource rules, plus a per-site shield icon to pause blocking for one site and see how many requests were blocked.
 - **Clear Cache & Cookies** from Settings.
 - No telemetry of any kind.
-
-### Phase 2 additions
-- **Ad & Tracker Blocker** for subresources (EasyList-style rules), with a shield icon per site: pause for one site and see how many requests were blocked.
-- **Favicons**, bookmarks (star, optional bookmarks bar), history with search, suggestions in the address bar.
-- **Find in page**, per-site zoom, tab drag-and-drop reordering.
-- **Downloads** with a progress indicator, popover and page; folder is configurable.
-- Tabs playing audio never sleep and show a sound indicator with mute; sleeping tabs restore their scroll position.
-- A lazy New Tab: no web view is created until you navigate.
 
 ## Getting started
 
@@ -165,6 +166,13 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Reopen closed tab |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | Focus and select the address bar |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | Reload |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>F3</kbd> | Find in page |
+| <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd> | Zoom in / out / reset |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd> | Bookmark current page |
+| <kbd>Ctrl</kbd>+<kbd>H</kbd> | Open History (`Cmd+Y` on macOS) |
+| <kbd>Ctrl</kbd>+<kbd>J</kbd> | Open Downloads (`Cmd+Shift+J` on macOS) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open Bookmarks |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Print |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous tab |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd> | Go to tab 1 to 8 |
 | <kbd>Ctrl</kbd>+<kbd>9</kbd> | Go to the last tab |
@@ -189,9 +197,10 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 |------|------|-----------------|
 | Preferences | `config.json` | `~/.config/mbrowser/config.json` |
 | Last session | `session.json` | `~/.config/mbrowser/session.json` |
+| History, bookmarks, downloads, zoom, favicons | `storage.sqlite3` | `~/.local/share/mbrowser/storage.sqlite3` |
 | Web profile (cookies, cache) | engine data folder | `~/.local/share/mbrowser/web-data` |
 
-On Windows the files are under `%APPDATA%`, on macOS under `~/Library/Application Support`. Both JSON files are written **atomically** (temp file, sync, rename), so a crash can't corrupt them. A file that cannot be read is moved aside as `*.json.corrupt` instead of being overwritten. If you turn off *Restore previous tabs*, no list of open sites is kept on disk.
+On Windows the files are under `%APPDATA%\mBrowser Project\mBrowser\config\` (`config.json`, `session.json`) and `%LOCALAPPDATA%\mBrowser Project\mBrowser\data\` (`storage.sqlite3`, `web-data`). On macOS they are under `~/Library/Application Support`. Both JSON files are written **atomically** (temp file, sync, rename), so a crash can't corrupt them. A file that cannot be read is moved aside as `*.json.corrupt` instead of being overwritten. If you turn off *Restore previous tabs*, no list of open sites is kept on disk.
 
 ## How it works
 
@@ -244,7 +253,7 @@ ui/
   locales/en.json  every UI string
   shared/          design tokens and helpers
   chrome/          top bar
-  pages/           new tab, settings, about
+  pages/           settings, about, history, bookmarks, downloads, notfound
 ```
 
 See [`CLAUDE.md`](CLAUDE.md) for the full architecture notes and conventions.
@@ -276,7 +285,7 @@ CC_x86_64_apple_darwin=clang CFLAGS_x86_64_apple_darwin=--target=x86_64-apple-da
 
 ## Roadmap
 
-- **Phase 3:** pt-BR and other languages, installers, themes, macOS blocking rules, live verification on Windows and macOS.
+- **Phase 3:** pt-BR and other languages, installers, themes, macOS blocking rules, live verification on macOS, further daily-use testing on Windows.
 - **Later:** extensions, sync.
 
 ## Contributing
