@@ -1,0 +1,4 @@
+body { font: 16px/1.6 system-ui, sans-serif; margin: 0; background: #fff; color: #222; }
+main { max-width: 760px; margin: 0 auto; padding: 24px; }
+img { display: block; max-width: 100%; height: auto; margin: 16px 0; background: #ddd; }
+iframe { display: inline-block; margin: 8px; }
