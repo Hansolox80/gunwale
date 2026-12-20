@@ -1,0 +1,527 @@
+//! Real favicons for tabs, bookmarks, history and Quick Links, without slowing
+//! pages down or growing memory.
+//!
+//! * **Discovery**: after a page finishes loading, Rust asks the page (with a
+//!   one-off `evaluate_script`, not a resident script) for its best
+//!   `<link rel="icon">`. Pages never get a new IPC command for this.
+//! * **Download** happens on a dedicated fetcher thread ([`spawn_fetcher`]):
+//!   short timeouts, a 512 KB cap, `Content-Type` checks, no cookies.
+//! * **Normalisation**: raster icons are decoded and, when larger than
+//!   [`ICON_SIZE`] px, resized (Lanczos) to a crisp HiDPI PNG. SVG icons are
+//!   kept as vectors after [`sanitize_svg`] (no scripts, handlers or external
+//!   references).
+//! * **Cache**: a strictly bounded in-memory LRU ([`FaviconCache`]: 128 icons /
+//!   2 MB) in front of the SQLite table (14-day TTL, 8 MB budget). The UI loads
+//!   icons from the internal scheme (`<scheme>://favicon/<key>`) with random,
+//!   unguessable keys, so websites cannot probe which sites were visited.
+
+use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher, Hasher};
+use std::io::Cursor;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use url::Url;
+
+use crate::storage::{Job, StorageHandle};
+
+/// Edge of stored raster icons: 64 px = 32 px at 2x / 16 px at 4x.
+pub const ICON_SIZE: u32 = 64;
+/// Largest icon download accepted.
+pub const MAX_DOWNLOAD: u64 = 512 * 1024;
+/// Memory cache limits.
+pub const CACHE_ENTRIES: usize = 128;
+pub const CACHE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Random 64-bit key (hex). Keys are stored with the icon, never derived
+/// from the site, so they reveal nothing.
+pub fn new_key() -> String {
+    let mut h = RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    format!("{:016x}", h.finish())
+}
+
+/// A key is exactly 16 lowercase hex digits.
+pub fn is_valid_key(key: &str) -> bool {
+    key.len() == 16 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// `https://host[:port]` for web URLs; `None` for anything else.
+pub fn origin_of(url: &str) -> Option<String> {
+    let u = Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    Some(u.origin().ascii_serialization())
+}
+
+// ---------------------------------------------------------------------------
+// Memory cache
+// ---------------------------------------------------------------------------
+
+/// LRU bounded by entry count and total bytes.
+#[derive(Default)]
+pub struct FaviconCache {
+    map: HashMap<String, (String, Arc<[u8]>)>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+
+pub type SharedFavicons = Arc<Mutex<FaviconCache>>;
+
+pub fn shared_cache() -> SharedFavicons {
+    Arc::new(Mutex::new(FaviconCache::default()))
+}
+
+impl FaviconCache {
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn insert(&mut self, key: String, mime: String, data: Vec<u8>) {
+        if data.len() > CACHE_BYTES {
+            return;
+        }
+        if let Some((_, old)) = self.map.remove(&key) {
+            self.bytes -= old.len();
+            self.order.retain(|k| k != &key);
+        }
+        self.bytes += data.len();
+        self.order.push_back(key.clone());
+        self.map.insert(key, (mime, data.into()));
+        while self.map.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
+            let Some(oldest) = self.order.pop_front() else { break };
+            if let Some((_, d)) = self.map.remove(&oldest) {
+                self.bytes -= d.len();
+            }
+        }
+    }
+
+    /// Returns the icon and marks it as recently used.
+    pub fn get(&mut self, key: &str) -> Option<(String, Arc<[u8]>)> {
+        let hit = self.map.get(key).cloned()?;
+        if let Some(pos) = self.order.iter().position(|k| k == key)
+            && let Some(k) = self.order.remove(pos)
+        {
+            self.order.push_back(k);
+        }
+        Some(hit)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Discovery
+// ---------------------------------------------------------------------------
+
+/// Evaluated in the page once it has loaded. Returns the best icon URL
+/// (SVG first, then the PNG closest to 64 px), or "" when none is declared.
+pub const DISCOVERY_SCRIPT: &str = r#"(function(){var b="",s=-1,l=document.querySelectorAll('link[rel~="icon" i],link[rel="shortcut icon" i],link[rel~="apple-touch-icon" i]');for(var i=0;i<l.length;i++){var e=l[i],h=e.href;if(!h)continue;var t=(e.type||"").toLowerCase(),r=(e.rel||"").toLowerCase(),v=0;if(t.indexOf("svg")>=0||/\.svg([?#]|$)/i.test(h))v=1000;else{var m=/(\d+)x(\d+)/.exec((e.sizes&&e.sizes.value)||""),n=m?parseInt(m[1],10):(r.indexOf("apple")>=0?180:16);v=n>=32?500-Math.abs(64-n):n;}if(r.indexOf("apple")>=0)v-=50;if(v>s){s=v;b=h;}}return b;})()"#;
+
+/// Decide which URL to fetch for a page: the declared icon if it is a usable
+/// web or `data:` URL, otherwise `/favicon.ico` of the page's origin.
+/// Icons on local-network addresses are only accepted for local pages.
+pub fn choose_icon_url(page_url: &str, declared: &str) -> Option<String> {
+    let page = Url::parse(page_url).ok()?;
+    if !matches!(page.scheme(), "http" | "https") {
+        return None;
+    }
+    let declared = declared.trim();
+    if declared.starts_with("data:image/") && declared.len() <= (MAX_DOWNLOAD as usize) * 2 {
+        return Some(declared.to_string());
+    }
+    if let Ok(icon) = Url::parse(declared)
+        && matches!(icon.scheme(), "http" | "https")
+    {
+        let page_local = page.host_str().is_some_and(crate::navigation::is_local_host);
+        let icon_local = icon.host_str().is_some_and(crate::navigation::is_local_host);
+        if !icon_local || page_local {
+            return Some(icon.to_string());
+        }
+    }
+    page.join("/favicon.ico").ok().map(|u| u.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Normalisation and sanitisation
+// ---------------------------------------------------------------------------
+
+/// Accept an SVG only if it is a plain vector image: no scripts, event
+/// handlers, foreign content, entities, or references outside the document.
+/// Internal pages also display icons through `<img>` (where SVG scripts never
+/// run) and with a strict CSP, so this is defence in depth.
+pub fn sanitize_svg(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() as u64 > MAX_DOWNLOAD {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("<svg") {
+        return None;
+    }
+    const FORBIDDEN: [&str; 9] = [
+        "<script",
+        "javascript:",
+        "<foreignobject",
+        "<!entity",
+        "<!doctype",
+        "@import",
+        "<iframe",
+        "<embed",
+        "<object",
+    ];
+    if FORBIDDEN.iter().any(|f| lower.contains(f)) {
+        return None;
+    }
+    // Event handler attributes: whitespace + "on" + letters + optional spaces + "=".
+    let b = lower.as_bytes();
+    for i in 0..b.len().saturating_sub(3) {
+        if b[i].is_ascii_whitespace() && b[i + 1] == b'o' && b[i + 2] == b'n' {
+            let mut j = i + 3;
+            while j < b.len() && b[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j > i + 3 && j < b.len() && b[j] == b'=' {
+                return None;
+            }
+        }
+    }
+    // Only fragment references (#id) are allowed in href/src/url().
+    for pat in ["href=\"", "href='", "src=\"", "src='", "url("] {
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(pat) {
+            let start = from + pos + pat.len();
+            let rest = lower[start..].trim_start_matches(['"', '\'', ' ']);
+            if !rest.starts_with('#') {
+                return None;
+            }
+            from = start;
+        }
+    }
+    Some(bytes.to_vec())
+}
+
+/// Decode a raster icon and return a PNG no larger than [`ICON_SIZE`].
+/// Small icons are re-encoded as-is (never upscaled).
+pub fn normalize_raster(bytes: &[u8]) -> Option<Vec<u8>> {
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    let mut reader = reader;
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    let img = if img.width() > ICON_SIZE || img.height() > ICON_SIZE {
+        img.resize(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let mut out = Vec::new();
+    img.to_rgba8().write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
+}
+
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    text.trim_start().starts_with("<?xml") && text.contains("<svg") || text.trim_start().starts_with("<svg")
+}
+
+/// Validate the server's content type and turn the body into a stored icon:
+/// `(mime, bytes)`.
+pub fn process(content_type: &str, bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_DOWNLOAD {
+        return None;
+    }
+    let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let acceptable = ct.is_empty()
+        || ct.starts_with("image/")
+        || ct == "application/octet-stream"
+        || ct == "binary/octet-stream"
+        || ct == "text/plain"
+        || ct == "application/xml"
+        || ct == "text/xml";
+    if !acceptable {
+        return None; // e.g. an HTML error page served at /favicon.ico
+    }
+    if ct.contains("svg") || looks_like_svg(bytes) {
+        return sanitize_svg(bytes).map(|svg| ("image/svg+xml".to_string(), svg));
+    }
+    normalize_raster(bytes).map(|png| ("image/png".to_string(), png))
+}
+
+/// Decode a `data:image/...` URL into `(content type, bytes)`.
+pub fn decode_data_url(url: &str) -> Option<(String, Vec<u8>)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    let base64 = meta.ends_with(";base64");
+    let ct = meta.trim_end_matches(";base64").split(';').next().unwrap_or("").to_string();
+    let bytes = if base64 { decode_base64(data)? } else { percent_decode(data) };
+    Some((ct, bytes))
+}
+
+fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut buf, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b'\n' | b'\r' | b' ' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Fetcher thread
+// ---------------------------------------------------------------------------
+
+/// Queue of icons to download. Cloneable and thread-safe.
+#[derive(Clone)]
+pub struct Fetcher {
+    tx: mpsc::Sender<(String, String)>,
+}
+
+impl Fetcher {
+    pub fn fetch(&self, origin: String, icon_url: String) {
+        let _ = self.tx.send((origin, icon_url));
+    }
+}
+
+/// Start the fetcher. Downloads run one at a time (icons are tiny), each with
+/// a hard time limit, and results go to the storage thread.
+pub fn spawn_fetcher(storage: StorageHandle) -> Fetcher {
+    let (tx, rx) = mpsc::channel::<(String, String)>();
+    let spawned = std::thread::Builder::new().name("favicons".into()).spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(8)))
+            .timeout_connect(Some(Duration::from_secs(4)))
+            .max_redirects(4)
+            .http_status_as_error(true)
+            .user_agent("Mozilla/5.0 (favicon)")
+            .build()
+            .into();
+        let mut recent: HashSet<String> = HashSet::new();
+        for (origin, url) in rx {
+            // The same origin is often requested by several tabs at once.
+            if !recent.insert(format!("{origin} {url}")) {
+                continue;
+            }
+            if recent.len() > 512 {
+                recent.clear();
+            }
+            match download(&agent, &url).and_then(|(ct, body)| process(&ct, &body)) {
+                Some((mime, data)) => storage.send(Job::PutFavicon { origin, mime, data }),
+                None => {
+                    // Fall back to /favicon.ico when the declared icon failed.
+                    let fallback = Url::parse(&origin).ok().and_then(|o| o.join("/favicon.ico").ok());
+                    if let Some(fb) = fallback.map(|u| u.to_string()).filter(|fb| *fb != url)
+                        && let Some((mime, data)) = download(&agent, &fb).and_then(|(ct, b)| process(&ct, &b))
+                    {
+                        storage.send(Job::PutFavicon { origin, mime, data });
+                    }
+                }
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("could not start the favicon thread: {e}");
+    }
+    Fetcher { tx }
+}
+
+fn download(agent: &ureq::Agent, url: &str) -> Option<(String, Vec<u8>)> {
+    if url.starts_with("data:") {
+        return decode_data_url(url);
+    }
+    let mut res = agent.get(url).call().ok()?;
+    let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let body = res.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec().ok()?;
+    Some((ct, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    fn dims(bytes: &[u8]) -> (u32, u32) {
+        let img = image::load_from_memory(bytes).unwrap();
+        (img.width(), img.height())
+    }
+
+    #[test]
+    fn keys_are_random_and_validated() {
+        let a = new_key();
+        assert!(is_valid_key(&a));
+        assert_ne!(a, new_key());
+        assert!(!is_valid_key("../../etc/passwd"));
+        assert!(!is_valid_key("ABCDEF0123456789"));
+    }
+
+    #[test]
+    fn origins() {
+        assert_eq!(origin_of("https://www.example.com/a?b").as_deref(), Some("https://www.example.com"));
+        assert_eq!(origin_of("http://localhost:8080/x").as_deref(), Some("http://localhost:8080"));
+        assert_eq!(origin_of("file:///etc/passwd"), None);
+        assert_eq!(origin_of(&crate::branding::internal_url("settings")), None);
+    }
+
+    #[test]
+    fn large_icons_are_downscaled_small_ones_kept() {
+        let big = normalize_raster(&png(512, 512)).unwrap();
+        assert_eq!(dims(&big), (ICON_SIZE, ICON_SIZE));
+        let wide = normalize_raster(&png(256, 128)).unwrap();
+        assert_eq!(dims(&wide), (ICON_SIZE, ICON_SIZE / 2), "aspect ratio is preserved");
+        let small = normalize_raster(&png(16, 16)).unwrap();
+        assert_eq!(dims(&small), (16, 16), "never upscaled");
+        assert!(normalize_raster(b"<html>not an image</html>").is_none());
+    }
+
+    #[test]
+    fn content_type_is_validated() {
+        assert!(process("image/png", &png(32, 32)).is_some());
+        assert!(process("image/x-icon; charset=binary", &png(32, 32)).is_some());
+        assert!(process("text/html", &png(32, 32)).is_none(), "HTML error pages are refused");
+        assert!(process("image/png", &[]).is_none());
+        let huge = vec![0u8; MAX_DOWNLOAD as usize + 1];
+        assert!(process("image/png", &huge).is_none());
+    }
+
+    #[test]
+    fn clean_svg_is_kept_as_vector() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"/></defs><circle cx="8" cy="8" r="6" fill="url(#g)"/><use href="#g"/></svg>"##;
+        let (mime, out) = process("image/svg+xml", svg).unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        assert_eq!(out, svg.to_vec());
+    }
+
+    #[test]
+    fn malicious_svg_is_rejected() {
+        for bad in [
+            r#"<svg><script>alert(1)</script></svg>"#,
+            r#"<svg onload="alert(1)"></svg>"#,
+            r#"<svg><rect ONCLICK = "x()"/></svg>"#,
+            r#"<svg><a href="javascript:alert(1)"><rect/></a></svg>"#,
+            r#"<svg><image href="https://tracker.example/p.png"/></svg>"#,
+            r#"<svg><foreignObject><div>x</div></foreignObject></svg>"#,
+            r#"<!DOCTYPE svg [<!ENTITY x "y">]><svg>&x;</svg>"#,
+            r#"<svg><style>@import url(https://evil.example/a.css);</style></svg>"#,
+            r#"<svg><rect fill="url(https://evil.example/#x)"/></svg>"#,
+        ] {
+            assert!(sanitize_svg(bad.as_bytes()).is_none(), "{bad}");
+        }
+        assert!(sanitize_svg(b"not svg at all").is_none());
+    }
+
+    #[test]
+    fn data_urls_are_decoded() {
+        let (ct, bytes) = decode_data_url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E").unwrap();
+        assert_eq!(ct, "image/svg+xml");
+        assert_eq!(bytes, b"<svg></svg>");
+        let (ct, bytes) = decode_data_url("data:image/png;base64,iVBORw0KGgo=").unwrap();
+        assert_eq!(ct, "image/png");
+        assert_eq!(bytes, [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert!(decode_data_url("data:image/png;base64,!!!").is_none());
+    }
+
+    #[test]
+    fn icon_url_choice_and_fallback() {
+        assert_eq!(
+            choose_icon_url("https://example.com/a/b", "https://cdn.example.com/i.svg").as_deref(),
+            Some("https://cdn.example.com/i.svg")
+        );
+        assert_eq!(
+            choose_icon_url("https://example.com/a/b", "").as_deref(),
+            Some("https://example.com/favicon.ico"),
+            "fallback to /favicon.ico"
+        );
+        assert_eq!(
+            choose_icon_url("https://example.com/", "javascript:alert(1)").as_deref(),
+            Some("https://example.com/favicon.ico")
+        );
+        assert_eq!(
+            choose_icon_url("https://example.com/", "http://192.168.1.1/admin").as_deref(),
+            Some("https://example.com/favicon.ico"),
+            "public pages cannot point the fetcher at the local network"
+        );
+        assert_eq!(
+            choose_icon_url("http://localhost:3000/", "http://localhost:3000/i.png").as_deref(),
+            Some("http://localhost:3000/i.png")
+        );
+        assert_eq!(choose_icon_url(&crate::branding::internal_url("newtab"), ""), None);
+    }
+
+    #[test]
+    fn cache_is_bounded_and_lru() {
+        let mut c = FaviconCache::default();
+        for i in 0..(CACHE_ENTRIES + 10) {
+            c.insert(format!("{i:016x}"), "image/png".into(), vec![0; 100]);
+        }
+        assert_eq!(c.len(), CACHE_ENTRIES);
+        assert!(c.get(&format!("{:016x}", 0)).is_none(), "oldest evicted");
+        // Touching an entry protects it from eviction.
+        let keep = format!("{:016x}", 20);
+        assert!(c.get(&keep).is_some());
+        for i in 1000..1100 {
+            c.insert(format!("{i:016x}"), "image/png".into(), vec![0; 100]);
+        }
+        assert!(c.get(&keep).is_some());
+        // Byte budget.
+        let mut c = FaviconCache::default();
+        for i in 0..40 {
+            c.insert(format!("{i:016x}"), "image/png".into(), vec![0; 100 * 1024]);
+        }
+        assert!(c.bytes() <= CACHE_BYTES);
+        assert!(c.len() <= CACHE_BYTES / (100 * 1024));
+    }
+}

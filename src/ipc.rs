@@ -19,18 +19,27 @@ use crate::tabs::TabId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Chrome,
+    /// The overlay view (Omnibox suggestions, find bar, popovers).
+    Overlay,
     Tab(TabId),
 }
 
 /// What a sender is allowed to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
-    /// The top bar: full tab and navigation control.
+    /// The top bar (which also draws the New Tab page): full tab and
+    /// navigation control.
     Chrome,
+    /// The overlay view: suggestions, find bar, bookmark/blocker/download popovers.
+    Overlay,
     /// `scheme://settings`: read/write preferences.
     Settings,
-    /// `scheme://newtab`: navigate and edit quick links.
-    NewTab,
+    /// `scheme://history`: read and delete history.
+    History,
+    /// `scheme://bookmarks`: read, rename and delete bookmarks.
+    Bookmarks,
+    /// `scheme://downloads`: list, open and remove downloads.
+    Downloads,
     /// `scheme://about`: read-only stats.
     About,
     /// Any website: keyboard shortcuts only.
@@ -47,13 +56,20 @@ impl Capability {
                 Some(InternalPage::Chrome) => Capability::Chrome,
                 _ => Capability::Web,
             },
+            Source::Overlay => match protocol::page_of(url) {
+                Some(InternalPage::Overlay) => Capability::Overlay,
+                _ => Capability::Web,
+            },
             Source::Tab(_) => match protocol::page_of(url) {
                 Some(InternalPage::Settings) => Capability::Settings,
-                Some(InternalPage::NewTab) => Capability::NewTab,
+                Some(InternalPage::History) => Capability::History,
+                Some(InternalPage::Bookmarks) => Capability::Bookmarks,
+                Some(InternalPage::Downloads) => Capability::Downloads,
                 Some(InternalPage::About) => Capability::About,
-                // A tab can never hold chrome privileges, even if it somehow
-                // managed to load the chrome page.
-                Some(InternalPage::Chrome) | None => Capability::Web,
+                // A tab can never hold chrome or overlay privileges, even if
+                // it somehow managed to load those pages. The New Tab page is
+                // drawn by the top bar, never inside a tab.
+                Some(InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab) | None => Capability::Web,
             },
         }
     }
@@ -91,6 +107,17 @@ pub enum Shortcut {
     Forward,
     OpenSettings,
     ToggleFullscreen,
+    Find,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Print,
+    BookmarkPage,
+    OpenHistory,
+    OpenBookmarks,
+    OpenDownloads,
+    /// Escape: closes the find bar / popovers.
+    Escape,
 }
 
 impl Shortcut {
@@ -116,18 +143,21 @@ impl Shortcut {
 pub enum TabAction {
     Duplicate,
     TogglePin,
+    ToggleMute,
     Sleep,
     Close,
     CloseOthers,
 }
 
 impl TabAction {
-    pub const ALL: [TabAction; 5] = [Self::Duplicate, Self::TogglePin, Self::Sleep, Self::Close, Self::CloseOthers];
+    pub const ALL: [TabAction; 6] =
+        [Self::Duplicate, Self::TogglePin, Self::ToggleMute, Self::Sleep, Self::Close, Self::CloseOthers];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Duplicate => "duplicate",
             Self::TogglePin => "toggle-pin",
+            Self::ToggleMute => "toggle-mute",
             Self::Sleep => "sleep",
             Self::Close => "close",
             Self::CloseOthers => "close-others",
@@ -186,10 +216,66 @@ pub enum IpcMessage {
     SleepInactiveTabs,
     /// Escape in the address bar: give focus back to the page.
     FocusPage,
-    // --- top bar + new tab page -------------------------------------------
-    /// Omnibox / search box submission.
+    /// Drag-and-drop reorder in the tab strip (index in the final order).
+    MoveTab {
+        id: TabId,
+        index: usize,
+    },
+    /// Typing in the address bar: ask for suggestions. The rectangle is the
+    /// address bar's, in top bar CSS pixels, so the list can sit under it.
+    Suggest {
+        text: String,
+        x: f64,
+        y: f64,
+        width: f64,
+    },
+    /// Arrow keys in the address bar moved the highlighted suggestion.
+    SuggestSelect {
+        index: i32,
+    },
+    /// Open a popover under a top bar button (right edge `x`, bottom `y`).
+    OpenPanel {
+        panel: Panel,
+        x: f64,
+        y: f64,
+    },
+    /// Reset the active tab's zoom (click on the zoom badge).
+    ZoomReset,
+    /// Quick Links on the New Tab page (drawn by the top bar).
+    SaveQuickLinks {
+        links: Vec<QuickLink>,
+    },
+    OpenPage {
+        page: PageName,
+    },
+    // --- top bar + overlay --------------------------------------------------
+    /// Omnibox / search box / suggestion submission.
     Navigate {
         input: String,
+    },
+    /// Hide the overlay (suggestions or popover).
+    CloseOverlay,
+    // --- overlay ------------------------------------------------------------
+    /// The overlay page is ready to receive content.
+    OverlayReady,
+    /// The overlay content changed height (CSS pixels).
+    OverlaySize {
+        height: f64,
+    },
+    /// Find bar: search text in the active tab.
+    Find {
+        text: String,
+        #[serde(default = "default_true")]
+        forward: bool,
+    },
+    FindClose,
+    /// Bookmark popover: save (add or rename) the active tab's bookmark.
+    SaveBookmark {
+        title: String,
+    },
+    /// Blocker popover: pause or resume the blocker on the active site.
+    SetSitePaused {
+        paused: bool,
     },
     // --- keyboard shortcuts (any sender; websites need the token) ----------
     Shortcut {
@@ -204,10 +290,86 @@ pub enum IpcMessage {
         config: Box<Config>,
     },
     ResetConfig,
-    ClearBrowsingData,
-    SaveQuickLinks {
-        links: Vec<QuickLink>,
+    ClearBrowsingData {
+        #[serde(default = "default_true")]
+        history: bool,
+        #[serde(default = "default_true")]
+        cache: bool,
+        #[serde(default = "default_true")]
+        cookies: bool,
+        #[serde(default)]
+        downloads: bool,
     },
+    // --- history / bookmarks / downloads pages -----------------------------
+    GetHistory {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        offset: usize,
+    },
+    DeleteHistory {
+        url: String,
+    },
+    GetBookmarks {
+        #[serde(default)]
+        query: String,
+    },
+    RenameBookmark {
+        url: String,
+        title: String,
+    },
+    /// Also used by the bookmark popover.
+    RemoveBookmark {
+        url: String,
+    },
+    GetDownloads,
+    /// Download ids: `s<n>` for this session's downloads, `d<n>` for stored ones.
+    OpenDownload {
+        id: String,
+    },
+    ShowDownload {
+        id: String,
+    },
+    RemoveDownload {
+        id: String,
+    },
+    ClearDownloads,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Popovers shown in the overlay view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Panel {
+    Bookmark,
+    Shield,
+    Downloads,
+}
+
+/// Internal pages that can be opened from the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageName {
+    Settings,
+    History,
+    Bookmarks,
+    Downloads,
+    About,
+}
+
+impl PageName {
+    pub fn page(self) -> InternalPage {
+        match self {
+            Self::Settings => InternalPage::Settings,
+            Self::History => InternalPage::History,
+            Self::Bookmarks => InternalPage::Bookmarks,
+            Self::Downloads => InternalPage::Downloads,
+            Self::About => InternalPage::About,
+        }
+    }
 }
 
 /// Why a message was refused (logged, never shown to pages).
@@ -260,7 +422,31 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenSettings
                 | M::SleepInactiveTabs
                 | M::FocusPage
+                | M::MoveTab { .. }
+                | M::Suggest { .. }
+                | M::SuggestSelect { .. }
+                | M::OpenPanel { .. }
+                | M::ZoomReset
+                | M::SaveQuickLinks { .. }
+                | M::OpenPage { .. }
                 | M::Navigate { .. }
+                | M::CloseOverlay
+                | M::Shortcut { .. }
+        ),
+        Capability::Overlay => matches!(
+            msg,
+            M::OverlayReady
+                | M::OverlaySize { .. }
+                | M::Navigate { .. }
+                | M::CloseOverlay
+                | M::Find { .. }
+                | M::FindClose
+                | M::SaveBookmark { .. }
+                | M::RemoveBookmark { .. }
+                | M::SetSitePaused { .. }
+                | M::OpenDownload { .. }
+                | M::ShowDownload { .. }
+                | M::OpenPage { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Settings => matches!(
@@ -268,16 +454,31 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             M::GetState
                 | M::SaveConfig { .. }
                 | M::ResetConfig
-                | M::ClearBrowsingData
+                | M::ClearBrowsingData { .. }
                 | M::SleepInactiveTabs
                 | M::Shortcut { .. }
         ),
-        Capability::NewTab => {
-            matches!(
-                msg,
-                M::GetState | M::Navigate { .. } | M::SaveQuickLinks { .. } | M::OpenSettings | M::Shortcut { .. }
-            )
+        Capability::History => {
+            matches!(msg, M::GetState | M::GetHistory { .. } | M::DeleteHistory { .. } | M::Shortcut { .. })
         }
+        Capability::Bookmarks => matches!(
+            msg,
+            M::GetState
+                | M::GetBookmarks { .. }
+                | M::RenameBookmark { .. }
+                | M::RemoveBookmark { .. }
+                | M::Shortcut { .. }
+        ),
+        Capability::Downloads => matches!(
+            msg,
+            M::GetState
+                | M::GetDownloads
+                | M::OpenDownload { .. }
+                | M::ShowDownload { .. }
+                | M::RemoveDownload { .. }
+                | M::ClearDownloads
+                | M::Shortcut { .. }
+        ),
         Capability::About => matches!(msg, M::GetState | M::Shortcut { .. }),
         Capability::Web => matches!(msg, M::Shortcut { .. }),
     }
@@ -301,9 +502,16 @@ mod tests {
         assert_eq!(Capability::of(Source::Chrome, &internal("chrome")), Capability::Chrome);
         assert_eq!(Capability::of(Source::Chrome, "https://evil.com/"), Capability::Web);
         assert_eq!(Capability::of(Source::Tab(1), &internal("settings")), Capability::Settings);
-        assert_eq!(Capability::of(Source::Tab(1), &internal("newtab")), Capability::NewTab);
+        assert_eq!(Capability::of(Source::Tab(1), &internal("history")), Capability::History);
+        assert_eq!(Capability::of(Source::Tab(1), &internal("bookmarks")), Capability::Bookmarks);
+        assert_eq!(Capability::of(Source::Tab(1), &internal("downloads")), Capability::Downloads);
         assert_eq!(Capability::of(Source::Tab(1), &internal("about")), Capability::About);
         assert_eq!(Capability::of(Source::Tab(1), &internal("chrome")), Capability::Web);
+        assert_eq!(Capability::of(Source::Tab(1), &internal("overlay")), Capability::Web);
+        assert_eq!(Capability::of(Source::Tab(1), &internal("newtab")), Capability::Web);
+        assert_eq!(Capability::of(Source::Overlay, &internal("overlay")), Capability::Overlay);
+        assert_eq!(Capability::of(Source::Overlay, &internal("chrome")), Capability::Web);
+        assert_eq!(Capability::of(Source::Overlay, "https://evil.com/"), Capability::Web);
         assert_eq!(Capability::of(Source::Tab(1), "https://example.com/"), Capability::Web);
         assert_eq!(
             Capability::of(Source::Tab(1), &format!("https://example.com/{PROTOCOL_SCHEME}://settings")),
@@ -325,6 +533,76 @@ mod tests {
         }
     }
 
+    /// Every Phase 2 feature (history, bookmarks, downloads, blocker
+    /// exceptions, find in page, zoom, panels, tab order) is out of reach of
+    /// websites, even with the tab's secret token.
+    #[test]
+    fn websites_cannot_use_any_phase2_command() {
+        for body in [
+            r#"{"cmd":"getHistory","query":"bank"}"#,
+            r#"{"cmd":"deleteHistory","url":"https://a.com/"}"#,
+            r#"{"cmd":"getBookmarks"}"#,
+            r#"{"cmd":"renameBookmark","url":"https://a.com/","title":"x"}"#,
+            r#"{"cmd":"removeBookmark","url":"https://a.com/"}"#,
+            r#"{"cmd":"saveBookmark","title":"x"}"#,
+            r#"{"cmd":"getDownloads"}"#,
+            r#"{"cmd":"openDownload","id":"s1"}"#,
+            r#"{"cmd":"showDownload","id":"d1"}"#,
+            r#"{"cmd":"removeDownload","id":"d1"}"#,
+            r#"{"cmd":"clearDownloads"}"#,
+            r#"{"cmd":"setSitePaused","paused":true}"#,
+            r#"{"cmd":"find","text":"password"}"#,
+            r#"{"cmd":"findClose"}"#,
+            r#"{"cmd":"zoomReset"}"#,
+            r#"{"cmd":"moveTab","id":1,"index":0}"#,
+            r#"{"cmd":"suggest","text":"a","x":0,"y":0,"width":10}"#,
+            r#"{"cmd":"openPanel","panel":"downloads","x":0,"y":0}"#,
+            r#"{"cmd":"openPage","page":"history"}"#,
+            r#"{"cmd":"overlayReady"}"#,
+            r#"{"cmd":"overlaySize","height":10}"#,
+            r#"{"cmd":"closeOverlay"}"#,
+            r#"{"cmd":"saveQuickLinks","links":[]}"#,
+            r#"{"cmd":"clearBrowsingData","history":true,"cache":true,"cookies":true}"#,
+        ] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+            // Not even by smuggling the token into a privileged command.
+            let with_token = body.replacen('}', r#","token":"t"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
+        }
+    }
+
+    #[test]
+    fn new_pages_have_narrow_capabilities() {
+        let history = r#"{"cmd":"getHistory","query":""}"#;
+        assert!(authorize(Capability::History, history, None).is_ok());
+        assert_eq!(authorize(Capability::Bookmarks, history, None), Err(Denied::NotAllowed));
+        assert_eq!(authorize(Capability::Settings, history, None), Err(Denied::NotAllowed));
+        let remove_bm = r#"{"cmd":"removeBookmark","url":"https://a.com/"}"#;
+        assert!(authorize(Capability::Bookmarks, remove_bm, None).is_ok());
+        assert!(authorize(Capability::Overlay, remove_bm, None).is_ok());
+        assert_eq!(authorize(Capability::History, remove_bm, None), Err(Denied::NotAllowed));
+        let open = r#"{"cmd":"openDownload","id":"s1"}"#;
+        assert!(authorize(Capability::Downloads, open, None).is_ok());
+        assert_eq!(authorize(Capability::About, open, None), Err(Denied::NotAllowed));
+        // The overlay cannot drive tabs or change settings.
+        for body in [r#"{"cmd":"closeTab","id":1}"#, r#"{"cmd":"saveConfig","config":{}}"#, r#"{"cmd":"newTab"}"#] {
+            assert_eq!(authorize(Capability::Overlay, body, None), Err(Denied::NotAllowed), "{body}");
+        }
+        // Pages cannot pause the blocker or reorder tabs.
+        let pause = r#"{"cmd":"setSitePaused","paused":true}"#;
+        assert_eq!(authorize(Capability::Settings, pause, None), Err(Denied::NotAllowed));
+        assert!(authorize(Capability::Overlay, pause, None).is_ok());
+        let mv = r#"{"cmd":"moveTab","id":2,"index":0}"#;
+        assert!(authorize(Capability::Chrome, mv, None).is_ok());
+        assert_eq!(authorize(Capability::Bookmarks, mv, None), Err(Denied::NotAllowed));
+    }
+
+    #[test]
+    fn clear_browsing_data_defaults() {
+        let msg = authorize(Capability::Settings, r#"{"cmd":"clearBrowsingData"}"#, None).unwrap();
+        assert_eq!(msg, IpcMessage::ClearBrowsingData { history: true, cache: true, cookies: true, downloads: false });
+    }
+
     #[test]
     fn website_shortcuts_need_the_right_token() {
         let ok = r#"{"cmd":"shortcut","action":"new-tab","token":"secret"}"#;
@@ -342,10 +620,10 @@ mod tests {
     fn internal_pages_have_narrow_capabilities() {
         let save = r#"{"cmd":"saveConfig","config":{}}"#;
         assert!(authorize(Capability::Settings, save, None).is_ok());
-        assert_eq!(authorize(Capability::NewTab, save, None), Err(Denied::NotAllowed));
+        assert_eq!(authorize(Capability::History, save, None), Err(Denied::NotAllowed));
         assert_eq!(authorize(Capability::About, save, None), Err(Denied::NotAllowed));
         let links = r#"{"cmd":"saveQuickLinks","links":[{"title":"a","url":"a.com"}]}"#;
-        assert!(authorize(Capability::NewTab, links, None).is_ok());
+        assert!(authorize(Capability::Chrome, links, None).is_ok(), "the New Tab page lives in the top bar");
         assert_eq!(authorize(Capability::Settings, links, None), Err(Denied::NotAllowed));
         let close = r#"{"cmd":"closeTab","id":3}"#;
         assert_eq!(authorize(Capability::Settings, close, None), Err(Denied::NotAllowed));
@@ -369,6 +647,10 @@ mod tests {
         assert_eq!(s.tab_number(), Some(3));
         let s: Shortcut = serde_json::from_str("\"reopen-closed-tab\"").unwrap();
         assert_eq!(s, Shortcut::ReopenClosedTab);
+        let s: Shortcut = serde_json::from_str("\"zoom-in\"").unwrap();
+        assert_eq!(s, Shortcut::ZoomIn);
+        let s: Shortcut = serde_json::from_str("\"open-downloads\"").unwrap();
+        assert_eq!(s, Shortcut::OpenDownloads);
         assert_eq!(Shortcut::LastTab.tab_number(), None);
     }
 

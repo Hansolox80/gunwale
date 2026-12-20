@@ -54,8 +54,11 @@ pub struct SleepPolicy {
 }
 
 impl SleepPolicy {
+    /// A tab may sleep only if it is in the background, is not a pinned tab
+    /// the user wants kept awake, and is not playing sound (music or video
+    /// would stop).
     fn may_sleep(&self, tab: &Tab) -> bool {
-        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake)
+        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake) && !tab.playing_audio
     }
 }
 
@@ -170,6 +173,19 @@ mod tests {
         let (m, _a, b, c) = setup(t0);
         let off = SleepPolicy { enabled: false, ..policy(SleepAfter::Never) };
         assert_eq!(tabs_to_sleep_now(m.tabs(), &off), vec![b, c]);
+    }
+
+    #[test]
+    fn tabs_playing_audio_never_sleep() {
+        let t0 = Instant::now();
+        let (mut m, _a, b, c) = setup(t0);
+        m.get_mut(b).unwrap().playing_audio = true;
+        let p = policy(SleepAfter::Minutes5);
+        assert_eq!(tabs_due_for_sleep(m.tabs(), &p, t0 + 600 * MIN), vec![c]);
+        assert_eq!(tabs_to_sleep_now(m.tabs(), &p), vec![c], "Sleep Now also spares it");
+        // Once the sound stops, the normal rules apply again.
+        m.get_mut(b).unwrap().playing_audio = false;
+        assert_eq!(tabs_due_for_sleep(m.tabs(), &p, t0 + 600 * MIN), vec![b, c]);
     }
 
     #[test]

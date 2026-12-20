@@ -71,6 +71,9 @@ pub fn script(lang: &str) -> String {
         "pages": {
             "newtab": InternalPage::NewTab.load_url(),
             "settings": InternalPage::Settings.load_url(),
+            "history": InternalPage::History.load_url(),
+            "bookmarks": InternalPage::Bookmarks.load_url(),
+            "downloads": InternalPage::Downloads.load_url(),
             "about": InternalPage::About.load_url(),
         },
     });

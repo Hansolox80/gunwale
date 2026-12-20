@@ -1,0 +1,197 @@
+//! Small scripts Rust runs inside website tabs on demand (never preloaded):
+//! find in page, the pre-sleep probe (scroll position + playing media) and
+//! scroll restoration after a sleeping tab wakes up.
+//!
+//! They run only when the user asks for them (Ctrl+F) or when a tab is about
+//! to sleep / has just woken, and results come back through the engine's
+//! script callback, not through the page's IPC channel, so websites gain no
+//! new way to talk to the browser.
+
+use serde::Deserialize;
+
+/// Escape a string as a JavaScript string literal.
+pub fn js_string(text: &str) -> String {
+    // JSON string literals are valid JavaScript; `</script>`-style sequences
+    // do not matter because this is never placed inside HTML.
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
+}
+
+/// Find in page. `step`: 0 = new search (first match), 1 = next, -1 = previous.
+/// Returns `{"total": n, "current": i}` (1-based; 0 when nothing matches).
+pub fn find(text: &str, step: i8) -> String {
+    format!("({FIND_BODY})({}, {step})", js_string(text))
+}
+
+/// Remove find highlights.
+pub const FIND_CLEAR: &str = "(function(){var s=window.__mbFindState;if(s&&s.clear)s.clear();return 0;})()";
+
+const FIND_BODY: &str = r#"function (query, step) {
+  "use strict";
+  var MAX = 1000;
+  var S = window.__mbFindState;
+  if (!S) {
+    S = window.__mbFindState = { q: "", ranges: [], i: -1, sheet: null };
+    S.clear = function () {
+      if (window.CSS && CSS.highlights) {
+        CSS.highlights.delete("mb-find");
+        CSS.highlights.delete("mb-find-current");
+      }
+      S.ranges = [];
+      S.i = -1;
+      S.q = "";
+    };
+  }
+  var hasHighlights = !!(window.CSS && CSS.highlights && window.Highlight);
+  if (hasHighlights && !S.sheet && "adoptedStyleSheets" in document) {
+    try {
+      S.sheet = new CSSStyleSheet();
+      S.sheet.replaceSync("::highlight(mb-find){background-color:rgba(255,213,79,.55);color:inherit}" +
+        "::highlight(mb-find-current){background-color:#ff9632;color:#111}");
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([S.sheet]);
+    } catch (e) { S.sheet = null; }
+  }
+  function collect(q) {
+    var needle = q.toLowerCase();
+    var nodes = [], text = "";
+    var skip = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, TEXTAREA: 1, SELECT: 1 };
+    var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        var p = n.parentElement;
+        if (!p || skip[p.tagName]) return NodeFilter.FILTER_REJECT;
+        if (p.checkVisibility && !p.checkVisibility()) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var n;
+    while ((n = walker.nextNode())) {
+      nodes.push({ node: n, start: text.length });
+      text += n.data;
+      if (text.length > 4000000) break;
+    }
+    var hay = text.toLowerCase();
+    var out = [];
+    var from = 0, at;
+    var ni = 0;
+    while (out.length < MAX && (at = hay.indexOf(needle, from)) !== -1) {
+      var end = at + needle.length;
+      while (ni + 1 < nodes.length && nodes[ni + 1].start <= at) ni++;
+      var nj = ni;
+      while (nj + 1 < nodes.length && nodes[nj + 1].start < end) nj++;
+      var r = document.createRange();
+      r.setStart(nodes[ni].node, at - nodes[ni].start);
+      r.setEnd(nodes[nj].node, end - nodes[nj].start);
+      out.push(r);
+      from = end;
+    }
+    return out;
+  }
+  if (query !== S.q || step === 0) {
+    S.clear();
+    S.q = query;
+    if (query) S.ranges = collect(query);
+    S.i = S.ranges.length ? 0 : -1;
+    if (S.ranges.length && step === 0) {
+      // Start from the first match below the current scroll position.
+      var top = window.innerHeight * 0.1;
+      for (var k = 0; k < S.ranges.length; k++) {
+        if (S.ranges[k].getBoundingClientRect().bottom >= top) { S.i = k; break; }
+      }
+    }
+  } else if (S.ranges.length) {
+    S.i = (S.i + (step > 0 ? 1 : -1) + S.ranges.length) % S.ranges.length;
+  }
+  var cur = S.i >= 0 ? S.ranges[S.i] : null;
+  if (hasHighlights) {
+    if (S.ranges.length) {
+      CSS.highlights.set("mb-find", new Highlight(...S.ranges));
+      if (cur) CSS.highlights.set("mb-find-current", new Highlight(cur));
+    }
+  } else if (cur) {
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(cur);
+  }
+  if (cur) {
+    var rect = cur.getBoundingClientRect();
+    if (rect.top < 60 || rect.bottom > window.innerHeight - 40 || rect.left < 0 || rect.right > window.innerWidth) {
+      window.scrollBy({ top: rect.top - window.innerHeight / 2, left: rect.left < 0 || rect.right > window.innerWidth ? rect.left - window.innerWidth / 2 : 0 });
+    }
+  }
+  return { total: S.ranges.length, current: S.i + 1 };
+}"#;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct FindResult {
+    pub total: u32,
+    pub current: u32,
+}
+
+pub fn parse_find(json: &str) -> Option<FindResult> {
+    serde_json::from_str(json).ok()
+}
+
+/// Run just before a tab sleeps: scroll position and whether any media
+/// element is audibly playing (fallback for engines without audio events).
+pub const SLEEP_PROBE: &str = "(function(){var p=false;try{var m=document.querySelectorAll('video,audio');\
+for(var i=0;i<m.length;i++){var e=m[i];if(!e.paused&&!e.ended&&!e.muted&&e.volume>0&&e.readyState>2){p=true;break;}}}catch(_){}\
+return [window.scrollX||0,window.scrollY||0,p];})()";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SleepProbe {
+    pub scroll: (f64, f64),
+    pub playing_media: bool,
+}
+
+pub fn parse_sleep_probe(json: &str) -> Option<SleepProbe> {
+    let (x, y, playing): (f64, f64, bool) = serde_json::from_str(json).ok()?;
+    if !(x.is_finite() && y.is_finite()) {
+        return None;
+    }
+    Some(SleepProbe { scroll: (x.max(0.0), y.max(0.0)), playing_media: playing })
+}
+
+/// Restore a saved scroll position once the page has loaded. Retries for a
+/// second while late content (images, fonts) grows the page.
+pub fn restore_scroll(x: f64, y: f64) -> String {
+    let (x, y) = (x.max(0.0).round(), y.max(0.0).round());
+    format!(
+        "(function(x,y){{var n=0;function go(){{window.scrollTo(x,y);\
+if((Math.abs(window.scrollY-y)>2||Math.abs(window.scrollX-x)>2)&&++n<10)setTimeout(go,100);}}go();}})({x},{y})"
+    )
+}
+
+/// Parse a string returned by a script (JSON-encoded by the engine).
+pub fn parse_string(json: &str) -> Option<String> {
+    serde_json::from_str::<String>(json).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_escapes_the_query() {
+        let s = find("a\"); alert(1); (\"", 0);
+        assert!(s.contains(r#""a\"); alert(1); (\"""#));
+        assert!(s.ends_with(", 0)"));
+        let s = find("</script>\n", -1);
+        assert!(s.contains(r#""</script>\n""#));
+    }
+
+    #[test]
+    fn parses_engine_results() {
+        assert_eq!(parse_find(r#"{"total":12,"current":3}"#), Some(FindResult { total: 12, current: 3 }));
+        assert_eq!(parse_find("null"), None);
+        let p = parse_sleep_probe("[0,1840.5,true]").unwrap();
+        assert_eq!(p.scroll, (0.0, 1840.5));
+        assert!(p.playing_media);
+        assert_eq!(parse_sleep_probe("[1,2]"), None);
+        assert_eq!(parse_string(r#""https://a.com/i.png""#).as_deref(), Some("https://a.com/i.png"));
+    }
+
+    #[test]
+    fn scroll_restore_is_numeric_only() {
+        let s = restore_scroll(-5.0, 1200.4);
+        assert!(s.ends_with("(0,1200)"));
+    }
+}

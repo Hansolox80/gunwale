@@ -17,12 +17,16 @@ use crate::navigation::{self, SearchEngine};
 
 pub const CONFIG_FILE: &str = "config.json";
 pub const SESSION_FILE: &str = "session.json";
+pub const STORAGE_FILE: &str = "storage.sqlite3";
 pub const CONFIG_VERSION: u32 = 1;
 
 /// Upper bound on quick links kept in the config.
 pub const MAX_QUICK_LINKS: usize = 12;
 
 pub const DEFAULT_ACCENT: &str = "#5e8bff";
+
+/// Upper bound on sites where the Ad & Tracker Blocker is paused.
+pub const MAX_PAUSED_SITES: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +63,7 @@ pub struct Appearance {
     pub show_home_button: bool,
     pub show_memory_indicator: bool,
     pub show_new_tab_badge: bool,
+    pub show_bookmarks_bar: bool,
 }
 
 impl Default for Appearance {
@@ -71,19 +76,29 @@ impl Default for Appearance {
             show_home_button: false,
             show_memory_indicator: true,
             show_new_tab_badge: true,
+            show_bookmarks_bar: false,
         }
     }
 }
 
 impl Appearance {
-    /// Height in logical pixels of the top bar for the current layout.
-    /// The chrome UI's CSS uses the exact same numbers.
+    /// Height in logical pixels of the top bar for the current layout,
+    /// including the optional bookmarks bar. The chrome UI's CSS uses the
+    /// exact same numbers (`ui/chrome/styles.css`).
     pub fn chrome_height(&self) -> u32 {
-        match (self.layout, self.density) {
+        let bar = match (self.layout, self.density) {
             (LayoutMode::Standard, Density::Comfortable) => 82,
             (LayoutMode::Standard, Density::Compact) => 70,
             (LayoutMode::Compact, Density::Comfortable) => 44,
             (LayoutMode::Compact, Density::Compact) => 38,
+        };
+        bar + if self.show_bookmarks_bar { self.bookmarks_bar_height() } else { 0 }
+    }
+
+    pub fn bookmarks_bar_height(&self) -> u32 {
+        match self.density {
+            Density::Comfortable => 30,
+            Density::Compact => 26,
         }
     }
 }
@@ -128,12 +143,21 @@ pub struct Search {
 #[serde(default, rename_all = "camelCase")]
 pub struct Privacy {
     pub ad_blocker: bool,
+    /// Hosts where the user paused the blocker ("Pause blocker on this site").
+    pub paused_sites: Vec<String>,
 }
 
 impl Default for Privacy {
     fn default() -> Self {
-        Self { ad_blocker: true }
+        Self { ad_blocker: true, paused_sites: Vec::new() }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Downloads {
+    /// Absolute folder for downloads. Empty = the system Downloads folder.
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -160,6 +184,7 @@ pub struct Config {
     pub search: Search,
     pub privacy: Privacy,
     pub tabs: TabsPrefs,
+    pub downloads: Downloads,
     pub quick_links: Vec<QuickLink>,
 }
 
@@ -174,6 +199,7 @@ impl Default for Config {
             search: Search::default(),
             privacy: Privacy::default(),
             tabs: TabsPrefs::default(),
+            downloads: Downloads::default(),
             quick_links: default_quick_links(),
         }
     }
@@ -217,7 +243,30 @@ impl Config {
             self.search.engine = SearchEngine::default();
         }
         self.quick_links = sanitize_quick_links(std::mem::take(&mut self.quick_links));
+        self.privacy.paused_sites = sanitize_hosts(std::mem::take(&mut self.privacy.paused_sites));
+        self.downloads.folder = self.downloads.folder.trim().to_string();
+        if !self.downloads.folder.is_empty() && !Path::new(&self.downloads.folder).is_absolute() {
+            self.downloads.folder.clear();
+        }
     }
+}
+
+/// Lowercase, deduplicate and validate host names; caps the list.
+pub fn sanitize_hosts(hosts: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for h in hosts {
+        let h = h.trim().trim_end_matches('.').to_ascii_lowercase();
+        let valid = !h.is_empty()
+            && h.len() <= 253
+            && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+        if valid && !out.contains(&h) {
+            out.push(h);
+        }
+        if out.len() >= MAX_PAUSED_SITES {
+            break;
+        }
+    }
+    out
 }
 
 /// Normalise URLs, drop invalid entries and cap the list.
@@ -238,16 +287,19 @@ pub fn sanitize_quick_links(links: Vec<QuickLink>) -> Vec<QuickLink> {
 }
 
 /// A tab as stored in `session.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionTab {
     pub url: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    /// Scroll position of a sleeping tab, restored when it wakes up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<[f64; 2]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Session {
     pub tabs: Vec<SessionTab>,
@@ -260,13 +312,27 @@ pub struct Paths {
     pub config_dir: PathBuf,
     /// Web engine profile (cookies, cache, storage) shared by every tab.
     pub web_data_dir: PathBuf,
+    /// Browser data: history/bookmarks database, compiled content filters.
+    pub data_dir: PathBuf,
 }
 
 impl Paths {
     pub fn resolve() -> Option<Self> {
         let dirs =
             directories::ProjectDirs::from(branding::QUALIFIER, branding::ORGANIZATION, branding::CONFIG_DIR_NAME)?;
-        Some(Self { config_dir: dirs.config_dir().to_path_buf(), web_data_dir: dirs.data_local_dir().join("web-data") })
+        Some(Self {
+            config_dir: dirs.config_dir().to_path_buf(),
+            web_data_dir: dirs.data_local_dir().join("web-data"),
+            data_dir: dirs.data_local_dir().to_path_buf(),
+        })
+    }
+
+    pub fn storage_file(&self) -> PathBuf {
+        self.data_dir.join(STORAGE_FILE)
+    }
+
+    pub fn filters_dir(&self) -> PathBuf {
+        self.data_dir.join("content-filters")
     }
 
     pub fn config_file(&self) -> PathBuf {
@@ -405,6 +471,25 @@ mod tests {
     }
 
     #[test]
+    fn paused_sites_are_sanitized() {
+        let mut c = Config::default();
+        c.privacy.paused_sites =
+            vec!["Example.COM.".into(), "example.com".into(), "bad host".into(), "".into(), "a.b".into()];
+        c.downloads.folder = "relative/dir".into();
+        c.sanitize();
+        assert_eq!(c.privacy.paused_sites, vec!["example.com".to_string(), "a.b".to_string()]);
+        assert!(c.downloads.folder.is_empty(), "relative folders are rejected");
+    }
+
+    #[test]
+    fn bookmarks_bar_adds_height() {
+        let mut a = Appearance::default();
+        let without = a.chrome_height();
+        a.show_bookmarks_bar = true;
+        assert_eq!(a.chrome_height(), without + a.bookmarks_bar_height());
+    }
+
+    #[test]
     fn chrome_heights_are_ordered() {
         let mut a = Appearance::default();
         let standard = a.chrome_height();
@@ -449,8 +534,13 @@ mod tests {
         let path = dir.path().join(SESSION_FILE);
         let s = Session {
             tabs: vec![
-                SessionTab { url: "https://a.com/".into(), title: "A".into(), pinned: true },
-                SessionTab { url: branding::internal_url("newtab"), title: String::new(), pinned: false },
+                SessionTab {
+                    url: "https://a.com/".into(),
+                    title: "A".into(),
+                    pinned: true,
+                    scroll: Some([0.0, 840.5]),
+                },
+                SessionTab { url: branding::internal_url("newtab"), title: String::new(), pinned: false, scroll: None },
             ],
             active_index: 1,
         };

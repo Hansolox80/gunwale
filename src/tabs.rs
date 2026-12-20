@@ -39,6 +39,22 @@ pub struct Tab {
     pub loading: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    /// The page is playing sound right now (reported by the engine).
+    pub playing_audio: bool,
+    /// The user muted this tab.
+    pub muted: bool,
+    /// Scroll position saved when the tab went to sleep, restored on wake.
+    pub scroll: Option<(f64, f64)>,
+    /// Requests the Ad & Tracker Blocker stopped on the current page.
+    pub blocked: u32,
+    /// Page zoom (1.0 = 100%).
+    pub zoom: f64,
+    /// Opaque key of the cached favicon (served by the internal scheme).
+    pub favicon: Option<String>,
+    /// Page to return to on "Back" when the current web view has no history
+    /// of its own (the tab moved between the New Tab page, internal pages and
+    /// websites, which use separate engine views).
+    pub back_url: Option<String>,
 }
 
 impl Tab {
@@ -169,6 +185,13 @@ impl TabManager {
             loading: false,
             can_go_back: false,
             can_go_forward: false,
+            playing_audio: false,
+            muted: false,
+            scroll: None,
+            blocked: 0,
+            zoom: 1.0,
+            favicon: None,
+            back_url: None,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -249,10 +272,27 @@ impl TabManager {
             Some(tab) if tab.state == TabState::Background => {
                 tab.state = TabState::Sleeping;
                 tab.loading = false;
+                tab.playing_audio = false;
                 true
             }
             _ => false,
         }
+    }
+
+    /// Move a tab to `to` (index in the final order). Pinned tabs stay in the
+    /// pinned group and unpinned tabs after it: the target is clamped to the
+    /// tab's own group. Returns true if the order changed.
+    pub fn move_tab(&mut self, id: TabId, to: usize) -> bool {
+        let Some(from) = self.index_of(id) else { return false };
+        let pinned_count = self.pinned_count();
+        let (lo, hi) = if self.tabs[from].pinned { (0, pinned_count - 1) } else { (pinned_count, self.tabs.len() - 1) };
+        let to = to.clamp(lo, hi);
+        if to == from {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        true
     }
 
     /// Ids of every tab except `keep` that "Close Other Tabs" should close
@@ -287,10 +327,10 @@ impl TabManager {
     }
 
     pub fn set_url(&mut self, id: TabId, url: &str) {
-        if let Some(t) = self.get_mut(id) {
-            if t.url != url {
-                t.url = url.to_string();
-            }
+        if let Some(t) = self.get_mut(id)
+            && t.url != url
+        {
+            t.url = url.to_string();
         }
     }
 
@@ -466,6 +506,42 @@ mod tests {
         let a = m.open("a", "A", Placement::End, false, true, now);
         assert_eq!(m.get(a).unwrap().state, TabState::Sleeping);
         assert!(m.activate(a, now).unwrap().needs_wake);
+    }
+
+    #[test]
+    fn move_tab_stays_inside_its_group() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        let c = open(&mut m, "c", now);
+        let d = open(&mut m, "d", now);
+        m.set_pinned(a, true);
+        m.set_pinned(b, true);
+        // Order: [a, b | c, d]
+        assert!(m.move_tab(d, 2));
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![a, b, d, c]);
+        // An unpinned tab cannot enter the pinned group.
+        assert!(!m.move_tab(d, 0));
+        assert_eq!(m.index_of(d), Some(2));
+        // A pinned tab cannot leave it.
+        assert!(m.move_tab(a, 99));
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![b, a, d, c]);
+        assert!(!m.move_tab(999, 0));
+        assert!(!m.move_tab(c, 3), "already there");
+    }
+
+    #[test]
+    fn sleeping_clears_audio_flag() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        m.activate(a, now);
+        m.get_mut(b).unwrap().playing_audio = true;
+        m.get_mut(b).unwrap().playing_audio = false;
+        assert!(m.set_sleeping(b));
+        assert!(!m.get(b).unwrap().playing_audio);
     }
 
     #[test]

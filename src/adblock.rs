@@ -1,135 +1,166 @@
-//! Built-in Ad & Tracker Blocker (foundation).
+//! Built-in Ad & Tracker Blocker.
 //!
-//! Phase 1 ships a small, fast domain blocklist applied to navigations (top
-//! level, and frames where the engine reports them). The [`ContentFilter`]
-//! trait is the seam for Phase 2, where an EasyList-capable engine (e.g. the
-//! `adblock` crate) plus per-request interception can be plugged in without
-//! touching the rest of the browser.
+//! One rule list (`filters/builtin.txt`, Adblock Plus syntax, curated for this
+//! project) drives every platform:
+//!
+//! * **Windows (WebView2)**: every subresource request goes through
+//!   `WebResourceRequested`; [`AdBlocker::check`] runs the Rust matcher (Brave's
+//!   `adblock` crate) and blocked requests get an empty response before the
+//!   network is touched.
+//! * **Linux (WebKitGTK) and macOS (WKWebView)**: the same rules are converted
+//!   once into WebKit's native content-blocker JSON ([`content_blocker_json`]),
+//!   compiled by the engine in the background and cached on disk. Matching
+//!   then happens inside WebKit itself, with no per-request work on our UI
+//!   thread. The Rust matcher is still used to count blocked requests.
+//!
+//! Top-level navigations are never blocked (the user chose to go there);
+//! everything a page loads by itself (scripts, images, frames, XHR, beacons)
+//! is checked. Per-site pauses ("Pause blocker on this site") are host based.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use url::Url;
 
-/// Kind of request being checked. Phase 1 only sees navigations.
+/// The embedded rule list.
+pub const BUILTIN_RULES: &str = include_str!("../filters/builtin.txt");
+
+/// What kind of resource a request loads (maps to filter `$type` options).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestKind {
-    Navigation,
-    Subresource,
+pub enum ResourceType {
+    /// Top-level page. Never blocked.
+    Document,
+    Subdocument,
+    Script,
+    Image,
+    Stylesheet,
+    Font,
+    Media,
+    Xhr,
+    Ping,
+    WebSocket,
+    Other,
+}
+
+impl ResourceType {
+    fn as_filter_type(self) -> &'static str {
+        match self {
+            Self::Document => "document",
+            Self::Subdocument => "subdocument",
+            Self::Script => "script",
+            Self::Image => "image",
+            Self::Stylesheet => "stylesheet",
+            Self::Font => "font",
+            Self::Media => "media",
+            Self::Xhr => "xmlhttprequest",
+            Self::Ping => "ping",
+            Self::WebSocket => "websocket",
+            Self::Other => "other",
+        }
+    }
+
+    /// Best guess from a URL path, for engines that do not report the type.
+    pub fn guess_from_url(url: &str) -> Self {
+        let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+        let ext = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|(_, e)| e).unwrap_or("");
+        match ext {
+            "js" | "mjs" => Self::Script,
+            "css" => Self::Stylesheet,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "avif" => Self::Image,
+            "woff" | "woff2" | "ttf" | "otf" => Self::Font,
+            "mp4" | "webm" | "mp3" | "m3u8" | "ogg" => Self::Media,
+            "html" | "htm" => Self::Subdocument,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// Anything that can decide whether a request should be blocked.
 pub trait ContentFilter {
-    fn should_block(&self, url: &str, kind: RequestKind) -> bool;
+    fn should_block(&self, url: &str, source_url: &str, kind: ResourceType) -> bool;
 }
 
-/// Well-known ad and tracking domains. Subdomains are matched too.
-const BUILTIN_DOMAINS: &[&str] = &[
-    "doubleclick.net",
-    "googlesyndication.com",
-    "googleadservices.com",
-    "google-analytics.com",
-    "adservice.google.com",
-    "pagead2.googlesyndication.com",
-    "adnxs.com",
-    "adsrvr.org",
-    "amazon-adsystem.com",
-    "criteo.com",
-    "criteo.net",
-    "taboola.com",
-    "outbrain.com",
-    "scorecardresearch.com",
-    "quantserve.com",
-    "moatads.com",
-    "pubmatic.com",
-    "rubiconproject.com",
-    "openx.net",
-    "casalemedia.com",
-    "advertising.com",
-    "adform.net",
-    "smartadserver.com",
-    "yieldmo.com",
-    "zedo.com",
-    "hotjar.com",
-    "mouseflow.com",
-    "crazyegg.com",
-    "popads.net",
-    "propellerads.com",
-    "adcash.com",
-    "exoclick.com",
-    "mgid.com",
-    "revcontent.com",
-    "bidswitch.net",
-    "media.net",
-    "teads.tv",
-    "sharethrough.com",
-];
-
-/// Exact/suffix domain matcher.
-#[derive(Debug, Clone, Default)]
-pub struct DomainBlocklist {
-    domains: HashSet<String>,
+/// Rust matcher built from Adblock Plus rules.
+pub struct RuleEngine {
+    engine: adblock::Engine,
 }
 
-impl DomainBlocklist {
+impl RuleEngine {
+    pub fn from_rules(rules: &str) -> Self {
+        let mut set = adblock::lists::FilterSet::new(false);
+        let opts =
+            adblock::lists::ParseOptions { rule_types: adblock::lists::RuleTypes::NetworkOnly, ..Default::default() };
+        set.add_filter_list(rules.to_string(), opts);
+        Self { engine: adblock::Engine::new_with_filter_set(set) }
+    }
+
     pub fn builtin() -> Self {
-        Self::from_domains(BUILTIN_DOMAINS.iter().copied())
+        Self::from_rules(BUILTIN_RULES)
     }
+}
 
-    pub fn from_domains<'a>(domains: impl IntoIterator<Item = &'a str>) -> Self {
-        Self { domains: domains.into_iter().map(|d| d.trim().trim_start_matches('.').to_ascii_lowercase()).collect() }
-    }
-
-    pub fn len(&self) -> usize {
-        self.domains.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.domains.is_empty()
-    }
-
-    /// True if `host` or any parent domain is listed.
-    pub fn matches_host(&self, host: &str) -> bool {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        let mut candidate = host.as_str();
-        loop {
-            if self.domains.contains(candidate) {
-                return true;
-            }
-            match candidate.split_once('.') {
-                Some((_, parent)) if parent.contains('.') || self.domains.contains(parent) => candidate = parent,
-                _ => return false,
-            }
+impl ContentFilter for RuleEngine {
+    fn should_block(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
+        if kind == ResourceType::Document || !(url.starts_with("http") || url.starts_with("ws")) {
+            return false;
+        }
+        match adblock::request::Request::new(url, source_url, kind.as_filter_type(), "GET") {
+            Ok(req) => self.engine.check_network_request(&req).should_block(),
+            Err(_) => false,
         }
     }
 }
 
-impl ContentFilter for DomainBlocklist {
-    fn should_block(&self, url: &str, _kind: RequestKind) -> bool {
-        match Url::parse(url) {
-            Ok(u) if matches!(u.scheme(), "http" | "https" | "ws" | "wss") => {
-                u.host_str().is_some_and(|h| self.matches_host(h))
-            }
-            _ => false,
-        }
+/// The rules in WebKit content-blocker format (used on Linux and macOS).
+pub fn content_blocker_json(rules: &str) -> String {
+    let mut set = adblock::lists::FilterSet::new(true);
+    let opts =
+        adblock::lists::ParseOptions { rule_types: adblock::lists::RuleTypes::NetworkOnly, ..Default::default() };
+    set.add_filter_list(rules.to_string(), opts);
+    match set.into_content_blocking() {
+        Ok((rules, _)) => serde_json::to_string(&rules).unwrap_or_else(|_| "[]".into()),
+        Err(()) => "[]".into(),
     }
 }
 
-/// The blocker used by the browser: a filter plus an on/off switch and a
-/// counter. Shared (via `Rc`) with every tab's navigation handler.
+/// Stable identifier for a rule list; a new list means a new compiled filter.
+pub fn fingerprint(rules: &str) -> String {
+    let mut h = DefaultHasher::new();
+    rules.hash(&mut h);
+    format!("mb-{:016x}", h.finish())
+}
+
+fn host_of(url: &str) -> Option<String> {
+    Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_ascii_lowercase()))
+}
+
+/// The blocker used by the browser: matcher + on/off switch + per-site pauses
+/// + a session counter. Lives on the UI thread (shared via `Rc`).
 pub struct AdBlocker {
     enabled: Cell<bool>,
     blocked: Cell<u64>,
-    filter: Box<dyn ContentFilter>,
+    paused: RefCell<HashSet<String>>,
+    /// Built on first use so startup does not pay for it.
+    engine: OnceCell<Box<dyn ContentFilter>>,
+    make: fn() -> Box<dyn ContentFilter>,
 }
 
 impl AdBlocker {
-    pub fn new(enabled: bool) -> Self {
-        Self::with_filter(enabled, Box::new(DomainBlocklist::builtin()))
+    pub fn new(enabled: bool, paused_sites: &[String]) -> Self {
+        Self::with_filter_factory(enabled, paused_sites, || Box::new(RuleEngine::builtin()))
     }
 
-    pub fn with_filter(enabled: bool, filter: Box<dyn ContentFilter>) -> Self {
-        Self { enabled: Cell::new(enabled), blocked: Cell::new(0), filter }
+    pub fn with_filter_factory(enabled: bool, paused_sites: &[String], make: fn() -> Box<dyn ContentFilter>) -> Self {
+        let blocker = Self {
+            enabled: Cell::new(enabled),
+            blocked: Cell::new(0),
+            paused: RefCell::new(HashSet::new()),
+            engine: OnceCell::new(),
+            make,
+        };
+        blocker.set_paused_sites(paused_sites);
+        blocker
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -144,14 +175,38 @@ impl AdBlocker {
         self.blocked.get()
     }
 
+    pub fn set_paused_sites(&self, hosts: &[String]) {
+        *self.paused.borrow_mut() = hosts.iter().map(|h| h.trim_start_matches("www.").to_ascii_lowercase()).collect();
+    }
+
+    /// Host key used for "Pause blocker on this site" (`www.` is ignored).
+    pub fn site_key(page_url: &str) -> Option<String> {
+        host_of(page_url)
+    }
+
+    /// True when the blocker does nothing on `page_url` (off, or paused there).
+    pub fn is_inactive_on(&self, page_url: &str) -> bool {
+        !self.enabled.get() || host_of(page_url).is_some_and(|h| self.paused.borrow().contains(&h))
+    }
+
     /// Returns true (and counts it) if the request must be blocked.
-    pub fn check(&self, url: &str, kind: RequestKind) -> bool {
-        let block = self.enabled.get() && self.filter.should_block(url, kind);
+    /// `source_url` is the page that made the request.
+    pub fn check(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
+        if self.is_inactive_on(source_url) {
+            return false;
+        }
+        let block = self.engine.get_or_init(self.make).should_block(url, source_url, kind);
         if block {
             self.blocked.set(self.blocked.get() + 1);
             tracing::debug!("blocked {url}");
         }
         block
+    }
+
+    /// Same decision as [`check`](Self::check) for counting requests the
+    /// engine already blocked natively (no side effects besides the counter).
+    pub fn count_if_blocked(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
+        self.check(url, source_url, kind)
     }
 }
 
@@ -159,36 +214,99 @@ impl AdBlocker {
 mod tests {
     use super::*;
 
+    const PAGE: &str = "https://news.example.com/article";
+
     #[test]
-    fn matches_domains_and_subdomains_only() {
-        let list = DomainBlocklist::from_domains(["doubleclick.net", "ads.example.org"]);
-        assert!(list.matches_host("doubleclick.net"));
-        assert!(list.matches_host("stats.g.doubleclick.net"));
-        assert!(list.matches_host("DOUBLECLICK.NET."));
-        assert!(list.matches_host("x.ads.example.org"));
-        assert!(!list.matches_host("example.org"));
-        assert!(!list.matches_host("notdoubleclick.net"));
-        assert!(!list.matches_host("doubleclick.net.evil.com"));
+    fn blocks_ads_and_trackers_on_subresources() {
+        let e = RuleEngine::builtin();
+        assert!(e.should_block("https://securepubads.g.doubleclick.net/tag/js/gpt.js", PAGE, ResourceType::Script));
+        assert!(e.should_block(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            PAGE,
+            ResourceType::Script
+        ));
+        assert!(e.should_block("https://www.google-analytics.com/analytics.js", PAGE, ResourceType::Script));
+        assert!(e.should_block("https://static.hotjar.com/c/hotjar-1.js", PAGE, ResourceType::Script));
+        assert!(e.should_block("https://ib.adnxs.com/ut/v3", PAGE, ResourceType::Xhr));
+        assert!(e.should_block("https://sb.scorecardresearch.com/p?c1=2", PAGE, ResourceType::Image));
+        assert!(
+            e.should_block("https://ads.example.net/pagead/show.js", PAGE, ResourceType::Script),
+            "generic pattern"
+        );
     }
 
     #[test]
-    fn filter_only_checks_web_urls() {
-        let list = DomainBlocklist::builtin();
-        assert!(!list.is_empty());
-        assert!(list.should_block("https://securepubads.doubleclick.net/tag", RequestKind::Navigation));
-        assert!(!list.should_block("https://example.com/", RequestKind::Navigation));
-        assert!(!list.should_block("about:blank", RequestKind::Navigation));
-        assert!(!list.should_block("not a url", RequestKind::Subresource));
+    fn legitimate_requests_are_allowed() {
+        let e = RuleEngine::builtin();
+        for (url, kind) in [
+            ("https://news.example.com/static/app.js", ResourceType::Script),
+            ("https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.js", ResourceType::Script),
+            ("https://fonts.gstatic.com/s/inter/v12/a.woff2", ResourceType::Font),
+            ("https://i.ytimg.com/vi/abc/hqdefault.jpg", ResourceType::Image),
+            ("https://api.github.com/repos/x/y", ResourceType::Xhr),
+            ("https://www.google.com/recaptcha/api.js", ResourceType::Script),
+            ("https://news.example.com/uploads/2024/ads-policy.png", ResourceType::Image),
+        ] {
+            assert!(!e.should_block(url, PAGE, kind), "{url}");
+        }
     }
 
     #[test]
-    fn blocker_switch_and_counter() {
-        let b = AdBlocker::new(true);
-        assert!(b.check("https://ad.doubleclick.net/", RequestKind::Navigation));
-        assert!(!b.check("https://example.com/", RequestKind::Navigation));
+    fn first_party_analytics_and_top_level_navigation_are_allowed() {
+        let e = RuleEngine::builtin();
+        // Tracker rules are third-party only: the analytics vendor's own site works.
+        assert!(!e.should_block("https://www.hotjar.com/pricing", "https://www.hotjar.com/", ResourceType::Document));
+        assert!(!e.should_block("https://mixpanel.com/home/app.js", "https://mixpanel.com/home", ResourceType::Script));
+        // Typing an ad domain in the address bar still opens it.
+        assert!(!e.should_block("https://doubleclick.net/", "", ResourceType::Document));
+        assert!(!e.should_block("not a url", PAGE, ResourceType::Script));
+    }
+
+    #[test]
+    fn blocker_switch_counter_and_site_pause() {
+        let b = AdBlocker::new(true, &[]);
+        let ad = "https://ad.doubleclick.net/ddm/ad.js";
+        assert!(b.check(ad, PAGE, ResourceType::Script));
+        assert!(!b.check("https://news.example.com/app.js", PAGE, ResourceType::Script));
         assert_eq!(b.blocked_count(), 1);
+        b.set_paused_sites(&["www.news.example.com".to_string()]);
+        assert!(b.is_inactive_on(PAGE));
+        assert!(!b.check(ad, PAGE, ResourceType::Script), "paused on this site");
+        assert!(b.check(ad, "https://other.example.org/", ResourceType::Script), "but not elsewhere");
+        b.set_paused_sites(&[]);
         b.set_enabled(false);
-        assert!(!b.check("https://ad.doubleclick.net/", RequestKind::Navigation));
-        assert_eq!(b.blocked_count(), 1);
+        assert!(!b.check(ad, PAGE, ResourceType::Script));
+        assert_eq!(b.blocked_count(), 2);
+    }
+
+    #[test]
+    fn site_keys_ignore_www() {
+        assert_eq!(AdBlocker::site_key("https://www.Example.com/a").as_deref(), Some("example.com"));
+        assert_eq!(AdBlocker::site_key("about:blank"), None);
+    }
+
+    #[test]
+    fn webkit_content_blocker_json_is_generated() {
+        let json = content_blocker_json(BUILTIN_RULES);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let rules = v.as_array().unwrap();
+        assert!(rules.len() > 200, "{} rules", rules.len());
+        assert!(rules.iter().any(|r| r["action"]["type"] == "block"));
+        assert!(rules.iter().any(|r| r["action"]["type"] == "ignore-previous-rules"), "exceptions are kept");
+        assert!(json.contains("doubleclick"));
+    }
+
+    #[test]
+    fn fingerprint_changes_with_rules() {
+        assert_eq!(fingerprint("a"), fingerprint("a"));
+        assert_ne!(fingerprint("a"), fingerprint("b"));
+        assert!(fingerprint(BUILTIN_RULES).starts_with("mb-"));
+    }
+
+    #[test]
+    fn resource_type_guess() {
+        assert_eq!(ResourceType::guess_from_url("https://a.com/x/app.min.js?v=2"), ResourceType::Script);
+        assert_eq!(ResourceType::guess_from_url("https://a.com/p.gif#x"), ResourceType::Image);
+        assert_eq!(ResourceType::guess_from_url("https://a.com/api/data"), ResourceType::Other);
     }
 }
