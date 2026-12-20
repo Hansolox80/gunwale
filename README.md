@@ -50,23 +50,23 @@ Measured on Windows (`DisplayVersion 25H2`, build `26200.9711`, WebView2 Runtime
 
 ### RAM — `Working Set - Private` (MB)
 
-| Browser | Version | 0 tabs (idle) | 5 tabs | 10 tabs |
+| Browser | Version | 0 tabs (idle) | 5 tabs (active) | 10 tabs (active) |
 |---|---|---:|---:|---:|
-| **mBrowser** | `0.1.0` (WebView2 `159.0.4402.72`) | **177.3 MB** (8 procs) | **181.3 MB\*** (8 procs) | **174.8 MB\*** (8 procs) |
+| **mBrowser** | `0.1.0` (WebView2 `159.0.4402.72`) | **89.4 MB** (7 procs) | **148.7 MB** (12 procs) | **202.1 MB** (17 procs) |
 | **Google Chrome** | `159.0.8154.113` | 178.9 MB (11 procs) | 246.3 MB (15 procs) | 316.4 MB (20 procs) |
 | **Microsoft Edge** | `159.0.4402.72` | 233.7 MB (15 procs) | 305.4 MB (19 procs) | 357.1 MB (21 procs) |
 | **Mozilla Firefox** | `162.0.1` | 531.4 MB (10 procs) | 586.4 MB (13 procs) | 623.9 MB (13 procs) |
 
 ### RAM — `Working Set` sum (MB)
 
-| Browser | 0 tabs (idle) | 5 tabs | 10 tabs |
+| Browser | 0 tabs (idle) | 5 tabs (active) | 10 tabs (active) |
 |---|---:|---:|---:|
-| **mBrowser** | **525.9 MB** | **535.1 MB\*** | **536.8 MB\*** |
+| **mBrowser** | **360.8 MB** | **549.9 MB** | **725.8 MB** |
 | **Google Chrome** | 585.4 MB | 820.6 MB | 1074.6 MB |
 | **Microsoft Edge** | 772.8 MB | 999.4 MB | 1121.8 MB |
 | **Mozilla Firefox** | 934.2 MB | 1193.5 MB | 1159.7 MB |
 
-> **\*Note:** On session restore (`session.json`), mBrowser loads only the active tab and keeps background tabs asleep until visited (4 sleeping in the 5-tab run, 9 sleeping in the 10-tab run). Chrome, Edge and Firefox had all 5 / 10 tabs actively loaded.
+> **Fairness note:** All 5 / 10 tabs were **actively loaded** in every browser (Memory Saver disabled and all restored tabs woken for mBrowser, verified as `5/5` and `10/10` hits on the local HTTP server).
 
 ### Startup & idle breakdown (`mbrowser.exe`, median of 5 runs after 1 warm-up)
 

@@ -1,77 +1,34 @@
 {
-    "date":  "2026-12-20 01:29:54",
-    "settle_seconds":  8,
-    "browsers":  {
-                     "mBrowser":  {
-                                      "0_tabs":  {
-                                                     "private_mb":  177.3,
-                                                     "working_set_mb":  525.9,
-                                                     "processes":  8,
-                                                     "note":  "idle"
-                                                 },
-                                      "5_tabs":  {
-                                                     "private_mb":  181.3,
-                                                     "working_set_mb":  535.1,
-                                                     "processes":  8,
-                                                     "note":  "restoreTabs: 1 ativa carregada, 4 em sleep"
-                                                 },
-                                      "10_tabs":  {
-                                                      "private_mb":  174.8,
-                                                      "working_set_mb":  536.8,
-                                                      "processes":  8,
-                                                      "note":  "restoreTabs: 1 ativa carregada, 9 em sleep"
-                                                  }
-                                  },
-                     "Edge":  {
-                                  "0_tabs":  {
-                                                 "private_mb":  233.7,
-                                                 "working_set_mb":  772.8,
-                                                 "processes":  15
-                                             },
-                                  "5_tabs":  {
-                                                 "private_mb":  305.4,
-                                                 "working_set_mb":  999.4,
-                                                 "processes":  19
-                                             },
-                                  "10_tabs":  {
-                                                  "private_mb":  357.1,
-                                                  "working_set_mb":  1121.8,
-                                                  "processes":  21
-                                              }
-                              },
-                     "Firefox":  {
-                                     "0_tabs":  {
-                                                    "private_mb":  531.4,
-                                                    "working_set_mb":  934.2,
-                                                    "processes":  10
-                                                },
-                                     "5_tabs":  {
-                                                    "private_mb":  586.4,
-                                                    "working_set_mb":  1193.5,
-                                                    "processes":  13
-                                                },
-                                     "10_tabs":  {
-                                                     "private_mb":  623.9,
-                                                     "working_set_mb":  1159.7,
-                                                     "processes":  13
-                                                 }
-                                 },
-                     "Chrome":  {
-                                    "0_tabs":  {
-                                                   "private_mb":  178.9,
-                                                   "working_set_mb":  585.4,
-                                                   "processes":  11
-                                               },
-                                    "5_tabs":  {
-                                                   "private_mb":  246.3,
-                                                   "working_set_mb":  820.6,
-                                                   "processes":  15
-                                               },
-                                    "10_tabs":  {
-                                                    "private_mb":  316.4,
-                                                    "working_set_mb":  1074.6,
-                                                    "processes":  20
-                                                }
-                                }
-                 }
+  "date": "2026-12-20 01:48:21",
+  "settle_seconds": 10,
+  "platform": "windows",
+  "os": "Windows 10 Home Single Language 25H2 (build 26200.9711)",
+  "webview2": "159.0.4402.72",
+  "note": "All tabs actively loaded and verified via HTTP server request counter (mBrowser 0/0, 5/5, 10/10 awake with memorySaver=false; Chrome, Edge, Firefox all tabs active).",
+  "browsers": {
+    "mBrowser": {
+      "version": "0.1.0 (WebView2 159.0.4402.72)",
+      "0_tabs": { "private_mb": 89.4, "working_set_mb": 360.8, "processes": 7, "loaded": "0/0" },
+      "5_tabs": { "private_mb": 148.7, "working_set_mb": 549.9, "processes": 12, "loaded": "5/5" },
+      "10_tabs": { "private_mb": 202.1, "working_set_mb": 725.8, "processes": 17, "loaded": "10/10" }
+    },
+    "Chrome": {
+      "version": "159.0.8154.113",
+      "0_tabs": { "private_mb": 178.9, "working_set_mb": 585.4, "processes": 11 },
+      "5_tabs": { "private_mb": 246.3, "working_set_mb": 820.6, "processes": 15 },
+      "10_tabs": { "private_mb": 316.4, "working_set_mb": 1074.6, "processes": 20 }
+    },
+    "Edge": {
+      "version": "159.0.4402.72",
+      "0_tabs": { "private_mb": 233.7, "working_set_mb": 772.8, "processes": 15 },
+      "5_tabs": { "private_mb": 305.4, "working_set_mb": 999.4, "processes": 19 },
+      "10_tabs": { "private_mb": 357.1, "working_set_mb": 1121.8, "processes": 21 }
+    },
+    "Firefox": {
+      "version": "162.0.1",
+      "0_tabs": { "private_mb": 531.4, "working_set_mb": 934.2, "processes": 10 },
+      "5_tabs": { "private_mb": 586.4, "working_set_mb": 1193.5, "processes": 13 },
+      "10_tabs": { "private_mb": 623.9, "working_set_mb": 1159.7, "processes": 13 }
+    }
+  }
 }
