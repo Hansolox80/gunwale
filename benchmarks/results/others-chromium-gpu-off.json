@@ -1,0 +1,1 @@
+{"name": "chromium", "binary": "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", "gpu": "off", "idle_mb": [394.1, 393.6, 392.7], "five_tabs_mb": [479.0, 477.6, 480.8], "idle_median": 393.6, "five_tabs_median": 479.0}

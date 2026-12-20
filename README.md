@@ -4,18 +4,81 @@
 
 **A calm, lightweight desktop browser that respects your memory.**
 
+Rust · your OS's own web engine · plain HTML/CSS/JS · no Electron, no telemetry
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-5e8bff.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
-![Status](https://img.shields.io/badge/status-Phase%202-yellow.svg)
+![Status](https://img.shields.io/badge/status-Phase%202-5e8bff.svg)
+![Binary](https://img.shields.io/badge/binary-8.7%20MB-3ddc97.svg)
+
+<img src="docs/screenshots/newtab.png" alt="mBrowser New Tab" width="860">
 
 </div>
 
-> **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
+> **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`), so renaming the project is a one-file change.
 
-mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain HTML, CSS and JavaScript. The release binary is about 8.7 MB.
+mBrowser is an open-source browser written in Rust. Instead of bundling a private copy of Chromium, it uses the web engine already on your computer (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a minimalist dark interface built with plain web technology. The release binary is about **8.7 MB**.
 
-![New Tab](docs/screenshots/newtab.png)
+## At a glance
+
+| | |
+|---|---|
+| 🛡️ **Ad & Tracker Blocker** | Blocks ads and trackers before they load, with a shield per site and a live counter. |
+| 😴 **Memory Saver** | Inactive tabs are *destroyed*, not hidden. Tabs playing audio never sleep. |
+| ⚡ **Lazy New Tab** | A New Tab has no web page behind it until you go somewhere. |
+| ⭐ **Bookmarks, history, downloads** | Fast SQLite storage, searchable pages, suggestions in the address bar. |
+| 🔎 **Find, zoom, favicons** | Find in page, zoom remembered per site, real site icons. |
+| 🔒 **Strict isolation** | Websites can send exactly one thing to the browser: keyboard shortcuts. |
+
+## A quick look
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/shield.png" alt="Ad & Tracker Blocker popover"><br><sub><b>Shield.</b> Four ads and trackers blocked on this page; pause per site.</sub></td>
+<td width="50%"><img src="docs/screenshots/find.png" alt="Find in page"><br><sub><b>Find in page.</b> Highlights, match count, Enter and Shift+Enter.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/history.png" alt="History page"><br><sub><b>History.</b> Search, grouped by day, Clear browsing data.</sub></td>
+<td width="50%"><img src="docs/screenshots/settings.png" alt="Settings page"><br><sub><b>Settings.</b> Appearance, Memory Saver, privacy, downloads.</sub></td>
+</tr>
+</table>
+
+## Benchmarks
+
+Real numbers, measured with the scripts in [`benchmarks/`](benchmarks/README.md). Memory is the **sum of PSS of the browser process and every helper process it started** (the only honest way to add processes that share libraries).
+
+**Environment:** cloud container, 4 vCPUs, Xvfb with software rendering (`llvmpipe`, no GPU), Linux 6.18, WebKitGTK 2.52.6, Google Chrome for Testing 158.0.8127.88, Chromium build 1243 (Playwright). Fresh profile every run, 6 s settle, 3 samples, median of 3 runs. Chrome and Chromium were started with `--disable-gpu` for the "off" columns.
+
+| Median total PSS | mBrowser | Chrome 158 | Chromium 1243 |
+|---|---|---|---|
+| Idle, acceleration **off** | **200 MB** | 392 MB | 394 MB |
+| Idle, acceleration **on** | **338 MB** | 448 MB | 448 MB |
+| 5 tabs, acceleration **off** | **366 MB** | 479 MB | 479 MB |
+| 5 tabs, acceleration **on** | 1049 MB | **534 MB** | **533 MB** |
+
+<p align="center">
+<img src="docs/bench-idle-off.svg" width="48%"> <img src="docs/bench-idle-on.svg" width="48%"><br>
+<img src="docs/bench-5tabs-off.svg" width="48%"> <img src="docs/bench-5tabs-on.svg" width="48%">
+</p>
+
+**Read this before quoting the table:**
+
+- mBrowser is clearly lighter when idle and, without GPU acceleration, with 5 tabs. **With acceleration on and several tabs it is heavier than Chrome**: WebKitGTK starts one web process per tab and, on this GPU-less machine, each costs about 130 MB more. A machine with a real GPU may behave differently; we have not measured one.
+- The 5 tabs are 5 small local pages from one server (`benchmarks/pages/tab1-5.html`). Chrome shares processes between same-site pages, which flatters Chrome slightly; real sites will differ.
+- **Not measured:** Firefox, Edge and Brave are not installed in this environment and could not be downloaded, so they are not in the table. Edge and Brave are Chromium-based and would likely land close to the Chrome column, but that is a guess, not a measurement.
+- Windows and macOS were not measured at all.
+- Cold start on Linux with acceleration on is slower than before (about 1.25 s vs 0.72 s in our setup) and is a known open issue.
+- Ad blocking: on a synthetic ad-heavy page, page load went from 2.2 s to 0.24 s (49 to 13 requests). That page is built from classic ad patterns and says nothing about any specific real site.
+
+Reproduce:
+
+```sh
+benchmarks/run_bench.sh phase2                       # mBrowser, acceleration on + off
+python3 benchmarks/compare_browsers.py chrome /usr/bin/google-chrome --gpu off   # any Chromium-based browser
+```
+
+Raw results: [`benchmarks/results/`](benchmarks/results/).
 
 ## Table of contents
 
@@ -38,7 +101,7 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 
 | Goal | How |
 |------|-----|
-| **Far less memory** | One shared engine profile for all tabs; inactive tabs are *destroyed*, not just hidden. |
+| **Far less memory** | One shared engine profile; inactive tabs are *destroyed*; the New Tab page costs no extra web view. |
 | **A refined interface** | Minimalist dark design with a small set of design tokens, short transitions, no blur effects. |
 | **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background preloading. |
 | **Yours to customize** | Accent color, corner style, layout and density, all from Settings. |

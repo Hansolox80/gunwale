@@ -1,0 +1,1 @@
+{"name": "chrome-158", "binary": "/usr/bin/google-chrome", "gpu": "off", "idle_mb": [390.4, 391.6, 394.5], "five_tabs_mb": [479.4, 479.3, 477.3], "idle_median": 391.6, "five_tabs_median": 479.3}
