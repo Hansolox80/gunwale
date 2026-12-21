@@ -26,36 +26,43 @@ provisional name is **mBrowser**, and it **will change**. Goals, in priority ord
 
 ```
 src/
-  main.rs        entry point: logging, config, tao event loop -> Browser
-  lib.rs         module list (everything is testable as a library)
-  branding.rs    ONLY place with the product name / scheme / IDs
-  app/           Browser: central state + command dispatch
-    mod.rs       IPC, events, timers, tab/webview lifecycle, script replies
-    overlay.rs   overlay panels (suggestions, find, bookmark, shield, downloads)
-    pages.rs     data for internal pages (history, bookmarks, downloads, settings)
-    render.rs    state snapshots sent to the top bar (tabs, NTP quick links)
-  config.rs      config.json + session.json (serde, defaults, atomic writes)
-  tabs.rs        tab model: order, pinning, activation, sleeping, closed stack, scroll
-  memory.rs      Memory Saver decisions (which tabs sleep, when; audio never sleeps)
-  navigation.rs  omnibox: URL vs search, normalisation, security indicator
-  webview.rs     window + web views (wry): creation, layout, visibility
-  protocol.rs    internal scheme: embedded assets, CSP, favicon route, URL forms
-  ipc.rs         typed messages + capability-based authorisation
-  i18n.rs        locale loading (ui/locales/*.json), {app} placeholder
-  adblock.rs     ContentFilter trait + `adblock` crate engine (EasyList-style rules)
-  storage.rs     SQLite (history, bookmarks, zoom, favicons, downloads)
-  favicons.rs    async fetch, monogram fallback, LRU + disk TTL (14 days)
-  downloads.rs   download model, "name (1).ext" naming, Content-Disposition parsing
-  zoom.rs        per-domain zoom levels
-  page_scripts.rs  injected scripts (find, scroll, block probe) + reply parsers
-  platform/      ALL OS-specific code (mod.rs = shared API)
+  main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
+  lib.rs           module list (everything is testable as a library)
+  branding.rs      ONLY place with product name / scheme / IDs / GitHub repo
+  app/             Browser: central state + command dispatch
+    mod.rs         IPC, events, zero-idle-CPU timers, tab/webview lifecycle, HTTPS-Only, script replies
+    overlay.rs     overlay panels (suggestions, find, bookmark, privacy shield, downloads)
+    pages.rs       internal pages, storage replies, migration, userscripts, updater, double-confirmed clear
+    render.rs      state snapshots sent to the top bar (tabs, NTP/Private NTP, update pill)
+  config.rs        config.json + session.json (serde, 6 themes, defaults, atomic writes, BOM-tolerant)
+  tabs.rs          tab model: order, pinning, activation, sleeping, closed stack, scroll
+  memory.rs        Memory Saver decisions (which tabs sleep, when; audio never sleeps)
+  navigation.rs    omnibox: URL vs search, normalisation, security indicator
+  webview.rs       window (with native icon) + web views (wry): creation, layout, visibility, live locale
+  protocol.rs      internal scheme: embedded assets, CSP, favicon route, https-warning, URL forms
+  ipc.rs           typed messages (camelCase) + capability-based authorisation
+  i18n.rs          locale loading (`en`, `pt-BR`), live locale metadata, key-parity tests, {app} placeholder
+  adblock.rs       ContentFilter trait + `adblock` crate engine (EasyList-style rules)
+  privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
+  private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
+  migration.rs     multi-browser auto-detect (Chromium/Gecko), safe temp-copy SQLite reader, Netscape HTML & portable JSON
+  updater.rs       lightweight GitHub Releases SemVer checker (ETag/304, 24h throttle, 15s deferred check, no daemon)
+  userscripts.rs   lightweight per-site Custom CSS & isolated JS manager (zero RAM when empty, zero IPC access)
+  storage.rs       SQLite WAL (lean PRAGMAs, v2 indexes, batch favicon/import, time-range clear)
+  favicons.rs      async fetch, monogram fallback, LRU + disk TTL (14 days)
+  downloads.rs     download model, "name (1).ext" naming, Content-Disposition parsing
+  zoom.rs          per-domain zoom levels
+  page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
+  platform/        ALL OS-specific code (Windows WebView2, Linux WebKitGTK, macOS WKWebView)
+assets/icons/      minimalist dark app icons (.svg, .png, .ico embedded in .exe via build.rs)
+packaging/         Windows NSIS + portable zip, Linux .desktop/.deb/AppImage, macOS .app/.dmg
+.github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds)
 ui/
-  locales/en.json   every UI string
-  shared/           tokens.css (design tokens), common.js, shortcuts.js
-  chrome/           top bar: tabs + address bar + controls + the New Tab page
-                    (drawn inside the chrome view, no content view is created)
-  overlay/          transparent child view for popovers (suggestions, find, ...)
-  pages/            settings / about / notfound / history / bookmarks / downloads
+  locales/         en.json + pt-BR.json (100% key parity)
+  shared/          tokens.css (6 themes + private tokens), common.js (memoized appearance, live i18n), shortcuts.js
+  chrome/          top bar: tabs + address bar + private badge + update pill + lazy New Tab / Private NTP
+  overlay/         transparent child view for popovers (suggestions, find, bookmark, privacy shield, downloads)
+  pages/           settings / about / notfound / https_warning / history / bookmarks / downloads
 ```
 
 ### Window model
@@ -107,10 +114,10 @@ ui/
 - **Branding:** never write the product name or the scheme literally. Use
   `branding::*` in Rust, `{app}` in locale files and `MB.meta` in JS. Tests in
   `protocol.rs` and `i18n.rs` fail if the name leaks into UI files.
-- **Language:** the UI is 100% English today, served from
-  `ui/locales/en.json`. Never hard-code user-visible text in HTML/JS/Rust; add a
-  key instead (`data-i18n`, `MB.t()`, `i18n::t()`). Adding a language = new JSON
-  file + one line in `i18n::LOCALES`.
+- **Language:** the UI supports `en` and `pt-BR` via `ui/locales/en.json` and
+  `ui/locales/pt-BR.json` (100% key parity verified by `cargo test`), with live
+  switching via `MB.setLocale()` without restarting. Never hard-code
+  user-visible text in HTML/JS/Rust; add a key to all locales instead.
 - **Tone:** clear, familiar browser terms (Hardware Acceleration, Memory Saver,
   Sleep Inactive Tabs, Ad & Tracker Blocker, Default Search Engine, Compact
   Mode, Clear Cache & Cookies). No engineering jargon in the UI (no allocator
@@ -181,9 +188,12 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Cross-check trick.** Cross clippy needs a C compiler per target; a stub
   (`CC_<target>`/`AR_<target>`) is enough for `cargo clippy`.
 
-## Roadmap notes (Phase 3)
+## Phase 3 notes
 
-- pt-BR locale, installers, themes.
-- macOS content-rule blocker; run and verify Windows/macOS builds live.
-- Keep `window.opener` for plain `window.open` (needs related views).
-- Don't sleep tabs with unsaved form input.
+- **Zero-idle-CPU event loop & aggressive performance.** `Browser::tick()` returns `Option<Instant>`: when no background awake tabs, pending sleeps, idle overlays, dirty sessions, or scheduled checks exist, `main.rs` sleeps in `ControlFlow::Wait` (0 wakeups, 0.0% Rust CPU). SQLite uses `temp_store=FILE`, `cache_size=-512`, `mmap_size=0`, `PRAGMA shrink_memory`, v2 indexes (`downloads_state`, `favicons_fetched_at`), and batched favicon lookups (no N+1). Chrome/Overlay JS memoizes appearance updates, caches per-tab DOM refs, batches title-fade layout reads before writes, debounces omnibox suggestions, and patches Shield/Downloads popovers in place.
+- **Background tab throttling.** Hidden non-audio tabs immediately drop to `MemoryUsageLevel::Low` + `ICoreWebView2_3::TrySuspend` on Windows (and `Resume()` instantaneously on focus).
+- **Linux cold-start fix & macOS content blocking.** Linux defers `UserContentFilterStore` loading until the first web tab with adblock enabled, offloads `content_blocker_json` conversion to a disposable background thread, and uses `HardwareAccelerationPolicy::OnDemand`. macOS now wires native `WKContentRuleListStore` + `WKUserContentController` via `objc2-web-kit` (`CONTENT_BLOCKING = true`).
+- **Lightweight Privacy Suite (`src/privacy.rs`).** Profiles (`Standard`, `Strict`, `Custom`), per-site exceptions in the Shield popover, URL tracking-parameter stripping, HTTPS-Only Mode with `mbrowser://https-warning` interstitial, native GPC/DNT/strict-Referer headers and permission guard (Windows/Linux), and dynamically compiled JS protection scripts (Canvas/Audio/Hardware/WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard) injecting **zero bytes** when disabled.
+- **Isolated Private Browsing (`src/private_mode.rs`).** `Ctrl+Shift+N`, toolbar button, or `--private` launches an in-process Private Window with an ephemeral `PrivateProfile` directory + `.with_incognito(true)`, `StorageHandle::disconnected()`, `StoragePolicy::Ephemeral` (zero writes to `storage.sqlite3` or `session.json`), hardened privacy defaults, async cleanup after `WebContext` drop, and startup orphan cleanup.
+- **Migration, Double-Confirmed Deletion, Updater & Userscripts.** Multi-browser auto-detect (Chrome, Edge, Brave, Opera/GX, Vivaldi, Chromium, Firefox, LibreWolf, Waterfox, Zen) with safe temp-copy read-only SQLite reads; Netscape HTML & portable JSON import/export; 2-step confirmation modals for Clear Browsing Data (with time range), Delete All Bookmarks (`DELETE`), Reset Settings (`RESET`), and Factory Reset (`RESET`); ETag/`304` 24h-throttled GitHub Releases update checker (15s deferred, no daemon); zero-overhead per-site Custom CSS & isolated JS manager (`src/userscripts.rs`) with zero IPC access.
+- **Themes, i18n, Icons, Packaging & CI.** 6 pure-CSS themes (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`) syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching; minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows NSIS/portable, Linux `.desktop`/`.deb`/AppImage, macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.

@@ -138,8 +138,21 @@
     MB.send({ cmd: "clearDownloads" });
   });
 
+  window.mbOnLocaleChange = function () {
+    document.title = MB.t("downloads.title");
+    var navLinks = document.querySelectorAll("#page-nav a");
+    ["history", "bookmarks", "downloads", "settings"].forEach(function (name, i) {
+      if (navLinks[i]) navLinks[i].textContent = MB.t("pages." + name);
+    });
+    render();
+  };
+
   window.mbReceive = function (msg) {
     if (!msg) return;
+    if (msg.type === "locale" && msg.strings) {
+      MB.setLocale(msg.strings, msg.meta || {});
+      return;
+    }
     if (msg.type === "state") {
       MB.applyAppearance(msg.appearance);
     } else if (msg.type === "downloads") {

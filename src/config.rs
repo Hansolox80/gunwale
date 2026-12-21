@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::branding;
 use crate::memory::{SleepAfter, SleepPolicy};
 use crate::navigation::{self, SearchEngine};
+use crate::privacy::PrivacySettings;
+use crate::updater::UpdatePrefs;
 
 pub const CONFIG_FILE: &str = "config.json";
 pub const SESSION_FILE: &str = "session.json";
@@ -53,9 +55,47 @@ pub enum Density {
     Compact,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+    #[default]
+    DefaultDark,
+    OledBlack,
+    Graphite,
+    Midnight,
+    NordDark,
+    CleanLight,
+}
+
+impl Theme {
+    pub fn is_dark(self) -> bool {
+        !matches!(self, Self::CleanLight)
+    }
+
+    /// Native window chrome colors `(bg_rgb, text_rgb, dark_mode)` matching `ui/shared/tokens.css`.
+    pub fn window_colors(self, private: bool) -> ((u8, u8, u8), (u8, u8, u8), bool) {
+        if private {
+            return if self.is_dark() {
+                ((0x13, 0x11, 0x1c), (0xee, 0xf1, 0xf6), true)
+            } else {
+                ((0xef, 0xec, 0xf8), (0x14, 0x17, 0x1f), false)
+            };
+        }
+        match self {
+            Self::DefaultDark => ((0x0d, 0x0f, 0x12), (0xee, 0xf1, 0xf6), true),
+            Self::OledBlack => ((0x00, 0x00, 0x00), (0xf2, 0xf4, 0xf8), true),
+            Self::Graphite => ((0x16, 0x17, 0x19), (0xf0, 0xf1, 0xf3), true),
+            Self::Midnight => ((0x0a, 0x0f, 0x1a), (0xed, 0xf2, 0xfc), true),
+            Self::NordDark => ((0x24, 0x29, 0x33), (0xec, 0xef, 0xf4), true),
+            Self::CleanLight => ((0xf1, 0xf3, 0xf6), (0x14, 0x17, 0x1f), false),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Appearance {
+    pub theme: Theme,
     pub accent_color: String,
     pub corner_style: CornerStyle,
     pub layout: LayoutMode,
@@ -69,6 +109,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            theme: Theme::default(),
             accent_color: DEFAULT_ACCENT.to_string(),
             corner_style: CornerStyle::default(),
             layout: LayoutMode::default(),
@@ -139,19 +180,8 @@ pub struct Search {
     pub custom_url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Privacy {
-    pub ad_blocker: bool,
-    /// Hosts where the user paused the blocker ("Pause blocker on this site").
-    pub paused_sites: Vec<String>,
-}
-
-impl Default for Privacy {
-    fn default() -> Self {
-        Self { ad_blocker: true, paused_sites: Vec::new() }
-    }
-}
+/// Privacy preferences (expanded in Phase 3, fully backward-compatible with Phase 2 JSON).
+pub type Privacy = PrivacySettings;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -185,6 +215,7 @@ pub struct Config {
     pub privacy: Privacy,
     pub tabs: TabsPrefs,
     pub downloads: Downloads,
+    pub updates: UpdatePrefs,
     pub quick_links: Vec<QuickLink>,
 }
 
@@ -200,6 +231,7 @@ impl Default for Config {
             privacy: Privacy::default(),
             tabs: TabsPrefs::default(),
             downloads: Downloads::default(),
+            updates: UpdatePrefs::default(),
             quick_links: default_quick_links(),
         }
     }
@@ -231,9 +263,7 @@ impl Config {
             self.appearance.accent_color = DEFAULT_ACCENT.to_string();
         }
         self.appearance.accent_color.make_ascii_lowercase();
-        if self.language.trim().is_empty() {
-            self.language = "en".to_string();
-        }
+        self.language = crate::i18n::normalize_language(&self.language).to_string();
         if navigation::normalize_url(&self.home_page).is_none() {
             self.home_page = branding::internal_url("newtab");
         }
@@ -243,7 +273,7 @@ impl Config {
             self.search.engine = SearchEngine::default();
         }
         self.quick_links = sanitize_quick_links(std::mem::take(&mut self.quick_links));
-        self.privacy.paused_sites = sanitize_hosts(std::mem::take(&mut self.privacy.paused_sites));
+        self.privacy.sanitize();
         self.downloads.folder = self.downloads.folder.trim().to_string();
         if !self.downloads.folder.is_empty() && !Path::new(&self.downloads.folder).is_absolute() {
             self.downloads.folder.clear();
@@ -342,6 +372,10 @@ impl Paths {
     pub fn session_file(&self) -> PathBuf {
         self.config_dir.join(SESSION_FILE)
     }
+
+    pub fn userscripts_file(&self) -> PathBuf {
+        self.config_dir.join(crate::userscripts::USERSCRIPTS_FILE)
+    }
 }
 
 /// Write `bytes` to `path` atomically.
@@ -378,7 +412,8 @@ pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
             return T::default();
         }
     };
-    match serde_json::from_str(&text) {
+    let text = text.trim_start_matches('\u{feff}');
+    match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
             let backup = path.with_extension("json.corrupt");

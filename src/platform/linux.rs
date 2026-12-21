@@ -16,6 +16,7 @@
 //! * **Audio**, **mute**, **Ctrl+Scroll** zoom and selective data clearing.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,13 +28,14 @@ use tao::platform::unix::WindowExtUnix;
 use tao::window::Window;
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
-    CacheModel, DownloadExt, LoadEvent, NavigationType, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
+    NavigationType, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
     ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal};
+use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal, WindowThemeColors};
 use crate::adblock;
 use crate::config::Paths;
 
@@ -84,14 +86,17 @@ pub fn prepare_environment(hardware_acceleration: bool) {
     }
 }
 
-pub fn apply_window_theme(_window: &Window) {
-    // Dark GTK variant: affects the title bar (CSD) and native menus.
+pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
+    // Dark/light GTK variant: affects the title bar (CSD) and native menus.
     if let Some(settings) = gtk::Settings::default() {
-        settings.set_gtk_application_prefer_dark_theme(true);
+        settings.set_gtk_application_prefer_dark_theme(colors.dark);
     }
 }
 
-pub fn configure_builder(builder: WebViewBuilder<'_>, _options: EngineOptions) -> WebViewBuilder<'_> {
+pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) -> WebViewBuilder<'_> {
+    // Capture options on the GTK UI thread so `attach_tab` can apply native
+    // WebKitGTK settings right after `host.build(...)` returns the WebView.
+    LAST_OPTIONS.with(|o| o.set(Some(options)));
     builder
 }
 
@@ -107,7 +112,7 @@ pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPo
     menu.show_context_menu_for_gtk_window(gtk_window, Some(position.into()));
 }
 
-pub fn set_background(_view: &WebView, _background: bool) {
+pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
     // WebKitGTK throttles hidden views on its own.
 }
 
@@ -262,10 +267,48 @@ unsafe extern "C" fn on_filter_loaded(
     remove_stale_filters(&ctx.store, &ctx.identifier);
 }
 
+thread_local! {
+    /// Options recorded by [`configure_builder`] for the immediately following
+    /// `attach_tab` call on the GTK main thread.
+    static LAST_OPTIONS: Cell<Option<EngineOptions>> = const { Cell::new(None) };
+    /// Keeps non-`Send` `LoadCtx` objects anchored on the GTK main thread while
+    /// rule JSON conversion runs on a disposable background thread.
+    static PENDING_LOADS: RefCell<HashMap<u64, LoadCtx>> = RefCell::default();
+    static NEXT_LOAD_ID: Cell<u64> = const { Cell::new(1) };
+}
+
 fn compile_filter(ctx: LoadCtx) {
-    let started = std::time::Instant::now();
-    let json = adblock::content_blocker_json(ctx.rules);
-    tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+    let rules = ctx.rules;
+    let id = NEXT_LOAD_ID.with(|n| {
+        let cur = n.get();
+        n.set(cur.wrapping_add(1).max(1));
+        cur
+    });
+    PENDING_LOADS.with(|m| {
+        m.borrow_mut().insert(id, ctx);
+    });
+    let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
+        let started = std::time::Instant::now();
+        let json = adblock::content_blocker_json(rules);
+        tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+        glib::MainContext::default().invoke(move || {
+            let ctx = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id));
+            if let Some(ctx) = ctx {
+                save_compiled_filter(ctx, &json);
+            }
+        });
+    });
+    if spawned.is_err()
+        && let Some(ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id))
+    {
+        let started = std::time::Instant::now();
+        let json = adblock::content_blocker_json(rules);
+        tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+        save_compiled_filter(ctx, &json);
+    }
+}
+
+fn save_compiled_filter(ctx: LoadCtx, json: &str) {
     // SAFETY: g_bytes_new copies the buffer.
     let bytes = unsafe { glib::ffi::g_bytes_new(json.as_ptr().cast(), json.len()) };
     let store = ctx.store.0;
@@ -423,29 +466,51 @@ fn cache_model() -> CacheModel {
 pub struct Engine {
     context: Option<webkit2gtk::WebContext>,
     filter: SharedFilter,
+    filters_dir: PathBuf,
+    filter_started: Cell<bool>,
 }
 
 impl Engine {
     /// Per-window engine setup. `chrome` is the top bar (its context is the
     /// shared profile context).
     pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks) -> Self {
-        let context = chrome.webview().context();
+        let chrome_wv = chrome.webview();
+        apply_hw_accel_policy(&chrome_wv);
+        let context = chrome_wv.context();
         if let Some(ctx) = &context {
             ctx.set_cache_model(cache_model());
             connect_downloads(ctx, downloads);
         }
-        let filter: SharedFilter = Rc::default();
-        start_filter_load(&paths.filters_dir(), Rc::clone(&filter));
-        Self { context, filter }
+        // Lazy content filter loading: avoid filter I/O and compilation at
+        // 0-tab startup or when the blocker is turned off.
+        Self { context, filter: Rc::default(), filters_dir: paths.filters_dir(), filter_started: Cell::new(false) }
+    }
+
+    fn ensure_filter_loaded(&self) {
+        if !self.filter_started.replace(true) {
+            start_filter_load(&self.filters_dir, Rc::clone(&self.filter));
+        }
     }
 
     /// Install native hooks on a website tab.
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+        let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
-        tune_settings(&wv);
+        tune_settings(&wv, options);
+        if let Some(opts) = options
+            && let Some(cm) = self.context.as_ref().and_then(|c| c.cookie_manager())
+        {
+            cm.set_accept_policy(if opts.block_third_party_cookies {
+                CookieAcceptPolicy::NoThirdParty
+            } else {
+                CookieAcceptPolicy::Always
+            });
+        }
         route_downloads(&wv);
 
-        // Content filter: attach/detach per page (paused sites).
+        // Content filter: attach/detach per page (paused sites), loading lazily
+        // only when the blocker is actually enabled.
+        let initial_url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
         let entry = TabEntry {
             view: wv.downgrade(),
             filter_active: Rc::clone(&hooks.filter_active),
@@ -455,6 +520,12 @@ impl Engine {
             let mut state = self.filter.borrow_mut();
             state.prune();
             state.tabs.push(entry);
+            if let Some(entry) = state.tabs.last() {
+                state.apply(entry, &initial_url);
+            }
+        }
+        if (hooks.filter_active)("") || (hooks.filter_active)(&initial_url) {
+            self.ensure_filter_loaded();
         }
         let filter = Rc::clone(&self.filter);
         wv.connect_load_changed(move |wv, event| {
@@ -465,6 +536,32 @@ impl Engine {
                     state.apply(entry, &url);
                 }
             }
+        });
+
+        // Permission guard: silently deny invasive permission requests when enabled.
+        let privacy_policy = Rc::clone(&hooks.privacy_policy);
+        wv.connect_permission_request(move |_, req| {
+            if (privacy_policy)().clipboard_permissions_guard {
+                req.deny();
+                return true;
+            }
+            false
+        });
+
+        // HTTPS-Only fallback detection on TLS or connection errors.
+        let signal = Rc::clone(&hooks.signal);
+        wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, _| {
+            if failing_uri.starts_with("https://") {
+                signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+            }
+            false
+        });
+        let signal = Rc::clone(&hooks.signal);
+        wv.connect_load_failed(move |_, _, failing_uri, _| {
+            if failing_uri.starts_with("https://") {
+                signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+            }
+            false
         });
 
         // Audio.
@@ -511,9 +608,23 @@ impl Engine {
     /// Re-evaluate the content filter on every tab (blocker switched on/off,
     /// or a site paused/resumed).
     pub fn refresh_filters(&self) {
-        let mut state = self.filter.borrow_mut();
-        state.prune();
-        state.apply_all();
+        let need_load = {
+            let mut state = self.filter.borrow_mut();
+            state.prune();
+            if state.filter.is_some() {
+                state.apply_all();
+                false
+            } else {
+                !self.filter_started.get()
+                    && state.tabs.iter().any(|entry| {
+                        let url = entry.view.upgrade().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
+                        (entry.filter_active)("") || (entry.filter_active)(&url)
+                    })
+            }
+        };
+        if need_load {
+            self.ensure_filter_loaded();
+        }
     }
 
     pub fn set_muted(&self, view: &WebView, muted: bool) {
@@ -549,7 +660,11 @@ impl Engine {
             done(true);
             return;
         }
-        manager.clear(types, glib::TimeSpan::from_seconds(0), None::<&gtk::gio::Cancellable>, move |result| {
+        let timespan = match kinds.since_epoch_secs {
+            Some(s) => glib::TimeSpan::from_seconds((crate::storage::unix_now() - s).max(1)),
+            None => glib::TimeSpan::from_seconds(0),
+        };
+        manager.clear(types, timespan, None::<&gtk::gio::Cancellable>, move |result| {
             if let Err(e) = &result {
                 tracing::warn!("clearing browsing data failed: {e}");
             }
@@ -558,14 +673,30 @@ impl Engine {
     }
 }
 
-/// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings.
-fn tune_settings(wv: &webkit2gtk::WebView) {
+/// Use on-demand GPU compositing when hardware acceleration is enabled so flat
+/// chrome/NTP views do not spin up GL/EGL contexts unnecessarily on startup.
+fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
+    if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
+        && let Some(settings) = WebViewExt::settings(wv)
+    {
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
+    }
+}
+
+/// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
+/// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
+fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
+    apply_hw_accel_policy(wv);
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
         settings.set_enable_html5_database(false);
         settings.set_enable_offline_web_application_cache(false);
         settings.set_enable_back_forward_navigation_gestures(true);
         settings.set_enable_smooth_scrolling(true);
+        if let Some(opts) = options {
+            settings.set_enable_webgl(!opts.block_webgl);
+            settings.set_enable_webrtc(!opts.webrtc_ip_protection);
+        }
     }
 }
 

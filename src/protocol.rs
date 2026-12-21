@@ -27,10 +27,11 @@ pub enum InternalPage {
     Bookmarks,
     Downloads,
     About,
+    HttpsWarning,
 }
 
 impl InternalPage {
-    pub const ALL: [InternalPage; 8] = [
+    pub const ALL: [InternalPage; 9] = [
         Self::Chrome,
         Self::Overlay,
         Self::NewTab,
@@ -39,6 +40,7 @@ impl InternalPage {
         Self::Bookmarks,
         Self::Downloads,
         Self::About,
+        Self::HttpsWarning,
     ];
 
     pub fn host(self) -> &'static str {
@@ -51,12 +53,21 @@ impl InternalPage {
             Self::Bookmarks => "bookmarks",
             Self::Downloads => "downloads",
             Self::About => "about",
+            Self::HttpsWarning => "https-warning",
         }
     }
 
     /// Pages that load inside a tab's web view.
     pub fn opens_in_tab(self) -> bool {
-        matches!(self, Self::Settings | Self::History | Self::Bookmarks | Self::Downloads | Self::About)
+        matches!(
+            self,
+            Self::Settings
+                | Self::History
+                | Self::Bookmarks
+                | Self::Downloads
+                | Self::About
+                | Self::HttpsWarning
+        )
     }
 
     pub fn from_host(host: &str) -> Option<Self> {
@@ -189,6 +200,8 @@ const ABOUT_HTML: &str = include_str!("../ui/pages/about.html");
 const ABOUT_JS: &str = include_str!("../ui/pages/about.js");
 const NOT_FOUND_HTML: &str = include_str!("../ui/pages/notfound.html");
 const NOT_FOUND_JS: &str = include_str!("../ui/pages/notfound.js");
+const HTTPS_WARNING_HTML: &str = include_str!("../ui/pages/https_warning.html");
+const HTTPS_WARNING_JS: &str = include_str!("../ui/pages/https_warning.js");
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -245,6 +258,8 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Downloads, "/downloads.js") => Some((DOWNLOADS_JS, JS)),
         (InternalPage::About, "/" | "/index.html") => Some((ABOUT_HTML, HTML)),
         (InternalPage::About, "/about.js") => Some((ABOUT_JS, JS)),
+        (InternalPage::HttpsWarning, "/" | "/index.html") => Some((HTTPS_WARNING_HTML, HTML)),
+        (InternalPage::HttpsWarning, "/https-warning.js") => Some((HTTPS_WARNING_JS, JS)),
         _ => None,
     };
     found.map(|(body, mime)| (Cow::Borrowed(body), mime))
@@ -397,6 +412,8 @@ mod tests {
             ("shared/common.js", COMMON_JS),
             ("pages/notfound.html", NOT_FOUND_HTML),
             ("pages/notfound.js", NOT_FOUND_JS),
+            ("pages/https_warning.html", HTTPS_WARNING_HTML),
+            ("pages/https_warning.js", HTTPS_WARNING_JS),
         ] {
             assert!(!body.contains(crate::branding::APP_NAME), "{name} hardcodes the product name");
             assert!(!body.contains(&s("://")), "{name} hardcodes the internal scheme");
@@ -427,6 +444,7 @@ mod tests {
             DOWNLOADS_HTML,
             ABOUT_HTML,
             NOT_FOUND_HTML,
+            HTTPS_WARNING_HTML,
         ] {
             for (i, _) in body.match_indices("<script") {
                 let tag_end = body[i..].find('>').unwrap() + i;

@@ -1,0 +1,469 @@
+{
+  "label": "phase1",
+  "binary": "/home/user/phase1/target/release/mbrowser",
+  "hardware_acceleration": "on",
+  "binary_mb": 2.37,
+  "date": "2026-12-20 00:55:53",
+  "host": {
+    "kernel": "6.18.44-fc-v3140",
+    "cpus": 4,
+    "display": "Xvfb",
+    "webkitgtk": "2.52.6"
+  },
+  "startup": {
+    "runs": [
+      {
+        "window_ms": 53.0,
+        "top_bar_ms": 747.5,
+        "new_tab_ms": 724.1,
+        "memory": {
+          "processes": 4,
+          "browser_pss_mb": 80.5,
+          "browser_rss_mb": 171.2,
+          "engine_pss_mb": 370.3,
+          "engine_rss_mb": 606.1,
+          "total_pss_mb": 450.8,
+          "total_rss_mb": 777.3,
+          "total_uss_mb": 309.8,
+          "detail": [
+            {
+              "pid": 14188,
+              "name": "mbrowser",
+              "rss_kb": 175272,
+              "pss_kb": 82436,
+              "uss_kb": 45824,
+              "pss_mb": 80.5
+            },
+            {
+              "pid": 14235,
+              "name": "WebKitWebProces",
+              "rss_kb": 300784,
+              "pss_kb": 193460,
+              "uss_kb": 142140,
+              "pss_mb": 188.9
+            },
+            {
+              "pid": 14234,
+              "name": "WebKitWebProces",
+              "rss_kb": 271564,
+              "pss_kb": 167351,
+              "uss_kb": 119208,
+              "pss_mb": 163.4
+            },
+            {
+              "pid": 14208,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48348,
+              "pss_kb": 18329,
+              "uss_kb": 10076,
+              "pss_mb": 17.9
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 55.8,
+        "top_bar_ms": 733.9,
+        "new_tab_ms": 704.1,
+        "memory": {
+          "processes": 4,
+          "browser_pss_mb": 80.0,
+          "browser_rss_mb": 170.7,
+          "engine_pss_mb": 374.4,
+          "engine_rss_mb": 610.2,
+          "total_pss_mb": 454.4,
+          "total_rss_mb": 780.9,
+          "total_uss_mb": 313.6,
+          "detail": [
+            {
+              "pid": 14380,
+              "name": "mbrowser",
+              "rss_kb": 174780,
+              "pss_kb": 81952,
+              "uss_kb": 45372,
+              "pss_mb": 80.0
+            },
+            {
+              "pid": 14427,
+              "name": "WebKitWebProces",
+              "rss_kb": 304916,
+              "pss_kb": 197540,
+              "uss_kb": 146268,
+              "pss_mb": 192.9
+            },
+            {
+              "pid": 14426,
+              "name": "WebKitWebProces",
+              "rss_kb": 271492,
+              "pss_kb": 167496,
+              "uss_kb": 119504,
+              "pss_mb": 163.6
+            },
+            {
+              "pid": 14400,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48404,
+              "pss_kb": 18313,
+              "uss_kb": 10028,
+              "pss_mb": 17.9
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 52.0,
+        "top_bar_ms": 725.0,
+        "new_tab_ms": 691.6,
+        "memory": {
+          "processes": 4,
+          "browser_pss_mb": 80.1,
+          "browser_rss_mb": 170.8,
+          "engine_pss_mb": 369.2,
+          "engine_rss_mb": 605.5,
+          "total_pss_mb": 449.4,
+          "total_rss_mb": 776.3,
+          "total_uss_mb": 308.2,
+          "detail": [
+            {
+              "pid": 14511,
+              "name": "mbrowser",
+              "rss_kb": 174928,
+              "pss_kb": 82038,
+              "uss_kb": 45436,
+              "pss_mb": 80.1
+            },
+            {
+              "pid": 14558,
+              "name": "WebKitWebProces",
+              "rss_kb": 300996,
+              "pss_kb": 193475,
+              "uss_kb": 142024,
+              "pss_mb": 188.9
+            },
+            {
+              "pid": 14557,
+              "name": "WebKitWebProces",
+              "rss_kb": 270612,
+              "pss_kb": 166312,
+              "uss_kb": 118100,
+              "pss_mb": 162.4
+            },
+            {
+              "pid": 14531,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48376,
+              "pss_kb": 18311,
+              "uss_kb": 10028,
+              "pss_mb": 17.9
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 66.2,
+        "top_bar_ms": 830.5,
+        "new_tab_ms": 808.4,
+        "memory": {
+          "processes": 4,
+          "browser_pss_mb": 80.1,
+          "browser_rss_mb": 170.8,
+          "engine_pss_mb": 374.7,
+          "engine_rss_mb": 611.5,
+          "total_pss_mb": 454.8,
+          "total_rss_mb": 782.3,
+          "total_uss_mb": 313.2,
+          "detail": [
+            {
+              "pid": 14669,
+              "name": "mbrowser",
+              "rss_kb": 174904,
+              "pss_kb": 82060,
+              "uss_kb": 45444,
+              "pss_mb": 80.1
+            },
+            {
+              "pid": 14717,
+              "name": "WebKitWebProces",
+              "rss_kb": 305844,
+              "pss_kb": 197950,
+              "uss_kb": 146260,
+              "pss_mb": 193.3
+            },
+            {
+              "pid": 14716,
+              "name": "WebKitWebProces",
+              "rss_kb": 272064,
+              "pss_kb": 167464,
+              "uss_kb": 119032,
+              "pss_mb": 163.5
+            },
+            {
+              "pid": 14690,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48296,
+              "pss_kb": 18277,
+              "uss_kb": 10028,
+              "pss_mb": 17.8
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 51.7,
+        "top_bar_ms": 766.8,
+        "new_tab_ms": 744.3,
+        "memory": {
+          "processes": 4,
+          "browser_pss_mb": 80.2,
+          "browser_rss_mb": 170.8,
+          "engine_pss_mb": 373.2,
+          "engine_rss_mb": 609.2,
+          "total_pss_mb": 453.4,
+          "total_rss_mb": 780.1,
+          "total_uss_mb": 312.3,
+          "detail": [
+            {
+              "pid": 14799,
+              "name": "mbrowser",
+              "rss_kb": 174936,
+              "pss_kb": 82115,
+              "uss_kb": 45496,
+              "pss_mb": 80.2
+            },
+            {
+              "pid": 14846,
+              "name": "WebKitWebProces",
+              "rss_kb": 304300,
+              "pss_kb": 196799,
+              "uss_kb": 145404,
+              "pss_mb": 192.2
+            },
+            {
+              "pid": 14845,
+              "name": "WebKitWebProces",
+              "rss_kb": 271252,
+              "pss_kb": 167056,
+              "uss_kb": 118908,
+              "pss_mb": 163.1
+            },
+            {
+              "pid": 14819,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48320,
+              "pss_kb": 18307,
+              "uss_kb": 10032,
+              "pss_mb": 17.9
+            }
+          ]
+        }
+      }
+    ],
+    "window_ms": 53.0,
+    "top_bar_ms": 747.5,
+    "new_tab_ms": 724.1,
+    "total_pss_mb": 453.4,
+    "total_rss_mb": 780.1,
+    "total_uss_mb": 312.3,
+    "browser_pss_mb": 80.1,
+    "engine_pss_mb": 373.2,
+    "processes": 4
+  },
+  "tabs": {
+    "five_tabs": {
+      "processes": 8,
+      "browser_pss_mb": 81.8,
+      "browser_rss_mb": 200.3,
+      "engine_pss_mb": 965.1,
+      "engine_rss_mb": 1781.3,
+      "total_pss_mb": 1047.0,
+      "total_rss_mb": 1981.6,
+      "total_uss_mb": 866.1,
+      "detail": [
+        {
+          "pid": 15019,
+          "name": "mbrowser",
+          "rss_kb": 205124,
+          "pss_kb": 83774,
+          "uss_kb": 45860,
+          "pss_mb": 81.8
+        },
+        {
+          "pid": 15231,
+          "name": "WebKitWebProces",
+          "rss_kb": 288512,
+          "pss_kb": 154789,
+          "uss_kb": 130948,
+          "pss_mb": 151.2
+        },
+        {
+          "pid": 15202,
+          "name": "WebKitWebProces",
+          "rss_kb": 288272,
+          "pss_kb": 154583,
+          "uss_kb": 130756,
+          "pss_mb": 151.0
+        },
+        {
+          "pid": 15174,
+          "name": "WebKitWebProces",
+          "rss_kb": 288592,
+          "pss_kb": 154861,
+          "uss_kb": 131012,
+          "pss_mb": 151.2
+        },
+        {
+          "pid": 15144,
+          "name": "WebKitWebProces",
+          "rss_kb": 289204,
+          "pss_kb": 155392,
+          "uss_kb": 131508,
+          "pss_mb": 151.8
+        },
+        {
+          "pid": 15066,
+          "name": "WebKitWebProces",
+          "rss_kb": 304936,
+          "pss_kb": 170296,
+          "uss_kb": 145700,
+          "pss_mb": 166.3
+        },
+        {
+          "pid": 15065,
+          "name": "WebKitWebProces",
+          "rss_kb": 307712,
+          "pss_kb": 178789,
+          "uss_kb": 157956,
+          "pss_mb": 174.6
+        },
+        {
+          "pid": 15039,
+          "name": "WebKitNetworkPr",
+          "rss_kb": 56840,
+          "pss_kb": 19596,
+          "uss_kb": 13108,
+          "pss_mb": 19.1
+        }
+      ]
+    },
+    "after_sleep_now": {
+      "processes": 4,
+      "browser_pss_mb": 80.3,
+      "browser_rss_mb": 171.3,
+      "engine_pss_mb": 416.4,
+      "engine_rss_mb": 653.4,
+      "total_pss_mb": 496.7,
+      "total_rss_mb": 824.8,
+      "total_uss_mb": 356.6,
+      "detail": [
+        {
+          "pid": 15019,
+          "name": "mbrowser",
+          "rss_kb": 175432,
+          "pss_kb": 82275,
+          "uss_kb": 45636,
+          "pss_mb": 80.3
+        },
+        {
+          "pid": 15066,
+          "name": "WebKitWebProces",
+          "rss_kb": 304932,
+          "pss_kb": 198704,
+          "uss_kb": 149036,
+          "pss_mb": 194.0
+        },
+        {
+          "pid": 15065,
+          "name": "WebKitWebProces",
+          "rss_kb": 307692,
+          "pss_kb": 204619,
+          "uss_kb": 158116,
+          "pss_mb": 199.8
+        },
+        {
+          "pid": 15039,
+          "name": "WebKitNetworkPr",
+          "rss_kb": 56504,
+          "pss_kb": 23042,
+          "uss_kb": 12344,
+          "pss_mb": 22.5
+        }
+      ]
+    }
+  },
+  "pageload": {
+    "simple.html": {
+      "runs": [
+        {
+          "page": "/simple.html",
+          "dcl": 81,
+          "load": 272,
+          "resources": 10
+        },
+        {
+          "page": "/simple.html",
+          "dcl": 97,
+          "load": 265,
+          "resources": 10
+        },
+        {
+          "page": "/simple.html",
+          "dcl": 99,
+          "load": 263,
+          "resources": 10
+        },
+        {
+          "page": "/simple.html",
+          "dcl": 104.00000000000001,
+          "load": 254,
+          "resources": 10
+        },
+        {
+          "page": "/simple.html",
+          "dcl": 101,
+          "load": 258,
+          "resources": 10
+        }
+      ],
+      "dcl_ms": 99,
+      "load_ms": 263,
+      "resources": 10
+    },
+    "heavy.html": {
+      "runs": [
+        {
+          "page": "/heavy.html",
+          "dcl": 1014,
+          "load": 2244,
+          "resources": 49
+        },
+        {
+          "page": "/heavy.html",
+          "dcl": 1004,
+          "load": 2243,
+          "resources": 49
+        },
+        {
+          "page": "/heavy.html",
+          "dcl": 1002,
+          "load": 2248,
+          "resources": 49
+        },
+        {
+          "page": "/heavy.html",
+          "dcl": 1008,
+          "load": 2241,
+          "resources": 49
+        },
+        {
+          "page": "/heavy.html",
+          "dcl": 1011.0000000000001,
+          "load": 2249,
+          "resources": 49
+        }
+      ],
+      "dcl_ms": 1008,
+      "load_ms": 2244,
+      "resources": 49
+    }
+  }
+}

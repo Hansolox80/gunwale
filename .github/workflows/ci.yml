@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            pkg-config
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cargo check (all targets)
+        run: cargo check --all-targets
+
+      - name: Cargo clippy (all targets)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cargo test
+        run: cargo test
+
+      - name: Verify locale parity (en.json and pt-BR.json)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          locales_dir = Path("ui/locales")
+          en_path = locales_dir / "en.json"
+          pt_path = locales_dir / "pt-BR.json"
+
+          for p in (en_path, pt_path):
+              if not p.is_file():
+                  sys.exit(f"Missing required locale file: {p}")
+
+          def flatten(obj, prefix=""):
+              out = {}
+              if not isinstance(obj, dict):
+                  sys.exit(f"Expected JSON object at {prefix or '<root>'}")
+              for k, v in obj.items():
+                  key = f"{prefix}.{k}" if prefix else k
+                  if isinstance(v, dict):
+                      out.update(flatten(v, key))
+                  elif isinstance(v, str):
+                      if not v.strip():
+                          sys.exit(f"Empty translation value for key: {key}")
+                      out[key] = v
+                  else:
+                      sys.exit(f"Unsupported value type for {key}: {type(v).__name__}")
+              return out
+
+          en = flatten(json.loads(en_path.read_text(encoding="utf-8")))
+          pt = flatten(json.loads(pt_path.read_text(encoding="utf-8")))
+
+          missing = sorted(set(en) - set(pt))
+          extra = sorted(set(pt) - set(en))
+          if missing:
+              print("Missing keys in pt-BR.json:", missing, file=sys.stderr)
+          if extra:
+              print("Extra keys in pt-BR.json:", extra, file=sys.stderr)
+          if missing or extra:
+              sys.exit(1)
+
+          placeholder_re = re.compile(r"\{[a-zA-Z0-9_]+\}")
+          mismatches = []
+          for key, en_val in sorted(en.items()):
+              en_ph = sorted(placeholder_re.findall(en_val))
+              pt_ph = sorted(placeholder_re.findall(pt[key]))
+              if en_ph != pt_ph:
+                  mismatches.append((key, en_ph, pt_ph))
+
+          if mismatches:
+              for key, en_ph, pt_ph in mismatches:
+                  print(
+                      f"Placeholder mismatch for {key}: en={en_ph}, pt-BR={pt_ph}",
+                      file=sys.stderr,
+                  )
+              sys.exit(1)
+
+          print(f"Locale parity verified: {len(en)} keys match between en.json and pt-BR.json")
+          PY

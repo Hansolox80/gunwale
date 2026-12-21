@@ -31,7 +31,12 @@
     "playingAudio": "Playing audio · Click to mute",
     "muted": "Muted · Click to unmute",
     "bookmarksEmpty": "Bookmarks you add with the star appear here",
-    "bookmarks": "Bookmarks"
+    "bookmarks": "Bookmarks",
+    "newPrivateWindow": "New Private Window",
+    "privateBadge": "Private",
+    "privateBadgeTitle": "Private window · Browsing history, cookies and site data are not saved",
+    "updateAvailable": "Update available ({version})",
+    "updateTitle": "{app} {version} is available. Click to view details."
   },
   "tabMenu": {
     "duplicateTab": "Duplicate Tab",
@@ -60,7 +65,14 @@
     "badgeNone": "Memory Saver is on",
     "badgeOne": "1 tab sleeping · Memory Saver is on",
     "badgeOther": "{count} tabs sleeping · Memory Saver is on",
-    "memorySaverOn": "Memory Saver is on"
+    "memorySaverOn": "Memory Saver is on",
+    "privateTitle": "Private Browsing",
+    "privateSubtitle": "This window runs in an isolated session with enhanced tracking protection.",
+    "privateProtectsTitle": "What {app} clears when you close this window",
+    "privateProtectsList": "Browsing history, cookies, cached files, site storage and search entries.",
+    "privateLimitsTitle": "What remains visible",
+    "privateLimitsList": "Websites you sign into, your internet provider, or your local network administrator. Files you download stay on your device.",
+    "privateProtectionsActive": "Active protections: Ad & Tracker Blocker, Resist Fingerprinting, HTTPS-Only, Strip Tracking Parameters, WebRTC IP Protection"
   },
   "settings": {
     "title": "Settings",
@@ -70,7 +82,9 @@
       "performance": "Performance & Memory",
       "privacy": "Search & Privacy",
       "about": "About",
-      "downloads": "Downloads"
+      "downloads": "Downloads",
+      "migration": "Import & Export",
+      "scripts": "Site Scripts & Styles"
     },
     "appearance": {
       "description": "Make {app} look and feel the way you like.",
@@ -97,7 +111,19 @@
       "showMemoryHint": "A small moon in the tab bar shows how many tabs are sleeping.",
       "showBadge": "Show Memory Saver badge on New Tab",
       "showBookmarksBar": "Show bookmarks bar",
-      "showBookmarksBarHint": "Keep your bookmarks one click away, below the address bar."
+      "showBookmarksBarHint": "Keep your bookmarks one click away, below the address bar.",
+      "colorTheme": "Color theme",
+      "colorThemeHint": "Choose a dark palette or Clean Light mode.",
+      "themes": {
+        "default-dark": "Default Dark",
+        "oled-black": "OLED Pure Black",
+        "graphite": "Graphite",
+        "midnight": "Midnight",
+        "nord-dark": "Nord Dark",
+        "clean-light": "Clean Light"
+      },
+      "language": "Language",
+      "languageHint": "Switches the interface immediately without restarting."
     },
     "performance": {
       "description": "Keep {app} light, even with lots of tabs open.",
@@ -163,7 +189,105 @@
       "clearCache": "Cached images and files",
       "clearCookies": "Cookies and site data",
       "clearDownloads": "Download list",
-      "clearNothing": "Choose something to clear"
+      "clearNothing": "Choose something to clear",
+      "profile": "Privacy level",
+      "profileHint": "Pick a quick preset or customize individual protections below.",
+      "profiles": {
+        "standard": "Standard",
+        "strict": "Strict",
+        "custom": "Custom"
+      },
+      "fingerprintingGroup": "Fingerprinting & APIs",
+      "resistFingerprinting": "Resist Fingerprinting",
+      "resistFingerprintingHint": "Adds subtle per-session noise to Canvas and Audio and masks hardware details so sites can't uniquely identify your device.",
+      "blockWebgl": "Block WebGL",
+      "blockWebglHint": "Disables 3D canvas rendering to save GPU memory and close a common fingerprinting vector.",
+      "blockWebgpu": "Block WebGPU",
+      "blockWebgpuHint": "Prevents sites from accessing low-level GPU compute APIs.",
+      "webrtcProtection": "WebRTC IP Leak Protection",
+      "webrtcProtectionHint": "Prevents sites from discovering your local or real IP address through WebRTC connections.",
+      "blockSensors": "Block Hardware & Sensor APIs",
+      "blockSensorsHint": "Blocks Battery, Gamepad, Motion/Orientation, WebUSB, WebBluetooth, WebSerial, WebHID and Idle Detection.",
+      "blockBeacons": "Block Hyperlink Auditing & Beacons",
+      "blockBeaconsHint": "Stops background click-tracking pings and tracker beacons when you navigate.",
+      "clipboardGuard": "Clipboard & Permissions Guard",
+      "clipboardGuardHint": "Blocks silent clipboard reads and denies location, camera, microphone and notification prompts by default.",
+      "networkGroup": "Network & Tracking",
+      "httpsOnly": "HTTPS-Only Mode",
+      "httpsOnlyHint": "Always upgrades HTTP links to encrypted HTTPS (except localhost and local network addresses) and warns before insecure pages.",
+      "stripTracking": "Strip URL Tracking Parameters",
+      "stripTrackingHint": "Automatically removes utm_*, fbclid, gclid and similar tracking tags before opening links.",
+      "strictReferrer": "Strict Referrer Policy",
+      "strictReferrerHint": "Sends only the site's origin (not the full page address) when navigating to another website.",
+      "gpc": "Global Privacy Control (GPC)",
+      "gpcHint": "Tells websites not to sell or share your personal data.",
+      "dnt": "Send Do Not Track",
+      "dntHint": "Includes the Do Not Track signal with browsing requests.",
+      "blockThirdPartyCookies": "Block Third-Party Cookies",
+      "blockThirdPartyCookiesHint": "Stops cross-site trackers from storing cookies while you browse other sites.",
+      "timeRange": "Time range",
+      "ranges": {
+        "1h": "Last hour",
+        "24h": "Last 24 hours",
+        "7d": "Last 7 days",
+        "all": "All time"
+      },
+      "clearFavicons": "Favicon cache",
+      "clearSitePrefs": "Per-site zoom & exceptions",
+      "dangerZone": "Danger zone",
+      "deleteAllBookmarks": "Delete all bookmarks",
+      "deleteAllBookmarksHint": "Permanently removes every saved bookmark from this profile.",
+      "deleteAllBookmarksButton": "Delete all bookmarks…",
+      "factoryReset": "Factory reset profile",
+      "factoryResetHint": "Wipes settings, history, bookmarks, downloads, scripts, cache and cookies.",
+      "factoryResetButton": "Wipe profile…"
+    },
+    "migration": {
+      "title": "Import & Export",
+      "description": "Bring your bookmarks and history from another browser, or back up your settings.",
+      "browsersGroup": "Import from installed browsers",
+      "detectButton": "Scan installed browsers",
+      "detecting": "Scanning installed browsers…",
+      "noBrowsers": "No supported browser profiles were found on this device.",
+      "sourceBrowser": "Browser profile",
+      "importBookmarks": "Bookmarks",
+      "importHistory": "Browsing history",
+      "importQuickLinks": "Quick Links (top sites)",
+      "importButton": "Import selected",
+      "importing": "Importing…",
+      "importDone": "Imported {bookmarks} bookmarks, {history} history entries and {links} quick links.",
+      "importFailed": "Import failed: {error}",
+      "filesGroup": "Universal backup & restore",
+      "netscapeTitle": "Bookmarks (HTML)",
+      "netscapeHint": "Standard Netscape Bookmarks HTML file compatible with every major browser.",
+      "exportHtml": "Export HTML",
+      "importHtml": "Import HTML",
+      "portableTitle": "Settings, themes & rules (JSON)",
+      "portableHint": "Export or restore your preferences, theme, privacy rules and site scripts.",
+      "exportJson": "Export JSON",
+      "importJson": "Import JSON",
+      "fileSaved": "Saved to {path}",
+      "htmlImported": "Imported {count} bookmarks from HTML.",
+      "jsonImported": "Settings and rules imported."
+    },
+    "scripts": {
+      "title": "Site Scripts & Styles",
+      "description": "Customize individual websites with lightweight CSS and JavaScript without heavy extensions.",
+      "securityNotice": "Custom JavaScript runs strictly inside the matched webpage and can never access {app} settings or private commands. Only run scripts you trust.",
+      "addButton": "New rule",
+      "empty": "No site rules yet. Create one to apply custom CSS or JS to matching domains.",
+      "nameLabel": "Rule name",
+      "namePlaceholder": "e.g. Clean YouTube",
+      "patternLabel": "Domain pattern",
+      "patternPlaceholder": "*.youtube.com, github.com or *",
+      "cssLabel": "Custom CSS",
+      "jsLabel": "Custom JavaScript",
+      "saveRule": "Save rule",
+      "cancel": "Cancel",
+      "edit": "Edit",
+      "delete": "Delete",
+      "enabled": "Enabled",
+      "disabled": "Disabled"
     },
     "about": {
       "description": "Version, license and language.",
@@ -177,7 +301,17 @@
       "reset": "Reset all settings",
       "resetHint": "Restore every setting to its default value. Your open tabs are not affected.",
       "resetButton": "Reset",
-      "resetConfirm": "Click again to reset"
+      "resetConfirm": "Click again to reset",
+      "updatesGroup": "Updates",
+      "autoUpdate": "Automatically check for updates",
+      "autoUpdateHint": "Checks GitHub Releases at most once every 24 hours. Never downloads anything automatically.",
+      "checkUpdatesButton": "Check for updates now",
+      "checkingUpdates": "Checking…",
+      "upToDate": "You're up to date ({version}).",
+      "updateReady": "Version {version} is available.",
+      "updateDownload": "Open download page",
+      "updateSkip": "Skip this version",
+      "updateError": "Couldn't check for updates right now."
     },
     "downloads": {
       "title": "Downloads",
@@ -246,7 +380,12 @@
     "downloadsEmpty": "No downloads yet",
     "downloadsAll": "Show all downloads",
     "open": "Open",
-    "showInFolder": "Show in folder"
+    "showInFolder": "Show in folder",
+    "shieldPrivacyGroup": "Site exceptions",
+    "shieldAllowFingerprint": "Allow device fingerprinting on this site",
+    "shieldAllowWebgl": "Allow WebGL on this site",
+    "shieldAllowHttp": "Allow HTTP (insecure) on this site",
+    "shieldActiveProtections": "Active protections"
   },
   "downloads": {
     "title": "Downloads",
@@ -285,12 +424,38 @@
     "rename": "Rename",
     "remove": "Remove",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "importExport": "Import & Export…"
   },
   "pages": {
     "history": "History",
     "bookmarks": "Bookmarks",
     "downloads": "Downloads",
     "settings": "Settings"
+  },
+  "modal": {
+    "cancel": "Cancel",
+    "clearTitle": "Confirm clearing browsing data",
+    "clearSummary": "The following data will be permanently removed ({range}):",
+    "clearAcknowledge": "I understand this action cannot be undone",
+    "clearFinalButton": "Permanently clear data",
+    "dangerTitleReset": "Reset all settings?",
+    "dangerDescReset": "All appearance, performance and privacy preferences will return to their defaults.",
+    "dangerTitleBookmarks": "Delete all bookmarks?",
+    "dangerDescBookmarks": "Every saved bookmark will be permanently deleted.",
+    "dangerTitleFactory": "Factory reset profile?",
+    "dangerDescFactory": "All settings, history, bookmarks, downloads, site scripts, cache and cookies will be permanently wiped.",
+    "typeToConfirm": "Type {word} below to confirm:",
+    "confirmWordDelete": "DELETE",
+    "confirmWordReset": "RESET",
+    "confirmAction": "Confirm"
+  },
+  "httpsWarning": {
+    "title": "Secure connection unavailable",
+    "subtitle": "HTTPS-Only Mode couldn't open {host} over an encrypted connection.",
+    "detail": "The information you send or receive over HTTP could be seen or altered by others on your network.",
+    "goBack": "Go Back",
+    "continueOnce": "Continue to HTTP once",
+    "allowSite": "Always allow HTTP for this site"
   }
 }

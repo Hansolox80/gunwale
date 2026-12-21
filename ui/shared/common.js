@@ -1,10 +1,15 @@
 // Small helpers shared by the top bar and internal pages: translations,
-// the IPC bridge and appearance (accent colour, corners, density).
+// the IPC bridge and appearance (theme, accent colour, corners, density).
 (function () {
   "use strict";
 
   var STRINGS = window.MB_I18N || {};
   var META = window.MB_META || {};
+  var lastAppearance = null;
+
+  if (META.language && document.documentElement) {
+    document.documentElement.lang = META.language;
+  }
 
   function lookup(key) {
     var node = STRINGS;
@@ -49,6 +54,25 @@
     });
   }
 
+  // Live locale switching without reloading the document.
+  function setLocale(strings, meta) {
+    if (strings && typeof strings === "object") {
+      STRINGS = strings;
+      window.MB_I18N = STRINGS;
+    }
+    if (meta && typeof meta === "object") {
+      Object.assign(META, meta);
+      window.MB_META = META;
+    }
+    if (document.documentElement) {
+      document.documentElement.lang = META.language || "en";
+    }
+    applyI18n();
+    if (typeof window.mbOnLocaleChange === "function") {
+      window.mbOnLocaleChange(META.language || "en");
+    }
+  }
+
   function send(message) {
     if (window.ipc && typeof window.ipc.postMessage === "function") {
       window.ipc.postMessage(JSON.stringify(message));
@@ -74,16 +98,52 @@
 
   function applyAppearance(a) {
     if (!a) return;
-    var root = document.documentElement;
-    var rgb = hexToRgb(a.accentColor);
-    if (rgb) {
-      root.style.setProperty("--accent", a.accentColor);
-      root.style.setProperty("--accent-rgb", rgb.join(", "));
-      root.style.setProperty("--accent-contrast", contrastText(rgb));
+    var accent = typeof a.accentColor === "string" ? a.accentColor : "";
+    var theme = a.theme || "default-dark";
+    var corners = a.cornerStyle || "balanced";
+    var density = a.density || "comfortable";
+    var layout = a.layout || "standard";
+
+    if (
+      lastAppearance &&
+      lastAppearance.accentColor === accent &&
+      lastAppearance.theme === theme &&
+      lastAppearance.cornerStyle === corners &&
+      lastAppearance.density === density &&
+      lastAppearance.layout === layout
+    ) {
+      return;
     }
-    root.dataset.corners = a.cornerStyle || "balanced";
-    root.dataset.density = a.density || "comfortable";
-    root.dataset.layout = a.layout || "standard";
+
+    var root = document.documentElement;
+    if (!lastAppearance || lastAppearance.accentColor !== accent) {
+      var rgb = hexToRgb(accent);
+      if (rgb) {
+        root.style.setProperty("--accent", accent);
+        root.style.setProperty("--accent-rgb", rgb.join(", "));
+        root.style.setProperty("--accent-contrast", contrastText(rgb));
+      }
+    }
+    if (!lastAppearance || lastAppearance.theme !== theme) {
+      root.dataset.theme = theme;
+    }
+    if (!lastAppearance || lastAppearance.cornerStyle !== corners) {
+      root.dataset.corners = corners;
+    }
+    if (!lastAppearance || lastAppearance.density !== density) {
+      root.dataset.density = density;
+    }
+    if (!lastAppearance || lastAppearance.layout !== layout) {
+      root.dataset.layout = layout;
+    }
+
+    lastAppearance = {
+      accentColor: accent,
+      theme: theme,
+      cornerStyle: corners,
+      density: density,
+      layout: layout,
+    };
   }
 
   function hostOf(url) {
@@ -122,6 +182,7 @@
     t: t,
     plural: plural,
     applyI18n: applyI18n,
+    setLocale: setLocale,
     send: send,
     applyAppearance: applyAppearance,
     hostOf: hostOf,

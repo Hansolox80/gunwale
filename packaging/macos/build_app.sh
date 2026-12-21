@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# Build a macOS mBrowser.app bundle (plus zipped archive and optional .dmg).
+#
+# Usage:
+#   packaging/macos/build_app.sh [--binary PATH] [--version VER] [--arch ARCH] [--out-dir DIR] [--dmg]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+
+BINARY="${REPO_ROOT}/target/release/mbrowser"
+VERSION=""
+ARCH="$(uname -m)"
+OUT_DIR="${REPO_ROOT}/dist"
+CREATE_DMG=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --binary)  BINARY="$2"; shift 2 ;;
+    --version) VERSION="$2"; shift 2 ;;
+    --arch)    ARCH="$2"; shift 2 ;;
+    --out-dir) OUT_DIR="$2"; shift 2 ;;
+    --dmg)     CREATE_DMG=1; shift ;;
+    -h|--help)
+      echo "Usage: $0 [--binary PATH] [--version VER] [--arch ARCH] [--out-dir DIR] [--dmg]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ ! -f "${BINARY}" ]]; then
+  echo "Error: release binary not found at ${BINARY}" >&2
+  exit 1
+fi
+
+if [[ -z "${VERSION}" ]]; then
+  VERSION="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "${REPO_ROOT}/Cargo.toml" | head -n 1)"
+fi
+VERSION="${VERSION#v}"
+if [[ -z "${VERSION}" ]]; then
+  echo "Error: could not determine package version" >&2
+  exit 1
+fi
+
+mkdir -p "${OUT_DIR}"
+OUT_DIR="$(cd -- "${OUT_DIR}" && pwd)"
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "${WORK_DIR}"' EXIT
+
+APP_NAME="mBrowser"
+APP_BUNDLE="${WORK_DIR}/${APP_NAME}.app"
+CONTENTS_DIR="${APP_BUNDLE}/Contents"
+MACOS_DIR="${CONTENTS_DIR}/MacOS"
+RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+
+install -m 0755 "${BINARY}" "${MACOS_DIR}/mbrowser"
+install -m 0644 "${REPO_ROOT}/LICENSE" "${RESOURCES_DIR}/LICENSE"
+
+# Generate .icns via iconutil + sips on macOS; fall back to PNG elsewhere
+ICON_ENTRY="mbrowser.png"
+SRC_PNG="${REPO_ROOT}/assets/icons/mbrowser.png"
+SRC_PNG_32="${REPO_ROOT}/assets/icons/mbrowser-32.png"
+
+if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+  ICONSET_DIR="${WORK_DIR}/mbrowser.iconset"
+  mkdir -p "${ICONSET_DIR}"
+
+  sips -z 16 16     "${SRC_PNG}" --out "${ICONSET_DIR}/icon_16x16.png"      >/dev/null
+  cp "${SRC_PNG_32}"                   "${ICONSET_DIR}/icon_16x16@2x.png"
+  cp "${SRC_PNG_32}"                   "${ICONSET_DIR}/icon_32x32.png"
+  sips -z 64 64     "${SRC_PNG}" --out "${ICONSET_DIR}/icon_32x32@2x.png"   >/dev/null
+  sips -z 128 128   "${SRC_PNG}" --out "${ICONSET_DIR}/icon_128x128.png"    >/dev/null
+  cp "${SRC_PNG}"                      "${ICONSET_DIR}/icon_128x128@2x.png"
+  cp "${SRC_PNG}"                      "${ICONSET_DIR}/icon_256x256.png"
+  sips -z 512 512   "${SRC_PNG}" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+  sips -z 512 512   "${SRC_PNG}" --out "${ICONSET_DIR}/icon_512x512.png"    >/dev/null
+  sips -z 1024 1024 "${SRC_PNG}" --out "${ICONSET_DIR}/icon_512x512@2x.png" >/dev/null
+
+  iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/mbrowser.icns"
+  ICON_ENTRY="mbrowser.icns"
+else
+  install -m 0644 "${SRC_PNG}" "${RESOURCES_DIR}/mbrowser.png"
+fi
+
+cat > "${CONTENTS_DIR}/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>mBrowser</string>
+  <key>CFBundleExecutable</key>
+  <string>mbrowser</string>
+  <key>CFBundleIconFile</key>
+  <string>${ICON_ENTRY}</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.mbrowser.Browser</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>mBrowser</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${VERSION}</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSRequiresAquaSystemAppearance</key>
+  <false/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLName</key>
+      <string>Web site URL</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLName</key>
+      <string>dev.mbrowser.Browser</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>mbrowser</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>HTML Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.html</string>
+        <string>public.xhtml</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+EOF
+
+# Ad-hoc sign on macOS so Apple Silicon binaries launch cleanly
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+fi
+
+# Copy the .app bundle into OUT_DIR for local inspection/use
+rm -rf "${OUT_DIR}/${APP_NAME}.app"
+cp -R "${APP_BUNDLE}" "${OUT_DIR}/${APP_NAME}.app"
+
+# Create zipped .app archive for GitHub Releases
+ZIP_FILE="${OUT_DIR}/mBrowser-v${VERSION}-macos-${ARCH}.zip"
+rm -f "${ZIP_FILE}"
+if command -v ditto >/dev/null 2>&1; then
+  ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ZIP_FILE}"
+else
+  (cd "${WORK_DIR}" && zip -r -y -q "${ZIP_FILE}" "${APP_NAME}.app")
+fi
+echo "Created macOS app archive: ${ZIP_FILE}"
+
+# Optionally create a compressed .dmg image on macOS
+if [[ "${CREATE_DMG}" -eq 1 ]]; then
+  if ! command -v hdiutil >/dev/null 2>&1; then
+    echo "Warning: hdiutil not available; skipping .dmg creation" >&2
+  else
+    DMG_STAGE="${WORK_DIR}/dmg-stage"
+    DMG_FILE="${OUT_DIR}/mBrowser-v${VERSION}-macos-${ARCH}.dmg"
+    mkdir -p "${DMG_STAGE}"
+    cp -R "${APP_BUNDLE}" "${DMG_STAGE}/${APP_NAME}.app"
+    ln -s /Applications "${DMG_STAGE}/Applications"
+    rm -f "${DMG_FILE}"
+    hdiutil create \
+      -volname "${APP_NAME}" \
+      -srcfolder "${DMG_STAGE}" \
+      -ov \
+      -format UDZO \
+      "${DMG_FILE}"
+    echo "Created macOS disk image: ${DMG_FILE}"
+  fi
+fi

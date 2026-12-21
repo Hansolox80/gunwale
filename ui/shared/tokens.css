@@ -1,11 +1,12 @@
 /* Design tokens shared by the top bar and every internal page.
-   Dark by default. Accent, corner style and density are switched at runtime
-   through CSS custom properties and data attributes on <html>. */
+   Default Dark by default. Theme, accent, corner style and density are
+   switched at runtime through CSS custom properties and data attributes
+   on <html> — zero extra RAM, no blur, no heavy shadows, no web fonts. */
 
 :root {
   color-scheme: dark;
 
-  /* Surfaces */
+  /* Surfaces (Default Dark) */
   --bg-chrome: #0d0f12;
   --bg-page: #0d0f12;
   --bg-surface: #16191f;
@@ -31,6 +32,15 @@
   --danger: #ff6b6b;
   --success: #4cc38a;
 
+  /* Private browsing surfaces & badge */
+  --private-tint: #9d7bff;
+  --private-bg: rgba(157, 123, 255, 0.14);
+  --private-border: rgba(157, 123, 255, 0.34);
+  --private-chrome: #13111c;
+
+  /* Modal backdrop scrim (solid alpha, never blurred) */
+  --scrim: rgba(0, 0, 0, 0.56);
+
   /* Sleeping tabs */
   --sleep-opacity: 0.5;
   --sleep-dot: var(--text-secondary);
@@ -53,6 +63,105 @@
 
   /* Motion: short, cheap, only colour/opacity properties */
   --ease: 120ms ease;
+}
+
+/* Curated themes (100% CSS custom properties, 0 MB extra RAM) */
+:root[data-theme="default-dark"] {
+  color-scheme: dark;
+  --bg-chrome: #0d0f12;
+  --bg-page: #0d0f12;
+  --bg-surface: #16191f;
+  --bg-hover: #1f242d;
+  --bg-active: #262c37;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #eef1f6;
+  --text-secondary: #8b93a1;
+  --text-tertiary: #5d6472;
+  --warning: #e8b45a;
+  --danger: #ff6b6b;
+  --success: #4cc38a;
+}
+:root[data-theme="oled-black"] {
+  color-scheme: dark;
+  --bg-chrome: #000000;
+  --bg-page: #000000;
+  --bg-surface: #0c0d10;
+  --bg-hover: #17191f;
+  --bg-active: #20232b;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f2f4f8;
+  --text-secondary: #8e96a4;
+  --text-tertiary: #5d6472;
+}
+
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+  --bg-chrome: #161719;
+  --bg-page: #161719;
+  --bg-surface: #202225;
+  --bg-hover: #2a2d31;
+  --bg-active: #34383d;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --text-primary: #f0f1f3;
+  --text-secondary: #989da6;
+  --text-tertiary: #6a6f78;
+}
+
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg-chrome: #0a0f1a;
+  --bg-page: #0a0f1a;
+  --bg-surface: #121a2b;
+  --bg-hover: #1b253b;
+  --bg-active: #24314c;
+  --border-subtle: rgba(180, 205, 255, 0.09);
+  --border-strong: rgba(180, 205, 255, 0.16);
+  --text-primary: #edf2fc;
+  --text-secondary: #8c9bb8;
+  --text-tertiary: #5c6b87;
+}
+
+:root[data-theme="nord-dark"] {
+  color-scheme: dark;
+  --bg-chrome: #242933;
+  --bg-page: #242933;
+  --bg-surface: #2e3440;
+  --bg-hover: #3b4252;
+  --bg-active: #434c5e;
+  --border-subtle: rgba(216, 222, 233, 0.09);
+  --border-strong: rgba(216, 222, 233, 0.17);
+  --text-primary: #eceff4;
+  --text-secondary: #a5b1c2;
+  --text-tertiary: #7b88a1;
+  --warning: #ebcb8b;
+  --danger: #bf616a;
+  --success: #a3be8c;
+}
+
+:root[data-theme="clean-light"] {
+  color-scheme: light;
+  --bg-chrome: #f1f3f6;
+  --bg-page: #f6f7f9;
+  --bg-surface: #ffffff;
+  --bg-hover: #e7eaf0;
+  --bg-active: #dce1ea;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
+  --text-primary: #14171f;
+  --text-secondary: #4e5665;
+  --text-tertiary: #767f90;
+  --warning: #b7791f;
+  --danger: #d63b3b;
+  --success: #1f8a58;
+  --accent-soft: rgba(var(--accent-rgb), 0.14);
+  --private-chrome: #efecf8;
+  --private-tint: #6c47d9;
+  --private-bg: rgba(108, 71, 217, 0.12);
+  --private-border: rgba(108, 71, 217, 0.3);
+  --scrim: rgba(15, 23, 42, 0.42);
 }
 
 :root[data-corners="sharp"] {

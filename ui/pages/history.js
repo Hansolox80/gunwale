@@ -16,6 +16,8 @@
   var text = "";
   var hasMore = false;
   var loading = false;
+  var lastGroupKey = null;
+  var lastGroupCard = null;
 
   L.initPage("history");
   var pages = MB.meta.pages || {};
@@ -24,6 +26,13 @@
   function request(offset) {
     loading = true;
     MB.send({ cmd: "getHistory", query: text, offset: offset });
+  }
+
+  function updateFooter() {
+    var none = entries.length === 0;
+    empty.hidden = !none || loading;
+    empty.textContent = text ? MB.t("history.noResults") : MB.t("history.empty");
+    more.hidden = !hasMore || none;
   }
 
   function row(entry) {
@@ -48,32 +57,45 @@
     remove.addEventListener("click", function () {
       MB.send({ cmd: "deleteHistory", url: entry.url });
       entries = entries.filter(function (e) { return e.url !== entry.url; });
-      render();
+      var parentCard = item.parentNode;
+      item.remove();
+      if (parentCard && !parentCard.children.length && parentCard.parentNode) {
+        var section = parentCard.parentNode;
+        if (parentCard === lastGroupCard) {
+          var prev = section.previousElementSibling;
+          lastGroupCard = prev ? prev.querySelector(".list-card") : null;
+          lastGroupKey = prev ? Number(prev.dataset.dayKey) : null;
+        }
+        section.remove();
+      }
+      updateFooter();
     });
     item.appendChild(remove);
     return item;
   }
 
-  function render() {
-    list.textContent = "";
-    var groupKey = null;
-    var group = null;
-    entries.forEach(function (entry) {
+  function appendEntries(batch) {
+    batch.forEach(function (entry) {
       var key = L.dayKey(entry.lastVisit);
-      if (key !== groupKey) {
-        groupKey = key;
+      if (key !== lastGroupKey || !lastGroupCard) {
+        lastGroupKey = key;
         var section = el("section", "list-group");
+        section.dataset.dayKey = String(key);
         section.appendChild(el("h2", "list-group-title", L.dayLabel(entry.lastVisit)));
-        group = el("div", "card list-card");
-        section.appendChild(group);
+        lastGroupCard = el("div", "card list-card");
+        section.appendChild(lastGroupCard);
         list.appendChild(section);
       }
-      group.appendChild(row(entry));
+      lastGroupCard.appendChild(row(entry));
     });
-    var none = entries.length === 0;
-    empty.hidden = !none || loading;
-    empty.textContent = text ? MB.t("history.noResults") : MB.t("history.empty");
-    more.hidden = !hasMore || none;
+  }
+
+  function render() {
+    list.textContent = "";
+    lastGroupKey = null;
+    lastGroupCard = null;
+    appendEntries(entries);
+    updateFooter();
   }
 
   query.addEventListener("input", L.debounce(function () {
@@ -94,17 +116,36 @@
     if (!loading) request(entries.length);
   });
 
+  window.mbOnLocaleChange = function () {
+    document.title = MB.t("history.title");
+    var navLinks = document.querySelectorAll("#page-nav a");
+    ["history", "bookmarks", "downloads", "settings"].forEach(function (name, i) {
+      if (navLinks[i]) navLinks[i].textContent = MB.t("pages." + name);
+    });
+    render();
+  };
+
   window.mbReceive = function (msg) {
     if (!msg) return;
+    if (msg.type === "locale" && msg.strings) {
+      MB.setLocale(msg.strings, msg.meta || {});
+      return;
+    }
     if (msg.type === "state") {
       MB.applyAppearance(msg.appearance);
     } else if (msg.type === "history") {
       if ((msg.query || "") !== text) return; // an older search
       var items = Array.isArray(msg.entries) ? msg.entries : [];
-      entries = msg.offset ? entries.concat(items) : items;
       hasMore = !!msg.more;
       loading = false;
-      render();
+      if (msg.offset > 0 && entries.length > 0) {
+        entries = entries.concat(items);
+        appendEntries(items);
+        updateFooter();
+      } else {
+        entries = items;
+        render();
+      }
     }
   };
 

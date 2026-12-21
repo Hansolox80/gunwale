@@ -25,6 +25,11 @@
     downloads: $("downloads"),
     ring: document.querySelector("#downloads .ring circle"),
     bookmarksBar: $("bookmarks-bar"),
+    privateBadge: $("private-badge"),
+    newPrivate: $("new-private"),
+    updatePill: $("update-pill"),
+    updateOpen: $("update-open"),
+    updateDismiss: $("update-dismiss"),
     sleep: $("sleep-indicator"),
     sleepCount: $("sleep-count"),
     progress: $("progress-fill"),
@@ -34,7 +39,17 @@
   var state = null;
   var tabEls = new Map();
   var lastLoading = { id: null, loading: false };
+  var lastActiveId = null;
+  var lastChromeH = null;
+  var lastFullscreen = null;
+  var lastPrivate = null;
+  var lastTabsLayoutKey = "";
+  var lastWindowWidth = window.innerWidth;
+  var lastUpdateVersion = null;
   var barKey = "";
+  var resizeTimer = null;
+  var suggestTimer = null;
+  var progressCleanupTimer = null;
   // Address bar suggestions (list owned by Rust, highlighted index here).
   var suggestions = [];
   var selected = -1;
@@ -108,9 +123,13 @@
       '<span class="tab-icon"></span><span class="tab-title"></span>' +
       '<button class="tab-audio" tabindex="-1" hidden></button>' +
       '<button class="tab-close" tabindex="-1">' + ICON_CLOSE + "</button>";
-    var close = el.querySelector(".tab-close");
-    close.setAttribute("title", MB.t("chrome.closeTab"));
-    close.setAttribute("aria-label", MB.t("chrome.closeTab"));
+    el._icon = el.children[0];
+    el._title = el.children[1];
+    el._audio = el.children[2];
+    el._close = el.children[3];
+    var closeLabel = MB.t("chrome.closeTab");
+    el._close.setAttribute("title", closeLabel);
+    el._close.setAttribute("aria-label", closeLabel);
     return el;
   }
 
@@ -132,6 +151,13 @@
   function renderTabs() {
     var seen = new Set();
     var prev = null;
+    var layoutParts = [
+      String(state.tabs.length),
+      String(state.activeId),
+      String(lastWindowWidth),
+      state.appearance.layout || "",
+      state.appearance.density || "",
+    ];
     state.tabs.forEach(function (tab) {
       seen.add(tab.id);
       var el = tabEls.get(tab.id);
@@ -147,11 +173,13 @@
       el.setAttribute("aria-selected", active ? "true" : "false");
       var tooltip = title;
       if (tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
-      el.title = tooltip;
-      var titleEl = el.querySelector(".tab-title");
-      if (titleEl.textContent !== title) titleEl.textContent = title;
-      renderIcon(el.querySelector(".tab-icon"), tab, tab.loading && tab.state !== "sleeping");
-      renderAudio(el.querySelector(".tab-audio"), tab);
+      if (el.title !== tooltip) el.title = tooltip;
+      if (el._title.textContent !== title) el._title.textContent = title;
+      renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
+      renderAudio(el._audio, tab);
+      layoutParts.push(
+        String(tab.id) + ":" + (tab.pinned ? "1" : "0") + ":" + ((tab.audio || tab.muted) ? "1" : "0") + ":" + title
+      );
       // Keep DOM order in sync without rebuilding.
       var expectedNext = prev ? prev.nextSibling : els.tabs.firstChild;
       if (expectedNext !== el) els.tabs.insertBefore(el, expectedNext);
@@ -163,21 +191,41 @@
         tabEls.delete(id);
       }
     });
-    var activeEl = tabEls.get(state.activeId);
-    if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
-    updateTitleFades();
+    if (state.activeId !== lastActiveId) {
+      lastActiveId = state.activeId;
+      var activeEl = tabEls.get(state.activeId);
+      if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    var layoutKey = layoutParts.join("\x1f");
+    if (layoutKey !== lastTabsLayoutKey) {
+      lastTabsLayoutKey = layoutKey;
+      updateTitleFades();
+    }
   }
 
-  // Fade only titles that are actually cut off.
+  // Fade only titles that are actually cut off (batched read -> write to avoid reflows).
   function updateTitleFades() {
+    var reads = [];
     tabEls.forEach(function (el) {
-      var t = el.querySelector(".tab-title");
-      t.classList.toggle("overflow", t.scrollWidth > t.clientWidth + 1);
+      var t = el._title;
+      reads.push([t, t.scrollWidth > t.clientWidth + 1]);
     });
+    for (var i = 0; i < reads.length; i++) {
+      reads[i][0].classList.toggle("overflow", reads[i][1]);
+    }
   }
 
   window.addEventListener("resize", function () {
-    if (state) updateTitleFades();
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (!state) return;
+      var w = window.innerWidth;
+      if (w !== lastWindowWidth) {
+        lastWindowWidth = w;
+        lastTabsLayoutKey = "";
+        updateTitleFades();
+      }
+    }, 80);
   });
 
   // ------------------------------------------------------------------
@@ -242,6 +290,25 @@
     els.sleep.classList.toggle("empty", state.sleepingCount === 0);
     els.sleepCount.textContent = String(state.sleepingCount);
     els.sleep.title = MB.plural("chrome.sleepingTabs", state.sleepingCount);
+
+    // Private badge.
+    els.privateBadge.hidden = !state.isPrivate;
+
+    // Discreet update pill (zero DOM work when null).
+    var upd = state.update || null;
+    els.updatePill.hidden = !upd;
+    if (upd) {
+      var ver = upd.version || "";
+      if (ver !== lastUpdateVersion) {
+        lastUpdateVersion = ver;
+        els.updateOpen.textContent = MB.t("chrome.updateAvailable", { version: ver });
+        var updTitle = MB.t("chrome.updateTitle", { version: ver });
+        els.updateOpen.title = updTitle;
+        els.updateOpen.setAttribute("aria-label", updTitle);
+      }
+    } else {
+      lastUpdateVersion = null;
+    }
   }
 
   // The New Tab page shows an empty address bar with the placeholder.
@@ -301,6 +368,8 @@
     var loading = !!state.loading;
     var sameTab = lastLoading.id === state.activeId;
     if (loading && (!lastLoading.loading || !sameTab)) {
+      clearTimeout(progressCleanupTimer);
+      progressCleanupTimer = null;
       fill.style.transition = "none";
       fill.style.opacity = "1";
       fill.style.transform = "scaleX(0.04)";
@@ -308,12 +377,21 @@
       fill.style.transition = "transform 6s cubic-bezier(0.08, 0.6, 0.2, 1)";
       fill.style.transform = "scaleX(0.86)";
     } else if (!loading && lastLoading.loading && sameTab) {
+      clearTimeout(progressCleanupTimer);
       fill.style.transition = "transform 160ms ease, opacity 260ms ease 140ms";
       fill.style.transform = "scaleX(1)";
       fill.style.opacity = "0";
+      progressCleanupTimer = setTimeout(function () {
+        progressCleanupTimer = null;
+        fill.style.transition = "none";
+        fill.style.transform = "scaleX(0)";
+      }, 420);
     } else if (!loading && !sameTab) {
+      clearTimeout(progressCleanupTimer);
+      progressCleanupTimer = null;
       fill.style.transition = "none";
       fill.style.opacity = "0";
+      fill.style.transform = "scaleX(0)";
     }
     lastLoading = { id: state.activeId, loading: loading };
   }
@@ -323,9 +401,22 @@
     state = next;
     MB.applyAppearance(state.appearance);
     var root = document.documentElement;
-    root.style.setProperty("--chrome-h", state.chromeHeight + "px");
-    if (state.fullscreen) root.dataset.fullscreen = "";
-    else delete root.dataset.fullscreen;
+    if (state.chromeHeight !== lastChromeH) {
+      lastChromeH = state.chromeHeight;
+      root.style.setProperty("--chrome-h", state.chromeHeight + "px");
+    }
+    var fs = !!state.fullscreen;
+    if (fs !== lastFullscreen) {
+      lastFullscreen = fs;
+      if (fs) root.dataset.fullscreen = "";
+      else delete root.dataset.fullscreen;
+    }
+    var isPriv = !!state.isPrivate;
+    if (isPriv !== lastPrivate) {
+      lastPrivate = isPriv;
+      if (isPriv) root.dataset.private = "true";
+      else delete root.dataset.private;
+    }
     renderTabs();
     renderToolbar();
     renderBookmarksBar();
@@ -438,9 +529,16 @@
     MB.send({ cmd: state && state.loading ? "stop" : "reload" });
   });
   els.home.addEventListener("click", function () { MB.send({ cmd: "home" }); });
+  els.newPrivate.addEventListener("click", function () { MB.send({ cmd: "newPrivateWindow" }); });
   els.settings.addEventListener("click", function () { MB.send({ cmd: "openSettings" }); });
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
   els.zoom.addEventListener("click", function () { MB.send({ cmd: "zoomReset" }); });
+  els.updateOpen.addEventListener("click", function () { MB.send({ cmd: "openUpdateRelease" }); });
+  els.updateDismiss.addEventListener("click", function () {
+    if (state && state.update && state.update.version) {
+      MB.send({ cmd: "dismissUpdate", version: state.update.version });
+    }
+  });
 
   // Popovers open under their button (right edge, bottom).
   function openPanel(name, el) {
@@ -463,7 +561,17 @@
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width });
   }
 
+  function onAddressInput() {
+    clearTimeout(suggestTimer);
+    if (!els.address.value.trim()) {
+      requestSuggestions();
+      return;
+    }
+    suggestTimer = setTimeout(requestSuggestions, 60);
+  }
+
   function closeSuggestions() {
+    clearTimeout(suggestTimer);
     if (suggestions.length) MB.send({ cmd: "closeOverlay" });
     suggestions = [];
     selected = -1;
@@ -479,6 +587,7 @@
 
   els.omnibox.addEventListener("submit", function (e) {
     e.preventDefault();
+    clearTimeout(suggestTimer);
     var input = els.address.value.trim();
     if (selected > 0 && suggestions[selected]) input = suggestions[selected].url;
     suggestions = [];
@@ -488,7 +597,7 @@
     els.address.blur();
   });
 
-  els.address.addEventListener("input", requestSuggestions);
+  els.address.addEventListener("input", onAddressInput);
 
   els.address.addEventListener("focus", function () {
     clearTimeout(blurTimer);
@@ -503,6 +612,7 @@
       if (moveSelection(-1)) e.preventDefault();
     } else if (e.key === "Escape") {
       e.preventDefault();
+      clearTimeout(suggestTimer);
       if (suggestions.length) {
         els.address.value = typed;
         closeSuggestions();
@@ -516,6 +626,7 @@
 
   els.address.addEventListener("blur", function () {
     // A click on a suggestion moves focus to the list first; give it time.
+    clearTimeout(suggestTimer);
     clearTimeout(blurTimer);
     blurTimer = setTimeout(function () {
       if (document.activeElement !== els.address) {
@@ -546,16 +657,38 @@
   });
 
   // ------------------------------------------------------------------
+  // Live language switching
+  // ------------------------------------------------------------------
+
+  window.mbOnLocaleChange = function () {
+    lastUpdateVersion = null;
+    barKey = "";
+    lastTabsLayoutKey = "";
+    var closeLabel = MB.t("chrome.closeTab");
+    tabEls.forEach(function (el) {
+      el._close.setAttribute("title", closeLabel);
+      el._close.setAttribute("aria-label", closeLabel);
+      el._audio.dataset.key = "";
+    });
+    if (window.mbNtp && window.mbNtp.refreshLocale) window.mbNtp.refreshLocale();
+  };
+
+  // ------------------------------------------------------------------
   // API used by Rust
   // ------------------------------------------------------------------
 
   window.mb = {
     update: update,
+    setLocale: function (strings, meta) {
+      MB.setLocale(strings, meta);
+      if (state) update(state);
+    },
     focusAddress: function () {
       els.address.focus();
       els.address.select();
     },
     blurAddress: function () {
+      clearTimeout(suggestTimer);
       suggestions = [];
       selected = -1;
       els.address.blur();

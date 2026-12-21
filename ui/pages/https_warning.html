@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/shared/pages.css">
+  <script src="/i18n.js"></script>
+  <script src="/shared/common.js"></script>
+  <script src="/https-warning.js" defer></script>
+</head>
+<body>
+  <main class="centered">
+    <section class="about-card https-card">
+      <div class="logo warn-logo">
+        <svg class="icon" viewBox="0 0 16 16">
+          <path d="M8 2.3 3.3 4.1v3.6c0 3 2 5.2 4.7 6 2.7-.8 4.7-3 4.7-6V4.1Z"/>
+          <path d="M8 5.6v3M8 10.6v.01"/>
+        </svg>
+      </div>
+      <h1 data-i18n="httpsWarning.title"></h1>
+      <p class="tagline" id="https-subtitle"></p>
+      <p class="muted https-detail" data-i18n="httpsWarning.detail"></p>
+      <div class="https-url" id="https-target"></div>
+      <div class="actions-row https-actions">
+        <button class="btn primary" id="https-back" type="button" data-i18n="httpsWarning.goBack"></button>
+        <button class="btn" id="https-once" type="button" data-i18n="httpsWarning.continueOnce"></button>
+        <button class="btn ghost" id="https-allow" type="button" data-i18n="httpsWarning.allowSite"></button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

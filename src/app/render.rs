@@ -34,6 +34,7 @@ struct NewTabInfo<'a> {
     quick_links: Vec<LinkInfo<'a>>,
     show_badge: bool,
     sleeping: usize,
+    is_private: bool,
 }
 
 /// A Quick Link with its site icon, if one is cached.
@@ -72,6 +73,13 @@ struct BarItem<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct UpdatePill<'a> {
+    version: &'a str,
+    release_url: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ChromeState<'a> {
     tabs: Vec<TabInfo<'a>>,
     active_id: Option<TabId>,
@@ -84,6 +92,7 @@ struct ChromeState<'a> {
     sleeping_count: usize,
     memory_saver: bool,
     fullscreen: bool,
+    is_private: bool,
     chrome_height: u32,
     appearance: &'a Appearance,
     /// Present while the active tab shows the New Tab page.
@@ -95,6 +104,7 @@ struct ChromeState<'a> {
     shield: Option<ShieldInfo>,
     downloads: DownloadsInfo,
     bookmarks_bar: Vec<BarItem<'a>>,
+    update: Option<UpdatePill<'a>>,
 }
 
 impl Browser {
@@ -132,6 +142,7 @@ impl Browser {
         let url = active.map_or("", |t| t.url.as_str());
         let web = is_web(url);
         let has_view = active.is_some_and(|t| self.views.has_view(t.id));
+        let is_private = self.is_private();
         let downloads = {
             let model = self.downloads.borrow();
             let running: Vec<_> = model.items().iter().filter(|d| d.state == DownloadState::InProgress).collect();
@@ -145,7 +156,7 @@ impl Browser {
                 progress: (total > 0).then(|| got as f64 / total as f64),
             }
         };
-        let bar = if self.config.appearance.show_bookmarks_bar {
+        let bar = if self.config.appearance.show_bookmarks_bar && !is_private {
             self.bookmarks
                 .iter()
                 .take(BAR_ITEMS)
@@ -160,6 +171,12 @@ impl Browser {
                 .collect()
         } else {
             Vec::new()
+        };
+        let update = if is_private {
+            None
+        } else {
+            self.visible_update()
+                .map(|info| UpdatePill { version: &info.version, release_url: &info.release_url })
         };
         ChromeState {
             tabs: self
@@ -188,22 +205,29 @@ impl Browser {
             sleeping_count: self.tabs.sleeping_count(),
             memory_saver: self.config.performance.memory_saver,
             fullscreen: self.fullscreen,
+            is_private,
             chrome_height: self.config.appearance.chrome_height(),
             appearance: &self.config.appearance,
             new_tab: is_new_tab(url).then(|| NewTabInfo {
-                quick_links: self.config.quick_links.iter().map(|l| self.link_info(l)).collect(),
+                quick_links: if is_private {
+                    Vec::new()
+                } else {
+                    self.config.quick_links.iter().map(|l| self.link_info(l)).collect()
+                },
                 show_badge: self.config.appearance.show_new_tab_badge && self.config.performance.memory_saver,
                 sleeping: self.tabs.sleeping_count(),
+                is_private,
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
-            bookmarkable: web,
-            bookmarked: web && self.bookmark_urls.contains(url),
+            bookmarkable: web && !is_private,
+            bookmarked: web && !is_private && self.bookmark_urls.contains(url),
             shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),
                 blocked: active.map_or(0, |t| t.blocked),
             }),
             downloads,
             bookmarks_bar: bar,
+            update,
         }
     }
 }

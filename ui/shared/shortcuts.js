@@ -45,6 +45,7 @@ function mbResolveShortcut(e, isMac) {
   if (!letter && /^Key[A-Z]$/.test(code)) letter = code.charAt(3).toLowerCase();
   if (e.shiftKey) {
     if (letter === "t") return "reopen-closed-tab";
+    if (letter === "n") return "new-private-window";
     if (letter === "o") return "open-bookmarks";
     if (isMac && letter === "j") return "open-downloads";
     return null;

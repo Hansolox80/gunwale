@@ -20,6 +20,17 @@
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>
         </button>
         <div class="spacer" id="tab-spacer"></div>
+        <span id="private-badge" class="pill private-pill" data-i18n-title="chrome.privateBadgeTitle" hidden>
+          <svg class="icon" viewBox="0 0 16 16"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>
+          <span data-i18n="chrome.privateBadge"></span>
+        </span>
+        <div id="update-pill" class="pill update-pill" hidden>
+          <span class="update-dot" aria-hidden="true"></span>
+          <button id="update-open" class="update-open" type="button"></button>
+          <button id="update-dismiss" class="update-dismiss" type="button" data-i18n-title="settings.about.updateSkip">
+            <svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
+          </button>
+        </div>
         <button id="sleep-indicator" class="pill" hidden>
           <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
           <span id="sleep-count">0</span>
@@ -63,6 +74,9 @@
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v7M5 7.4 8 10.4l3-3M3.5 12.8h9"/></svg>
           <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5"/></svg>
         </button>
+        <button id="new-private" class="icon-btn" data-i18n-title="chrome.newPrivateWindow">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>
+        </button>
         <button id="settings" class="icon-btn" data-i18n-title="chrome.settings">
           <svg class="icon" viewBox="0 0 16 16"><path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>
         </button>
@@ -79,7 +93,7 @@
       <svg class="icon" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
       <input id="ntp-query" type="text" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder">
     </form>
-    <div class="links-header">
+    <div class="links-header" id="links-header">
       <span data-i18n="newtab.quickLinks"></span>
       <button class="ghost-btn" id="edit-links" type="button" data-i18n="newtab.edit"></button>
     </div>
@@ -90,6 +104,28 @@
       <button class="ghost-btn" type="button" id="link-cancel" data-i18n="newtab.cancel"></button>
       <button class="primary-btn" type="submit" data-i18n="newtab.save"></button>
     </form>
+    <section class="ntp-private" id="ntp-private" hidden>
+      <div class="ntp-private-head">
+        <span class="ntp-private-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>
+        </span>
+        <div>
+          <h2 class="ntp-private-title" data-i18n="newtab.privateTitle"></h2>
+          <p class="ntp-private-sub" data-i18n="newtab.privateSubtitle"></p>
+        </div>
+      </div>
+      <div class="ntp-private-grid">
+        <div class="ntp-private-col">
+          <h3 data-i18n="newtab.privateProtectsTitle"></h3>
+          <p data-i18n="newtab.privateProtectsList"></p>
+        </div>
+        <div class="ntp-private-col">
+          <h3 data-i18n="newtab.privateLimitsTitle"></h3>
+          <p data-i18n="newtab.privateLimitsList"></p>
+        </div>
+      </div>
+      <p class="ntp-private-strip" data-i18n="newtab.privateProtectionsActive"></p>
+    </section>
     <div class="ntp-badge" id="ntp-badge" hidden>
       <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
       <span id="ntp-badge-text"></span>

@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `ui/shared/tokens.css` (tokens), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` (all text), `src/config.rs` (`Appearance`).
+Sources of truth: `ui/shared/tokens.css` (tokens & 6 themes), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -14,7 +14,7 @@ Sources of truth: `ui/shared/tokens.css` (tokens), `ui/chrome/styles.css` (top b
 
 ## 2. Design tokens (`ui/shared/tokens.css`)
 
-All tokens live on `:root`. Dark is the default and only theme.
+All tokens live on `:root` (`default-dark` default) and are overridden per theme on `:root[data-theme="..."]` (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`) with zero extra memory cost. Private Browsing windows add `data-private="true"` and use `--private-chrome`, `--private-tint`, `--private-bg`, and `--private-border`. Modals use `--scrim` (solid alpha scrim, never `backdrop-filter`).
 
 ### Color
 
@@ -82,11 +82,13 @@ Settings change the UI by **setting CSS variables and data attributes on `<html>
 
 | Setting (config) | Applied as | Effect |
 |------------------|------------|--------|
+| `theme` | `data-theme="default-dark\|oled-black\|graphite\|midnight\|nord-dark\|clean-light"` | Full color palette + native OS title bar (DWM/GTK/NSAppearance) |
 | `accentColor` | `--accent`, `--accent-rgb`, `--accent-contrast` | Highlights everywhere |
-| `cornerStyle` | `data-corners="sharp|balanced|rounded"` | Radius tokens |
-| `density` | `data-density="comfortable|compact"` | Top bar sizes |
-| `layout` | `data-layout="standard|compact"` | One-row or two-row top bar |
-| `showHomeButton`, `showMemoryIndicator`, `showNewTabBadge` | Rust pushes state; JS toggles `hidden` | Optional UI |
+| `cornerStyle` | `data-corners="sharp\|balanced\|rounded"` | Radius tokens |
+| `density` | `data-density="comfortable\|compact"` | Top bar sizes |
+| `layout` | `data-layout="standard\|compact"` | One-row or two-row top bar |
+| `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`) with no restart |
+| `showHomeButton`, `showMemoryIndicator`, `showNewTabBadge`, `showBookmarksBar` | Rust pushes state; JS toggles `hidden` | Optional UI |
 
 Rules for new UI:
 - Style with tokens so every setting applies automatically.
@@ -148,13 +150,16 @@ Reuse these classes from `pages.css` instead of making new ones.
 | Card | `.card` | Groups rows. Rows are separated by 1px dividers |
 | Group caption | `.group-title` | Uppercase, tertiary |
 | Swatch | `.swatch` | 24px accent preset |
-| Toast | `.toast` | Short confirmation, fades in 160ms |
+| Theme swatch card | `.theme-grid`, `.theme-card` | Curated color-theme selector previewing the palette |
+| Double-confirm modal | `.modal-backdrop`, `.modal` | 2-step confirmation for destructive actions (acknowledgement checkbox or typed confirmation word; solid `--scrim`, zero blur) |
+| Code editor field | `textarea.field.code-field` | Monospace CSS/JS editor for per-site rules |
+| Toast | `.toast` | Short confirmation, `visibility: hidden` when idle (0 GPU layers) |
 
 Which control to use:
 - On or off: **switch**.
 - 2 to 3 mutually exclusive options that are easy to compare: **segmented**.
-- 4 or more options or long labels: **select**.
-- A risky action: a `.btn.danger` that needs a **second click to confirm** (`confirmButton()` in `settings.js`). Never use `alert`, `confirm` or `prompt`.
+- 4 or more options or long labels: **select** (or `.theme-grid` for visual palettes).
+- A destructive action (clear browsing data, delete bookmarks, reset settings, factory reset): a `.btn.danger` that opens a **2-step double-confirmation modal** (`.modal-backdrop` + `.modal` requiring explicit acknowledgement checkbox or typed confirmation word). Never use `alert`, `confirm` or `prompt`.
 - A mode that depends on another setting: keep it visible but dim it with `data-requires` (`.disabled`), instead of hiding it.
 
 Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, 1.6 stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the accent diamond.
@@ -171,7 +176,7 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 
 ## 6. Writing (copy)
 
-- All user-visible text lives in `ui/locales/en.json`. Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title` in HTML, `MB.t()` in JS and `i18n::t()` in Rust. Never type text directly in HTML, JS or Rust.
+- All user-visible text lives in `ui/locales/en.json` and `ui/locales/pt-BR.json` (100% key parity enforced by `cargo test`). Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title` in HTML, `MB.t()` in JS and `i18n::t()` in Rust. Never type text directly in HTML, JS or Rust.
 - Use `{app}` instead of the product name. The name is provisional (see `src/branding.rs`).
 - Plurals use `...One` and `...Other` keys with `MB.plural()`.
 - Style: sentence-case labels ("Show Home button"), but established browser terms keep their capitals (Memory Saver, Hardware Acceleration, Default Search Engine, Clear Cache & Cookies). Titles of settings sections use Title Case ("Performance & Memory").
@@ -211,7 +216,7 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 
 ## 10. Known gaps
 
-- Only the dark theme exists. A light theme would need a second token set under `:root[data-theme="light"]`, with the same names.
-- English only. Locale files and `{app}` placeholders are ready; pt-BR is planned.
+- Additional community locales beyond `en` and `pt-BR` can be added by dropping a new `ui/locales/<lang>.json` and adding one entry to `i18n::LOCALES`.
 - `overlay.css` repeats some component styles from `pages.css` because the overlay is a separate view. A shared stylesheet would remove the duplication.
 - Settings has no designs yet for per-site permissions or a full list of paused blocker sites beyond the chips in Privacy. Reuse `.card`, `.setting` and the list rows above.
+- Tab groups / vertical tab rail are deferred to a future phase; reuse `.card`, `.setting`, and the tab states above when designing them.
