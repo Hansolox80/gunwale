@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `ui/shared/tokens.css` (tokens & 6 themes), `ui/chrome/styles.css` (top bar), `ui/pages/pages.css` (internal pages & modals), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `ui/shared/tokens.css` (tokens & 6 themes), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -108,25 +108,30 @@ The bar is its own web view at the top of the window. **Its height is decided in
 | Compact | Comfortable | 44px | one row |
 | Compact | Compact | 38px | one row |
 
-If you change any number, change both `src/config.rs` and `ui/chrome/styles.css` (`--tab-row-h`, `--tool-row-h`, `--single-row-h`), and run the `chrome_heights_are_ordered` test. A mismatch causes a gap or clipped bar.
+When the **bookmarks bar** is on, the bar grows by 30px (Comfortable) or 26px (Compact), from `Appearance::bookmarks_bar_height()`; the CSS variable `--bm-row-h` must match. If you change any number, change both `src/config.rs` and `ui/chrome/styles.css` (`--tab-row-h`, `--tool-row-h`, `--single-row-h`), and run the `chrome_heights_are_ordered` test. A mismatch causes a gap or clipped bar.
 
 Controls: icon buttons are 30px (26px in compact density), with `--radius`, transparent until hover. Tabs are 200px wide by default and shrink to a 72px minimum; pinned tabs are an icon only.
 
 Tab states, in order of visual weight:
 1. **Active:** `--bg-surface` fill, subtle border, primary text.
 2. **Inactive:** transparent, secondary text; hover uses `--bg-hover`.
-3. **Sleeping:** title and icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. Never hide a sleeping tab or change its width.
-4. **Loading:** icon becomes a 12px accent spinner.
+3. **Playing sound:** a small speaker button (`.tab-audio`) appears; click to mute (`.muted`). Tabs that play sound never go to sleep.
+4. **Dragging:** the dragged tab (`.dragging`) follows the pointer while the others stay put (`#tabs.reordering`). Only `transform` and `opacity` may animate.
+5. **Sleeping:** title and icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. Never hide a sleeping tab or change its width.
+6. **Loading:** icon becomes a 12px accent spinner.
 
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
 
-Address bar: `--bg-surface` field with a security icon on the left. Lock is secondary text, the "not secure" icon is `--warning`, and internal pages use the accent diamond. The New Tab page shows an empty address bar with the placeholder.
+Tab icons show the site's **favicon**; the colored monogram is the fallback while it loads or when a site has none.
+
+Address bar: `--bg-surface` field with a security icon on the left. On the right, small buttons appear only when relevant: **zoom badge** (when not 100%), **shield** (Ad & Tracker Blocker: `.active`, `.active.blocking` with the blocked count, `.paused` for a paused site) and the **star** (bookmark). Lock is secondary text, the "not secure" icon is `--warning`, and internal pages use the accent diamond. The New Tab page shows an empty address bar with the placeholder.
 
 ### Internal pages (`ui/pages/`)
 
-- **New Tab:** one centered column, 620px wide, starting around 18vh from the top. Search box 48px tall, then Quick Links in a grid of cards. A single quiet badge at the bottom.
+- **New Tab:** one centered column, 620px wide, starting around 18vh from the top. Search box 48px tall, then Quick Links (favicon, monogram fallback). A single quiet badge at the bottom. It is **drawn by the top bar view** (`ui/chrome/ntp.js`), not by a page: a New Tab has no web view of its own, so style it with the top bar's CSS and never add heavy content to it.
 - **Settings:** fixed 232px sidebar plus a content column capped at 680px. One section visible at a time (no long scrolling page). Inside a section: a caption, then a **card** of **rows**.
 - **About:** one centered card, 520px wide.
+- **History, Bookmarks, Downloads:** list pages sharing the Settings tab strip. Structure: `.list-page` > `.list-header` (title, `.list-search`, a `.btn.ghost` such as "Clear browsing data...") > `.list-group` with a `.list-group-title` (day) > `.list-card` of `.list-row`s (min height 46px, favicon, title, quiet detail, time on the right). Rows have hover actions, inline editing (`.editing`) and an empty state. Build new lists with the helpers in `ui/pages/lists.js`, not from scratch.
 
 Spacing uses a 4px rhythm: 4, 6, 8, 10, 12, 14, 16, 18, 24, 26, 28, 40, 48. Prefer these values. Settings rows are `16px 18px` padded. Cards have a 1px `--border-subtle` and `--bg-surface`; do not nest cards inside cards.
 
@@ -158,6 +163,16 @@ Which control to use:
 - A mode that depends on another setting: keep it visible but dim it with `data-requires` (`.disabled`), instead of hiding it.
 
 Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, 1.6 stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the accent diamond.
+
+### Popovers and the overlay (`ui/overlay/`)
+
+Address-bar suggestions, find in page, the bookmark editor, the blocker shield and the downloads list are **panels of one shared overlay view**, not DOM inside the top bar or the page (a popover inside the top bar would be clipped by its height).
+
+- Panel `--bg-surface`, 1px `--border-strong`, **no shadow, no blur**. Widths are set from Rust (`panel_width` in `src/app/overlay.rs`): bookmark 320px, shield 320px, downloads 360px, find 380px, suggestions as wide as the address bar. Height is measured by the page and reported back.
+- Content padding 14px with 12px gaps for popovers (4px for the suggestion list, a single 5px/6px row for find). A popover has a head (icon + `.panel-title`), body text, then `.panel-actions` (primary action on the right, quiet action on the left).
+- Reuse `.btn`, `.field`, `.icon-btn`, `.suggestion`, `.shield-stat`, `.dl` from `overlay.css`. They mirror the `pages.css` look; keep both in step when a component changes.
+- Escape closes a panel and returns focus to the page; opening another panel replaces the current one. Never add a panel that needs a drop shadow to read as raised: the border does that job.
+- A new panel needs: a `PanelKind` variant and width in `src/app/overlay.rs`, a render function in `overlay.js`, strings in `en.json`, and any new command in the capability table (`Capability::Overlay`).
 
 ## 6. Writing (copy)
 
@@ -196,10 +211,12 @@ Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, 1.6 stroke, round caps
 6. Icon-only controls have labels; contrast is sufficient.
 7. Top bar heights still match between Rust and CSS.
 8. `cargo clippy --all-targets` and `cargo test` pass (tests fail if the product name or scheme leaks into UI files, or if inline scripts appear).
-9. Take a screenshot of the New Tab, Settings and the top bar in both layouts and compare with `docs/screenshots/`.
+9. Take a screenshot of the New Tab, Settings, the top bar in both layouts (with and without the bookmarks bar) and any new popover, and compare with `docs/screenshots/`.
 10. Update this file if a token, component or rule changed.
 
 ## 10. Known gaps
 
 - Additional community locales beyond `en` and `pt-BR` can be added by dropping a new `ui/locales/<lang>.json` and adding one entry to `i18n::LOCALES`.
+- `overlay.css` repeats some component styles from `pages.css` because the overlay is a separate view. A shared stylesheet would remove the duplication.
+- Settings has no designs yet for per-site permissions or a full list of paused blocker sites beyond the chips in Privacy. Reuse `.card`, `.setting` and the list rows above.
 - Tab groups / vertical tab rail are deferred to a future phase; reuse `.card`, `.setting`, and the tab states above when designing them.
