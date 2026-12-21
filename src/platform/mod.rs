@@ -6,6 +6,17 @@
 //! * [`WebViewHost`] — creates child web views inside the window.
 //! * [`prepare_environment`] — process-level setup before the event loop.
 //! * [`apply_window_theme`] — dark native window frame.
+//! * [`configure_window_builder`] — native frameless / titlebar window setup.
+//! * [`install_window_hooks`] / [`set_titlebar_metrics`] — window frame hooks,
+//!   mouse back/forward buttons, native shortcuts, maximize/activate signals.
+//! * [`minimize_window`], [`toggle_maximize_window`], [`close_window`],
+//!   [`start_drag_window`], [`is_window_maximized`] — custom window controls.
+//! * [`open_default_apps_settings`] — open OS default browser settings.
+//! * [`system_power`] — on-demand battery/AC status.
+//! * [`system_prefers_dark`] — OS dark/light theme preference.
+//! * [`pick_folder`] / [`pick_save_file`] — native folder and save-file dialogs.
+//! * [`tab_memory_mb`] — optional on-demand per-tab renderer memory hook.
+//! * [`set_default_background`] — override an engine view's canvas colour.
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
@@ -139,6 +150,37 @@ pub struct DownloadHooks {
     pub by_url: DownloadLookupFn,
 }
 
+/// Signals emitted by the native window frame, mouse back/forward buttons,
+/// or native keyboard accelerator hooks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowEventSignal {
+    /// Mouse back/forward button (`XButton1`/`XButton2`, Linux 8/9, APPCOMMAND).
+    NavigateBack,
+    NavigateForward,
+    /// Global keyboard shortcut captured natively (deduplicated).
+    Shortcut(String),
+    /// Window maximize/restore state changed.
+    MaximizedChanged(bool),
+    /// Window re-activated (`WM_ACTIVATE` WA_ACTIVE/WA_CLICKACTIVE, focus-in).
+    Activated,
+}
+
+/// Draggable titlebar geometry in logical pixels, used by native frameless
+/// hit-testing (`WM_NCHITTEST` on Windows).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TitlebarMetrics {
+    /// Height of the draggable titlebar strip in logical pixels.
+    pub drag_height: u32,
+    /// Logical pixel width reserved on the left (e.g. tabs/controls or sidebar).
+    pub left_reserved: u32,
+    /// Logical pixel width reserved on the right (window controls + pills).
+    pub right_reserved: u32,
+    /// True when fullscreen (disables resize borders & caption drag).
+    pub fullscreen: bool,
+    /// True when maximized (removes extra resize border padding).
+    pub maximized: bool,
+}
+
 /// Which engine-side data "Clear browsing data" removes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClearKinds {
@@ -146,4 +188,12 @@ pub struct ClearKinds {
     pub cookies: bool,
     /// Optional Unix timestamp cutoff (when set, clear only data at or after this time).
     pub since_epoch_secs: Option<i64>,
+}
+
+/// Current system power and battery state (queried on demand; never polled).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SystemPower {
+    pub has_battery: bool,
+    pub on_battery: bool,
+    pub battery_percent: Option<u8>,
 }

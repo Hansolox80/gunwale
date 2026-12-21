@@ -1,9 +1,9 @@
-; mBrowser Windows Installer (NSIS 3.x + MUI2 + MultiUser)
+﻿; mBrowser Windows Installer (NSIS 3.x + MUI2 + MultiUser)
 ;
 ; Build from repo root:
 ;   makensis packaging\windows\installer.nsi
 ; Or with overrides:
-;   makensis /DVERSION=0.1.0 /DBINARY=target\release\mbrowser.exe /DOUTFILE=dist\mbrowser-v0.1.0-windows-x64-setup.exe packaging\windows\installer.nsi
+;   makensis /DVERSION=1.0.0-beta.2 /DVI_VERSION=1.0.0.0 /DBINARY=target\release\mbrowser.exe /DOUTFILE=dist\mbrowser-v1.0.0-beta.2-windows-x64-setup.exe packaging\windows\installer.nsi
 
 Unicode True
 SetCompressor /SOLID lzma
@@ -21,7 +21,11 @@ SetCompressor /SOLID lzma
   !define VERSION "0.1.0"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "${VERSION}.0"
+  ; Strip pre-release (-beta.2) and build metadata (+meta) suffixes so VIProductVersion
+  ; always receives a valid four-part numeric version (e.g. 1.0.0.0).
+  !searchparse "${VERSION}-" "" _VI_NO_DASH "-"
+  !searchparse "${_VI_NO_DASH}+" "" _VI_BASE "+"
+  !define VI_VERSION "${_VI_BASE}.0"
 !endif
 !ifndef BINARY
   !define BINARY "..\..\target\release\mbrowser.exe"
@@ -62,23 +66,35 @@ BrandingText "${APP_NAME} ${VERSION}"
 ShowInstDetails show
 ShowUnInstDetails show
 
-; Modern UI configuration
+; Modern UI 2 configuration
 !define MUI_ABORTWARNING
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
+
+; Language selector dialog shown at startup (English & Português (Brasil))
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_WINDOWTITLE "${APP_NAME} ${VERSION}"
+!define MUI_LANGDLL_INFO "Select the installer language / Selecione o idioma do instalador:"
+
+; Localized Welcome & Finish copy
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
+!define MUI_FINISHPAGE_TITLE "$(FinishTitle)"
+!define MUI_FINISHPAGE_TEXT "$(FinishText)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(FinishRunText)"
 
 ; Installer pages
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !insertmacro MULTIUSER_PAGE_INSTALLMODE
-!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller pages
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(UninstConfirmText)"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
@@ -86,7 +102,7 @@ ShowUnInstDetails show
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-; Version info on the installer executable itself
+; Version info embedded on the installer executable
 VIProductVersion "${VI_VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "CompanyName" "${APP_PUBLISHER}"
@@ -94,15 +110,82 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "${APP_NAME} Installer"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) 2026 The mBrowser Contributors"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "ProductName" "${APP_NAME}"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "FileDescription" "Instalador do ${APP_NAME}"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "LegalCopyright" "Copyright (c) 2026 The mBrowser Contributors"
+
+; ---------------------------------------------------------------------------
+; Localized Strings (English & Português (Brasil))
+; ---------------------------------------------------------------------------
+
+LangString WelcomeTitle ${LANG_ENGLISH} "Welcome to ${APP_NAME} ${VERSION}"
+LangString WelcomeTitle ${LANG_PORTUGUESEBR} "Bem-vindo ao ${APP_NAME} ${VERSION}"
+
+LangString WelcomeText ${LANG_ENGLISH} "This wizard will install ${APP_NAME}, a lightweight, minimalist desktop web browser powered by WebView2.$\r$\n$\r$\nChoose whether to install just for you (no administrator privileges required) or for everyone on this computer, then click Next to continue."
+LangString WelcomeText ${LANG_PORTUGUESEBR} "Este assistente instalará o ${APP_NAME}, um navegador web leve e minimalista baseado no WebView2.$\r$\n$\r$\nEscolha se deseja instalar apenas para você (sem precisar de privilégios de administrador) ou para todos os usuários deste computador e clique em Avançar."
+
+LangString FinishTitle ${LANG_ENGLISH} "${APP_NAME} is ready"
+LangString FinishTitle ${LANG_PORTUGUESEBR} "${APP_NAME} está pronto"
+
+LangString FinishText ${LANG_ENGLISH} "${APP_NAME} ${VERSION} has been installed on your computer.$\r$\n$\r$\nClick Finish to close Setup."
+LangString FinishText ${LANG_PORTUGUESEBR} "O ${APP_NAME} ${VERSION} foi instalado no seu computador.$\r$\n$\r$\nClique em Concluir para fechar o instalador."
+
+LangString FinishRunText ${LANG_ENGLISH} "Launch ${APP_NAME}"
+LangString FinishRunText ${LANG_PORTUGUESEBR} "Iniciar o ${APP_NAME}"
+
+LangString SecCoreTitle ${LANG_ENGLISH} "${APP_NAME} (required)"
+LangString SecCoreTitle ${LANG_PORTUGUESEBR} "${APP_NAME} (obrigatório)"
+
+LangString SecDesktopTitle ${LANG_ENGLISH} "Desktop shortcut"
+LangString SecDesktopTitle ${LANG_PORTUGUESEBR} "Atalho na Área de Trabalho"
+
+LangString SecStartMenuTitle ${LANG_ENGLISH} "Start Menu shortcut"
+LangString SecStartMenuTitle ${LANG_PORTUGUESEBR} "Atalho no Menu Iniciar"
+
+LangString SecDefaultBrowserTitle ${LANG_ENGLISH} "Register as default browser (http, https, .html, .htm)"
+LangString SecDefaultBrowserTitle ${LANG_PORTUGUESEBR} "Registrar como navegador padrão (http, https, .html, .htm)"
+
+LangString DescSecCore ${LANG_ENGLISH} "Installs the ${APP_NAME} browser executable, icon, license, and uninstaller."
+LangString DescSecCore ${LANG_PORTUGUESEBR} "Instala o executável do ${APP_NAME}, o ícone, a licença e o desinstalador."
+
+LangString DescSecDesktop ${LANG_ENGLISH} "Creates a ${APP_NAME} shortcut on your Desktop."
+LangString DescSecDesktop ${LANG_PORTUGUESEBR} "Cria um atalho do ${APP_NAME} na sua Área de Trabalho."
+
+LangString DescSecStartMenu ${LANG_ENGLISH} "Adds ${APP_NAME} and its uninstaller to the Start Menu."
+LangString DescSecStartMenu ${LANG_PORTUGUESEBR} "Adiciona o ${APP_NAME} e o seu desinstalador ao Menu Iniciar."
+
+LangString DescSecDefaultBrowser ${LANG_ENGLISH} "Registers ${APP_NAME} for http, https, .html, and .htm in Windows Default Apps."
+LangString DescSecDefaultBrowser ${LANG_PORTUGUESEBR} "Registra o ${APP_NAME} para http, https, .html e .htm nos Aplicativos Padrão do Windows."
+
+LangString ShortUninstallName ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
+LangString ShortUninstallName ${LANG_PORTUGUESEBR} "Desinstalar o ${APP_NAME}"
+
+LangString UninstConfirmText ${LANG_ENGLISH} "${APP_NAME} will be removed from the following folder. Your browsing data and bookmarks will be kept unless you choose to remove them."
+LangString UninstConfirmText ${LANG_PORTUGUESEBR} "O ${APP_NAME} será removido da pasta abaixo. Seus dados de navegação e favoritos serão mantidos, a menos que você escolha removê-los."
+
+LangString UninstRemoveDataPrompt ${LANG_ENGLISH} "Do you also want to delete your browsing data, bookmarks, and settings?$\r$\n$\r$\nThis will remove:$\r$\n  $APPDATA\mBrowser Project$\r$\n  $LOCALAPPDATA\mBrowser Project$\r$\n$\r$\nSelect No to keep your data for a future reinstall."
+LangString UninstRemoveDataPrompt ${LANG_PORTUGUESEBR} "Deseja também excluir seus dados de navegação, favoritos e configurações?$\r$\n$\r$\nIsso removerá:$\r$\n  $APPDATA\mBrowser Project$\r$\n  $LOCALAPPDATA\mBrowser Project$\r$\n$\r$\nSelecione Não para manter seus dados para uma futura reinstalação."
+
+; ---------------------------------------------------------------------------
+; Initialization & MultiUser Callbacks
+; ---------------------------------------------------------------------------
 
 Function .onInit
   SetRegView 64
   !insertmacro MULTIUSER_INIT
+  !insertmacro MUI_LANGDLL_DISPLAY
 FunctionEnd
 
 Function un.onInit
   SetRegView 64
   !insertmacro MULTIUSER_UNINIT
+  ReadRegStr $0 SHCTX "${UNINST_KEY}" "InstallerLanguage"
+  ${If} $0 != ""
+    StrCpy $LANGUAGE $0
+  ${EndIf}
 FunctionEnd
 
 Function SetInstallDir
@@ -131,7 +214,7 @@ FunctionEnd
 ; Installer Sections
 ; ---------------------------------------------------------------------------
 
-Section "${APP_NAME} (required)" SecCore
+Section "$(SecCoreTitle)" SecCore
   SectionIn RO
   SetRegView 64
   SetOutPath "$INSTDIR"
@@ -142,19 +225,17 @@ Section "${APP_NAME} (required)" SecCore
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Start Menu shortcuts
-  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\mbrowser.ico" 0
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\uninstall.exe" "/$MultiUser.InstallMode" "$INSTDIR\mbrowser.ico" 0
-
   ; Add/Remove Programs registration
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINST_KEY}" "Publisher" "${APP_PUBLISHER}"
   WriteRegStr SHCTX "${UNINST_KEY}" "URLInfoAbout" "${APP_URL}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "URLUpdateInfo" "${APP_URL}/releases"
+  WriteRegStr SHCTX "${UNINST_KEY}" "HelpLink" "${APP_URL}/issues"
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\mbrowser.ico"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallMode" "$MultiUser.InstallMode"
+  WriteRegStr SHCTX "${UNINST_KEY}" "InstallerLanguage" "$LANGUAGE"
   WriteRegStr SHCTX "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe" /$MultiUser.InstallMode'
   WriteRegStr SHCTX "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /$MultiUser.InstallMode /S'
   WriteRegDWORD SHCTX "${UNINST_KEY}" "NoModify" 1
@@ -165,11 +246,17 @@ Section "${APP_NAME} (required)" SecCore
   WriteRegDWORD SHCTX "${UNINST_KEY}" "EstimatedSize" "$0"
 SectionEnd
 
-Section "Desktop Shortcut" SecDesktop
+Section "$(SecDesktopTitle)" SecDesktop
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\mbrowser.ico" 0
 SectionEnd
 
-Section "Register as Default Web Browser (http / https)" SecDefaultBrowser
+Section "$(SecStartMenuTitle)" SecStartMenu
+  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\mbrowser.ico" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$MultiUser.InstallMode" "$INSTDIR\mbrowser.ico" 0
+SectionEnd
+
+Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   SetRegView 64
 
   ; StartMenuInternet client registration
@@ -200,15 +287,20 @@ Section "Register as Default Web Browser (http / https)" SecDefaultBrowser
   WriteRegStr SHCTX "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
   WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 
+  ; OpenWithProgids entries (adds mBrowser to "Open with" without overriding existing defaults)
+  WriteRegNone SHCTX "Software\Classes\.htm\OpenWithProgids" "${PROGID}"
+  WriteRegNone SHCTX "Software\Classes\.html\OpenWithProgids" "${PROGID}"
+
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
 
-; Section descriptions
+; Localized section descriptions
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Installs the ${APP_NAME} browser executable, icon, license, and Start Menu shortcuts."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Adds a ${APP_NAME} shortcut to your Desktop."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDefaultBrowser} "Registers ${APP_NAME} as a web browser handler for http and https links in Windows Default Apps."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "$(DescSecCore)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "$(DescSecDesktop)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "$(DescSecStartMenu)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDefaultBrowser} "$(DescSecDefaultBrowser)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---------------------------------------------------------------------------
@@ -222,6 +314,7 @@ Section "Uninstall"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Desinstalar o ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
 
   ; Remove installed files
@@ -231,14 +324,30 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
-  ; Remove Default Web Browser registry entries cleanly
+  ; Remove only the Default Web Browser registry keys/values written by this installer
   DeleteRegKey SHCTX "Software\Clients\StartMenuInternet\${APP_NAME}"
   DeleteRegValue SHCTX "Software\RegisteredApplications" "${APP_NAME}"
   DeleteRegKey SHCTX "Software\Classes\${PROGID}"
+  DeleteRegValue SHCTX "Software\Classes\.htm\OpenWithProgids" "${PROGID}"
+  DeleteRegValue SHCTX "Software\Classes\.html\OpenWithProgids" "${PROGID}"
 
   ; Remove Add/Remove Programs entry
   DeleteRegKey SHCTX "${UNINST_KEY}"
 
-  ; Notify Windows Shell of association changes
+  ; Optionally remove user data; default to No so silent/default uninstalls preserve user profiles.
+  ; Switch shell context to current user so AllUsers uninstalls never target ProgramData.
+  IfSilent skip_userdata_prompt
+  SetShellVarContext current
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
+  remove_userdata:
+    RMDir /r "$APPDATA\mBrowser Project"
+    RMDir /r "$LOCALAPPDATA\mBrowser Project"
+  restore_context:
+    ${If} $MultiUser.InstallMode == "AllUsers"
+      SetShellVarContext all
+    ${EndIf}
+  skip_userdata_prompt:
+
+  ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd

@@ -11,10 +11,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, QuickLink};
+use crate::config::{Config, NewTabPrefs, QuickLink};
+use crate::migration::{DuplicatePolicy, HistoryRange};
 use crate::protocol::{self, InternalPage};
-use crate::tabs::TabId;
+use crate::tabs::{SplitOrientation, TabGroupColor, TabGroupId, TabId};
+use crate::updater::UpdateChannel;
 use crate::userscripts::UserScriptRule;
+use crate::vault::{ContactProfile, DocumentEntry, PasswordEntry, PaymentMethod};
 
 /// Which web view a message came from (set by Rust, not by the page).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +48,10 @@ pub enum Capability {
     About,
     /// `scheme://https-warning`: HTTPS-Only interstitial actions.
     HttpsWarning,
+    /// `scheme://welcome`: first-run onboarding wizard.
+    Welcome,
+    /// `scheme://passwords`: dedicated local encrypted password manager.
+    Passwords,
     /// Any website: keyboard shortcuts only.
     Web,
 }
@@ -70,6 +77,8 @@ impl Capability {
                 Some(InternalPage::Downloads) => Capability::Downloads,
                 Some(InternalPage::About) => Capability::About,
                 Some(InternalPage::HttpsWarning) => Capability::HttpsWarning,
+                Some(InternalPage::Welcome) => Capability::Welcome,
+                Some(InternalPage::Passwords) => Capability::Passwords,
                 // A tab can never hold chrome or overlay privileges, even if
                 // it somehow managed to load those pages. The New Tab page is
                 // drawn by the top bar, never inside a tab.
@@ -121,6 +130,10 @@ pub enum Shortcut {
     OpenHistory,
     OpenBookmarks,
     OpenDownloads,
+    ToggleSidebar,
+    TabSearch,
+    ToggleSplit,
+    ToggleSidePanel,
     /// Escape: closes the find bar / popovers.
     Escape,
 }
@@ -152,11 +165,23 @@ pub enum TabAction {
     Sleep,
     Close,
     CloseOthers,
+    AddToNewGroup,
+    RemoveFromGroup,
+    OpenInSplit,
 }
 
 impl TabAction {
-    pub const ALL: [TabAction; 6] =
-        [Self::Duplicate, Self::TogglePin, Self::ToggleMute, Self::Sleep, Self::Close, Self::CloseOthers];
+    pub const ALL: [TabAction; 9] = [
+        Self::Duplicate,
+        Self::TogglePin,
+        Self::ToggleMute,
+        Self::Sleep,
+        Self::Close,
+        Self::CloseOthers,
+        Self::AddToNewGroup,
+        Self::RemoveFromGroup,
+        Self::OpenInSplit,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -166,6 +191,9 @@ impl TabAction {
             Self::Sleep => "sleep",
             Self::Close => "close",
             Self::CloseOthers => "close-others",
+            Self::AddToNewGroup => "add-to-new-group",
+            Self::RemoveFromGroup => "remove-from-group",
+            Self::OpenInSplit => "open-in-split",
         }
     }
 
@@ -261,6 +289,140 @@ pub enum IpcMessage {
     DismissUpdate {
         version: String,
     },
+    // --- frameless window controls & sidebar (Chrome only) -----------------
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowClose,
+    WindowDrag,
+    ToggleSidebar,
+    SetSidebarWidth {
+        width: u32,
+    },
+    SetTitlebarMetrics {
+        drag_height: u32,
+        left_reserved: u32,
+        right_reserved: u32,
+    },
+    /// Save New Tab preferences directly from the live New Tab drawer.
+    SaveNewTabPrefs {
+        prefs: NewTabPrefs,
+    },
+    /// Save local New Tab quick notes (plain text, capped).
+    SaveNotes {
+        text: String,
+    },
+    /// Set or clear custom New Tab wallpaper (base64 data URL from local file).
+    SetNewTabWallpaper {
+        data_url: String,
+    },
+    ClearNewTabWallpaper,
+    // --- tab groups, split view, tab search, hover card & side panel -------
+    CreateTabGroup {
+        tab_id: TabId,
+        name: String,
+        #[serde(default)]
+        color: TabGroupColor,
+    },
+    RenameTabGroup {
+        id: TabGroupId,
+        name: String,
+    },
+    SetTabGroupColor {
+        id: TabGroupId,
+        color: TabGroupColor,
+    },
+    ToggleTabGroup {
+        id: TabGroupId,
+    },
+    SetTabGroupPinned {
+        id: TabGroupId,
+        pinned: bool,
+    },
+    SetTabGroup {
+        tab_id: TabId,
+        #[serde(default)]
+        group_id: Option<TabGroupId>,
+    },
+    UngroupTabs {
+        id: TabGroupId,
+    },
+    CloseTabGroup {
+        id: TabGroupId,
+    },
+    EnterSplitView {
+        primary: TabId,
+        secondary: TabId,
+        #[serde(default)]
+        orientation: SplitOrientation,
+    },
+    ExitSplitView,
+    SwapSplitView,
+    SetSplitRatio {
+        ratio: f32,
+    },
+    ToggleSidePanel,
+    TabHover {
+        id: TabId,
+        x: f64,
+        y: f64,
+    },
+    TabHoverEnd,
+    SearchTabs {
+        #[serde(default)]
+        query: String,
+    },
+    ReopenClosedAt {
+        index: usize,
+    },
+    // --- startup, downloads, power & updates -------------------------------
+    PickDownloadFolder,
+    SetAutostart {
+        enabled: bool,
+    },
+    UseOpenPagesForStartup,
+    GetPowerStatus,
+    CheckUpdatesChannel {
+        channel: UpdateChannel,
+    },
+    // --- local encrypted vault (Settings & Passwords ONLY, NEVER Web) ------
+    VaultList,
+    VaultSavePassword {
+        entry: PasswordEntry,
+    },
+    VaultDeletePassword {
+        id: i64,
+    },
+    VaultClearPasswords {
+        confirm: String,
+    },
+    VaultExportPasswordsCsv,
+    VaultImportPasswordsCsv {
+        csv: String,
+    },
+    VaultSavePayment {
+        entry: PaymentMethod,
+    },
+    VaultDeletePayment {
+        id: i64,
+    },
+    VaultSaveContact {
+        entry: ContactProfile,
+    },
+    VaultDeleteContact {
+        id: i64,
+    },
+    VaultSaveDocument {
+        entry: DocumentEntry,
+    },
+    VaultDeleteDocument {
+        id: i64,
+    },
+    VaultWipeAll {
+        confirm: String,
+    },
+    CopySecret {
+        text: String,
+    },
     // --- top bar + overlay --------------------------------------------------
     /// Omnibox / search box / suggestion submission.
     Navigate {
@@ -306,6 +468,8 @@ pub enum IpcMessage {
         #[serde(default)]
         allow_http: Option<bool>,
     },
+    /// Shield popover one-click button: pause protections on site & reload.
+    ReloadWithoutProtections,
     // --- keyboard shortcuts (any sender; websites need the token) ----------
     Shortcut {
         action: Shortcut,
@@ -355,6 +519,37 @@ pub enum IpcMessage {
         #[serde(default)]
         quick_links: bool,
     },
+    /// Preview real item counts before importing from a browser profile.
+    PreviewBrowser {
+        browser_id: String,
+        #[serde(default)]
+        history_range: HistoryRange,
+    },
+    /// Import data with full folder hierarchy, history filter, search engines & batch undo.
+    ImportFromBrowserV3 {
+        browser_id: String,
+        #[serde(default = "default_true")]
+        bookmarks: bool,
+        #[serde(default = "default_true")]
+        preserve_folders: bool,
+        #[serde(default)]
+        history: bool,
+        #[serde(default)]
+        history_range: HistoryRange,
+        #[serde(default)]
+        quick_links: bool,
+        #[serde(default)]
+        search_engines: bool,
+        #[serde(default)]
+        duplicate_policy: DuplicatePolicy,
+    },
+    GetLatestImportBatch,
+    UndoImportBatch {
+        batch_id: String,
+    },
+    UpdateAdblockLists,
+    OpenDefaultApps,
+    CompleteOnboarding,
     /// Export bookmarks as standard Netscape HTML (saved into downloads folder).
     ExportBookmarksHtml,
     /// Import bookmarks from Netscape HTML text.
@@ -397,6 +592,26 @@ pub enum IpcMessage {
     GetBookmarks {
         #[serde(default)]
         query: String,
+    },
+    GetBookmarkFolders,
+    CreateBookmarkFolder {
+        name: String,
+        #[serde(default)]
+        parent_id: Option<i64>,
+        #[serde(default)]
+        is_toolbar: bool,
+    },
+    RenameBookmarkFolder {
+        id: i64,
+        name: String,
+    },
+    DeleteBookmarkFolder {
+        id: i64,
+    },
+    MoveBookmarkToFolder {
+        url: String,
+        #[serde(default)]
+        folder_id: Option<i64>,
     },
     RenameBookmark {
         url: String,
@@ -465,6 +680,8 @@ pub enum Panel {
     Bookmark,
     Shield,
     Downloads,
+    TabSearch,
+    HoverCard,
 }
 
 /// Internal pages that can be opened from the UI.
@@ -476,6 +693,7 @@ pub enum PageName {
     Bookmarks,
     Downloads,
     About,
+    Passwords,
 }
 
 impl PageName {
@@ -486,6 +704,7 @@ impl PageName {
             Self::Bookmarks => InternalPage::Bookmarks,
             Self::Downloads => InternalPage::Downloads,
             Self::About => InternalPage::About,
+            Self::Passwords => InternalPage::Passwords,
         }
     }
 }
@@ -501,9 +720,13 @@ pub enum Denied {
 /// Parse and authorise a raw message. `tab_token` is the secret of the
 /// sending tab (if the sender is a tab).
 pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result<IpcMessage, Denied> {
-    // Settings may import Netscape HTML bookmarks or portable config JSON;
-    // every other capability stays tightly bounded at 64 KB.
-    let limit = if cap == Capability::Settings { 2 * 1024 * 1024 } else { 64 * 1024 };
+    // Settings/Welcome may import Netscape HTML, portable config JSON, or a local wallpaper image;
+    // Chrome stays bounded at 64 KB except for `setNewTabWallpaper`.
+    let limit = match cap {
+        Capability::Settings | Capability::Welcome | Capability::Passwords => 4 * 1024 * 1024,
+        Capability::Chrome if body.contains("\"setNewTabWallpaper\"") => 4 * 1024 * 1024,
+        _ => 64 * 1024,
+    };
     if body.len() > limit {
         return Err(Denied::Malformed);
     }
@@ -554,6 +777,32 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenPage { .. }
                 | M::Navigate { .. }
                 | M::CloseOverlay { .. }
+                | M::WindowMinimize
+                | M::WindowToggleMaximize
+                | M::WindowClose
+                | M::WindowDrag
+                | M::ToggleSidebar
+                | M::SetSidebarWidth { .. }
+                | M::SetTitlebarMetrics { .. }
+                | M::SaveNewTabPrefs { .. }
+                | M::SaveNotes { .. }
+                | M::SetNewTabWallpaper { .. }
+                | M::ClearNewTabWallpaper
+                | M::CreateTabGroup { .. }
+                | M::RenameTabGroup { .. }
+                | M::SetTabGroupColor { .. }
+                | M::ToggleTabGroup { .. }
+                | M::SetTabGroupPinned { .. }
+                | M::SetTabGroup { .. }
+                | M::UngroupTabs { .. }
+                | M::CloseTabGroup { .. }
+                | M::EnterSplitView { .. }
+                | M::ExitSplitView
+                | M::SwapSplitView
+                | M::SetSplitRatio { .. }
+                | M::ToggleSidePanel
+                | M::TabHover { .. }
+                | M::TabHoverEnd
                 | M::Shortcut { .. }
         ),
         Capability::Overlay => matches!(
@@ -568,9 +817,14 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::RemoveBookmark { .. }
                 | M::SetSitePaused { .. }
                 | M::SetSiteException { .. }
+                | M::ReloadWithoutProtections
                 | M::OpenDownload { .. }
                 | M::ShowDownload { .. }
                 | M::OpenPage { .. }
+                | M::SearchTabs { .. }
+                | M::ActivateTab { .. }
+                | M::CloseTab { .. }
+                | M::ReopenClosedAt { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Settings => matches!(
@@ -578,21 +832,51 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             M::GetState
                 | M::SaveConfig { .. }
                 | M::ResetConfig
+                | M::SaveNewTabPrefs { .. }
+                | M::SetNewTabWallpaper { .. }
+                | M::ClearNewTabWallpaper
                 | M::ClearBrowsingData { .. }
                 | M::DeleteAllBookmarks { .. }
                 | M::FactoryReset { .. }
                 | M::DetectBrowsers
+                | M::PreviewBrowser { .. }
                 | M::ImportFromBrowser { .. }
+                | M::ImportFromBrowserV3 { .. }
+                | M::GetLatestImportBatch
+                | M::UndoImportBatch { .. }
                 | M::ExportBookmarksHtml
                 | M::ImportBookmarksHtml { .. }
                 | M::ExportPortableConfig
                 | M::ImportPortableConfig { .. }
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
+                | M::UpdateAdblockLists
+                | M::OpenDefaultApps
                 | M::CheckForUpdates
+                | M::CheckUpdatesChannel { .. }
                 | M::SkipUpdateVersion { .. }
                 | M::OpenUpdateRelease
                 | M::SleepInactiveTabs
+                | M::PickDownloadFolder
+                | M::SetAutostart { .. }
+                | M::UseOpenPagesForStartup
+                | M::GetPowerStatus
+                | M::OpenPage { .. }
+                | M::ClearDownloads
+                | M::VaultList
+                | M::VaultSavePassword { .. }
+                | M::VaultDeletePassword { .. }
+                | M::VaultClearPasswords { .. }
+                | M::VaultExportPasswordsCsv
+                | M::VaultImportPasswordsCsv { .. }
+                | M::VaultSavePayment { .. }
+                | M::VaultDeletePayment { .. }
+                | M::VaultSaveContact { .. }
+                | M::VaultDeleteContact { .. }
+                | M::VaultSaveDocument { .. }
+                | M::VaultDeleteDocument { .. }
+                | M::VaultWipeAll { .. }
+                | M::CopySecret { .. }
                 | M::Shortcut { .. }
         ),
         Capability::History => {
@@ -602,6 +886,11 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             msg,
             M::GetState
                 | M::GetBookmarks { .. }
+                | M::GetBookmarkFolders
+                | M::CreateBookmarkFolder { .. }
+                | M::RenameBookmarkFolder { .. }
+                | M::DeleteBookmarkFolder { .. }
+                | M::MoveBookmarkToFolder { .. }
                 | M::RenameBookmark { .. }
                 | M::RemoveBookmark { .. }
                 | M::OpenPage { .. }
@@ -621,6 +910,34 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
         Capability::HttpsWarning => {
             matches!(msg, M::GetState | M::HttpsWarningAction { .. } | M::Shortcut { .. })
         }
+        Capability::Welcome => matches!(
+            msg,
+            M::GetState
+                | M::SaveConfig { .. }
+                | M::DetectBrowsers
+                | M::PreviewBrowser { .. }
+                | M::ImportFromBrowserV3 { .. }
+                | M::GetLatestImportBatch
+                | M::UndoImportBatch { .. }
+                | M::CompleteOnboarding
+                | M::OpenDefaultApps
+                | M::OpenPage { .. }
+                | M::GetPowerStatus
+                | M::Shortcut { .. }
+        ),
+        Capability::Passwords => matches!(
+            msg,
+            M::GetState
+                | M::VaultList
+                | M::VaultSavePassword { .. }
+                | M::VaultDeletePassword { .. }
+                | M::VaultClearPasswords { .. }
+                | M::VaultExportPasswordsCsv
+                | M::VaultImportPasswordsCsv { .. }
+                | M::CopySecret { .. }
+                | M::OpenPage { .. }
+                | M::Shortcut { .. }
+        ),
         Capability::Web => matches!(msg, M::Shortcut { .. }),
     }
 }
@@ -725,8 +1042,8 @@ mod tests {
         let open = r#"{"cmd":"openDownload","id":"s1"}"#;
         assert!(authorize(Capability::Downloads, open, None).is_ok());
         assert_eq!(authorize(Capability::About, open, None), Err(Denied::NotAllowed));
-        // The overlay cannot drive tabs or change settings.
-        for body in [r#"{"cmd":"closeTab","id":1}"#, r#"{"cmd":"saveConfig","config":{}}"#, r#"{"cmd":"newTab"}"#] {
+        // The overlay cannot open arbitrary tabs, access the vault, or change settings.
+        for body in [r#"{"cmd":"saveConfig","config":{}}"#, r#"{"cmd":"newTab"}"#, r#"{"cmd":"vaultList"}"#] {
             assert_eq!(authorize(Capability::Overlay, body, None), Err(Denied::NotAllowed), "{body}");
         }
         // Pages cannot pause the blocker or reorder tabs.
@@ -808,6 +1125,48 @@ mod tests {
     }
 
     #[test]
+    fn websites_and_userscripts_cannot_use_any_beta2_command() {
+        for body in [
+            r#"{"cmd":"windowMinimize"}"#,
+            r#"{"cmd":"windowToggleMaximize"}"#,
+            r#"{"cmd":"windowClose"}"#,
+            r#"{"cmd":"windowDrag"}"#,
+            r#"{"cmd":"toggleSidebar"}"#,
+            r#"{"cmd":"setSidebarWidth","width":240}"#,
+            r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":140}"#,
+            r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,
+            r#"{"cmd":"saveNotes","text":"secret"}"#,
+            r#"{"cmd":"setNewTabWallpaper","dataUrl":"data:image/png;base64,AA=="}"#,
+            r#"{"cmd":"clearNewTabWallpaper"}"#,
+            r#"{"cmd":"reloadWithoutProtections"}"#,
+            r#"{"cmd":"previewBrowser","browserId":"chrome:Default"}"#,
+            r#"{"cmd":"importFromBrowserV3","browserId":"chrome:Default"}"#,
+            r#"{"cmd":"getLatestImportBatch"}"#,
+            r#"{"cmd":"undoImportBatch","batchId":"b1"}"#,
+            r#"{"cmd":"updateAdblockLists"}"#,
+            r#"{"cmd":"openDefaultApps"}"#,
+            r#"{"cmd":"completeOnboarding"}"#,
+            r#"{"cmd":"getBookmarkFolders"}"#,
+            r#"{"cmd":"createBookmarkFolder","name":"Work"}"#,
+            r#"{"cmd":"renameBookmarkFolder","id":1,"name":"Home"}"#,
+            r#"{"cmd":"deleteBookmarkFolder","id":1}"#,
+            r#"{"cmd":"moveBookmarkToFolder","url":"https://a.com/","folderId":1}"#,
+        ] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+            let with_token = body.replacen('}', r#","token":"t"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
+        }
+        assert!(authorize(Capability::Chrome, r#"{"cmd":"windowMinimize"}"#, None).is_ok());
+        assert!(authorize(Capability::Settings, r#"{"cmd":"windowClose"}"#, None).is_err());
+        assert!(authorize(Capability::Welcome, r#"{"cmd":"completeOnboarding"}"#, None).is_ok());
+        assert!(authorize(Capability::Welcome, r#"{"cmd":"factoryReset","confirm":"RESET"}"#, None).is_err());
+        assert!(authorize(Capability::Bookmarks, r#"{"cmd":"createBookmarkFolder","name":"Work"}"#, None).is_ok());
+        assert!(authorize(Capability::History, r#"{"cmd":"createBookmarkFolder","name":"Work"}"#, None).is_err());
+        assert!(authorize(Capability::Overlay, r#"{"cmd":"reloadWithoutProtections"}"#, None).is_ok());
+        assert!(authorize(Capability::Settings, r#"{"cmd":"updateAdblockLists"}"#, None).is_ok());
+    }
+
+    #[test]
     fn website_shortcuts_need_the_right_token() {
         let ok = r#"{"cmd":"shortcut","action":"new-tab","token":"secret"}"#;
         assert!(matches!(
@@ -866,5 +1225,32 @@ mod tests {
         assert_eq!(TabAction::parse_menu_id("tab:explode:1"), None);
         assert_eq!(TabAction::parse_menu_id("other:close:1"), None);
         assert_eq!(TabAction::parse_menu_id("tab:close:x"), None);
+    }
+
+    #[test]
+    fn websites_cannot_use_vault_groups_split_or_startup_commands() {
+        for body in [
+            r#"{"cmd":"vaultList"}"#,
+            r#"{"cmd":"vaultExportPasswordsCsv"}"#,
+            r#"{"cmd":"vaultImportPasswordsCsv","csv":"url,username,password"}"#,
+            r#"{"cmd":"vaultClearPasswords","confirm":"DELETE"}"#,
+            r#"{"cmd":"vaultWipeAll","confirm":"RESET"}"#,
+            r#"{"cmd":"copySecret","text":"s3cr3t"}"#,
+            r#"{"cmd":"setAutostart","enabled":true}"#,
+            r#"{"cmd":"pickDownloadFolder"}"#,
+            r#"{"cmd":"useOpenPagesForStartup"}"#,
+            r#"{"cmd":"createTabGroup","tabId":1,"name":"Work"}"#,
+            r#"{"cmd":"enterSplitView","primary":1,"secondary":2}"#,
+            r#"{"cmd":"exitSplitView"}"#,
+            r#"{"cmd":"searchTabs","query":"bank"}"#,
+            r#"{"cmd":"checkUpdatesChannel","channel":"beta"}"#,
+        ] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+            assert_eq!(authorize(Capability::History, body, None), Err(Denied::NotAllowed), "{body}");
+        }
+        // Passwords page can access password vault commands, never autostart or FactoryReset.
+        assert!(authorize(Capability::Passwords, r#"{"cmd":"vaultList"}"#, None).is_ok());
+        assert_eq!(authorize(Capability::Passwords, r#"{"cmd":"setAutostart","enabled":true}"#, None), Err(Denied::NotAllowed));
+        assert_eq!(authorize(Capability::Passwords, r#"{"cmd":"factoryReset","confirm":"RESET"}"#, None), Err(Denied::NotAllowed));
     }
 }

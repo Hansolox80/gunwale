@@ -145,6 +145,9 @@ fn main() {
                 }
                 WindowEvent::Focused(true) => {
                     focused_window = window_id;
+                    if let Some(b) = windows.get_mut(&window_id) {
+                        b.on_window_focused();
+                    }
                 }
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     if let Some(b) = windows.get_mut(&window_id) {
@@ -232,7 +235,11 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::Download { window, .. }
         | UserEvent::DataCleared { window, .. }
         | UserEvent::UpdateChecked { window, .. }
-        | UserEvent::MigrationLoaded { window, .. } => Some(*window),
+        | UserEvent::MigrationLoaded { window, .. }
+        | UserEvent::MigrationProgress { window, .. }
+        | UserEvent::MigrationPreview { window, .. }
+        | UserEvent::AdblockUpdated { window, .. }
+        | UserEvent::WindowSignal { window, .. } => Some(*window),
         UserEvent::Storage(_) | UserEvent::Menu(_) | UserEvent::OpenPrivateWindow => None,
     }
 }

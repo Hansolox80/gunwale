@@ -14,7 +14,7 @@
 //!   audio state need private WebKit API and are not available.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use block2::RcBlock;
@@ -26,11 +26,14 @@ use objc2_app_kit::{
 use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
-use tao::platform::macos::WindowExtMacOS;
-use tao::window::Window;
+use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
+use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
-use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, WindowThemeColors};
+use super::{
+    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TitlebarMetrics, WindowEventSignal,
+    WindowThemeColors,
+};
 use crate::adblock;
 use crate::config::Paths;
 
@@ -43,6 +46,10 @@ pub const CAN_RAISE: bool = false;
 pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report individual blocked subresources; count via probe.
 pub const BLOCK_COUNT_PROBE: bool = true;
+/// macOS uses native traffic lights rather than custom window control buttons.
+pub const CUSTOM_WINDOW_CONTROLS: bool = false;
+/// Left titlebar padding reserved for the native macOS traffic lights (px).
+pub const MACOS_TRAFFIC_LIGHTS_PAD: u32 = 72;
 
 pub struct WebViewHost;
 
@@ -57,6 +64,55 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// Configure an integrated transparent titlebar with native traffic lights.
+pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
+    wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
+}
+
+/// No-op on macOS (window activation/zoom come through tao events).
+pub fn install_window_hooks(_window: &Window, _proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {}
+
+/// No-op on macOS (titlebar dragging uses native AppKit hit-testing / drag).
+pub fn set_titlebar_metrics(_window: &Window, _metrics: TitlebarMetrics) {}
+
+/// No-op on macOS (shortcuts are forwarded via the shared JS listener).
+pub fn attach_chrome_hooks(_chrome: &WebView, _on_signal: Rc<dyn Fn(WindowEventSignal)>) {}
+
+pub fn minimize_window(window: &Window) {
+    window.set_minimized(true);
+}
+
+pub fn toggle_maximize_window(window: &Window) -> bool {
+    let next = !window.is_maximized();
+    window.set_maximized(next);
+    next
+}
+
+pub fn close_window(window: &Window) {
+    let ptr = window.ns_window() as *const NSWindow;
+    if !ptr.is_null() {
+        // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
+        let ns_window = unsafe { &*ptr };
+        ns_window.performClose(None);
+    }
+}
+
+pub fn start_drag_window(window: &Window) {
+    let _ = window.drag_window();
+}
+
+pub fn is_window_maximized(window: &Window) -> bool {
+    window.is_maximized()
+}
+
+/// Open macOS System Settings to the General pane (default web browser setting).
+pub fn open_default_apps_settings() -> bool {
+    std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.general").spawn().is_ok()
+}
+
+/// No-op on macOS (wry's WKWebView backend does not expose a canvas colour setter).
+pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
 
 /// Switch the native `NSWindow` appearance between Dark Aqua and Aqua so the
 /// title bar and system surfaces match the active browser theme.
@@ -106,6 +162,31 @@ pub fn focus_view(view: &WebView) {
 
 pub fn reveal_path(path: &Path) -> bool {
     std::process::Command::new("open").arg("-R").arg(path).spawn().is_ok()
+}
+
+/// Portable safe fallback for system power status on macOS (no subprocess spawning).
+pub fn system_power() -> SystemPower {
+    SystemPower::default()
+}
+
+/// Default to dark theme preference on macOS.
+pub fn system_prefers_dark() -> bool {
+    true
+}
+
+/// Safe fallback on macOS.
+pub fn pick_folder(_window: &Window, _initial: Option<&Path>) -> Option<PathBuf> {
+    None
+}
+
+/// Safe fallback on macOS.
+pub fn pick_save_file(_window: &Window, _default_dir: Option<&Path>, _suggested_name: &str) -> Option<PathBuf> {
+    None
+}
+
+/// On-demand per-tab renderer memory estimate in MiB (not exposed by WKWebView).
+pub fn tab_memory_mb(_view: &WebView) -> Option<f32> {
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +332,9 @@ impl Engine {
     pub fn new(_chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks) -> Self {
         Self { filter: Rc::default() }
     }
+
+    /// No-op on macOS (window signals come from tao / JS shortcut listeners).
+    pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         let wv = view.webview();

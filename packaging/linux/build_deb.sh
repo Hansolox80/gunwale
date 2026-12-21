@@ -68,20 +68,70 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 
 PKG_DIR="${WORK_DIR}/mbrowser_${VERSION}_${ARCH}"
 
+install_hicolor_icons() {
+  local icon_root="$1"
+  local src_256="${REPO_ROOT}/assets/icons/mbrowser.png"
+  local src_32="${REPO_ROOT}/assets/icons/mbrowser-32.png"
+  local src_svg="${REPO_ROOT}/assets/icons/mbrowser.svg"
+
+  install -d -m 0755 \
+    "${icon_root}/32x32/apps" \
+    "${icon_root}/256x256/apps" \
+    "${icon_root}/scalable/apps"
+
+  install -m 0644 "${src_32}" "${icon_root}/32x32/apps/mbrowser.png"
+  install -m 0644 "${src_256}" "${icon_root}/256x256/apps/mbrowser.png"
+  install -m 0644 "${src_svg}" "${icon_root}/scalable/apps/mbrowser.svg"
+
+  local size dest_dir dest
+  for size in 16 48 128; do
+    dest_dir="${icon_root}/${size}x${size}/apps"
+    dest="${dest_dir}/mbrowser.png"
+    if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
+      install -d -m 0755 "${dest_dir}"
+      if python3 - "${src_256}" "${dest}" "${size}" <<'PYEOF'
+import sys
+from PIL import Image
+src, dst, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with Image.open(src) as img:
+    resample = getattr(Image, "Resampling", Image).LANCZOS
+    img.convert("RGBA").resize((size, size), resample).save(dst, format="PNG")
+PYEOF
+      then
+        chmod 0644 "${dest}"
+      else
+        rm -f "${dest}"
+        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
+      fi
+    elif command -v magick >/dev/null 2>&1; then
+      install -d -m 0755 "${dest_dir}"
+      if magick "${src_256}" -resize "${size}x${size}" "${dest}"; then
+        chmod 0644 "${dest}"
+      else
+        rm -f "${dest}"
+        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
+      fi
+    elif command -v convert >/dev/null 2>&1; then
+      install -d -m 0755 "${dest_dir}"
+      if convert "${src_256}" -resize "${size}x${size}" "${dest}"; then
+        chmod 0644 "${dest}"
+      else
+        rm -f "${dest}"
+        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
+      fi
+    fi
+  done
+}
+
 install -d -m 0755 \
   "${PKG_DIR}/DEBIAN" \
   "${PKG_DIR}/usr/bin" \
   "${PKG_DIR}/usr/share/applications" \
-  "${PKG_DIR}/usr/share/icons/hicolor/32x32/apps" \
-  "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps" \
-  "${PKG_DIR}/usr/share/icons/hicolor/scalable/apps" \
   "${PKG_DIR}/usr/share/doc/mbrowser"
 
 install -m 0755 "${BINARY}" "${PKG_DIR}/usr/bin/mbrowser"
 install -m 0644 "${SCRIPT_DIR}/mbrowser.desktop" "${PKG_DIR}/usr/share/applications/mbrowser.desktop"
-install -m 0644 "${REPO_ROOT}/assets/icons/mbrowser-32.png" "${PKG_DIR}/usr/share/icons/hicolor/32x32/apps/mbrowser.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/mbrowser.png" "${PKG_DIR}/usr/share/icons/hicolor/256x256/apps/mbrowser.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/mbrowser.svg" "${PKG_DIR}/usr/share/icons/hicolor/scalable/apps/mbrowser.svg"
+install_hicolor_icons "${PKG_DIR}/usr/share/icons/hicolor"
 install -m 0644 "${REPO_ROOT}/LICENSE" "${PKG_DIR}/usr/share/doc/mbrowser/copyright"
 
 INSTALLED_SIZE="$(du -sk "${PKG_DIR}/usr" | awk '{print $1}')"

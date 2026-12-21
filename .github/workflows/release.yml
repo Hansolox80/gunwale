@@ -281,10 +281,66 @@ jobs:
           path: release-artifacts/*
           if-no-files-found: error
 
+      - name: Generate release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          VER="${TAG#v}"
+          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+          cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
+          ## mBrowser ${TAG}
+
+          A lightweight, minimalist desktop web browser built with Rust on each OS's native web engine.
+
+          ### Downloads
+
+          | Platform | Format | File |
+          | --- | --- | --- |
+          | Windows (x64) | Installer (NSIS) | [\`mbrowser-v${VER}-windows-x64-setup.exe\`](${BASE_URL}/mbrowser-v${VER}-windows-x64-setup.exe) |
+          | Windows (x64) | Portable ZIP | [\`mbrowser-v${VER}-windows-x64-portable.zip\`](${BASE_URL}/mbrowser-v${VER}-windows-x64-portable.zip) |
+          | Windows (x64) | Standalone Binary | [\`mbrowser-v${VER}-windows-x64.exe\`](${BASE_URL}/mbrowser-v${VER}-windows-x64.exe) |
+          | Linux (x86_64) | Debian / Ubuntu (\`.deb\`) | [\`mbrowser_${VER}_amd64.deb\`](${BASE_URL}/mbrowser_${VER}_amd64.deb) |
+          | Linux (x86_64) | AppImage | [\`mBrowser-v${VER}-linux-x86_64.AppImage\`](${BASE_URL}/mBrowser-v${VER}-linux-x86_64.AppImage) |
+          | Linux (x86_64) | Archive (\`.tar.gz\`) | [\`mbrowser-v${VER}-linux-x86_64.tar.gz\`](${BASE_URL}/mbrowser-v${VER}-linux-x86_64.tar.gz) |
+          | Linux (x86_64) | Standalone Binary | [\`mbrowser-v${VER}-linux-x86_64\`](${BASE_URL}/mbrowser-v${VER}-linux-x86_64) |
+          | macOS (Apple Silicon / arm64) | Disk Image (\`.dmg\`) | [\`mBrowser-v${VER}-macos-arm64.dmg\`](${BASE_URL}/mBrowser-v${VER}-macos-arm64.dmg) |
+          | macOS (Apple Silicon / arm64) | App Bundle (\`.zip\`) | [\`mBrowser-v${VER}-macos-arm64.zip\`](${BASE_URL}/mBrowser-v${VER}-macos-arm64.zip) |
+          | macOS (Intel / x86_64) | Disk Image (\`.dmg\`) | [\`mBrowser-v${VER}-macos-x86_64.dmg\`](${BASE_URL}/mBrowser-v${VER}-macos-x86_64.dmg) |
+          | macOS (Intel / x86_64) | App Bundle (\`.zip\`) | [\`mBrowser-v${VER}-macos-x86_64.zip\`](${BASE_URL}/mBrowser-v${VER}-macos-x86_64.zip) |
+          | All | Checksums | [\`SHA256SUMS.txt\`](${BASE_URL}/SHA256SUMS.txt) |
+
+          ### Verify Checksums (SHA256)
+
+          Download [\`SHA256SUMS.txt\`](${BASE_URL}/SHA256SUMS.txt) alongside your chosen artifact, then verify:
+
+          **Windows (PowerShell):**
+          \`\`\`powershell
+          Get-FileHash -Path ".\\mbrowser-v${VER}-windows-x64-setup.exe" -Algorithm SHA256
+          Select-String -Path ".\\SHA256SUMS.txt" -Pattern "mbrowser-v${VER}-windows-x64-setup.exe"
+          \`\`\`
+
+          **Linux:**
+          \`\`\`bash
+          sha256sum -c --ignore-missing SHA256SUMS.txt
+          \`\`\`
+
+          **macOS:**
+          \`\`\`bash
+          shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+          \`\`\`
+
+          ### Changes
+
+          - Browse commits for this release: [\`${TAG}\` commits](https://github.com/${REPO}/commits/${TAG})
+          EOF
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-artifacts/*

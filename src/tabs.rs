@@ -8,12 +8,96 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub type TabId = u64;
+pub type TabGroupId = u64;
 
 /// Maximum number of closed tabs remembered for "Reopen closed tab".
 pub const CLOSED_STACK_LIMIT: usize = 25;
+
+/// Maximum entries kept in a tab's unified cross-view navigation stack.
+pub const TAB_HISTORY_LIMIT: usize = 100;
+
+/// Color palette for tab groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabGroupColor {
+    #[default]
+    Blue,
+    Purple,
+    Pink,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Gray,
+}
+
+/// Visual and lifecycle metadata for a tab group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabGroup {
+    pub id: TabGroupId,
+    pub name: String,
+    pub color: TabGroupColor,
+    pub collapsed: bool,
+    pub pinned_to_bookmarks: bool,
+}
+
+/// Orientation of a side-by-side / top-and-bottom split view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitOrientation {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
+/// Active split-view pair reusing two existing tab WebViews.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitView {
+    pub primary: TabId,
+    pub secondary: TabId,
+    pub ratio: f32,
+    pub orientation: SplitOrientation,
+}
+
+/// Matching open tab returned by [`TabManager::search`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTabMatch {
+    pub id: TabId,
+    pub title: String,
+    pub url: String,
+    pub active: bool,
+    pub sleeping: bool,
+    pub playing_audio: bool,
+    pub muted: bool,
+    pub pinned: bool,
+    pub group_name: Option<String>,
+    pub group_color: Option<TabGroupColor>,
+    pub favicon: Option<String>,
+}
+
+/// Matching recently closed tab returned by [`TabManager::search`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedTabMatch {
+    pub index: usize,
+    pub title: String,
+    pub url: String,
+}
+
+/// Combined open and recently-closed results from [`TabManager::search`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabSearchResult {
+    pub open: Vec<OpenTabMatch>,
+    pub closed: Vec<ClosedTabMatch>,
+}
 
 /// Lifecycle state of a tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -52,14 +136,72 @@ pub struct Tab {
     /// Opaque key of the cached favicon (served by the internal scheme).
     pub favicon: Option<String>,
     /// Page to return to on "Back" when the current web view has no history
-    /// of its own (the tab moved between the New Tab page, internal pages and
-    /// websites, which use separate engine views).
+    /// of its own (legacy mirror of `back_stack.last()`).
     pub back_url: Option<String>,
+    /// Unified cross-view Back stack (`Home` <-> internal pages <-> websites).
+    pub back_stack: Vec<String>,
+    /// Unified cross-view Forward stack.
+    pub forward_stack: Vec<String>,
+    /// Optional tab group membership.
+    pub group_id: Option<TabGroupId>,
 }
 
 impl Tab {
     pub fn is_awake(&self) -> bool {
         self.state != TabState::Sleeping
+    }
+
+    /// Record a navigation from `from` to `to` in the unified stack, clearing
+    /// any stale forward entries (like a real browser history stack).
+    pub fn push_history(&mut self, from: &str, to: &str) {
+        if from.is_empty() || to.is_empty() || from == "about:blank" || to == "about:blank" || from == to {
+            return;
+        }
+        if self.back_stack.last().map(String::as_str) != Some(from) {
+            self.back_stack.push(from.to_string());
+            if self.back_stack.len() > TAB_HISTORY_LIMIT {
+                let drop_n = self.back_stack.len() - TAB_HISTORY_LIMIT;
+                self.back_stack.drain(0..drop_n);
+            }
+        }
+        self.forward_stack.clear();
+        self.back_url = self.back_stack.last().cloned();
+    }
+
+    /// Pop the previous destination for Back, pushing `self.url` onto Forward.
+    pub fn pop_back(&mut self) -> Option<String> {
+        let prev = self.back_stack.pop()?;
+        if !self.url.is_empty() && self.url != "about:blank" && self.url != prev {
+            self.forward_stack.push(self.url.clone());
+            if self.forward_stack.len() > TAB_HISTORY_LIMIT {
+                let drop_n = self.forward_stack.len() - TAB_HISTORY_LIMIT;
+                self.forward_stack.drain(0..drop_n);
+            }
+        }
+        self.back_url = self.back_stack.last().cloned();
+        Some(prev)
+    }
+
+    /// Pop the next destination for Forward, pushing `self.url` onto Back.
+    pub fn pop_forward(&mut self) -> Option<String> {
+        let next = self.forward_stack.pop()?;
+        if !self.url.is_empty() && self.url != "about:blank" && self.url != next {
+            self.back_stack.push(self.url.clone());
+            if self.back_stack.len() > TAB_HISTORY_LIMIT {
+                let drop_n = self.back_stack.len() - TAB_HISTORY_LIMIT;
+                self.back_stack.drain(0..drop_n);
+            }
+        }
+        self.back_url = self.back_stack.last().cloned();
+        Some(next)
+    }
+
+    /// Recompute `can_go_back` / `can_go_forward` combining engine history and
+    /// the unified cross-view stack.
+    pub fn update_nav_flags(&mut self, engine_back: bool, engine_forward: bool) {
+        self.can_go_back = engine_back || !self.back_stack.is_empty();
+        self.can_go_forward = engine_forward || !self.forward_stack.is_empty();
+        self.back_url = self.back_stack.last().cloned();
     }
 }
 
@@ -104,6 +246,10 @@ pub struct TabManager {
     active: Option<TabId>,
     next_id: TabId,
     closed: VecDeque<ClosedTab>,
+    groups: Vec<TabGroup>,
+    next_group_id: TabGroupId,
+    mru: Vec<TabId>,
+    split_view: Option<SplitView>,
 }
 
 impl Default for TabManager {
@@ -114,7 +260,16 @@ impl Default for TabManager {
 
 impl TabManager {
     pub fn new() -> Self {
-        Self { tabs: Vec::new(), active: None, next_id: 1, closed: VecDeque::new() }
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            next_id: 1,
+            closed: VecDeque::new(),
+            groups: Vec::new(),
+            next_group_id: 1,
+            mru: Vec::new(),
+            split_view: None,
+        }
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -151,6 +306,10 @@ impl TabManager {
 
     pub fn closed_count(&self) -> usize {
         self.closed.len()
+    }
+
+    pub fn closed_tabs(&self) -> &VecDeque<ClosedTab> {
+        &self.closed
     }
 
     pub fn sleeping_count(&self) -> usize {
@@ -192,6 +351,9 @@ impl TabManager {
             zoom: 1.0,
             favicon: None,
             back_url: None,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
+            group_id: None,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -221,6 +383,8 @@ impl TabManager {
         tab.state = TabState::Active;
         tab.last_active_at = now;
         self.active = Some(id);
+        self.mru.retain(|&tid| tid != id);
+        self.mru.push(id);
         Some(Activation { previous, current: id, needs_wake })
     }
 
@@ -232,6 +396,13 @@ impl TabManager {
         self.closed.push_back(ClosedTab { url: tab.url, title: tab.title, pinned: tab.pinned, index });
         while self.closed.len() > CLOSED_STACK_LIMIT {
             self.closed.pop_front();
+        }
+        self.mru.retain(|&tid| tid != id);
+        if self.is_in_split(id) {
+            self.split_view = None;
+        }
+        if let Some(gid) = tab.group_id {
+            self.prune_empty_group(gid);
         }
         let mut activation = None;
         if self.active == Some(id) {
@@ -250,6 +421,17 @@ impl TabManager {
         Some(self.open(&closed.url, &closed.title, Placement::At(closed.index), closed.pinned, false, now))
     }
 
+    /// Reopen the closed tab at reverse index `rev_index` (0 = most recently closed).
+    pub fn reopen_closed_at(&mut self, rev_index: usize, now: Instant) -> Option<TabId> {
+        let len = self.closed.len();
+        if rev_index >= len {
+            return None;
+        }
+        let pos = len - 1 - rev_index;
+        let closed = self.closed.remove(pos)?;
+        Some(self.open(&closed.url, &closed.title, Placement::At(closed.index), closed.pinned, false, now))
+    }
+
     /// Pin or unpin a tab, moving it to the boundary of the pinned group.
     pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
         let Some(index) = self.index_of(id) else { return false };
@@ -258,8 +440,12 @@ impl TabManager {
         }
         let mut tab = self.tabs.remove(index);
         tab.pinned = pinned;
+        let prev_group = if pinned { tab.group_id.take() } else { None };
         let boundary = self.pinned_count();
         self.tabs.insert(boundary, tab);
+        if let Some(gid) = prev_group {
+            self.prune_empty_group(gid);
+        }
         true
     }
 
@@ -342,9 +528,263 @@ impl TabManager {
 
     pub fn set_history(&mut self, id: TabId, back: bool, forward: bool) {
         if let Some(t) = self.get_mut(id) {
-            t.can_go_back = back;
-            t.can_go_forward = forward;
+            t.update_nav_flags(back, forward);
         }
+    }
+
+    // ── Tab Groups ──────────────────────────────────────────────────────
+
+    pub fn groups(&self) -> &[TabGroup] {
+        &self.groups
+    }
+
+    pub fn group(&self, id: TabGroupId) -> Option<&TabGroup> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    pub fn create_group(
+        &mut self,
+        name: &str,
+        color: TabGroupColor,
+        initial_tab: Option<TabId>,
+        pinned_to_bookmarks: bool,
+    ) -> TabGroupId {
+        let gid = self.next_group_id;
+        self.next_group_id += 1;
+        self.groups.push(TabGroup {
+            id: gid,
+            name: name.to_string(),
+            color,
+            collapsed: false,
+            pinned_to_bookmarks,
+        });
+        if let Some(tid) = initial_tab
+            && self.get(tid).is_some()
+        {
+            self.set_tab_group(tid, Some(gid));
+        }
+        gid
+    }
+
+    pub fn rename_group(&mut self, id: TabGroupId, name: &str) -> bool {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.name = name.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_group_color(&mut self, id: TabGroupId, color: TabGroupColor) -> bool {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.color = color;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn toggle_group_collapsed(&mut self, id: TabGroupId) -> Option<bool> {
+        let g = self.groups.iter_mut().find(|g| g.id == id)?;
+        g.collapsed = !g.collapsed;
+        Some(g.collapsed)
+    }
+
+    pub fn set_group_pinned(&mut self, id: TabGroupId, pinned: bool) -> bool {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.pinned_to_bookmarks = pinned;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_tab_group(&mut self, tab_id: TabId, group_id: Option<TabGroupId>) -> bool {
+        if self.index_of(tab_id).is_none() {
+            return false;
+        }
+        if let Some(gid) = group_id
+            && !self.groups.iter().any(|g| g.id == gid)
+        {
+            return false;
+        }
+        if group_id.is_some() && self.get(tab_id).is_some_and(|t| t.pinned) {
+            self.set_pinned(tab_id, false);
+        }
+        let prev_group = {
+            let Some(tab) = self.get_mut(tab_id) else { return false };
+            let prev = tab.group_id;
+            if prev == group_id {
+                return true;
+            }
+            tab.group_id = group_id;
+            prev
+        };
+        if let Some(old_gid) = prev_group {
+            self.prune_empty_group(old_gid);
+        }
+        true
+    }
+
+    pub fn ungroup(&mut self, group_id: TabGroupId) -> bool {
+        let Some(pos) = self.groups.iter().position(|g| g.id == group_id) else {
+            return false;
+        };
+        self.groups.remove(pos);
+        for tab in &mut self.tabs {
+            if tab.group_id == Some(group_id) {
+                tab.group_id = None;
+            }
+        }
+        true
+    }
+
+    pub fn close_group_tabs(&mut self, group_id: TabGroupId, now: Instant) -> Vec<TabId> {
+        if !self.groups.iter().any(|g| g.id == group_id) {
+            return Vec::new();
+        }
+        let ids: Vec<TabId> =
+            self.tabs.iter().filter(|t| t.group_id == Some(group_id)).map(|t| t.id).collect();
+        for &tid in &ids {
+            self.close(tid, now);
+        }
+        self.groups.retain(|g| g.id != group_id);
+        ids
+    }
+
+    fn prune_empty_group(&mut self, group_id: TabGroupId) {
+        if !self.tabs.iter().any(|t| t.group_id == Some(group_id)) {
+            self.groups.retain(|g| g.id != group_id || g.pinned_to_bookmarks);
+        }
+    }
+
+    // ── MRU Ctrl+Tab ────────────────────────────────────────────────────
+
+    /// Returns the second-most-recent tab (the previously active tab), falling
+    /// back to `next_id_after(active, true)` if fewer than 2 MRU entries exist.
+    pub fn next_id_mru(&self) -> Option<TabId> {
+        if self.mru.len() >= 2 {
+            return Some(self.mru[self.mru.len() - 2]);
+        }
+        self.active.and_then(|a| self.next_id_after(a, true))
+    }
+
+    /// Returns the next tab for `Ctrl+Tab` / `Ctrl+Shift+Tab`. Uses MRU when
+    /// `use_mru && forward`, otherwise sequential order via `next_id_after`.
+    pub fn next_id_for_ctrl_tab(&self, forward: bool, use_mru: bool) -> Option<TabId> {
+        if use_mru && forward {
+            self.next_id_mru()
+        } else {
+            self.active.and_then(|a| self.next_id_after(a, forward))
+        }
+    }
+
+    // ── Split View ──────────────────────────────────────────────────────
+
+    pub fn split_view(&self) -> Option<SplitView> {
+        self.split_view
+    }
+
+    pub fn enter_split(
+        &mut self,
+        primary: TabId,
+        secondary: TabId,
+        orientation: SplitOrientation,
+    ) -> bool {
+        if primary == secondary || self.get(primary).is_none() || self.get(secondary).is_none() {
+            return false;
+        }
+        self.split_view = Some(SplitView { primary, secondary, ratio: 0.5, orientation });
+        true
+    }
+
+    pub fn exit_split(&mut self) -> bool {
+        self.split_view.take().is_some()
+    }
+
+    pub fn swap_split(&mut self) -> bool {
+        let Some(sv) = self.split_view.as_mut() else {
+            return false;
+        };
+        std::mem::swap(&mut sv.primary, &mut sv.secondary);
+        true
+    }
+
+    pub fn set_split_ratio(&mut self, ratio: f32) -> bool {
+        if ratio.is_nan() {
+            return false;
+        }
+        let Some(sv) = self.split_view.as_mut() else {
+            return false;
+        };
+        sv.ratio = ratio.clamp(0.25, 0.75);
+        true
+    }
+
+    pub fn set_split_orientation(&mut self, orientation: SplitOrientation) -> bool {
+        let Some(sv) = self.split_view.as_mut() else {
+            return false;
+        };
+        sv.orientation = orientation;
+        true
+    }
+
+    pub fn is_in_split(&self, id: TabId) -> bool {
+        self.split_view.is_some_and(|sv| sv.primary == id || sv.secondary == id)
+    }
+
+    // ── Tab Search ──────────────────────────────────────────────────────
+
+    /// Case-insensitive substring search across open tabs (title, URL, and
+    /// group name) and recently closed tabs (title and URL). An empty query
+    /// returns all open tabs plus up to 10 most recently closed tabs.
+    pub fn search(&self, query: &str) -> TabSearchResult {
+        let q = query.trim().to_lowercase();
+        let open = self
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                let group = tab.group_id.and_then(|gid| self.group(gid));
+                let matches = q.is_empty()
+                    || tab.title.to_lowercase().contains(&q)
+                    || tab.url.to_lowercase().contains(&q)
+                    || group.is_some_and(|g| g.name.to_lowercase().contains(&q));
+                matches.then(|| OpenTabMatch {
+                    id: tab.id,
+                    title: tab.title.clone(),
+                    url: tab.url.clone(),
+                    active: self.active == Some(tab.id),
+                    sleeping: tab.state == TabState::Sleeping,
+                    playing_audio: tab.playing_audio,
+                    muted: tab.muted,
+                    pinned: tab.pinned,
+                    group_name: group.map(|g| g.name.clone()),
+                    group_color: group.map(|g| g.color),
+                    favicon: tab.favicon.clone(),
+                })
+            })
+            .collect();
+
+        let closed_limit = if q.is_empty() { 10 } else { CLOSED_STACK_LIMIT };
+        let closed = self
+            .closed
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(_, c)| {
+                q.is_empty()
+                    || c.title.to_lowercase().contains(&q)
+                    || c.url.to_lowercase().contains(&q)
+            })
+            .take(closed_limit)
+            .map(|(index, c)| ClosedTabMatch {
+                index,
+                title: c.title.clone(),
+                url: c.url.clone(),
+            })
+            .collect();
+
+        TabSearchResult { open, closed }
     }
 }
 
@@ -558,5 +998,320 @@ mod tests {
         assert_eq!(m.nth(0), None);
         assert_eq!(m.nth(9), None);
         assert_eq!(m.last(), Some(c));
+    }
+
+    #[test]
+    fn unified_history_home_settings_back_and_forward() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let id = open(&mut m, "mbrowser://newtab", now);
+        let t = m.get_mut(id).unwrap();
+        t.push_history("mbrowser://newtab", "mbrowser://settings");
+        t.url = "mbrowser://settings".into();
+        t.update_nav_flags(false, false);
+        assert!(t.can_go_back);
+        assert!(!t.can_go_forward);
+
+        let dest = t.pop_back().unwrap();
+        assert_eq!(dest, "mbrowser://newtab");
+        t.url = dest;
+        t.update_nav_flags(false, false);
+        assert!(!t.can_go_back);
+        assert!(t.can_go_forward);
+
+        let fwd = t.pop_forward().unwrap();
+        assert_eq!(fwd, "mbrowser://settings");
+        t.url = fwd;
+        t.update_nav_flags(false, false);
+        assert!(t.can_go_back);
+        assert!(!t.can_go_forward);
+    }
+
+    #[test]
+    fn unified_history_home_site_settings_round_trip() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let id = open(&mut m, "mbrowser://newtab", now);
+        let t = m.get_mut(id).unwrap();
+        t.push_history("mbrowser://newtab", "https://example.com/");
+        t.url = "https://example.com/".into();
+        t.push_history("https://example.com/", "mbrowser://settings");
+        t.url = "mbrowser://settings".into();
+        assert_eq!(t.pop_back().as_deref(), Some("https://example.com/"));
+        t.url = "https://example.com/".into();
+        assert_eq!(t.pop_back().as_deref(), Some("mbrowser://newtab"));
+        t.url = "mbrowser://newtab".into();
+        assert_eq!(t.pop_back(), None);
+        assert_eq!(t.forward_stack, vec!["mbrowser://settings", "https://example.com/"]);
+        assert_eq!(t.pop_forward().as_deref(), Some("https://example.com/"));
+        t.url = "https://example.com/".into();
+        t.push_history("https://example.com/", "https://github.com/");
+        assert!(t.forward_stack.is_empty(), "new navigation clears forward stack");
+    }
+
+    #[test]
+    fn unified_history_stack_is_bounded() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let id = open(&mut m, "https://start.example/", now);
+        let t = m.get_mut(id).unwrap();
+        for i in 0..(TAB_HISTORY_LIMIT + 25) {
+            let from = format!("https://example.com/{i}");
+            let to = format!("https://example.com/{}", i + 1);
+            t.push_history(&from, &to);
+            t.url = to;
+        }
+        assert_eq!(t.back_stack.len(), TAB_HISTORY_LIMIT);
+    }
+
+    #[test]
+    fn tab_groups_lifecycle_and_auto_prune() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "https://a.example", now);
+        let b = open(&mut m, "https://b.example", now);
+        let c = open(&mut m, "https://c.example", now);
+
+        // Pinning then grouping unpins the tab cleanly.
+        assert!(m.set_pinned(a, true));
+        let g1 = m.create_group("Work", TabGroupColor::Blue, Some(a), false);
+        assert!(!m.get(a).unwrap().pinned);
+        assert_eq!(m.get(a).unwrap().group_id, Some(g1));
+        assert_eq!(m.groups().len(), 1);
+        assert_eq!(m.group(g1).unwrap().name, "Work");
+        assert_eq!(m.group(g1).unwrap().color, TabGroupColor::Blue);
+        assert!(!m.group(g1).unwrap().collapsed);
+        assert!(!m.group(g1).unwrap().pinned_to_bookmarks);
+
+        // Rename, recolor, collapse, pin to bookmarks.
+        assert!(m.rename_group(g1, "Research"));
+        assert_eq!(m.group(g1).unwrap().name, "Research");
+        assert!(!m.rename_group(999, "Nope"));
+
+        assert!(m.set_group_color(g1, TabGroupColor::Teal));
+        assert_eq!(m.group(g1).unwrap().color, TabGroupColor::Teal);
+        assert!(!m.set_group_color(999, TabGroupColor::Red));
+
+        assert_eq!(m.toggle_group_collapsed(g1), Some(true));
+        assert_eq!(m.toggle_group_collapsed(g1), Some(false));
+        assert_eq!(m.toggle_group_collapsed(999), None);
+
+        assert!(m.set_group_pinned(g1, true));
+        assert!(m.group(g1).unwrap().pinned_to_bookmarks);
+        assert!(!m.set_group_pinned(999, true));
+
+        // Add b to g1, then remove both a and b: pinned group stays alive when empty.
+        assert!(m.set_tab_group(b, Some(g1)));
+        assert!(!m.set_tab_group(999, Some(g1)));
+        assert!(!m.set_tab_group(b, Some(999)));
+        assert!(m.set_tab_group(a, None));
+        assert!(m.set_tab_group(b, None));
+        assert!(m.group(g1).is_some(), "pinned_to_bookmarks group should not auto-prune");
+
+        // Unpinned group auto-prunes when its last tab leaves.
+        let g2 = m.create_group("Temp", TabGroupColor::Orange, Some(a), false);
+        assert!(m.set_tab_group(a, Some(g1)));
+        assert!(m.group(g2).is_none(), "empty unpinned group should auto-prune when tab moves out");
+
+        // Unpinned group auto-prunes when its last tab closes.
+        let g3 = m.create_group("Ephemeral", TabGroupColor::Pink, Some(b), false);
+        assert!(m.set_tab_group(c, Some(g3)));
+        m.close(b, now);
+        assert!(m.group(g3).is_some(), "still has tab c");
+        m.close(c, now);
+        assert!(m.group(g3).is_none(), "last tab closed should auto-prune group");
+    }
+
+    #[test]
+    fn tab_groups_ungroup_and_close_group_tabs() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "https://a.example", now);
+        let b = open(&mut m, "https://b.example", now);
+        let c = open(&mut m, "https://c.example", now);
+        let d = open(&mut m, "https://d.example", now);
+
+        let g1 = m.create_group("Docs", TabGroupColor::Purple, Some(a), false);
+        assert!(m.set_tab_group(b, Some(g1)));
+        assert!(m.ungroup(g1));
+        assert!(!m.ungroup(g1));
+        assert!(m.group(g1).is_none());
+        assert_eq!(m.get(a).unwrap().group_id, None);
+        assert_eq!(m.get(b).unwrap().group_id, None);
+
+        // close_group_tabs closes member tabs and removes group even if pinned_to_bookmarks.
+        let g2 = m.create_group("Saved", TabGroupColor::Green, Some(b), true);
+        assert!(m.set_tab_group(c, Some(g2)));
+        let closed = m.close_group_tabs(g2, now);
+        assert_eq!(closed, vec![b, c]);
+        assert!(m.group(g2).is_none());
+        assert!(m.get(b).is_none());
+        assert!(m.get(c).is_none());
+        assert!(m.get(a).is_some());
+        assert!(m.get(d).is_some());
+        assert!(m.close_group_tabs(999, now).is_empty());
+    }
+
+    #[test]
+    fn mru_ctrl_tab_toggles_between_two_most_recent() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        let c = open(&mut m, "c", now);
+
+        // With only 1 MRU entry, falls back to next_id_after(active, true).
+        m.activate(a, now);
+        assert_eq!(m.next_id_mru(), Some(b));
+        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(b));
+
+        // Activate c so MRU is [a, c]. Ctrl+Tab (MRU) toggles c <-> a.
+        m.activate(c, now);
+        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(a));
+        m.activate(a, now);
+        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(c));
+
+        // Sequential Ctrl+Tab (use_mru = false) and reverse Ctrl+Shift+Tab (forward = false).
+        assert_eq!(m.next_id_for_ctrl_tab(true, false), Some(b));
+        assert_eq!(m.next_id_for_ctrl_tab(false, true), Some(c));
+        assert_eq!(m.next_id_for_ctrl_tab(false, false), Some(c));
+
+        // Closing a tab prunes it from MRU.
+        m.activate(b, now); // MRU: [c, a, b]
+        m.close(a, now); // MRU: [c, b]
+        assert_eq!(m.next_id_mru(), Some(c));
+    }
+
+    #[test]
+    fn split_view_lifecycle_and_auto_exit_on_close() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        let c = open(&mut m, "c", now);
+
+        assert_eq!(m.split_view(), None);
+        assert!(!m.enter_split(a, a, SplitOrientation::Horizontal));
+        assert!(!m.enter_split(a, 999, SplitOrientation::Horizontal));
+        assert!(!m.swap_split());
+        assert!(!m.set_split_ratio(0.6));
+        assert!(!m.set_split_orientation(SplitOrientation::Vertical));
+        assert!(!m.exit_split());
+
+        assert!(m.enter_split(a, b, SplitOrientation::Horizontal));
+        assert_eq!(
+            m.split_view(),
+            Some(SplitView {
+                primary: a,
+                secondary: b,
+                ratio: 0.5,
+                orientation: SplitOrientation::Horizontal,
+            })
+        );
+        assert!(m.is_in_split(a));
+        assert!(m.is_in_split(b));
+        assert!(!m.is_in_split(c));
+
+        // Ratio clamps to 0.25..=0.75 and rejects NaN.
+        assert!(m.set_split_ratio(0.1));
+        assert_eq!(m.split_view().unwrap().ratio, 0.25);
+        assert!(m.set_split_ratio(0.95));
+        assert_eq!(m.split_view().unwrap().ratio, 0.75);
+        assert!(!m.set_split_ratio(f32::NAN));
+        assert_eq!(m.split_view().unwrap().ratio, 0.75);
+
+        // Swap and orientation change.
+        assert!(m.swap_split());
+        assert_eq!(m.split_view().unwrap().primary, b);
+        assert_eq!(m.split_view().unwrap().secondary, a);
+        assert!(m.set_split_orientation(SplitOrientation::Vertical));
+        assert_eq!(m.split_view().unwrap().orientation, SplitOrientation::Vertical);
+
+        // Closing unrelated tab keeps split active.
+        m.close(c, now);
+        assert!(m.split_view().is_some());
+
+        // Closing secondary (or primary) auto-exits split.
+        m.close(a, now);
+        assert_eq!(m.split_view(), None);
+        assert!(!m.is_in_split(b));
+
+        // Explicit exit_split works too.
+        let d = open(&mut m, "d", now);
+        assert!(m.enter_split(b, d, SplitOrientation::Horizontal));
+        assert!(m.exit_split());
+        assert_eq!(m.split_view(), None);
+    }
+
+    #[test]
+    fn tab_search_open_closed_group_and_reopen_at() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let t1 = m.open("https://rust-lang.org", "Rust Language", Placement::End, false, false, now);
+        let t2 = m.open("https://github.com/org/repo", "Project Repo", Placement::End, false, false, now);
+        let t3 = m.open("https://news.ycombinator.com", "Hacker News", Placement::End, false, true, now);
+        m.activate(t1, now);
+        m.get_mut(t1).unwrap().playing_audio = true;
+        m.get_mut(t1).unwrap().favicon = Some("fav-rust".into());
+        let g = m.create_group("Engineering", TabGroupColor::Blue, Some(t2), false);
+        assert_eq!(m.get(t2).unwrap().group_id, Some(g));
+
+        // Create 12 closed tabs to verify empty query caps closed results at 10 (most recent first).
+        for i in 0..12 {
+            let id = m.open(
+                &format!("https://archive.example/{i}"),
+                &format!("Archived Page {i}"),
+                Placement::End,
+                false,
+                false,
+                now,
+            );
+            m.close(id, now);
+        }
+        assert_eq!(m.closed_tabs().len(), 12);
+
+        let all = m.search("");
+        assert_eq!(all.open.len(), 3);
+        assert_eq!(all.closed.len(), 10);
+        assert_eq!(all.closed[0].index, 0);
+        assert_eq!(all.closed[0].title, "Archived Page 11");
+        assert_eq!(all.closed[9].index, 9);
+        assert_eq!(all.closed[9].title, "Archived Page 2");
+
+        // Verify OpenTabMatch metadata.
+        let m1 = all.open.iter().find(|o| o.id == t1).unwrap();
+        assert!(m1.active);
+        assert!(!m1.sleeping);
+        assert!(m1.playing_audio);
+        assert_eq!(m1.favicon.as_deref(), Some("fav-rust"));
+        let m2 = all.open.iter().find(|o| o.id == t2).unwrap();
+        assert_eq!(m2.group_name.as_deref(), Some("Engineering"));
+        assert_eq!(m2.group_color, Some(TabGroupColor::Blue));
+        let m3 = all.open.iter().find(|o| o.id == t3).unwrap();
+        assert!(m3.sleeping);
+
+        // Case-insensitive match by group name.
+        let by_group = m.search("engineer");
+        assert_eq!(by_group.open.len(), 1);
+        assert_eq!(by_group.open[0].id, t2);
+        assert!(by_group.closed.is_empty());
+
+        // Case-insensitive match by URL + closed tab title.
+        let by_url = m.search("RUST-LANG");
+        assert_eq!(by_url.open.len(), 1);
+        assert_eq!(by_url.open[0].id, t1);
+
+        let by_closed = m.search("page 5");
+        assert!(by_closed.open.is_empty());
+        assert_eq!(by_closed.closed.len(), 1);
+        assert_eq!(by_closed.closed[0].title, "Archived Page 5");
+        // Page 5 is rev_index = 11 - 5 = 6.
+        let rev_idx = by_closed.closed[0].index;
+        assert_eq!(rev_idx, 6);
+
+        let reopened = m.reopen_closed_at(rev_idx, now).unwrap();
+        assert_eq!(m.get(reopened).unwrap().title, "Archived Page 5");
+        assert_eq!(m.closed_tabs().len(), 11);
+        assert!(m.reopen_closed_at(99, now).is_none());
     }
 }

@@ -1,0 +1,50 @@
+[
+    {
+        "label":  "v1.0.0-beta",
+        "page":  "simple.html",
+        "dcl_ms":  91.6,
+        "load_ms":  93.3,
+        "resources":  10,
+        "runs_dcl":  [
+                         90.1000000089407,
+                         91.599999994039536,
+                         98.700000002980246
+                     ],
+        "runs_load":  [
+                          91.900000005960464,
+                          93.299999997019754,
+                          100.8999999910593
+                      ]
+    },
+    {
+        "label":  "v1.0.0-beta.2",
+        "page":  "simple.html",
+        "dcl_ms":  111.1,
+        "load_ms":  113.5,
+        "resources":  10,
+        "runs_dcl":  [
+                         93.699999988079085,
+                         111.1000000089407,
+                         116.3999999910593
+                     ],
+        "runs_load":  [
+                          95.199999988079085,
+                          113.5,
+                          118.79999999701975
+                      ]
+    },
+    {
+        "label":  "v1.0.0-beta",
+        "page":  "heavy.html",
+        "dcl_ms":  null,
+        "load_ms":  null,
+        "resources":  null
+    },
+    {
+        "label":  "v1.0.0-beta.2",
+        "page":  "heavy.html",
+        "dcl_ms":  null,
+        "load_ms":  null,
+        "resources":  null
+    }
+]

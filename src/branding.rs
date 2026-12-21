@@ -40,6 +40,11 @@ pub fn releases_api_url() -> String {
     format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest")
 }
 
+/// GitHub Releases API endpoint listing recent releases (including pre-releases).
+pub fn releases_list_api_url() -> String {
+    format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases?per_page=10")
+}
+
 /// Human-facing GitHub Releases page URL.
 pub fn releases_page_url() -> String {
     format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest")
@@ -60,5 +65,14 @@ mod tests {
     #[test]
     fn internal_url_uses_scheme_constant() {
         assert_eq!(internal_url("newtab"), format!("{PROTOCOL_SCHEME}://newtab"));
+    }
+
+    #[test]
+    fn releases_urls_match_repo_constants() {
+        assert_eq!(releases_api_url(), format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"));
+        assert_eq!(
+            releases_list_api_url(),
+            format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases?per_page=10")
+        );
     }
 }

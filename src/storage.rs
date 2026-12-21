@@ -10,11 +10,13 @@
 //! Schema (`PRAGMA user_version` = [`SCHEMA_VERSION`]):
 //!
 //! ```text
-//! history   (id, url UNIQUE, title, visit_count, last_visit)   idx last_visit
-//! bookmarks (id, url UNIQUE, title, added_at, position)
-//! zoom      (host PRIMARY KEY, level)
-//! favicons  (origin PRIMARY KEY, key UNIQUE, mime, data BLOB, fetched_at)
-//! downloads (id, url, path, file_name, state, received, total, started_at, finished_at)
+//! history          (id, url UNIQUE, title, visit_count, last_visit, import_batch_id) idx last_visit, import_batch_id
+//! bookmark_folders (id, name, parent_id, position, is_toolbar, import_batch_id)      idx parent_id, import_batch_id
+//! bookmarks        (id, url UNIQUE, title, added_at, position, folder_id, import_batch_id) idx folder_id, import_batch_id
+//! import_batches   (id PRIMARY KEY, source_name, created_at, *_count)
+//! zoom             (host PRIMARY KEY, level)
+//! favicons         (origin PRIMARY KEY, key UNIQUE, mime, data BLOB, fetched_at)
+//! downloads        (id, url, path, file_name, state, received, total, started_at, finished_at)
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -23,11 +25,11 @@ use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::favicons::{self, FaviconCache, SharedFavicons};
 
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 3;
 /// History rows kept (oldest visits are dropped first).
 pub const MAX_HISTORY: usize = 50_000;
 /// Download records kept on the Downloads page.
@@ -48,13 +50,76 @@ pub struct HistoryEntry {
     pub favicon: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
     pub url: String,
     pub title: String,
     pub added_at: i64,
     pub favicon: Option<String>,
+    #[serde(default)]
+    pub folder_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkFolder {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub position: i64,
+    pub is_toolbar: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBatchSummary {
+    pub id: String,
+    pub source_name: String,
+    pub created_at: i64,
+    pub bookmarks_count: usize,
+    pub folders_count: usize,
+    pub history_count: usize,
+    pub quick_links_count: usize,
+    pub search_engines_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuplicatePolicy {
+    #[default]
+    Skip,
+    Merge,
+}
+
+/// Folder descriptor used by [`Store::import_bookmarks_with_folders`].
+/// `parent_index` references an earlier (or arbitrary) entry in the same slice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportFolder {
+    pub parent_index: Option<usize>,
+    pub name: String,
+    pub is_toolbar: bool,
+}
+
+/// Bookmark descriptor used by [`Store::import_bookmarks_with_folders`].
+/// `folder_index` references an entry in the `folders` slice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBookmark {
+    pub url: String,
+    pub title: String,
+    pub added_at: i64,
+    pub folder_index: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoImportResult {
+    pub batch_id: String,
+    pub bookmarks_deleted: usize,
+    pub folders_deleted: usize,
+    pub history_deleted: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,6 +227,7 @@ impl Store {
         // WAL: readers never block the writer; NORMAL sync is safe with WAL.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         // Keep SQLite memory lean: file-backed temp tables, ~512 KB cache, no mmap.
         conn.pragma_update(None, "temp_store", "FILE")?;
         conn.pragma_update(None, "cache_size", -512)?;
@@ -169,6 +235,18 @@ impl Store {
         let store = Self { conn };
         store.migrate()?;
         Ok(store)
+    }
+
+    fn has_column(&self, table: &str, column: &str) -> rusqlite::Result<bool> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name.eq_ignore_ascii_case(column) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn migrate(&self) -> rusqlite::Result<()> {
@@ -220,6 +298,61 @@ impl Store {
                  PRAGMA user_version = 2;
                  COMMIT;",
             )?;
+        }
+        if version < 3 {
+            let has_bm_folder = self.has_column("bookmarks", "folder_id")?;
+            let has_bm_batch = self.has_column("bookmarks", "import_batch_id")?;
+            let has_hist_batch = self.has_column("history", "import_batch_id")?;
+            self.conn.execute_batch("BEGIN")?;
+            let res = (|| -> rusqlite::Result<()> {
+                self.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS bookmark_folders (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         name TEXT NOT NULL,
+                         parent_id INTEGER REFERENCES bookmark_folders(id) ON DELETE CASCADE,
+                         position INTEGER NOT NULL DEFAULT 0,
+                         is_toolbar INTEGER NOT NULL DEFAULT 0,
+                         import_batch_id TEXT
+                     );
+                     CREATE TABLE IF NOT EXISTS import_batches (
+                         id TEXT PRIMARY KEY,
+                         source_name TEXT NOT NULL,
+                         created_at INTEGER NOT NULL,
+                         bookmarks_count INTEGER NOT NULL DEFAULT 0,
+                         folders_count INTEGER NOT NULL DEFAULT 0,
+                         history_count INTEGER NOT NULL DEFAULT 0,
+                         quick_links_count INTEGER NOT NULL DEFAULT 0,
+                         search_engines_count INTEGER NOT NULL DEFAULT 0
+                     );",
+                )?;
+                if !has_bm_folder {
+                    self.conn.execute_batch(
+                        "ALTER TABLE bookmarks ADD COLUMN folder_id INTEGER REFERENCES bookmark_folders(id) ON DELETE SET NULL;",
+                    )?;
+                }
+                if !has_bm_batch {
+                    self.conn.execute_batch("ALTER TABLE bookmarks ADD COLUMN import_batch_id TEXT;")?;
+                }
+                if !has_hist_batch {
+                    self.conn.execute_batch("ALTER TABLE history ADD COLUMN import_batch_id TEXT;")?;
+                }
+                self.conn.execute_batch(
+                    "CREATE INDEX IF NOT EXISTS bookmarks_folder_id ON bookmarks(folder_id);
+                     CREATE INDEX IF NOT EXISTS bookmarks_import_batch_id ON bookmarks(import_batch_id);
+                     CREATE INDEX IF NOT EXISTS history_import_batch_id ON history(import_batch_id);
+                     CREATE INDEX IF NOT EXISTS bookmark_folders_parent_id ON bookmark_folders(parent_id);
+                     CREATE INDEX IF NOT EXISTS bookmark_folders_import_batch_id ON bookmark_folders(import_batch_id);
+                     PRAGMA user_version = 3;",
+                )?;
+                Ok(())
+            })();
+            match res {
+                Ok(()) => self.conn.execute_batch("COMMIT")?,
+                Err(e) => {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    return Err(e);
+                }
+            }
         }
         Ok(())
     }
@@ -359,13 +492,27 @@ impl Store {
     // -------------------------------------------------------------- bookmarks
 
     pub fn add_bookmark(&self, url: &str, title: &str, at: i64) -> rusqlite::Result<bool> {
+        self.add_bookmark_in_folder(url, title, at, None)
+    }
+
+    pub fn add_bookmark_in_folder(
+        &self,
+        url: &str,
+        title: &str,
+        at: i64,
+        folder_id: Option<i64>,
+    ) -> rusqlite::Result<bool> {
         let position: i64 =
             self.conn.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM bookmarks", [], |r| r.get(0))?;
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position) VALUES (?1, ?2, ?3, ?4)",
-            params![url, title, at, position],
+            "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position, folder_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![url, title, at, position, folder_id],
         )?;
         Ok(n > 0)
+    }
+
+    pub fn bookmark_id_by_url(&self, url: &str) -> Option<i64> {
+        self.conn.query_row("SELECT id FROM bookmarks WHERE url = ?1", params![url], |r| r.get(0)).ok()
     }
 
     pub fn rename_bookmark(&self, url: &str, title: &str) -> rusqlite::Result<bool> {
@@ -383,13 +530,13 @@ impl Store {
     /// In the user's order (oldest first), optionally filtered.
     pub fn bookmarks(&self, query: &str) -> rusqlite::Result<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT url, title, added_at FROM bookmarks
+            "SELECT url, title, added_at, folder_id FROM bookmarks
              WHERE ?1 = '' OR url LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\'
              ORDER BY position ASC",
         )?;
         let q = query.trim();
         let rows = stmt.query_map(params![q, like_pattern(q)], |r| {
-            Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added_at: r.get(2)?, favicon: None })
+            Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added_at: r.get(2)?, favicon: None, folder_id: r.get(3)? })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let icons = self.all_favicon_keys()?;
@@ -397,6 +544,159 @@ impl Store {
             b.favicon = favicons::origin_of(&b.url).and_then(|o| icons.get(&o).cloned());
         }
         Ok(out)
+    }
+
+    // ------------------------------------------------------- bookmark folders
+
+    pub fn list_bookmark_folders(&self) -> Vec<BookmarkFolder> {
+        let mut stmt = match self.conn.prepare_cached(
+            "SELECT id, name, parent_id, position, is_toolbar
+             FROM bookmark_folders
+             ORDER BY parent_id IS NOT NULL ASC, parent_id ASC, position ASC, id ASC",
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("list_bookmark_folders failed: {e}");
+                return Vec::new();
+            }
+        };
+        let rows = match stmt.query_map([], |r| {
+            Ok(BookmarkFolder {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                parent_id: r.get(2)?,
+                position: r.get(3)?,
+                is_toolbar: r.get::<_, i64>(4)? != 0,
+            })
+        }) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("list_bookmark_folders query failed: {e}");
+                return Vec::new();
+            }
+        };
+        rows.filter_map(|r| match r {
+            Ok(f) => Some(f),
+            Err(e) => {
+                tracing::warn!("list_bookmark_folders row failed: {e}");
+                None
+            }
+        })
+        .collect()
+    }
+
+    /// Find an existing sibling folder matching `(name, parent_id)` or create it.
+    /// Returns `(folder_id, created_now)`. Reusing an existing folder never
+    /// overwrites its `import_batch_id`.
+    pub fn ensure_bookmark_folder(
+        &self,
+        name: &str,
+        parent_id: Option<i64>,
+        is_toolbar: bool,
+        batch_id: Option<&str>,
+    ) -> Option<(i64, bool)> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM bookmark_folders WHERE name = ?1 AND parent_id IS ?2 ORDER BY id ASC LIMIT 1",
+                params![trimmed, parent_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(id) = existing {
+            return Some((id, false));
+        }
+        let position: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmark_folders WHERE parent_id IS ?1",
+                params![parent_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(1);
+        let batch_opt = batch_id.filter(|s| !s.is_empty());
+        match self.conn.execute(
+            "INSERT INTO bookmark_folders (name, parent_id, position, is_toolbar, import_batch_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![trimmed, parent_id, position, i64::from(is_toolbar), batch_opt],
+        ) {
+            Ok(_) => Some((self.conn.last_insert_rowid(), true)),
+            Err(e) => {
+                tracing::warn!("ensure_bookmark_folder failed for '{trimmed}': {e}");
+                None
+            }
+        }
+    }
+
+    pub fn create_bookmark_folder(&self, name: &str, parent_id: Option<i64>, is_toolbar: bool) -> Option<BookmarkFolder> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let position: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmark_folders WHERE parent_id IS ?1",
+                params![parent_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(1);
+        match self.conn.execute(
+            "INSERT INTO bookmark_folders (name, parent_id, position, is_toolbar, import_batch_id)
+             VALUES (?1, ?2, ?3, ?4, NULL)",
+            params![trimmed, parent_id, position, i64::from(is_toolbar)],
+        ) {
+            Ok(_) => Some(BookmarkFolder {
+                id: self.conn.last_insert_rowid(),
+                name: trimmed.to_string(),
+                parent_id,
+                position,
+                is_toolbar,
+            }),
+            Err(e) => {
+                tracing::warn!("create_bookmark_folder failed for '{trimmed}': {e}");
+                None
+            }
+        }
+    }
+
+    pub fn rename_bookmark_folder(&self, id: i64, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.conn
+            .execute("UPDATE bookmark_folders SET name = ?2 WHERE id = ?1", params![id, trimmed])
+            .is_ok_and(|n| n > 0)
+    }
+
+    pub fn delete_bookmark_folder(&self, id: i64) -> bool {
+        self.conn.execute("DELETE FROM bookmark_folders WHERE id = ?1", params![id]).is_ok_and(|n| n > 0)
+    }
+
+    pub fn move_bookmark_to_folder(&self, id: i64, folder_id: Option<i64>) -> bool {
+        self.conn
+            .execute("UPDATE bookmarks SET folder_id = ?2 WHERE id = ?1", params![id, folder_id])
+            .is_ok_and(|n| n > 0)
+    }
+
+    pub fn move_bookmark_url_to_folder(&self, url: &str, folder_id: Option<i64>) -> bool {
+        self.conn
+            .execute("UPDATE bookmarks SET folder_id = ?2 WHERE url = ?1", params![url, folder_id])
+            .is_ok_and(|n| n > 0)
+    }
+
+    /// Clear all bookmarks and bookmark folders.
+    pub fn clear_all_bookmarks(&self) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM bookmarks", [])?;
+        self.conn.execute("DELETE FROM bookmark_folders", [])?;
+        Ok(())
     }
 
     // ------------------------------------------------------------------- zoom
@@ -459,6 +759,349 @@ impl Store {
             map.insert(origin, key);
         }
         Ok(map)
+    }
+
+    /// Import a nested folder tree and bookmarks inside one transaction, tagging
+    /// newly created folders and bookmarks with `batch_id`.
+    /// Returns `(bookmarks_added, folders_added, duplicates_skipped)`.
+    pub fn import_bookmarks_with_folders(
+        &self,
+        folders: &[ImportFolder],
+        bookmarks: &[ImportBookmark],
+        batch_id: &str,
+        duplicate_policy: DuplicatePolicy,
+    ) -> (usize, usize, usize) {
+        if folders.is_empty() && bookmarks.is_empty() {
+            return (0, 0, 0);
+        }
+        let batch_opt = (!batch_id.is_empty()).then_some(batch_id);
+        let mut bookmarks_added = 0usize;
+        let mut folders_added = 0usize;
+        let mut duplicates_skipped = 0usize;
+
+        if let Err(e) = self.conn.execute_batch("BEGIN") {
+            tracing::warn!("import_bookmarks_with_folders BEGIN failed: {e}");
+            return (0, 0, bookmarks.len());
+        }
+
+        let res = (|| -> rusqlite::Result<()> {
+            let mut resolved: Vec<Option<i64>> = vec![None; folders.len()];
+            // 0 = unvisited, 1 = visiting (cycle guard), 2 = resolved
+            let mut state: Vec<u8> = vec![0; folders.len()];
+
+            fn resolve_folder(
+                store: &Store,
+                idx: usize,
+                folders: &[ImportFolder],
+                resolved: &mut [Option<i64>],
+                state: &mut [u8],
+                batch_opt: Option<&str>,
+                folders_added: &mut usize,
+            ) -> Option<i64> {
+                if idx >= folders.len() {
+                    return None;
+                }
+                match state[idx] {
+                    2 => return resolved[idx],
+                    1 => return None,
+                    _ => {}
+                }
+                state[idx] = 1;
+                let parent_id = folders[idx].parent_index.and_then(|pi| {
+                    if pi == idx {
+                        None
+                    } else {
+                        resolve_folder(store, pi, folders, resolved, state, batch_opt, folders_added)
+                    }
+                });
+                let name = folders[idx].name.trim();
+                let id = if name.is_empty() {
+                    parent_id
+                } else {
+                    match store.ensure_bookmark_folder(name, parent_id, folders[idx].is_toolbar, batch_opt) {
+                        Some((fid, created)) => {
+                            if created {
+                                *folders_added += 1;
+                            }
+                            Some(fid)
+                        }
+                        None => parent_id,
+                    }
+                };
+                resolved[idx] = id;
+                state[idx] = 2;
+                id
+            }
+
+            for idx in 0..folders.len() {
+                resolve_folder(self, idx, folders, &mut resolved, &mut state, batch_opt, &mut folders_added);
+            }
+
+            let mut position: i64 =
+                self.conn.query_row("SELECT COALESCE(MAX(position), 0) FROM bookmarks", [], |r| r.get(0))?;
+            let mut select_existing =
+                self.conn.prepare_cached("SELECT id, title, folder_id FROM bookmarks WHERE url = ?1")?;
+            let mut insert_stmt = self.conn.prepare_cached(
+                "INSERT INTO bookmarks (url, title, added_at, position, folder_id, import_batch_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut update_stmt =
+                self.conn.prepare_cached("UPDATE bookmarks SET title = ?2, folder_id = ?3 WHERE id = ?1")?;
+
+            for bm in bookmarks {
+                let url = bm.url.trim();
+                if !is_recordable(url) {
+                    duplicates_skipped += 1;
+                    continue;
+                }
+                let incoming_title = bm.title.trim();
+                let incoming_folder = bm.folder_index.and_then(|i| resolved.get(i).copied().flatten());
+                let existing: Option<(i64, String, Option<i64>)> = select_existing
+                    .query_row(params![url], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .optional()?;
+                match existing {
+                    None => {
+                        position += 1;
+                        insert_stmt.execute(params![
+                            url,
+                            incoming_title,
+                            bm.added_at,
+                            position,
+                            incoming_folder,
+                            batch_opt
+                        ])?;
+                        bookmarks_added += 1;
+                    }
+                    Some((id, cur_title, cur_folder)) => match duplicate_policy {
+                        DuplicatePolicy::Skip => {
+                            duplicates_skipped += 1;
+                        }
+                        DuplicatePolicy::Merge => {
+                            let next_title = if !incoming_title.is_empty() { incoming_title } else { cur_title.as_str() };
+                            let next_folder = incoming_folder.or(cur_folder);
+                            if next_title != cur_title || next_folder != cur_folder {
+                                // Keep existing import_batch_id untouched so undoing this batch never deletes pre-existing rows.
+                                update_stmt.execute(params![id, next_title, next_folder])?;
+                            } else {
+                                duplicates_skipped += 1;
+                            }
+                        }
+                    },
+                }
+            }
+            Ok(())
+        })();
+
+        match res {
+            Ok(()) => {
+                if let Err(e) = self.conn.execute_batch("COMMIT") {
+                    tracing::warn!("import_bookmarks_with_folders COMMIT failed: {e}");
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    return (0, 0, bookmarks.len());
+                }
+                (bookmarks_added, folders_added, duplicates_skipped)
+            }
+            Err(e) => {
+                tracing::warn!("import_bookmarks_with_folders failed: {e}");
+                let _ = self.conn.execute_batch("ROLLBACK");
+                (0, 0, bookmarks.len())
+            }
+        }
+    }
+
+    /// Batch-import history entries tagged with an optional `batch_id`,
+    /// merging visit counts and latest timestamps on duplicates while leaving
+    /// existing rows' `import_batch_id` untouched.
+    /// Returns `(added, skipped)`.
+    pub fn import_history_with_batch(&self, entries: &[HistoryEntry], batch_id: Option<&str>) -> (usize, usize) {
+        self.import_history_with_batch_policy(entries, batch_id, DuplicatePolicy::Merge)
+    }
+
+    /// Batch-import history entries tagged with an optional `batch_id` and
+    /// configurable [`DuplicatePolicy`]. Returns `(added, skipped)`.
+    pub fn import_history_with_batch_policy(
+        &self,
+        entries: &[HistoryEntry],
+        batch_id: Option<&str>,
+        duplicate_policy: DuplicatePolicy,
+    ) -> (usize, usize) {
+        if entries.is_empty() {
+            return (0, 0);
+        }
+        let batch_opt = batch_id.filter(|s| !s.is_empty());
+        let mut added = 0usize;
+        let mut skipped = 0usize;
+
+        if let Err(e) = self.conn.execute_batch("BEGIN") {
+            tracing::warn!("import_history_with_batch BEGIN failed: {e}");
+            return (0, entries.len());
+        }
+
+        let res = (|| -> rusqlite::Result<()> {
+            let mut exists_stmt = self.conn.prepare_cached("SELECT 1 FROM history WHERE url = ?1")?;
+            let mut insert_stmt = self.conn.prepare_cached(
+                "INSERT INTO history (url, title, visit_count, last_visit, import_batch_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let mut merge_stmt = self.conn.prepare_cached(
+                "UPDATE history
+                    SET visit_count = MAX(visit_count, ?2),
+                        last_visit = MAX(last_visit, ?3),
+                        title = CASE WHEN title = '' AND ?4 <> '' THEN ?4 ELSE title END
+                  WHERE url = ?1",
+            )?;
+            for entry in entries {
+                let url = entry.url.trim();
+                if !is_recordable(url) {
+                    skipped += 1;
+                    continue;
+                }
+                let visits = entry.visit_count.max(1);
+                let title = entry.title.trim();
+                let exists: bool = exists_stmt.query_row(params![url], |_| Ok(true)).optional()?.unwrap_or(false);
+                if !exists {
+                    insert_stmt.execute(params![url, title, visits, entry.last_visit, batch_opt])?;
+                    added += 1;
+                } else {
+                    if duplicate_policy == DuplicatePolicy::Merge {
+                        merge_stmt.execute(params![url, visits, entry.last_visit, title])?;
+                    }
+                    skipped += 1;
+                }
+            }
+            self.prune_history()?;
+            Ok(())
+        })();
+
+        match res {
+            Ok(()) => {
+                if let Err(e) = self.conn.execute_batch("COMMIT") {
+                    tracing::warn!("import_history_with_batch COMMIT failed: {e}");
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    return (0, entries.len());
+                }
+                (added, skipped)
+            }
+            Err(e) => {
+                tracing::warn!("import_history_with_batch failed: {e}");
+                let _ = self.conn.execute_batch("ROLLBACK");
+                (0, entries.len())
+            }
+        }
+    }
+
+    pub fn record_import_batch(&self, summary: &ImportBatchSummary) {
+        if summary.id.trim().is_empty() {
+            return;
+        }
+        if let Err(e) = self.conn.execute(
+            "INSERT OR REPLACE INTO import_batches
+                (id, source_name, created_at, bookmarks_count, folders_count, history_count, quick_links_count, search_engines_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                summary.id,
+                summary.source_name,
+                summary.created_at,
+                summary.bookmarks_count as i64,
+                summary.folders_count as i64,
+                summary.history_count as i64,
+                summary.quick_links_count as i64,
+                summary.search_engines_count as i64,
+            ],
+        ) {
+            tracing::warn!("record_import_batch failed for '{}': {e}", summary.id);
+        }
+    }
+
+    pub fn latest_import_batch(&self) -> Option<ImportBatchSummary> {
+        self.conn
+            .query_row(
+                "SELECT id, source_name, created_at, bookmarks_count, folders_count, history_count, quick_links_count, search_engines_count
+                 FROM import_batches
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT 1",
+                [],
+                |r| {
+                    Ok(ImportBatchSummary {
+                        id: r.get(0)?,
+                        source_name: r.get(1)?,
+                        created_at: r.get(2)?,
+                        bookmarks_count: r.get::<_, i64>(3)?.max(0) as usize,
+                        folders_count: r.get::<_, i64>(4)?.max(0) as usize,
+                        history_count: r.get::<_, i64>(5)?.max(0) as usize,
+                        quick_links_count: r.get::<_, i64>(6)?.max(0) as usize,
+                        search_engines_count: r.get::<_, i64>(7)?.max(0) as usize,
+                    })
+                },
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Remove every bookmark, folder, and history row created by `batch_id`,
+    /// preserving any pre-existing user data (including user bookmarks moved into
+    /// an imported folder or user subfolders created inside one).
+    pub fn undo_import_batch(&self, batch_id: &str) -> UndoImportResult {
+        let mut out = UndoImportResult { batch_id: batch_id.to_string(), ..Default::default() };
+        if batch_id.trim().is_empty() {
+            return out;
+        }
+        if let Err(e) = self.conn.execute_batch("BEGIN") {
+            tracing::warn!("undo_import_batch BEGIN failed: {e}");
+            return out;
+        }
+        let res = (|| -> rusqlite::Result<()> {
+            out.bookmarks_deleted =
+                self.conn.execute("DELETE FROM bookmarks WHERE import_batch_id = ?1", params![batch_id])?;
+            // Detach any non-batch bookmarks and non-batch subfolders referencing folders in this batch
+            // so ON DELETE CASCADE / SET NULL never removes pre-existing user items.
+            self.conn.execute(
+                "UPDATE bookmarks
+                    SET folder_id = NULL
+                  WHERE folder_id IN (SELECT id FROM bookmark_folders WHERE import_batch_id = ?1)
+                    AND COALESCE(import_batch_id, '') <> ?1",
+                params![batch_id],
+            )?;
+            self.conn.execute(
+                "UPDATE bookmark_folders
+                    SET parent_id = NULL
+                  WHERE parent_id IN (SELECT id FROM bookmark_folders WHERE import_batch_id = ?1)
+                    AND COALESCE(import_batch_id, '') <> ?1",
+                params![batch_id],
+            )?;
+            // Count before deleting because SQLite's sqlite3_changes() does not count
+            // child rows removed via ON DELETE CASCADE.
+            out.folders_deleted = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM bookmark_folders WHERE import_batch_id = ?1",
+                    params![batch_id],
+                    |r| r.get::<_, i64>(0),
+                )?
+                .max(0) as usize;
+            self.conn.execute("DELETE FROM bookmark_folders WHERE import_batch_id = ?1", params![batch_id])?;
+            out.history_deleted =
+                self.conn.execute("DELETE FROM history WHERE import_batch_id = ?1", params![batch_id])?;
+            self.conn.execute("DELETE FROM import_batches WHERE id = ?1", params![batch_id])?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                if let Err(e) = self.conn.execute_batch("COMMIT") {
+                    tracing::warn!("undo_import_batch COMMIT failed: {e}");
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    return UndoImportResult { batch_id: batch_id.to_string(), ..Default::default() };
+                }
+                self.shrink_memory();
+                out
+            }
+            Err(e) => {
+                tracing::warn!("undo_import_batch failed for '{batch_id}': {e}");
+                let _ = self.conn.execute_batch("ROLLBACK");
+                UndoImportResult { batch_id: batch_id.to_string(), ..Default::default() }
+            }
+        }
     }
 
     /// Batch-import bookmarks inside one transaction, deduplicating by URL.
@@ -676,7 +1319,10 @@ impl Store {
             }
         }
         if what.bookmarks {
-            self.conn.execute("DELETE FROM bookmarks", [])?;
+            self.clear_all_bookmarks()?;
+        }
+        if what.bookmarks && what.history && what.since.is_none() {
+            self.conn.execute("DELETE FROM import_batches", [])?;
         }
         // Give the space back and keep the WAL from growing.
         self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")?;
@@ -715,6 +1361,8 @@ pub enum Query {
     FaviconKeys {
         origins: Vec<String>,
     },
+    BookmarkFolders,
+    LatestImportBatch,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -755,6 +1403,17 @@ pub enum Answer {
         bookmarks_skipped: usize,
         history_imported: usize,
     },
+    BookmarkFolders(Vec<BookmarkFolder>),
+    LatestImportBatch(Option<ImportBatchSummary>),
+    ImportBatchV3 {
+        batch_id: String,
+        bookmarks_added: usize,
+        folders_added: usize,
+        duplicates_skipped: usize,
+        history_added: usize,
+        history_skipped: usize,
+    },
+    ImportUndone(UndoImportResult),
     Cleared,
 }
 
@@ -838,6 +1497,43 @@ pub enum Job {
         tag: Tag,
         bookmarks: Vec<(String, String, i64)>,
         history: Vec<(String, String, i64, i64)>,
+    },
+    CreateBookmarkFolder {
+        tag: Tag,
+        name: String,
+        parent_id: Option<i64>,
+        is_toolbar: bool,
+    },
+    RenameBookmarkFolder {
+        id: i64,
+        name: String,
+    },
+    DeleteBookmarkFolder {
+        id: i64,
+    },
+    MoveBookmarkToFolder {
+        id: i64,
+        folder_id: Option<i64>,
+    },
+    MoveBookmarkUrlToFolder {
+        url: String,
+        folder_id: Option<i64>,
+    },
+    /// Schema v3 batch import preserving nested folders, duplicate policy, and batch undo metadata.
+    ImportBatchV3 {
+        tag: Tag,
+        batch_id: String,
+        source_name: String,
+        folders: Vec<ImportFolder>,
+        bookmarks: Vec<ImportBookmark>,
+        history: Vec<HistoryEntry>,
+        duplicate_policy: DuplicatePolicy,
+        quick_links_count: usize,
+        search_engines_count: usize,
+    },
+    UndoImportBatch {
+        tag: Tag,
+        batch_id: String,
     },
     /// Atomic file write (config.json / session.json).
     SaveFile {
@@ -998,6 +1694,8 @@ fn handle(
                     }
                     Answer::FaviconKeys(out)
                 }
+                Query::BookmarkFolders => Answer::BookmarkFolders(store.list_bookmark_folders()),
+                Query::LatestImportBatch => Answer::LatestImportBatch(store.latest_import_batch()),
             };
             sink(StorageEvent { tag, answer });
         }
@@ -1068,6 +1766,83 @@ fn handle(
                     history_imported: hist_in,
                 },
             });
+        }
+        Job::CreateBookmarkFolder { tag, name, parent_id, is_toolbar } => {
+            let _ = store.create_bookmark_folder(&name, parent_id, is_toolbar);
+            sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            sink(StorageEvent { tag, answer: Answer::BookmarkFolders(store.list_bookmark_folders()) });
+        }
+        Job::RenameBookmarkFolder { id, name } => {
+            if store.rename_bookmark_folder(id, &name) {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+        }
+        Job::DeleteBookmarkFolder { id } => {
+            if store.delete_bookmark_folder(id) {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+        }
+        Job::MoveBookmarkToFolder { id, folder_id } => {
+            if store.move_bookmark_to_folder(id, folder_id) {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+        }
+        Job::MoveBookmarkUrlToFolder { url, folder_id } => {
+            if store.move_bookmark_url_to_folder(&url, folder_id) {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+        }
+        Job::ImportBatchV3 {
+            tag,
+            batch_id,
+            source_name,
+            folders,
+            bookmarks,
+            history,
+            duplicate_policy,
+            quick_links_count,
+            search_engines_count,
+        } => {
+            let (bm_added, folders_added, duplicates_skipped) =
+                store.import_bookmarks_with_folders(&folders, &bookmarks, &batch_id, duplicate_policy);
+            let (hist_added, hist_skipped) =
+                store.import_history_with_batch_policy(&history, Some(&batch_id), duplicate_policy);
+            if !batch_id.is_empty()
+                && (bm_added > 0 || folders_added > 0 || hist_added > 0 || quick_links_count > 0 || search_engines_count > 0)
+            {
+                store.record_import_batch(&ImportBatchSummary {
+                    id: batch_id.clone(),
+                    source_name,
+                    created_at: now,
+                    bookmarks_count: bm_added,
+                    folders_count: folders_added,
+                    history_count: hist_added,
+                    quick_links_count,
+                    search_engines_count,
+                });
+            }
+            if bm_added > 0 || folders_added > 0 {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+            store.shrink_memory();
+            sink(StorageEvent {
+                tag,
+                answer: Answer::ImportBatchV3 {
+                    batch_id,
+                    bookmarks_added: bm_added,
+                    folders_added,
+                    duplicates_skipped,
+                    history_added: hist_added,
+                    history_skipped: hist_skipped,
+                },
+            });
+        }
+        Job::UndoImportBatch { tag, batch_id } => {
+            let undone = store.undo_import_batch(&batch_id);
+            if undone.bookmarks_deleted > 0 || undone.folders_deleted > 0 {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+            sink(StorageEvent { tag, answer: Answer::ImportUndone(undone) });
         }
         Job::LoadFavicon { .. } | Job::SaveFile { .. } | Job::Shutdown => {}
     }
@@ -1299,5 +2074,174 @@ mod tests {
         h.send(Job::SaveFile { path: file.clone(), bytes: b"{}".to_vec() });
         worker.shutdown();
         assert_eq!(std::fs::read(&file).unwrap(), b"{}", "pending writes are flushed on shutdown");
+    }
+
+    #[test]
+    fn schema_v2_upgrades_to_v3_without_data_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy_v2.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE history (
+                     id INTEGER PRIMARY KEY,
+                     url TEXT NOT NULL UNIQUE,
+                     title TEXT NOT NULL DEFAULT '',
+                     visit_count INTEGER NOT NULL DEFAULT 1,
+                     last_visit INTEGER NOT NULL);
+                 CREATE INDEX history_last_visit ON history(last_visit DESC);
+                 CREATE TABLE bookmarks (
+                     id INTEGER PRIMARY KEY,
+                     url TEXT NOT NULL UNIQUE,
+                     title TEXT NOT NULL DEFAULT '',
+                     added_at INTEGER NOT NULL,
+                     position INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE zoom (host TEXT PRIMARY KEY, level REAL NOT NULL);
+                 CREATE TABLE favicons (origin TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, mime TEXT NOT NULL, data BLOB NOT NULL, fetched_at INTEGER NOT NULL);
+                 CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, file_name TEXT NOT NULL, state TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0, total INTEGER, started_at INTEGER NOT NULL, finished_at INTEGER);
+                 INSERT INTO history (url, title, visit_count, last_visit) VALUES ('https://old.example/', 'Old Site', 7, 1000);
+                 INSERT INTO bookmarks (url, title, added_at, position) VALUES ('https://saved.example/', 'Saved', 500, 1);
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 3);
+        let h = s.history("", 10, 0).unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].url, "https://old.example/");
+        assert_eq!(h[0].visit_count, 7);
+        let b = s.bookmarks("").unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].url, "https://saved.example/");
+        assert_eq!(b[0].folder_id, None);
+        assert!(s.list_bookmark_folders().is_empty());
+        assert!(s.latest_import_batch().is_none());
+        // Re-opening must be idempotent.
+        drop(s);
+        let s2 = Store::open(&path).unwrap();
+        assert_eq!(s2.bookmarks("").unwrap().len(), 1);
+        assert_eq!(s2.history_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn bookmark_folder_crud_and_move() {
+        let s = store();
+        let root = s.create_bookmark_folder("Dev", None, true).unwrap();
+        assert!(root.is_toolbar);
+        assert_eq!(root.parent_id, None);
+        let child = s.create_bookmark_folder("Rust", Some(root.id), false).unwrap();
+        assert_eq!(child.parent_id, Some(root.id));
+        assert!(s.rename_bookmark_folder(child.id, "Rust Lang"));
+        assert!(!s.rename_bookmark_folder(child.id, "   "));
+
+        let (same_id, created) = s.ensure_bookmark_folder("Dev", None, true, Some("b1")).unwrap();
+        assert_eq!(same_id, root.id);
+        assert!(!created);
+
+        s.add_bookmark("https://rust-lang.org/", "Rust", 10).unwrap();
+        let bm_id = s.bookmark_id_by_url("https://rust-lang.org/").unwrap();
+        assert!(s.move_bookmark_to_folder(bm_id, Some(child.id)));
+        assert_eq!(s.bookmarks("").unwrap()[0].folder_id, Some(child.id));
+
+        // Deleting root cascades to child folder and sets bookmark folder_id = NULL.
+        assert!(s.delete_bookmark_folder(root.id));
+        assert!(s.list_bookmark_folders().is_empty());
+        let bms = s.bookmarks("").unwrap();
+        assert_eq!(bms.len(), 1);
+        assert_eq!(bms[0].folder_id, None);
+    }
+
+    #[test]
+    fn import_folders_duplicate_policies_and_undo() {
+        let s = store();
+        // Pre-existing user data that must survive undo.
+        let user_folder = s.create_bookmark_folder("My Folder", None, false).unwrap();
+        s.add_bookmark_in_folder("https://existing.example/", "Old Title", 10, Some(user_folder.id)).unwrap();
+        s.record_visit("https://keep-hist.example/", "Keep", 50).unwrap();
+
+        let folders = vec![
+            ImportFolder { parent_index: None, name: "Bookmarks bar".into(), is_toolbar: true },
+            ImportFolder { parent_index: Some(0), name: "Work".into(), is_toolbar: false },
+            ImportFolder { parent_index: None, name: "My Folder".into(), is_toolbar: false },
+        ];
+        let bms = vec![
+            ImportBookmark { url: "https://existing.example/".into(), title: "New Title".into(), added_at: 20, folder_index: Some(1) },
+            ImportBookmark { url: "https://new1.example/".into(), title: "New 1".into(), added_at: 21, folder_index: Some(1) },
+            ImportBookmark { url: "https://new2.example/".into(), title: "New 2".into(), added_at: 22, folder_index: Some(2) },
+        ];
+
+        // First import with Skip keeps existing bookmark title/folder unchanged.
+        let (added, folders_added, skipped) = s.import_bookmarks_with_folders(&folders, &bms, "batch-1", DuplicatePolicy::Skip);
+        assert_eq!(added, 2);
+        assert_eq!(folders_added, 2, "My Folder is reused and not re-created");
+        assert_eq!(skipped, 1);
+
+        let existing = s.bookmarks("existing.example").unwrap();
+        assert_eq!(existing[0].title, "Old Title");
+        assert_eq!(existing[0].folder_id, Some(user_folder.id));
+
+        let hist_items = vec![
+            HistoryEntry { url: "https://hist-new.example/".into(), title: "Hist New".into(), visit_count: 4, last_visit: 90, favicon: None },
+            HistoryEntry { url: "https://keep-hist.example/".into(), title: "Keep Alt".into(), visit_count: 9, last_visit: 100, favicon: None },
+        ];
+        let (h_added, h_skipped) = s.import_history_with_batch(&hist_items, Some("batch-1"));
+        assert_eq!(h_added, 1);
+        assert_eq!(h_skipped, 1);
+
+        s.record_import_batch(&ImportBatchSummary {
+            id: "batch-1".into(),
+            source_name: "Chrome".into(),
+            created_at: 200,
+            bookmarks_count: added,
+            folders_count: folders_added,
+            history_count: h_added,
+            quick_links_count: 0,
+            search_engines_count: 0,
+        });
+        assert_eq!(s.latest_import_batch().unwrap().id, "batch-1");
+
+        // User creates a subfolder inside an imported folder and moves their own bookmark into it.
+        let bar_id = s.list_bookmark_folders().into_iter().find(|f| f.name == "Bookmarks bar").unwrap().id;
+        let user_sub = s.create_bookmark_folder("User Sub", Some(bar_id), false).unwrap();
+
+        // Undo removes 100% of batch-1 folders, bookmarks, and history while preserving user data & subfolder.
+        let undone = s.undo_import_batch("batch-1");
+        assert_eq!(undone.bookmarks_deleted, 2);
+        assert_eq!(undone.folders_deleted, 2);
+        assert_eq!(undone.history_deleted, 1);
+        assert!(s.latest_import_batch().is_none());
+        let rem_bms = s.bookmarks("").unwrap();
+        assert_eq!(rem_bms.len(), 1);
+        assert_eq!(rem_bms[0].url, "https://existing.example/");
+        let rem_folders: Vec<String> = s.list_bookmark_folders().into_iter().map(|f| f.name).collect();
+        assert!(rem_folders.contains(&"My Folder".to_string()));
+        assert!(rem_folders.contains(&"User Sub".to_string()));
+        assert_eq!(s.list_bookmark_folders().into_iter().find(|f| f.id == user_sub.id).unwrap().parent_id, None);
+        assert_eq!(s.history_count().unwrap(), 1);
+
+        // Merge policy updates title and folder of existing bookmark.
+        let (m_added, _, m_skipped) = s.import_bookmarks_with_folders(
+            &folders[..2],
+            &[bms[0].clone()],
+            "batch-2",
+            DuplicatePolicy::Merge,
+        );
+        assert_eq!(m_added, 0);
+        assert_eq!(m_skipped, 0);
+        let merged = s.bookmarks("existing.example").unwrap();
+        assert_eq!(merged[0].title, "New Title");
+        assert_ne!(merged[0].folder_id, Some(user_folder.id));
+    }
+
+    #[test]
+    fn clear_bookmarks_also_clears_folders() {
+        let s = store();
+        let f = s.create_bookmark_folder("Temp", None, false).unwrap();
+        s.add_bookmark_in_folder("https://t.example/", "T", 1, Some(f.id)).unwrap();
+        s.clear(ClearSelection { bookmarks: true, ..Default::default() }).unwrap();
+        assert!(s.bookmarks("").unwrap().is_empty());
+        assert!(s.list_bookmark_folders().is_empty());
     }
 }

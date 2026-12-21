@@ -1,8 +1,8 @@
 // The overlay view: one small privileged page that renders whichever panel
-// Rust asks for (address bar suggestions, find bar, bookmark / blocker /
-// downloads popovers). Rust pushes content with window.ov.show(); the page
-// lays it out at the given width and reports its height, and only then is
-// the view placed and shown.
+// Rust asks for (address bar suggestions, find bar, tab search, hover card,
+// bookmark / blocker / downloads popovers). Rust pushes content with
+// window.ov.show(); the page lays it out at the given width and reports its
+// height, and only then is the view placed and shown.
 (function () {
   "use strict";
 
@@ -16,9 +16,28 @@
   var width = 320;
   var selected = -1; // highlighted suggestion
   var findTimer = null;
+  var tabSearchTimer = null;
   var lastHeight = 0;
   var shieldRefs = null;
   var dlRefs = null;
+  var tsRefs = null;
+
+  var GROUP_COLORS = {
+    blue: true,
+    purple: true,
+    pink: true,
+    red: true,
+    orange: true,
+    yellow: true,
+    green: true,
+    teal: true,
+    gray: true,
+  };
+
+  function groupColorVar(color) {
+    var key = typeof color === "string" ? color.toLowerCase() : "";
+    return "var(--group-" + (GROUP_COLORS[key] ? key : "gray") + ")";
+  }
 
   function icon(name) {
     var node = icons.querySelector('[data-icon="' + name + '"]');
@@ -42,6 +61,12 @@
     return b;
   }
 
+  function triggerPopEnter() {
+    panel.classList.remove("mb-pop-enter");
+    void panel.offsetWidth;
+    panel.classList.add("mb-pop-enter");
+  }
+
   // Explicit close (Escape, a button): the keyboard goes back to the page.
   function close() {
     current = null; // the blur that follows must not act on this panel
@@ -54,9 +79,9 @@
 
   function report() {
     if (!current) return;
-    // getBoundingClientRect forces layout, so this also works while the
-    // view is still hidden (no animation frames run there).
-    var h = Math.ceil(panel.getBoundingClientRect().height);
+    // offsetHeight returns the untransformed layout height (unaffected by
+    // .mb-pop-enter scale) and still forces layout while the view is hidden.
+    var h = Math.ceil(panel.offsetHeight || panel.getBoundingClientRect().height);
     if (h > 0 && h !== lastHeight) {
       lastHeight = h;
       MB.send({ cmd: "overlaySize", height: h });
@@ -101,6 +126,7 @@
         if (item.favicon && MB.isInternal(item.favicon)) {
           var img = new Image();
           img.alt = "";
+          img.decoding = "async";
           img.addEventListener("load", function () { img.classList.add("loaded"); });
           img.addEventListener("error", function () { img.remove(); });
           img.src = item.favicon;
@@ -188,7 +214,7 @@
     findInput.select();
   }
 
-  function setFindCount(total, current) {
+  function setFindCount(total, currentCount) {
     if (!findCount) return;
     var hasText = findInput && findInput.value.length > 0;
     if (!hasText) {
@@ -198,7 +224,7 @@
       findCount.textContent = MB.t("overlay.findNone");
       findCount.classList.add("none");
     } else {
-      findCount.textContent = MB.t("overlay.findCount", { current: current, total: total });
+      findCount.textContent = MB.t("overlay.findCount", { current: currentCount, total: total });
       findCount.classList.remove("none");
     }
   }
@@ -335,13 +361,34 @@
 
     var blockedPageEl = null;
     var blockedTotalEl = null;
+    var blockedNetEl = null;
+    var blockedCosEl = null;
     if (m.state === "on") {
       var stat = el("div", "shield-stat");
       blockedPageEl = el("strong", "", MB.plural("overlay.shieldBlocked", content.blockedPage || 0));
       blockedTotalEl = el("span", "", MB.t("overlay.shieldSession", { count: content.blockedTotal || 0 }));
+      var breakdown = el("div", "shield-breakdown");
+      var netRow = el("div", "shield-break-row");
+      netRow.appendChild(el("span", "", MB.t("overlay.blockedNetwork")));
+      blockedNetEl = el("b", "", String(content.blockedNetwork || 0));
+      netRow.appendChild(blockedNetEl);
+      var cosRow = el("div", "shield-break-row");
+      cosRow.appendChild(el("span", "", MB.t("overlay.blockedCosmetic")));
+      blockedCosEl = el("b", "", String(content.blockedCosmetic || 0));
+      cosRow.appendChild(blockedCosEl);
+      breakdown.appendChild(netRow);
+      breakdown.appendChild(cosRow);
       stat.appendChild(blockedPageEl);
       stat.appendChild(blockedTotalEl);
+      stat.appendChild(breakdown);
       panel.appendChild(stat);
+    }
+
+    if (m.state === "on" && m.host) {
+      panel.appendChild(button("btn shield-reload-btn", MB.t("overlay.reloadUnprotected"), function () {
+        MB.send({ cmd: "reloadWithoutProtections" });
+        close();
+      }));
     }
 
     if (m.activeProtections.length) {
@@ -396,6 +443,8 @@
       statusEl: statusEl,
       blockedPageEl: blockedPageEl,
       blockedTotalEl: blockedTotalEl,
+      blockedNetEl: blockedNetEl,
+      blockedCosEl: blockedCosEl,
       toggles: toggles,
     };
   }
@@ -411,6 +460,14 @@
       var totalText = MB.t("overlay.shieldSession", { count: content.blockedTotal || 0 });
       if (shieldRefs.blockedPageEl.textContent !== pageText) shieldRefs.blockedPageEl.textContent = pageText;
       if (shieldRefs.blockedTotalEl.textContent !== totalText) shieldRefs.blockedTotalEl.textContent = totalText;
+    }
+    if (shieldRefs.blockedNetEl) {
+      var netText = String(content.blockedNetwork || 0);
+      if (shieldRefs.blockedNetEl.textContent !== netText) shieldRefs.blockedNetEl.textContent = netText;
+    }
+    if (shieldRefs.blockedCosEl) {
+      var cosText = String(content.blockedCosmetic || 0);
+      if (shieldRefs.blockedCosEl.textContent !== cosText) shieldRefs.blockedCosEl.textContent = cosText;
     }
     for (var i = 0; i < shieldRefs.toggles.length; i++) {
       var t = shieldRefs.toggles[i];
@@ -525,16 +582,373 @@
   }
 
   // ------------------------------------------------------------------
+  // Tab Search popover
+  // ------------------------------------------------------------------
+
+  function buildTabIcon(item) {
+    var wrap = el("span", "ts-icon");
+    if (MB.isInternal(item.url)) {
+      wrap.classList.add("internal");
+      wrap.appendChild(icon("diamond"));
+      return wrap;
+    }
+    var letter = MB.monogram(item.title, item.url);
+    wrap.style.setProperty("--hue", String(MB.hueFor(MB.hostOf(item.url) || letter)));
+    wrap.appendChild(el("span", "ts-mono", letter));
+    if (item.favicon && MB.isInternal(item.favicon)) {
+      wrap.classList.add("has-img");
+      var img = new Image();
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("load", function () {
+        img.classList.add("loaded");
+        wrap.classList.add("img-ok");
+      });
+      img.addEventListener("error", function () {
+        wrap.classList.remove("has-img");
+        img.remove();
+      });
+      img.src = item.favicon;
+      wrap.appendChild(img);
+    }
+    return wrap;
+  }
+
+  function renderTabSearchResults(content) {
+    if (!tsRefs) return;
+    var container = tsRefs.results;
+    container.textContent = "";
+    var entries = [];
+    var open = Array.isArray(content.open) ? content.open : [];
+    var closed = Array.isArray(content.closed) ? content.closed : [];
+
+    if (!open.length && !closed.length) {
+      container.appendChild(el("p", "empty", MB.t("overlay.tabSearchEmpty")));
+      tsRefs.items = entries;
+      tsRefs.selected = -1;
+      return;
+    }
+
+    if (open.length) {
+      var openSection = el("div", "ts-section");
+      var openHead = el("div", "ts-section-head");
+      openHead.appendChild(el("span", "ov-section-title", MB.t("overlay.tabSearchOpen")));
+      openHead.appendChild(el("span", "ts-section-count", String(open.length)));
+      openSection.appendChild(openHead);
+
+      open.forEach(function (tab) {
+        var row = el("div", "ts-row");
+        row.setAttribute("role", "option");
+        if (tab.active) row.classList.add("active");
+        if (tab.sleeping) row.classList.add("sleeping");
+
+        row.appendChild(buildTabIcon(tab));
+
+        var body = el("div", "ts-body");
+        var top = el("div", "ts-top");
+        if (tab.active) top.appendChild(el("span", "ts-active-dot"));
+
+        var titleText = tab.title || displayUrl(tab.url) || MB.t("chrome.untitled");
+        top.appendChild(el("span", "ts-title", titleText));
+
+        if (tab.groupName || tab.groupColor) {
+          var pill = el("span", "ts-group");
+          var dot = el("span", "ts-group-dot");
+          dot.style.setProperty("--ts-group-color", groupColorVar(tab.groupColor));
+          pill.appendChild(dot);
+          pill.appendChild(el("span", "ts-group-name", tab.groupName || MB.t("tabs.groupDefaultName")));
+          top.appendChild(pill);
+        }
+
+        body.appendChild(top);
+        var urlText = displayUrl(tab.url);
+        if (urlText) body.appendChild(el("span", "ts-url", urlText));
+        row.appendChild(body);
+
+        var meta = el("div", "ts-meta");
+        if (tab.sleeping) {
+          var sleepBadge = el("span", "ts-state-icon");
+          sleepBadge.title = MB.t("chrome.sleepingTab");
+          sleepBadge.setAttribute("aria-label", sleepBadge.title);
+          sleepBadge.appendChild(icon("moon"));
+          meta.appendChild(sleepBadge);
+        }
+        if (tab.muted) {
+          var muteBadge = el("span", "ts-state-icon");
+          muteBadge.title = MB.t("chrome.muted");
+          muteBadge.setAttribute("aria-label", muteBadge.title);
+          muteBadge.appendChild(icon("muted"));
+          meta.appendChild(muteBadge);
+        } else if (tab.playingAudio || tab.audio) {
+          var audioBadge = el("span", "ts-state-icon audio");
+          audioBadge.title = MB.t("chrome.playingAudio");
+          audioBadge.setAttribute("aria-label", audioBadge.title);
+          audioBadge.appendChild(icon("audio"));
+          meta.appendChild(audioBadge);
+        }
+
+        var closeBtn = el("button", "ts-close");
+        closeBtn.type = "button";
+        closeBtn.tabIndex = -1;
+        closeBtn.title = MB.t("chrome.closeTab");
+        closeBtn.setAttribute("aria-label", closeBtn.title);
+        closeBtn.appendChild(icon("close"));
+        closeBtn.addEventListener("mousedown", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        closeBtn.addEventListener("click", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          MB.send({ cmd: "closeTab", id: tab.id });
+        });
+        meta.appendChild(closeBtn);
+        row.appendChild(meta);
+
+        var idx = entries.length;
+        row.dataset.index = String(idx);
+        row.addEventListener("click", function (e) {
+          if (e.target && e.target.closest && e.target.closest(".ts-close")) return;
+          MB.send({ cmd: "activateTab", id: tab.id });
+          close();
+        });
+
+        openSection.appendChild(row);
+        entries.push({ kind: "open", id: tab.id, row: row });
+      });
+
+      container.appendChild(openSection);
+    }
+
+    if (closed.length) {
+      var closedSection = el("div", "ts-section");
+      var closedHead = el("div", "ts-section-head");
+      closedHead.appendChild(el("span", "ov-section-title", MB.t("overlay.tabSearchClosed")));
+      closedHead.appendChild(el("span", "ts-section-count", String(closed.length)));
+      closedSection.appendChild(closedHead);
+
+      closed.forEach(function (item) {
+        var row = el("div", "ts-row closed");
+        row.setAttribute("role", "option");
+
+        var iconWrap = el("span", "ts-icon closed");
+        iconWrap.appendChild(icon("clock"));
+        row.appendChild(iconWrap);
+
+        var body = el("div", "ts-body");
+        var top = el("div", "ts-top");
+        var titleText = item.title || displayUrl(item.url) || MB.t("chrome.untitled");
+        top.appendChild(el("span", "ts-title", titleText));
+        body.appendChild(top);
+        var urlText = displayUrl(item.url);
+        if (urlText) body.appendChild(el("span", "ts-url", urlText));
+        row.appendChild(body);
+
+        var idx = entries.length;
+        row.dataset.index = String(idx);
+        row.addEventListener("click", function () {
+          MB.send({ cmd: "reopenClosedAt", index: item.index });
+          close();
+        });
+
+        closedSection.appendChild(row);
+        entries.push({ kind: "closed", index: item.index, row: row });
+      });
+
+      container.appendChild(closedSection);
+    }
+
+    tsRefs.items = entries;
+    var nextQuery = typeof content.query === "string" ? content.query : "";
+    var queryChanged = tsRefs.lastQuery !== nextQuery;
+    tsRefs.lastQuery = nextQuery;
+    var nextSel = (queryChanged || tsRefs.selected < 0)
+      ? 0
+      : Math.min(tsRefs.selected, entries.length - 1);
+    selectTabSearch(nextSel, false);
+  }
+
+  function selectTabSearch(index, scroll) {
+    if (!tsRefs) return;
+    tsRefs.selected = index;
+    for (var i = 0; i < tsRefs.items.length; i++) {
+      var isSel = i === index;
+      var row = tsRefs.items[i].row;
+      row.classList.toggle("selected", isSel);
+      row.setAttribute("aria-selected", isSel ? "true" : "false");
+      if (isSel && scroll && typeof row.scrollIntoView === "function") {
+        row.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function moveTabSearch(delta) {
+    if (!tsRefs || !tsRefs.items.length) return;
+    var count = tsRefs.items.length;
+    var next = tsRefs.selected < 0
+      ? (delta > 0 ? 0 : count - 1)
+      : (tsRefs.selected + delta + count) % count;
+    selectTabSearch(next, true);
+  }
+
+  function activateTabSearchSelection() {
+    if (!tsRefs || !tsRefs.items.length) return;
+    var entry = tsRefs.items[tsRefs.selected >= 0 ? tsRefs.selected : 0];
+    if (!entry) return;
+    if (entry.kind === "open") {
+      MB.send({ cmd: "activateTab", id: entry.id });
+      close();
+    } else if (entry.kind === "closed") {
+      MB.send({ cmd: "reopenClosedAt", index: entry.index });
+      close();
+    }
+  }
+
+  function renderTabSearch(content) {
+    var searchBar = el("div", "ts-search");
+    searchBar.appendChild(icon("search"));
+
+    var input = el("input", "ts-input");
+    input.type = "text";
+    input.spellcheck = false;
+    input.setAttribute("autocomplete", "off");
+    input.placeholder = MB.t("overlay.tabSearchPlaceholder");
+    input.setAttribute("aria-label", MB.t("overlay.tabSearchTitle"));
+    input.value = typeof content.query === "string" ? content.query : "";
+    input.addEventListener("input", function () {
+      clearTimeout(tabSearchTimer);
+      var q = input.value;
+      tabSearchTimer = setTimeout(function () {
+        MB.send({ cmd: "searchTabs", query: q });
+      }, 60);
+    });
+    searchBar.appendChild(input);
+
+    var results = el("div", "ts-results");
+    results.setAttribute("role", "listbox");
+
+    panel.appendChild(searchBar);
+    panel.appendChild(results);
+
+    tsRefs = {
+      input: input,
+      results: results,
+      items: [],
+      selected: -1,
+      lastQuery: input.value,
+    };
+
+    renderTabSearchResults(content);
+
+    setTimeout(function () {
+      if (tsRefs && tsRefs.input) tsRefs.input.focus();
+    }, 0);
+  }
+
+  function patchTabSearch(content, forceReport) {
+    if (!tsRefs) return false;
+    if (content.appearance) MB.applyAppearance(content.appearance);
+    if (typeof content.width === "number" && content.width > 0 && content.width !== width) {
+      width = content.width;
+      panel.style.width = width + "px";
+    }
+    // Preserve typed text, caret position and focus while user is typing.
+    if (
+      document.activeElement !== tsRefs.input &&
+      typeof content.query === "string" &&
+      tsRefs.input.value !== content.query
+    ) {
+      tsRefs.input.value = content.query;
+    }
+    renderTabSearchResults(content);
+    current = content;
+    if (forceReport) lastHeight = 0;
+    report();
+    return true;
+  }
+
+  // ------------------------------------------------------------------
+  // Tab Hover Card
+  // ------------------------------------------------------------------
+
+  function renderHoverCard(content) {
+    if (content.groupName || content.groupColor) {
+      var pill = el("div", "hc-group");
+      var dot = el("span", "hc-group-dot");
+      dot.style.setProperty("--hc-group-color", groupColorVar(content.groupColor));
+      pill.appendChild(dot);
+      pill.appendChild(el("span", "hc-group-name", content.groupName || MB.t("tabs.groupDefaultName")));
+      panel.appendChild(pill);
+    }
+
+    var titleText = content.title || displayUrl(content.url) || MB.t("chrome.untitled");
+    panel.appendChild(el("div", "hc-title", titleText));
+
+    var urlText = displayUrl(content.url);
+    if (urlText) {
+      panel.appendChild(el("div", "hc-url", urlText));
+    }
+
+    var isSleeping = content.state === "sleeping" || !!content.sleeping;
+    var isActive = content.state === "active" || !!content.active;
+    var hasMemory = typeof content.memoryMb === "number" && isFinite(content.memoryMb);
+
+    var statusText;
+    var dotClass = "hc-status-dot";
+    if (isSleeping) {
+      statusText = MB.t("overlay.hoverSleeping");
+      dotClass += " is-sleeping";
+    } else if (hasMemory) {
+      statusText = MB.t("overlay.hoverMemory", { mb: Math.round(content.memoryMb) });
+      dotClass += isActive ? " is-active" : " is-bg";
+    } else if (isActive) {
+      statusText = MB.t("overlay.hoverActive");
+      dotClass += " is-active";
+    } else {
+      statusText = MB.t("overlay.hoverBackground");
+      dotClass += " is-bg";
+    }
+
+    var footer = el("div", "hc-footer");
+    footer.appendChild(el("span", dotClass));
+    footer.appendChild(el("span", "hc-status-text", statusText));
+
+    if (content.muted) {
+      var muteWrap = el("span", "hc-audio-icon");
+      muteWrap.appendChild(icon("muted"));
+      footer.appendChild(muteWrap);
+    } else if (content.audio || content.playingAudio) {
+      var audioWrap = el("span", "hc-audio-icon");
+      audioWrap.appendChild(icon("audio"));
+      footer.appendChild(audioWrap);
+    }
+
+    panel.appendChild(footer);
+  }
+
+  // ------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------
 
   function render(content) {
     clearTimeout(findTimer);
     findTimer = null;
+    clearTimeout(tabSearchTimer);
+    tabSearchTimer = null;
+
+    var prevPanel = (!panel.hidden && current) ? current.panel : null;
+    var shouldAnimate = !prevPanel || prevPanel !== content.panel;
+
     current = content;
     if (content.appearance) MB.applyAppearance(content.appearance);
-    if (typeof content.width === "number" && content.width > 0) width = content.width;
-    panel.style.width = width + "px";
+    var panelWidth = width;
+    if (typeof content.width === "number" && content.width > 0) {
+      width = content.width;
+      panelWidth = width;
+    } else if (content.panel === "hoverCard") {
+      panelWidth = 260;
+    }
+    panel.style.width = panelWidth + "px";
     panel.textContent = "";
     panel.dataset.panel = content.panel || "";
     delete panel.dataset.state;
@@ -542,15 +956,20 @@
     findCount = null;
     shieldRefs = null;
     dlRefs = null;
+    tsRefs = null;
+
     switch (content.panel) {
       case "suggestions": renderSuggestions(content); break;
       case "find": renderFind(content); break;
       case "bookmark": renderBookmark(content); break;
       case "shield": renderShield(content); break;
       case "downloads": renderDownloads(content); break;
+      case "tabSearch": renderTabSearch(content); break;
+      case "hoverCard": renderHoverCard(content); break;
       default: return;
     }
     panel.hidden = false;
+    if (shouldAnimate) triggerPopEnter();
     lastHeight = 0;
     report();
   }
@@ -567,6 +986,10 @@
         input.focus();
         input.select();
       }
+    } else if (current.panel === "tabSearch" && tsRefs && tsRefs.input) {
+      if (document.activeElement !== tsRefs.input) {
+        tsRefs.input.focus();
+      }
     }
   }
   window.addEventListener("focus", refocus);
@@ -576,7 +999,7 @@
   window.addEventListener("blur", function () {
     if (!current) return;
     var p = current.panel;
-    if (p === "bookmark" || p === "shield" || p === "downloads") {
+    if (p === "bookmark" || p === "shield" || p === "downloads" || p === "tabSearch") {
       if (p === "bookmark") {
         var input = panel.querySelector("input");
         if (input) MB.send({ cmd: "saveBookmark", title: input.value });
@@ -587,6 +1010,26 @@
   });
 
   window.addEventListener("keydown", function (e) {
+    if (current && current.panel === "tabSearch" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        moveTabSearch(1);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        moveTabSearch(-1);
+        return;
+      }
+      if (e.key === "Enter") {
+        if (!(e.target && e.target.closest && e.target.closest(".ts-close"))) {
+          e.preventDefault();
+          activateTabSearchSelection();
+          return;
+        }
+      }
+    }
+
     var action = mbResolveShortcut(e, MB.isMac);
     if (!action) return;
     if (action === "escape") {
@@ -611,7 +1054,16 @@
 
   window.ov = {
     show: function (content) {
-      if (content && typeof content === "object") render(content);
+      if (!content || typeof content !== "object") return;
+      if (
+        content.panel === "tabSearch" &&
+        current &&
+        current.panel === "tabSearch" &&
+        patchTabSearch(content, true)
+      ) {
+        return;
+      }
+      render(content);
     },
     // Fresh data for the panel on screen (keeps focus and typed text).
     update: function (content) {
@@ -620,31 +1072,50 @@
       if (content.panel === "bookmark") return; // never overwrite typing
       if (content.panel === "shield" && patchShield(content)) return;
       if (content.panel === "downloads" && patchDownloads(content)) return;
+      if (content.panel === "tabSearch" && patchTabSearch(content, false)) return;
       render(content);
     },
     hide: function () {
       clearTimeout(findTimer);
       findTimer = null;
+      clearTimeout(tabSearchTimer);
+      tabSearchTimer = null;
       current = null;
+      panel.classList.remove("mb-pop-enter");
       panel.hidden = true;
       panel.textContent = "";
       findInput = null;
       findCount = null;
       shieldRefs = null;
       dlRefs = null;
+      tsRefs = null;
       selected = -1;
       lastHeight = 0;
     },
     setLocale: function (strings, meta) {
       MB.setLocale(strings, meta);
       if (!current) return;
+      var tsCursor = null;
       if (current.panel === "find" && findInput) {
         current = Object.assign({}, current, { text: findInput.value });
       } else if (current.panel === "bookmark") {
         var inp = panel.querySelector("input");
         if (inp) current = Object.assign({}, current, { title: inp.value });
+      } else if (current.panel === "tabSearch" && tsRefs && tsRefs.input) {
+        tsCursor = {
+          focused: document.activeElement === tsRefs.input,
+          start: tsRefs.input.selectionStart,
+          end: tsRefs.input.selectionEnd,
+        };
+        current = Object.assign({}, current, { query: tsRefs.input.value });
       }
       render(current);
+      if (tsCursor && tsRefs && tsRefs.input && tsCursor.focused) {
+        tsRefs.input.focus();
+        if (typeof tsCursor.start === "number" && typeof tsCursor.end === "number") {
+          tsRefs.input.setSelectionRange(tsCursor.start, tsCursor.end);
+        }
+      }
     },
     select: function (index) {
       if (current && current.panel === "suggestions") select(Number(index));

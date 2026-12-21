@@ -79,6 +79,32 @@
     }
   }
 
+  var CUSTOM_THEME_VARS = [
+    "color-scheme",
+    "--bg-chrome",
+    "--bg-page",
+    "--bg-surface",
+    "--bg-elevated",
+    "--bg-hover",
+    "--bg-active",
+    "--text-primary",
+    "--text-secondary",
+    "--text-tertiary",
+    "--border-rgb",
+    "--border-subtle",
+    "--border-strong",
+    "--warning",
+    "--danger",
+    "--success",
+    "--accent-soft",
+    "--private-chrome",
+    "--private-tint",
+    "--private-bg",
+    "--private-border",
+    "--scrim",
+    "--shadow-panel",
+  ];
+
   function hexToRgb(hex) {
     var m = /^#([0-9a-f]{6})$/i.exec(hex || "");
     if (!m) return null;
@@ -86,31 +112,184 @@
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
 
-  // Pick black or white text for a background colour (WCAG relative luminance).
-  function contrastText(rgb) {
+  function clampByte(n) {
+    return Math.max(0, Math.min(255, Math.round(n)));
+  }
+
+  function rgbToHex(rgb) {
+    return "#" + rgb.map(function (c) {
+      var s = clampByte(c).toString(16);
+      return s.length === 1 ? "0" + s : s;
+    }).join("");
+  }
+
+  function mixRgb(a, b, t) {
+    return [
+      clampByte(a[0] + (b[0] - a[0]) * t),
+      clampByte(a[1] + (b[1] - a[1]) * t),
+      clampByte(a[2] + (b[2] - a[2]) * t),
+    ];
+  }
+
+  // Matches src/config.rs perceived luminance polarity (Rec. 601).
+  function isDarkRgb(rgb) {
+    return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] < 140;
+  }
+
+  // WCAG 2.1 relative luminance.
+  function luminance(rgb) {
     var lin = rgb.map(function (c) {
       c /= 255;
       return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
     });
-    var lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-    return lum > 0.45 ? "#0d0f12" : "#ffffff";
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  }
+
+  // WCAG 2.1 contrast ratio between two #rrggbb colours (returns 0 if invalid).
+  function contrastRatio(hexA, hexB) {
+    var a = hexToRgb(hexA);
+    var b = hexToRgb(hexB);
+    if (!a || !b) return 0;
+    var la = luminance(a);
+    var lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  // Pick black or white text for a background colour (WCAG relative luminance).
+  function contrastText(rgb) {
+    return luminance(rgb) > 0.45 ? "#0d0f12" : "#ffffff";
+  }
+
+  function clearCustomThemeVars(root) {
+    for (var i = 0; i < CUSTOM_THEME_VARS.length; i++) {
+      root.style.removeProperty(CUSTOM_THEME_VARS[i]);
+    }
+    delete root.dataset.polarity;
+  }
+
+  function applyCustomTheme(root, ct, borderMode) {
+    var baseHex = hexToRgb(ct.baseColor) ? ct.baseColor : "#0f1117";
+    var surfHex = hexToRgb(ct.surfaceColor) ? ct.surfaceColor : "#181c26";
+    var baseRgb = hexToRgb(baseHex);
+    var surfRgb = hexToRgb(surfHex);
+    var dark = isDarkRgb(baseRgb);
+    var target = dark ? [255, 255, 255] : [0, 0, 0];
+
+    var elevatedHex = dark
+      ? rgbToHex(mixRgb(surfRgb, target, 0.04))
+      : rgbToHex(mixRgb(surfRgb, [255, 255, 255], 0.5));
+    var hoverHex = rgbToHex(mixRgb(surfRgb, target, dark ? 0.07 : 0.06));
+    var activeHex = rgbToHex(mixRgb(surfRgb, target, dark ? 0.13 : 0.11));
+
+    var textPrimary = dark ? "#eef1f6" : "#14171f";
+    var textPrimaryRgb = hexToRgb(textPrimary);
+    var secMix = dark ? 0.34 : 0.30;
+    var textSecondary = rgbToHex(mixRgb(textPrimaryRgb, surfRgb, secMix));
+    while (secMix > 0.08 && (contrastRatio(textSecondary, surfHex) < 4.5 || contrastRatio(textSecondary, baseHex) < 4.5)) {
+      secMix -= 0.06;
+      textSecondary = rgbToHex(mixRgb(textPrimaryRgb, surfRgb, Math.max(0, secMix)));
+    }
+    var textTertiary = rgbToHex(mixRgb(textPrimaryRgb, surfRgb, dark ? 0.56 : 0.50));
+
+    var borderRgb = dark ? "255, 255, 255" : "15, 23, 42";
+    var subtleAlpha = dark ? 0.08 : 0.09;
+    var strongAlpha = dark ? 0.15 : 0.18;
+    if (borderMode === "crisp") {
+      subtleAlpha = dark ? 0.17 : 0.18;
+      strongAlpha = dark ? 0.30 : 0.32;
+    }
+    var borderSubtle = borderMode === "none" ? "transparent" : "rgba(" + borderRgb + ", " + subtleAlpha + ")";
+    var borderStrong = borderMode === "none" ? "transparent" : "rgba(" + borderRgb + ", " + strongAlpha + ")";
+
+    root.dataset.polarity = dark ? "dark" : "light";
+    root.style.setProperty("color-scheme", dark ? "dark" : "light");
+    root.style.setProperty("--bg-chrome", baseHex);
+    root.style.setProperty("--bg-page", baseHex);
+    root.style.setProperty("--bg-surface", surfHex);
+    root.style.setProperty("--bg-elevated", elevatedHex);
+    root.style.setProperty("--bg-hover", hoverHex);
+    root.style.setProperty("--bg-active", activeHex);
+    root.style.setProperty("--text-primary", textPrimary);
+    root.style.setProperty("--text-secondary", textSecondary);
+    root.style.setProperty("--text-tertiary", textTertiary);
+    root.style.setProperty("--border-rgb", borderRgb);
+    root.style.setProperty("--border-subtle", borderSubtle);
+    root.style.setProperty("--border-strong", borderStrong);
+
+    if (dark) {
+      root.style.setProperty("--warning", "#e8b45a");
+      root.style.setProperty("--danger", "#ff6b6b");
+      root.style.setProperty("--success", "#4cc38a");
+      root.style.setProperty("--accent-soft", "rgba(var(--accent-rgb), 0.16)");
+      root.style.setProperty("--private-chrome", "#13111c");
+      root.style.setProperty("--private-tint", "#9d7bff");
+      root.style.setProperty("--private-bg", "rgba(157, 123, 255, 0.14)");
+      root.style.setProperty("--private-border", "rgba(157, 123, 255, 0.34)");
+      root.style.setProperty("--scrim", "rgba(0, 0, 0, 0.56)");
+      root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 4px 10px rgba(0, 0, 0, 0.28)");
+    } else {
+      root.style.setProperty("--warning", "#b7791f");
+      root.style.setProperty("--danger", "#d63b3b");
+      root.style.setProperty("--success", "#1f8a58");
+      root.style.setProperty("--accent-soft", "rgba(var(--accent-rgb), 0.14)");
+      root.style.setProperty("--private-chrome", "#efecf8");
+      root.style.setProperty("--private-tint", "#6c47d9");
+      root.style.setProperty("--private-bg", "rgba(108, 71, 217, 0.12)");
+      root.style.setProperty("--private-border", "rgba(108, 71, 217, 0.3)");
+      root.style.setProperty("--scrim", "rgba(15, 23, 42, 0.42)");
+      root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 2px 8px rgba(15, 23, 42, 0.08)");
+    }
   }
 
   function applyAppearance(a) {
     if (!a) return;
-    var accent = typeof a.accentColor === "string" ? a.accentColor : "";
-    var theme = a.theme || "default-dark";
+    var theme = (typeof a.resolvedTheme === "string" && a.resolvedTheme)
+      ? a.resolvedTheme
+      : (a.theme || "default-dark");
+    var ct = a.customTheme && typeof a.customTheme === "object" ? a.customTheme : {};
+    var rawAccent = typeof a.accentColor === "string" ? a.accentColor : "";
+    var accent = theme === "custom" && hexToRgb(ct.accentColor) ? ct.accentColor : rawAccent;
     var corners = a.cornerStyle || "balanced";
+    var borders = theme === "custom" ? (ct.borderIntensity || a.borderIntensity || "subtle") : (a.borderIntensity || "subtle");
     var density = a.density || "comfortable";
     var layout = a.layout || "standard";
+    var tabStyle = a.tabStyle || "pills";
+    var tabWidth = a.tabWidth || "dynamic";
+    var closeBtn = a.closeButtonMode || "always";
+    var omniboxStyle = a.omniboxStyle || "full";
+    var omniboxAlign = a.omniboxAlign || "left";
+    var uiFont = a.uiFont || "system";
+    var uiScale = String(a.uiScale || 100);
+    var motion = a.motion || "smooth";
+    var energySaver = a.energySaverActive ? "true" : "false";
+    var tabOverflow = a.tabOverflow || "shrink";
+    var sidePanel = a.sidePanelPosition || "right";
+    var sidebarHover = a.hoverExpandSidebar ? "true" : "false";
+    var customKey = theme === "custom"
+      ? [ct.baseColor || "", ct.surfaceColor || "", ct.accentColor || "", ct.borderIntensity || ""].join("|")
+      : "";
 
     if (
       lastAppearance &&
       lastAppearance.accentColor === accent &&
       lastAppearance.theme === theme &&
+      lastAppearance.customKey === customKey &&
       lastAppearance.cornerStyle === corners &&
+      lastAppearance.borderIntensity === borders &&
       lastAppearance.density === density &&
-      lastAppearance.layout === layout
+      lastAppearance.layout === layout &&
+      lastAppearance.tabStyle === tabStyle &&
+      lastAppearance.tabWidth === tabWidth &&
+      lastAppearance.closeButtonMode === closeBtn &&
+      lastAppearance.omniboxStyle === omniboxStyle &&
+      lastAppearance.omniboxAlign === omniboxAlign &&
+      lastAppearance.uiFont === uiFont &&
+      lastAppearance.uiScale === uiScale &&
+      lastAppearance.motion === motion &&
+      lastAppearance.energySaver === energySaver &&
+      lastAppearance.tabOverflow === tabOverflow &&
+      lastAppearance.sidePanel === sidePanel &&
+      lastAppearance.sidebarHover === sidebarHover
     ) {
       return;
     }
@@ -124,11 +303,19 @@
         root.style.setProperty("--accent-contrast", contrastText(rgb));
       }
     }
-    if (!lastAppearance || lastAppearance.theme !== theme) {
+    if (!lastAppearance || lastAppearance.theme !== theme || lastAppearance.customKey !== customKey || (theme === "custom" && lastAppearance.borderIntensity !== borders)) {
       root.dataset.theme = theme;
+      if (theme === "custom") {
+        applyCustomTheme(root, ct, borders);
+      } else if (!lastAppearance || lastAppearance.theme === "custom") {
+        clearCustomThemeVars(root);
+      }
     }
     if (!lastAppearance || lastAppearance.cornerStyle !== corners) {
       root.dataset.corners = corners;
+    }
+    if (!lastAppearance || lastAppearance.borderIntensity !== borders) {
+      root.dataset.borders = borders;
     }
     if (!lastAppearance || lastAppearance.density !== density) {
       root.dataset.density = density;
@@ -136,14 +323,105 @@
     if (!lastAppearance || lastAppearance.layout !== layout) {
       root.dataset.layout = layout;
     }
+    if (!lastAppearance || lastAppearance.tabStyle !== tabStyle) {
+      root.dataset.tabStyle = tabStyle;
+    }
+    if (!lastAppearance || lastAppearance.tabWidth !== tabWidth) {
+      root.dataset.tabWidth = tabWidth;
+    }
+    if (!lastAppearance || lastAppearance.closeButtonMode !== closeBtn) {
+      root.dataset.closeBtn = closeBtn;
+    }
+    if (!lastAppearance || lastAppearance.omniboxStyle !== omniboxStyle) {
+      root.dataset.omniboxStyle = omniboxStyle;
+    }
+    if (!lastAppearance || lastAppearance.omniboxAlign !== omniboxAlign) {
+      root.dataset.omniboxAlign = omniboxAlign;
+    }
+    if (!lastAppearance || lastAppearance.uiFont !== uiFont) {
+      root.dataset.font = uiFont;
+    }
+    if (!lastAppearance || lastAppearance.uiScale !== uiScale) {
+      root.dataset.uiScale = uiScale;
+    }
+    if (!lastAppearance || lastAppearance.motion !== motion) {
+      root.dataset.motion = motion;
+    }
+    if (!lastAppearance || lastAppearance.energySaver !== energySaver) {
+      root.dataset.energySaver = energySaver;
+    }
+    if (!lastAppearance || lastAppearance.tabOverflow !== tabOverflow) {
+      root.dataset.tabOverflow = tabOverflow;
+    }
+    if (!lastAppearance || lastAppearance.sidePanel !== sidePanel) {
+      root.dataset.sidePanel = sidePanel;
+    }
+    if (!lastAppearance || lastAppearance.sidebarHover !== sidebarHover) {
+      root.dataset.sidebarHover = sidebarHover;
+    }
 
     lastAppearance = {
       accentColor: accent,
       theme: theme,
+      customKey: customKey,
       cornerStyle: corners,
+      borderIntensity: borders,
       density: density,
       layout: layout,
+      tabStyle: tabStyle,
+      tabWidth: tabWidth,
+      closeButtonMode: closeBtn,
+      omniboxStyle: omniboxStyle,
+      omniboxAlign: omniboxAlign,
+      uiFont: uiFont,
+      uiScale: uiScale,
+      motion: motion,
+      energySaver: energySaver,
+      tabOverflow: tabOverflow,
+      sidePanel: sidePanel,
+      sidebarHover: sidebarHover,
     };
+  }
+
+  function syncRange(input) {
+    if (!input || !input.style) return;
+    var min = parseFloat(input.min);
+    if (isNaN(min)) min = 0;
+    var max = parseFloat(input.max);
+    if (isNaN(max)) max = 100;
+    var val = parseFloat(input.value);
+    if (isNaN(val)) val = min;
+    var pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    input.style.setProperty("--range-pct", pct.toFixed(2) + "%");
+  }
+
+  function initRanges(root) {
+    root = root || document;
+    root.querySelectorAll('input[type="range"]').forEach(function (el) {
+      syncRange(el);
+      if (!el._mbRangeBound) {
+        el._mbRangeBound = true;
+        el.addEventListener("input", function () { syncRange(el); });
+        el.addEventListener("change", function () { syncRange(el); });
+      }
+    });
+  }
+
+  function onRangeEvent(e) {
+    var target = e.target;
+    if (target && target.tagName === "INPUT" && target.type === "range") {
+      syncRange(target);
+    }
+  }
+
+  document.addEventListener("input", onRangeEvent, { passive: true });
+  document.addEventListener("change", onRangeEvent, { passive: true });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { initRanges(document); }, { once: true });
+  } else {
+    initRanges(document);
   }
 
   function hostOf(url) {
@@ -185,6 +463,9 @@
     setLocale: setLocale,
     send: send,
     applyAppearance: applyAppearance,
+    syncRange: syncRange,
+    initRanges: initRanges,
+    contrastRatio: contrastRatio,
     hostOf: hostOf,
     monogram: monogram,
     hueFor: hueFor,

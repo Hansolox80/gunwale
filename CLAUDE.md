@@ -28,27 +28,32 @@ provisional name is **mBrowser**, and it **will change**. Goals, in priority ord
 src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
   lib.rs           module list (everything is testable as a library)
+  autofill.rs      autofill preferences, strict origin matching (no HTTPS->HTTP downgrade)
   branding.rs      ONLY place with product name / scheme / IDs / GitHub repo
   app/             Browser: central state + command dispatch
-    mod.rs         IPC, events, zero-idle-CPU timers, tab/webview lifecycle, HTTPS-Only, script replies
-    overlay.rs     overlay panels (suggestions, find, bookmark, privacy shield, downloads)
-    pages.rs       internal pages, storage replies, migration, userscripts, updater, double-confirmed clear
-    render.rs      state snapshots sent to the top bar (tabs, NTP/Private NTP, update pill)
-  config.rs        config.json + session.json (serde, 6 themes, defaults, atomic writes, BOM-tolerant)
-  tabs.rs          tab model: order, pinning, activation, sleeping, closed stack, scroll
+    mod.rs         IPC, events, zero-idle-CPU timers, tab/webview/split lifecycle, HTTPS-Only, preload & web-font injection
+    overlay.rs     overlay panels (suggestions, find, bookmark, privacy shield, downloads, tab search, hover card)
+    pages.rs       internal pages (settings, welcome, passwords, history, bookmarks, downloads, about), vault, migration, updater
+    render.rs      state snapshots sent to the top bar (tabs, groups, split, sidebar, NTP/Private NTP, energy/update pills, window controls)
+  config.rs        config.json + session.json (serde, 10 themes + custom, ColorMode, WebFonts, energy/preload/autofill/startup/downloads prefs)
+  energy.rs        Energy Saver policy (battery vs desktop detection, sleep cap, UI motion suppression)
+  preload.rs       opt-in privacy-respecting preconnect / single-slot prefetch (off by default, blocked in Private/Energy/AdBlock)
+  startup.rs       startup URL sanitization & cross-platform OS autostart (Win32 Run, Linux autostart .desktop, macOS LaunchAgent)
+  tabs.rs          tab model: order, pinning, sleeping, closed stack, unified history, Tab Groups, MRU Ctrl+Tab, Split View, Tab Search
+  vault.rs         lazy AES-256-GCM local encrypted vault (Win32 DPAPI / Unix 0600 key, SQLite, CSV import/export, zero-disk Private guard)
   memory.rs        Memory Saver decisions (which tabs sleep, when; audio never sleeps)
   navigation.rs    omnibox: URL vs search, normalisation, security indicator
-  webview.rs       window (with native icon) + web views (wry): creation, layout, visibility, live locale
-  protocol.rs      internal scheme: embedded assets, CSP, favicon route, https-warning, URL forms
-  ipc.rs           typed messages (camelCase) + capability-based authorisation
-  i18n.rs          locale loading (`en`, `pt-BR`), live locale metadata, key-parity tests, {app} placeholder
-  adblock.rs       ContentFilter trait + `adblock` crate engine (EasyList-style rules)
+  webview.rs       frameless window (native icon + hooks) + web views (wry): layout, sidebar insets, white web canvas, MoveFocus, live locale
+  protocol.rs      internal scheme: embedded assets, CSP, favicon & wallpaper routes, welcome, https-warning, URL forms
+  ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. Welcome, window controls, migration Undo, adblock)
+  i18n.rs          locale loading (`en`, `pt-BR`), live locale metadata, key-parity tests (815 keys), {app} placeholder
+  adblock.rs       ContentFilter trait + `adblock` engine (same-site guard, categories, MBAB/MBAC binary snapshots, cosmetic CSS, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
-  migration.rs     multi-browser auto-detect (Chromium/Gecko), safe temp-copy SQLite reader, Netscape HTML & portable JSON
+  migration.rs     multi-profile Chromium/Gecko detector (incl. Arc), preview counts, folder tree, Top Sites, Web Data, Undo batches, Netscape/JSON
   updater.rs       lightweight GitHub Releases SemVer checker (ETag/304, 24h throttle, 15s deferred check, no daemon)
   userscripts.rs   lightweight per-site Custom CSS & isolated JS manager (zero RAM when empty, zero IPC access)
-  storage.rs       SQLite WAL (lean PRAGMAs, v2 indexes, batch favicon/import, time-range clear)
+  storage.rs       SQLite WAL (lean PRAGMAs, schema v3 bookmark_folders + import_batches/Undo, time-range clear)
   favicons.rs      async fetch, monogram fallback, LRU + disk TTL (14 days)
   downloads.rs     download model, "name (1).ext" naming, Content-Disposition parsing
   zoom.rs          per-domain zoom levels
@@ -59,10 +64,10 @@ packaging/         Windows NSIS + portable zip, Linux .desktop/.deb/AppImage, ma
 .github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds)
 ui/
   locales/         en.json + pt-BR.json (100% key parity)
-  shared/          tokens.css (6 themes + private tokens), common.js (memoized appearance, live i18n), shortcuts.js
-  chrome/          top bar: tabs + address bar + private badge + update pill + lazy New Tab / Private NTP
-  overlay/         transparent child view for popovers (suggestions, find, bookmark, privacy shield, downloads)
-  pages/           settings / about / notfound / https_warning / history / bookmarks / downloads
+  shared/          tokens.css (10 themes + custom + group colors + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, shortcuts.js
+  chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), Tab Groups, Split View controls, window controls (`− □ ×`), clean NTP + hover-reveal drawer
+  overlay/         transparent child view for popovers (suggestions, find, bookmark, shield, downloads, tab search, tab hover card)
+  pages/           settings (11 sections) / passwords (local vault) / welcome / about / notfound / https_warning / history / bookmarks (folders) / downloads
 ```
 
 ### Window model
@@ -196,4 +201,13 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Lightweight Privacy Suite (`src/privacy.rs`).** Profiles (`Standard`, `Strict`, `Custom`), per-site exceptions in the Shield popover, URL tracking-parameter stripping, HTTPS-Only Mode with `mbrowser://https-warning` interstitial, native GPC/DNT/strict-Referer headers and permission guard (Windows/Linux), and dynamically compiled JS protection scripts (Canvas/Audio/Hardware/WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard) injecting **zero bytes** when disabled.
 - **Isolated Private Browsing (`src/private_mode.rs`).** `Ctrl+Shift+N`, toolbar button, or `--private` launches an in-process Private Window with an ephemeral `PrivateProfile` directory + `.with_incognito(true)`, `StorageHandle::disconnected()`, `StoragePolicy::Ephemeral` (zero writes to `storage.sqlite3` or `session.json`), hardened privacy defaults, async cleanup after `WebContext` drop, and startup orphan cleanup.
 - **Migration, Double-Confirmed Deletion, Updater & Userscripts.** Multi-browser auto-detect (Chrome, Edge, Brave, Opera/GX, Vivaldi, Chromium, Firefox, LibreWolf, Waterfox, Zen) with safe temp-copy read-only SQLite reads; Netscape HTML & portable JSON import/export; 2-step confirmation modals for Clear Browsing Data (with time range), Delete All Bookmarks (`DELETE`), Reset Settings (`RESET`), and Factory Reset (`RESET`); ETag/`304` 24h-throttled GitHub Releases update checker (15s deferred, no daemon); zero-overhead per-site Custom CSS & isolated JS manager (`src/userscripts.rs`) with zero IPC access.
-- **Themes, i18n, Icons, Packaging & CI.** 6 pure-CSS themes (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`) syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching; minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows NSIS/portable, Linux `.desktop`/`.deb`/AppImage, macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
+- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (609 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
+
+## v1.0.0-beta.2 notes
+
+- **Frameless custom titlebar & window controls.** Tabs and `− □ ×` controls render inside `mbrowser://chrome` (zero extra process). Windows uses native `WM_NCCALCSIZE`, `WM_NCHITTEST` (6–8 px resize borders + empty drag strip + exclusion zones), `WM_GETMINMAXINFO` (taskbar-aware maximize), `DwmExtendFrameIntoClientArea`, and `DWMWCP_ROUND` so Aero Snap and Snap Layouts keep working. Linux uses undecorated windowing with drag/resize hooks; macOS uses transparent titlebar + full-size content view with traffic-light left padding.
+- **Focus restoration & mouse navigation.** `WM_ACTIVATE` / `WindowEvent::Focused(true)` immediately restores keyboard focus via `MoveFocus(PROGRAMMATIC)` (Windows) / `grab_focus` (GTK) / `makeFirstResponder` (macOS), paired with WebView2 `AcceleratorKeyPressed` (`SetHandled(true)`) so shortcuts work right after `Alt+Tab`. `tabs.rs` keeps a unified bounded (`100`) `back_stack`/`forward_stack` across lazy New Tab, internal pages, and external sites; `WM_XBUTTONDOWN`, `WM_APPCOMMAND`, `VK_BROWSER_BACK`/`FORWARD`, and Linux buttons 8/9 are 80 ms-deduplicated so mouse side buttons work everywhere without double-firing.
+- **AdBlock v2 & white external canvas.** `adblock.rs` enforces strict `same_site` first-party guards (tracking `current_doc_url` on `NavigationStarting`), splits categorized rules (`filters/builtin.txt`, `filters/annoyances.txt`), persists `MBAB`/`MBAC` binary snapshots (lazy-loaded on first web tab), injects sanitized domain-only cosmetic CSS (capped at 200 selectors), and supports weekly `ETag`/`304` updates plus custom rules & allowed sites. `ViewKind::Web` uses `#FFFFFF` default background so sites without explicit `background-color` stay readable.
+- **Deep customization & clean New Tab.** 10 curated palettes + Custom Theme Studio (WCAG contrast indicator, import/export/reset JSON), border intensity, `standard`/`compact`/`sidebarLeft`/`sidebarRight` (`Ctrl+B`, collapsible, resizable, zero extra WebView), tab style/width/close-button modes, omnibox style/align, bookmarks bar modes (`always`/`newTab`/`never`), modular toolbar toggles, UI font/scale/default zoom/motion, tab/startup behaviors, and a clean New Tab (Memory Saver pill removed) with a live customization drawer (solid, 4 ambient gradients, downscaled local wallpaper + dim, clock 12/24h, greeting, search toggle, links 4/6/8 + shape + drag-reorder, local notes in `notes.txt`).
+- **Onboarding & Migration v3 (`storage.rs` schema v3).** First launch opens the 5-step `mbrowser://welcome` wizard (`onboardingCompleted: false`). `storage.rs` v3 adds `bookmark_folders`, `import_batches`, `folder_id`, and `import_batch_id` (lossless v2→v3 migration) powering full folder hierarchies in `mbrowser://bookmarks` and one-click Undo. `migration.rs` detects multi-profile Chromium (`Local State`/`Preferences`, including Arc on Windows) and Gecko (`profiles.ini`), scans preview counts, imports folders, filtered history (`days30`/`days90`/`all`), `Top Sites`, and `Web Data` search engines with `Skip`/`Merge`, progress updates, favicon pre-warming, and drag-and-drop Netscape HTML/JSON.
+- **UI/UX Polish, Motion System, Updater Fix & Full Settings Expansion.** Added compositor-only `ui/shared/motion.css` (`transform`/`opacity`, `0%` GPU idle, auto-disabled under Reduced Motion & Energy Saver), unified sans-serif typography, precision custom sliders/switches, wallpaper vignette contrast, hover-reveal New Tab customize trigger + context menu + 332px drawer with Quick Presets; fixed GitHub Releases updater `404` on pre-release-only repos via `/releases?per_page=10` fallback + Stable/Beta channel selector + human error classification; added `energy.rs` (OS battery/AC detection), `preload.rs` (opt-in off-by-default preconnect / single-slot prefetch), `startup.rs` (OS autostart), `vault.rs` + `autofill.rs` (lazy AES-256-GCM local vault with DPAPI/0600 key & CSV import/export + `mbrowser://passwords`), Tab Groups, MRU `Ctrl+Tab`, Split View (reusing existing WebViews), Tab Search (`Ctrl+Shift+A`), Tab Hover Card, 11-section Settings, and 815/815 `en`/`pt-BR` locale keys.

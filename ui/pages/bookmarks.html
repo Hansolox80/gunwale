@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title></title>
   <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/shared/motion.css">
   <link rel="stylesheet" href="/shared/pages.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
@@ -12,7 +13,7 @@
   <script src="/bookmarks.js" defer></script>
 </head>
 <body>
-  <main class="list-page">
+  <main class="list-page bookmarks-page">
     <header class="list-header">
       <nav id="page-nav" class="page-nav"></nav>
       <div class="list-title-row">
@@ -26,8 +27,23 @@
         </label>
       </div>
     </header>
-    <section id="list" class="list" aria-live="polite"></section>
-    <p id="empty" class="list-empty" hidden></p>
+    <div class="bookmarks-layout">
+      <aside class="card folder-rail" aria-label="Folders">
+        <div class="folder-list" id="folder-list"></div>
+        <button class="btn ghost" id="new-folder-toggle" type="button" data-i18n="bookmarks.newFolder"></button>
+        <form class="folder-inline-form" id="new-folder-form" hidden>
+          <input class="field" id="new-folder-name" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="bookmarks.folderNamePlaceholder">
+          <div class="folder-inline-actions">
+            <button class="btn ghost" id="new-folder-cancel" type="button" data-i18n="bookmarks.cancel"></button>
+            <button class="btn primary" type="submit" data-i18n="bookmarks.create"></button>
+          </div>
+        </form>
+      </aside>
+      <div>
+        <section id="list" class="list" aria-live="polite"></section>
+        <p id="empty" class="list-empty" hidden></p>
+      </div>
+    </div>
   </main>
 </body>
 </html>

@@ -1,17 +1,25 @@
 ! mBrowser built-in Ad & Tracker Blocker list.
 ! Hand-curated for this project (MIT, like the rest of the code): well-known
 ! advertising and tracking hosts plus generic ad-server URL patterns in
-! Adblock Plus syntax. Kept small on purpose: low memory, few false positives.
+! Adblock Plus syntax. Kept lean on purpose: low memory, few false positives.
 !
+! === SECTION: ADS ===
 ! --- Advertising hosts
 ||doubleclick.net^
+||ad.doubleclick.net^
+||securepubads.g.doubleclick.net^
 ||googlesyndication.com^
+||tpc.googlesyndication.com^
+||pagead2.googlesyndication.com^
 ||googleadservices.com^
 ||adservice.google.com^
-||pagead2.googlesyndication.com^
+||pagead.l.google.com^
+||2mdn.net^
 ||adnxs.com^
+||ib.adnxs.com^
 ||adsrvr.org^
 ||amazon-adsystem.com^
+||aax.amazon-adsystem.com^
 ||criteo.com^
 ||criteo.net^
 ||taboola.com^
@@ -92,6 +100,9 @@
 ||ads.pinterest.com^
 ||ads.tiktok.com^
 ||analytics.tiktok.com^
+||ads.reddit.com^
+||alb.reddit.com^
+||ads.youtube.com^
 ||an.facebook.com^
 ||adsystem.com^
 ||adzerk.net^
@@ -110,7 +121,7 @@
 ||plugrush.com^
 ||richpush.co^
 ||pushcrew.com^
-||onesignal.com/sdks/OneSignalPageSDKES6
+||onesignal.com/sdks/OneSignalPageSDKES6$third-party
 ||mediavine.com^
 ||adthrive.com^
 ||ezoic.net^
@@ -127,8 +138,42 @@
 ||vidazoo.com^
 ||ex.co^
 ||jwpltx.com^
-!
-! --- Tracking and analytics hosts (third-party only, so the sites themselves keep working)
+||ad-delivery.net^
+||adlightning.com^
+||kargo.com^
+||liveintent.com^
+||liadm.com^
+||seedtag.com^
+||dianomi.com^
+||flashtalking.com^
+||innovid.com^
+||intentiq.com^
+||loopme.me^
+||mobfox.com^
+||ogury.com^
+||richaudience.com^
+||rtbhouse.com^
+||smartclip.net^
+||smilewanted.com^
+||stickyadstv.com^
+||cpx.to^
+! --- Generic ad-server URL patterns (third-party where generic)
+/pagead/*$third-party
+/adserver/*$third-party
+/adserver.$third-party
+/ads/*$subdocument,third-party
+/adframe.$subdocument
+/adsbygoogle.js
+/show_ads.js
+/show_ads_
+/ad_banner.$third-party
+/banner_ad.$third-party
+/advertisement.js$third-party
+/prebid.js$script,third-party
+/prebid-
+/gpt.js$script,third-party
+! === SECTION: TRACKERS ===
+! --- Tracking, analytics and session-replay hosts (third-party only)
 ||google-analytics.com^$third-party
 ||ssl.google-analytics.com^$third-party
 ||analytics.google.com^$third-party
@@ -147,26 +192,29 @@
 ||clicktale.net^$third-party
 ||contentsquare.net^$third-party
 ||mixpanel.com^$third-party
+||mxpnl.com^$third-party
 ||segment.io^$third-party
-||segment.com/analytics.js
+||segment.com/analytics.js$third-party
 ||cdn.segment.com^$third-party
 ||amplitude.com^$third-party
 ||api.amplitude.com^$third-party
+||api2.amplitude.com^$third-party
 ||heap.io^$third-party
 ||heapanalytics.com^$third-party
 ||kissmetrics.com^$third-party
 ||chartbeat.com^$third-party
 ||chartbeat.net^$third-party
 ||parsely.com^$third-party
-||newrelic.com/nr-
+||newrelic.com/nr-$third-party
 ||nr-data.net^$third-party
 ||bam.nr-data.net^$third-party
 ||js-agent.newrelic.com^$third-party
 ||omtrdc.net^$third-party
 ||demdex.net^$third-party
+||dpm.demdex.net^$third-party
 ||everesttech.net^$third-party
 ||2o7.net^$third-party
-||adobedtm.com/launch-ExX
+||adobedtm.com/launch-ExX$third-party
 ||krxd.net^$third-party
 ||bluekai.com^$third-party
 ||exelator.com^$third-party
@@ -180,8 +228,8 @@
 ||bounceexchange.com^$third-party
 ||bouncex.net^$third-party
 ||yieldify.com^$third-party
-||optimizely.com/js
-||cdn.optimizely.com/public
+||optimizely.com/js$third-party
+||cdn.optimizely.com/public$third-party
 ||quantummetric.com^$third-party
 ||clarity.ms^$third-party
 ||c.clarity.ms^$third-party
@@ -199,18 +247,18 @@
 ||clicky.com^$third-party
 ||static.getclicky.com^$third-party
 ||pixel.facebook.com^$third-party
-||connect.facebook.net/en_US/fbevents.js
-||facebook.com/tr
+||connect.facebook.net/en_US/fbevents.js$third-party
+||facebook.com/tr$third-party
 ||pixel.wp.com^$third-party
 ||stats.wp.com^$third-party
 ||sc-static.net^$third-party
 ||tr.snapchat.com^$third-party
 ||ct.pinterest.com^$third-party
 ||analytics.twitter.com^$third-party
-||t.co/i/adsct
+||t.co/i/adsct$third-party
 ||static.criteo.net^$third-party
 ||branch.io^$third-party
-||app.link/_r
+||app.link/_r$third-party
 ||adjust.com^$third-party
 ||appsflyer.com^$third-party
 ||kochava.com^$third-party
@@ -222,29 +270,26 @@
 ||webengage.com^$third-party
 ||piwik.pro^$third-party
 ||matomo.cloud^$third-party
-||mxpnl.com^$third-party
 ||trackcmp.net^$third-party
 ||ml314.com^$third-party
-||dpm.demdex.net^$third-party
 ||px.ads.linkedin.com^$third-party
-||snap.licdn.com/li.lms-analytics
+||snap.licdn.com/li.lms-analytics$third-party
 ||insight.adsrvr.org^$third-party
-!
-! --- Generic ad-server and tracking URL patterns (third-party requests)
-/pagead/*$third-party
-/adserver/*$third-party
-/adserver.$third-party
-/ads/*$subdocument,third-party
-/adframe.$subdocument
-/adsbygoogle.js
-/show_ads.js
-/show_ads_
-/ad_banner.$third-party
-/banner_ad.$third-party
-/advertisement.js$third-party
-/prebid.js$script,third-party
-/prebid-
-/gpt.js$script,third-party
+||logrocket.io^$third-party
+||smartlook.com^$third-party
+||posthog.com^$third-party
+||us.i.posthog.com^$third-party
+||eu.i.posthog.com^$third-party
+||pendo.io^$third-party
+||datadoghq-browser-agent.com^$third-party
+||browser-intake-datadoghq.com^$third-party
+||tr.outbrain.com^$third-party
+||events.redditmedia.com^$third-party
+||pixel.reddit.com^$third-party
+||plausible.io/api/event$third-party
+||tags.tiqcdn.com^$third-party
+||rum-static.pingdom.net^$third-party
+! --- Generic tracking URL patterns (third-party only)
 /gtag/js$script,third-party
 /analytics.js$script,third-party
 /ga.js$script,third-party
@@ -255,10 +300,23 @@
 /beacon.gif?$image,third-party
 /1x1.gif?$image,third-party
 /fbevents.js$script,third-party
-!
-! --- Exceptions for things sites need to work
+! === SECTION: EXCEPTIONS ===
+! --- Exceptions for CAPTCHAs, auth flows, payments and common CDNs
 @@||google.com/recaptcha/$script,subdocument
 @@||gstatic.com/recaptcha/$script
 @@||recaptcha.net^$script,subdocument
 @@||challenges.cloudflare.com^
 @@||hcaptcha.com^$script,subdocument
+@@||newassets.hcaptcha.com^$script,subdocument,stylesheet
+@@||js.hcaptcha.com^$script
+@@||arkoselabs.com^$script,subdocument
+@@||funcaptcha.com^$script,subdocument
+@@||accounts.google.com/gsi/$script,subdocument,xmlhttprequest
+@@||cdn.jsdelivr.net^
+@@||cdnjs.cloudflare.com^
+@@||fonts.gstatic.com^
+@@||fonts.googleapis.com^
+@@||ajax.googleapis.com^
+@@||js.stripe.com^$script,subdocument
+@@||checkout.stripe.com^$subdocument
+@@||paypalobjects.com^$script,image

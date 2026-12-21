@@ -7,13 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-5e8bff.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-2024_edition-orange.svg)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
-![Status](https://img.shields.io/badge/status-Phase%203-5e8bff.svg)
+![Status](https://img.shields.io/badge/status-v1.0.0--beta.2-5e8bff.svg)
 
 </div>
 
 > **mBrowser is a provisional name.** It lives in a single file (`src/branding.rs`) so renaming the project is a one-file change.
 
-mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a calm, minimalist interface built with plain HTML, CSS and JavaScript. The release binary is **8.31 MB** on Windows (including embedded icons, 6 themes, English & Portuguese locales, and the full Phase 3 privacy, migration, userscripts and update suite).
+mBrowser is an open-source web browser written in Rust. Instead of bundling its own copy of Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK on Linux, WebKit on macOS) and wraps it in a calm, minimalist **frameless** interface built with plain HTML, CSS and JavaScript. The release binary is **9.81 MB** on Windows (including embedded icons, 10 themes + Custom Theme Studio, compositor-only motion system, vertical sidebar, Tab Groups, Split View, Tab Search, Hover Cards, Energy Saver, opt-in Page Preloading, lazy AES-256-GCM local Vault, categorized AdBlock v2, multi-profile migration with folder trees & Undo, first-launch onboarding, and English & Portuguese locales).
 
 ![New Tab](docs/screenshots/newtab.png)
 
@@ -44,31 +44,31 @@ mBrowser is an open-source web browser written in Rust. Instead of bundling its 
 | **Near-zero idle CPU & GPU** | Event-driven Rust loop (`ControlFlow::Wait`), zero polling timers, zero CSS blur/animations in idle UI (`0.04%` CPU and `0%` GPU idle). |
 | **Lightweight privacy built in** | Ad & Tracker Blocker, Resist Fingerprinting, granular API blocks, HTTPS-Only mode, tracking-parameter stripping, and truly isolated Private Browsing — injecting 0 bytes of JS for disabled protections. |
 | **No bloat** | No Electron, no Node.js, no React, no bundler, no telemetry, no background update daemon. |
-| **Yours to customize** | 6 pure-CSS themes (including OLED Pure Black and Clean Light), accent color, corner style, layout, density, lightweight per-site CSS/JS, and live language switching (`en` / `pt-BR`). |
+| **Yours to customize** | Frameless custom titlebar, 10 pure-CSS themes + Custom Theme Studio, optional vertical sidebar (`Ctrl+B`), customizable New Tab drawer, modular toolbar buttons, lightweight per-site CSS/JS, and live language switching (`en` / `pt-BR`). |
 
 ## Benchmarks (Windows)
 
-### Phase 2 vs. Phase 3 head-to-head (`benchmarks/phase3_bench.ps1`)
+### `v1.0.0-beta.2` vs. Polish & Full Settings Expansion (`benchmarks/phase3_bench.ps1`)
 
-Measured back-to-back on the same Windows machine with clean isolated profiles, identical local test pages (`benchmarks/pages/tab1..5.html`), an 8 s settle window, and 10 s CPU/GPU sampling windows (`updates.autoCheck = false`). Values are summed across each browser's full process tree.
+Measured on the same Windows machine with clean isolated profiles, identical local test pages (`benchmarks/pages/tab1..5.html`), an 8 s settle window, and 10 s CPU/GPU sampling windows (`updates.autoCheck = false`). Values are summed across each browser's full process tree.
 
-| Metric | Phase 2 (`7.52 MB`) | Phase 3 (`8.31 MB`) | Delta / Note |
+| Metric | `v1.0.0-beta.2` (`9.12 MB`) | Polish & Expansion (`9.81 MB`) | Delta / Note |
 |---|---:|---:|---|
-| **Release binary** | `7.52 MB` | **`8.31 MB`** | `+0.79 MB` (icons, `pt-BR`, 6 themes, Privacy, Private Mode, Migration, Updater, Userscripts) |
-| **Cold start — window mapped (`window_ms`)** | `72 ms` | **`76 ms`** | Median of 3 runs after 1 warm-up |
-| **Cold start — top bar painted (`top_bar_ms`)** | `909 ms` | **`828 ms`** | **−81 ms (−8.9% faster)** |
-| **0 tabs idle — Rust process Private WS** | `5.50 MB` | **`5.56 MB`** | Strictly within `≤ 5–6 MB` target |
-| **0 tabs idle — Total Private WS / Working Set** | `142.75 MB` / `350.53 MB` (`7` procs) | **`146.09 MB` / `353.30 MB`** (`7` procs) | Engine baseline dominates (`140.53 MB` WebView2) |
-| **0 tabs idle — CPU / GPU (10 s avg)** | `0.02%` (`0.00%` Rust) / `0.0%` GPU | **`0.04%` (`0.00%` Rust) / `0.0%` GPU** | Far below `< 0.5%` CPU and `~0%` GPU targets (`0 MB` VRAM) |
-| **5 active tabs — Total Private WS / WS** | `343.98 MB` / `527.07 MB` (`12` procs, `5/5`) | **`361.96 MB` / `534.76 MB`** (`12` procs, `5/5`) | Rust process `6.15 MB`; Phase 3 runs Standard Privacy Suite active on all 5 tabs |
-| **5 active tabs — Idle CPU / GPU (10 s)** | `0.05%` / `0.0%` | **`0.11%` / `0.0%`** | `0.01%` Rust CPU |
-| **5 active tabs — Tab switching CPU / GPU (10 s)** | `0.23%` / `0.0%` | **`0.09%` / `0.0%`** | **2.5× lower CPU** (cached tab DOM refs + background suspend) |
-| **5 active tabs — Continuous scroll CPU / GPU (10 s)** | `0.18%` (`0.00%` Rust) / `0.0%` | **`0.06%` (`0.00%` Rust) / `0.0%`** | **3× lower CPU**, `0%` Rust CPU |
-| **10 active tabs — Private WS / WS (`17` procs)** | `476.51 MB` / `509.20 MB` | **`488.69 MB` / `594.12 MB`** | All 10 tab renderers active (`7 + 10 = 17` procs) |
-| **10 tabs after *Sleep Now* — Private WS / WS** | `211.54 MB` / `444.49 MB` (`8` procs) | **`218.14 MB` / `452.08 MB`** (`8` procs) | **−270.55 MB (−55.4%)** and `17 → 8` procs instantly |
-| **50-tab open/close churn — Rust Private WS** | `5.41 → 5.60 MB` (`+0.19 MB`) | **`5.71 → 5.91 MB` (`+0.20 MB`)** | Zero memory leak; stays `< 6 MB` after 50 cycles |
+| **Release binary** | `9.12 MB` | **`9.81 MB`** | `+0.69 MB` (motion system, AES-256-GCM vault, 11-section Settings, Tab Groups, Split View, Tab Search, Energy/Preload/Startup) |
+| **Cold start — window mapped (`window_ms`)** | `98 ms` | **`90 ms`** | **−8 ms faster** (median of 3 runs after 1 warm-up) |
+| **Cold start — top bar painted (`top_bar_ms`)** | `1068 ms` | **`1029 ms`** | **−39 ms faster** |
+| **0 tabs idle — Rust process Private WS** | `6.00 MB` | **`6.01 MB`** | Strictly within `≤ 6–7 MB` target (Vault, AdBlock & Preload stay lazy) |
+| **0 tabs idle — Total Private WS / Working Set** | `144.46 MB` / `353.46 MB` (`7` procs) | **`147.46 MB` / `358.79 MB`** (`7` procs) | `+3.00 MB` total (`+0.01 MB` Rust) |
+| **0 tabs idle — CPU / GPU (10 s avg)** | `0.12%` (`0.02%` Rust) / `0.0%` GPU | **`0.08%` (`0.05%` Rust) / `0.0%` GPU** | **Lower idle CPU** & confirmed **`0%` GPU / `0 MB` VRAM** with motion system |
+| **5 active tabs — Total Private WS / WS** | `366.83 MB` / `542.61 MB` (`12` procs, `5/5`) | **`367.79 MB` / `547.13 MB`** (`12` procs, `5/5`) | `+0.96 MB` total; Rust process `6.63 MB` |
+| **5 active tabs — Idle CPU / GPU (10 s)** | `0.12%` / `0.0%` | **`0.20%` / `0.0%`** | `0.05%` Rust CPU, `0%` GPU |
+| **5 active tabs — Tab switching CPU / GPU (10 s)** | `0.20%` / `0.0%` | **`0.16%` / `0.0%`** | **Lower switching CPU**, `0.03%` Rust CPU, `0 MB` VRAM |
+| **5 active tabs — Continuous scroll CPU / GPU (10 s)** | `0.03%` (`0.00%` Rust) / `0.0%` | **`0.14%` (`0.01%` Rust) / `0.0%`** | `0.01%` Rust CPU, `0%` GPU |
+| **10 active tabs — Private WS / WS (`17` procs, `6/10`)** | `504.31 MB` / `619.95 MB` | **`507.18 MB` / `623.41 MB`** | Rust process `8.47 MB` |
+| **10 tabs after *Sleep Now* — Private WS / WS** | `219.58 MB` / `454.11 MB` (`8` procs) | **`221.29 MB` / `456.11 MB`** (`8` procs) | **−285.89 MB (−56.4%)** and `17 → 8` procs instantly |
+| **50-tab open/close churn — Rust Private WS** | `5.63 → 7.36 MB` (`+1.73 MB`) | **`6.04 → 7.93 MB` (`+1.89 MB`)** | Bounded, no runaway leak |
 
-Raw JSON files: [`benchmarks/results/phase2-baseline-windows.json`](benchmarks/results/phase2-baseline-windows.json) and [`benchmarks/results/phase3-final-windows.json`](benchmarks/results/phase3-final-windows.json).
+Raw JSON files: [`benchmarks/results/beta2-final-windows.json`](benchmarks/results/beta2-final-windows.json) and [`benchmarks/results/polish-final-windows.json`](benchmarks/results/polish-final-windows.json) (earlier baselines: [`phase3-final-windows.json`](benchmarks/results/phase3-final-windows.json), [`phase2-baseline-windows.json`](benchmarks/results/phase2-baseline-windows.json)).
 
 ### Cross-browser RAM comparison (Phase 2 reference, `benchmarks/pages/simple.html`)
 
@@ -90,11 +90,19 @@ Raw JSON: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/resu
 - `target="_blank"` and plain `window.open` links open as tabs inside the browser; sized sign-in popups remain popups with `window.opener`.
 - **Background tab throttling:** hidden non-audio tabs drop to low memory priority (`MemoryUsageLevel::Low`) and suspend (`TrySuspend`) as soon as page load completes on Windows, resuming instantly on focus.
 - **Memory Saver:** inactive tabs past your threshold (5 / 10 / 15 / 30 min, 1 hour, or never) have their web view destroyed completely, preserving URL, title, and scroll position. **Sleep Inactive Tabs Now** is one click away from the moon pill in the tab bar or Settings.
-- **Lazy New Tab & lazy startup:** restored sessions reopen asleep except for the active tab, and New Tab draws inside the top-bar view without spawning an extra web view.
+- **Tab Groups, Split View, Tab Search & Hover Cards:** organize tabs into collapsible colored groups (optionally pinned on the bookmarks bar), view two tabs side by side in **Split View** reusing the two existing WebViews (zero extra WebView), jump across open and recently closed tabs with **Tab Search** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>), toggle MRU <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, and inspect tab status via calm **Tab Hover Cards**.
+- **Energy Saver & Opt-in Page Preloading (`src/energy.rs`, `src/preload.rs`):** OS battery/AC detection (laptops get *Off*, *Below 20%*, *Unplugged*, *Always*; desktops see *Off* / *Always*) that trims background work, shortens sleep thresholds, and disables animations when active. Page Preloading is **off by default** and offers direct-from-device lightweight `preconnect` or single-slot `prefetch` with zero third-party proxy servers (automatically disabled in Private Browsing, Energy Saver, and blocked domains).
+- **Lazy Local Encrypted Vault (`src/vault.rs`, `src/autofill.rs`):** 100% local AES-256-GCM encrypted password, payment (never stores CVV), contact, and document vault protected by OS DPAPI (Windows) or `0600` key file (Unix), opened only on demand (`0 MB` RAM when unused), disabled in Private Browsing, with standard CSV import/export and dedicated `mbrowser://passwords` tab.
 
-### Lightweight Privacy Suite (`src/privacy.rs`)
+### Frameless Titlebar, Vertical Sidebar & Mouse Navigation
+- **Custom frameless chrome:** tabs and window controls (`− □ ×`) render inside `mbrowser://chrome` with zero extra process. Windows keeps native Aero Snap, Snap Layouts, resize borders, subtle DWM shadow, and taskbar-aware maximize via `WM_NCCALCSIZE` / `WM_NCHITTEST` / `WM_GETMINMAXINFO` / `DwmExtendFrameIntoClientArea`. Linux uses undecorated drag/resize hooks; macOS uses a transparent titlebar with traffic-light left padding.
+- **Unified navigation & focus restore:** a unified per-tab back/forward stack seamlessly crosses lazy New Tab, internal pages (`mbrowser://settings`, etc.), and external websites. Mouse side buttons (`XButton1`/`XButton2`, `WM_APPCOMMAND`, Linux buttons 8/9) are 80 ms-deduplicated so they work everywhere without double-firing. Returning to the window (`WM_ACTIVATE` / `WindowEvent::Focused(true)`) restores keyboard focus immediately via `MoveFocus` / `grab_focus` / `makeFirstResponder`, paired with `AcceleratorKeyPressed` shortcut handling.
+
+![Vertical Sidebar](docs/screenshots/sidebar.png)
+
+### Lightweight Privacy Suite (`src/privacy.rs`) & AdBlock v2 (`src/adblock.rs`)
 Configured via **Quick Profiles** (**Standard**, **Strict**, **Custom**) in `mbrowser://settings`, individual toggles, and **per-site exceptions** in the address-bar Shield popover:
-- **Ad & Tracker Blocker:** Brave's `adblock` engine with native subresource blocking on Windows (`WebResourceRequested`), Linux (`UserContentFilterStore`, compiled lazily off the UI thread), and macOS (`WKContentRuleListStore`).
+- **Smart Ad & Tracker Blocker (`adblock.rs` v2):** categorized rules (**Ads**, **Trackers**, **Annoyances/Cookie banners**), strict same-site first-party guard (`source_url` tracked on `NavigationStarting` so direct visits never lose first-party CSS/images), `MBAB`/`MBAC` binary snapshot caching (lazy-loaded on first web tab), sanitized domain-only cosmetic CSS element hiding, weekly `ETag`/`304` list updates, custom filter rules, allowed sites, Shield network + cosmetic counts, and one-click *"Reload without protections"*. External web views default to a standard white (`#FFFFFF`) canvas.
 - **Resist Fingerprinting:** deterministic per-session noise on Canvas (`toDataURL`, `toBlob`, `getImageData`) and AudioContext (`getChannelData`, `AnalyserNode`), hardware/system normalization (`hardwareConcurrency`, `deviceMemory`, `screen.colorDepth`), `performance.now()` precision reduction, WebGL vendor/renderer masking, and empty `navigator.plugins` / `mimeTypes`.
 - **Granular API Blocks:** individual toggles for **Block WebGL**, **Block WebGPU**, **WebRTC IP Leak Protection**, **Block Hardware & Sensor APIs** (Battery, Gamepad, DeviceOrientation/Motion, WebUSB, WebBluetooth, WebSerial, WebHID, Idle Detection), **Block Hyperlink Auditing & Beacons** (`<a ping>`, tracker `sendBeacon`), and **Clipboard & Permissions Guard** (blocks silent clipboard reads and denies intrusive permission prompts by default).
 - **Network & Safe Browsing:** **HTTPS-Only Mode** (upgrades `http://` to `https://` except `localhost`/LAN, falling back to a clean `mbrowser://https-warning` interstitial with *Go Back*, *Continue once*, or *Always allow HTTP for this site*), **Strip URL Tracking Parameters** (`utm_*`, `fbclid`, `gclid`, `msclkid`, `mc_cid`, `igshid`, `si`, etc. stripped in Rust before navigation), **Strict Referrer Policy**, **Global Privacy Control (`Sec-GPC: 1`)**, **Do Not Track**, and native **Third-Party Cookie Blocking**.
@@ -107,13 +115,15 @@ Open with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, the toolbar icon, or `m
 - **Hardened by default:** automatically enables Ad & Tracker Blocker, Resist Fingerprinting, URL tracking parameter stripping, Strict Referrer, HTTPS-Only, WebRTC IP protection, and third-party cookie blocking without touching your normal profile settings.
 - **Calm visual cue:** subtle Private pill + tinted chrome + dedicated Private New Tab explaining what Private Browsing protects (and what your ISP/network can still see).
 
-### Multi-Browser Migration & Safe Data Deletion (`src/migration.rs`)
-- **Auto-detects installed browsers & profiles** across Windows, Linux, and macOS:
-  - *Chromium family:* Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Chromium.
+### Multi-Profile Migration, Folders & Undo (`src/migration.rs`)
+- **Multi-profile auto-detection** across Windows, Linux, and macOS reading friendly names from `Local State`/`Preferences` and `profiles.ini`:
+  - *Chromium family:* Google Chrome, Microsoft Edge, Brave, Opera / Opera GX, Vivaldi, Chromium, Arc (Windows).
   - *Gecko family:* Mozilla Firefox, LibreWolf, Waterfox, Zen Browser.
-- **Selective import:** choose Bookmarks, Browsing History, and/or Quick Links. Always reads from a **safe temporary read-only copy** of the source SQLite database (including `-wal`/`-shm`), so it works even while the other browser is open and never touches source files.
-- **Universal import/export:** Netscape HTML Bookmarks (`.html`) and portable JSON configuration + userscripts backup (`.json`).
+- **3-step wizard with preview & Undo:** scans real counts before import, preserves full **nested bookmark folder hierarchies** (`bookmark_folders`, SQLite schema v3), imports history with range filter (`days30` / `days90` / `all`), **Top Sites / Quick Links**, and default/custom **Search Engines** (`Web Data`). Always reads from a **safe temporary read-only copy** (never locks or alters source browsers), supports `Skip`/`Merge`, progress updates, async favicon pre-warming, and **one-click Undo** (`import_batch_id`).
+- **Universal import/export:** drag-and-drop Netscape HTML Bookmarks (`.html`) and portable JSON configuration + themes + userscripts backup (`.json`).
 - **Double confirmation on destructive actions:** granular **Clear Browsing Data** (time range `1h` / `24h` / `7d` / `all` + 6 categories) requires a 2-step modal with explicit acknowledgement; **Delete All Bookmarks**, **Reset All Settings**, and **Factory Reset** require typing `DELETE` or `RESET` in step 2.
+
+![Migration Wizard](docs/screenshots/migration.png)
 
 ### Lightweight Update Checker (`src/updater.rs`)
 - No background daemon and no forced downloads.
@@ -124,13 +134,18 @@ Open with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, the toolbar icon, or `m
 - Lightweight per-domain **Custom CSS** and **Custom JS** rules (`*.youtube.com`, `github.com`, `*`) managed in **Settings → Site Scripts & Styles**.
 - Zero RAM cost when empty or disabled; scripts execute strictly inside the isolated web page context with **zero access to browser IPC or tokens**.
 
-### Themes & Internationalization (`en` + `pt-BR`)
-- **6 pure-CSS themes** (0 MB extra RAM, no blur effects): **Default Dark**, **OLED Pure Black** (`#000000`), **Graphite**, **Midnight**, **Nord Dark**, and **Clean Light** — all synced with accent color, corner style, density, and native window title bars (DWM on Windows, GTK dark preference on Linux, `NSAppearance` on macOS).
-- **Full `en` & `pt-BR` localization** with instant live switching from Settings without restarting, enforced by an automated unit test verifying 100% key parity across both locale files (405 keys).
+### Deep Customization, Themes & i18n (`en` + `pt-BR`)
+- **10 curated pure-CSS themes + Custom Theme Studio** (0 MB extra RAM, no blur effects): **Default Dark**, **OLED Pure Black**, **Graphite**, **Midnight**, **Nord Dark**, **Clean Light**, **Catppuccin Mocha**, **Tokyo Night**, **Rosé Pine**, and **Warm Charcoal**, plus a live **Custom Theme** editor with WCAG contrast checking and JSON import/export/reset — synced with native OS chrome (DWM/GTK/`NSAppearance`).
+- **Layouts, bars & typography:** **Top Tabs**, **Compact Single-Row**, or collapsible/resizable **Vertical Sidebar** (`sidebarLeft` / `sidebarRight`, <kbd>Ctrl</kbd>+<kbd>B</kbd>); tab style/width/close button modes; omnibox style/alignment; bookmarks bar modes (`always` / `newTab` / `never`); 8 modular toolbar toggles; UI font/scale (`90–110%`), default web zoom (`75–150%`), and motion level (`smooth` / `snappy` / `reduced`).
+- **Clean New Tab & live customization drawer:** removes the old Memory Saver badge from New Tab and adds a quiet corner button opening a live drawer for solid/gradient/local-wallpaper backgrounds (+ dim), clock (`12h`/`24h`), greeting, search toggle, Quick Links (`4`/`6`/`8` columns, shape, drag-reorder), and local notes.
+- **5-step first-launch onboarding (`mbrowser://welcome`):** language, live theme & layout preview, privacy & Memory Saver preset, direct browser migration, and Default Browser shortcut — skippable from step 1.
+- **Full `en` & `pt-BR` localization** with instant live switching without restarting, enforced by an automated unit test verifying 100% key parity across both locale files (**815 keys**).
+
+![Welcome Onboarding](docs/screenshots/welcome.png)
 
 ### Address bar & Internal pages
 - Smart omnibox with history/bookmark suggestions, find in page, security badge, zoom indicator, shield popover, and bookmark star.
-- Internal pages: `mbrowser://newtab`, `mbrowser://settings`, `mbrowser://bookmarks`, `mbrowser://history`, `mbrowser://downloads`, `mbrowser://about`, and `mbrowser://https-warning`.
+- Internal pages: `mbrowser://newtab`, `mbrowser://welcome`, `mbrowser://settings`, `mbrowser://passwords`, `mbrowser://bookmarks` (with folder tree), `mbrowser://history`, `mbrowser://downloads`, `mbrowser://about`, and `mbrowser://https-warning`.
 
 ## Getting started
 
@@ -179,6 +194,10 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd> | Go to tab 1 to 8 |
 | <kbd>Ctrl</kbd>+<kbd>9</kbd> | Go to the last tab |
 | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Back / forward |
+| <kbd>Ctrl</kbd>+<kbd>B</kbd> | Toggle vertical sidebar (collapse/expand) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Open Tab Search (open & recently closed tabs) |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Toggle Split View |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Toggle Side Panel |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Open Settings |
 | <kbd>F11</kbd> | Toggle fullscreen |
 
@@ -186,12 +205,17 @@ These work everywhere, **even while a website has focus**. On macOS use <kbd>Cmd
 
 | Section | Options |
 |---------|---------|
-| **Appearance** | Theme (6 palettes), Language (`English` / `Português (Brasil)`), Accent color, Corner style, Layout mode, Density, Bookmarks bar, Home button, Memory Saver indicator, New Tab badge |
-| **Performance & Memory** | Memory Saver, Sleep inactive tabs after, Keep pinned tabs awake, Sleep Inactive Tabs Now, Hardware Acceleration (needs restart), Restore previous tabs, Close window with last tab |
-| **Search & Privacy** | Default Search Engine, Privacy Profile (`Standard` / `Strict` / `Custom`), Ad & Tracker Blocker, Resist Fingerprinting, WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard blocks, HTTPS-Only, Strip URL tracking params, Strict Referrer, GPC, DNT, Block 3rd-party cookies, Clear Browsing Data (2-step), Delete All Bookmarks / Factory Reset (2-step) |
-| **Import & Export** | Auto-detect & import from Chromium/Gecko browsers, Netscape HTML Bookmarks import/export, Portable JSON config/userscripts backup |
+| **Appearance** | Color mode (`Dark` / `Light` / `Follow system`), 10 curated themes + Custom Theme Studio, Accent, Corners, Borders, UI font/scale/motion, Default zoom (`50–200%`), Web Page Typography (sizes & font families for websites only), Language (`en` / `pt-BR`) |
+| **Toolbar & Tabs** | Layout (`Standard` / `Compact` / `Sidebar Left` / `Sidebar Right`), Hover-expand sidebar, Side panel position, Density, Tab style/width/overflow/close mode, Tab Groups, MRU `Ctrl+Tab`, Tab Hover Card, Drag-to-Split, Omnibox style/align/full URL, Bookmarks bar mode, Modular toolbar buttons, Tab behavior |
+| **New Tab page** | Quick Presets (`Minimal` / `Focus` / `Full panel`), Solid / 4 ambient gradients / local wallpaper + dim, Clock (`12h`/`24h`), Greeting, Search toggle, Quick Links columns/shape, Local notes, Hide corner trigger |
+| **On Startup** | Open New Tab / Restore previous session / Specific pages (*Use currently open pages*), Launch automatically with OS (`start_with_os`, off by default) |
+| **Performance & Memory** | Memory Saver, Sleep inactive tabs after, Keep pinned tabs awake, Sleep Inactive Tabs Now, Energy Saver (battery-aware), Page Preloading (off by default: lightweight preconnect / single-slot prefetch), Hardware Acceleration |
+| **Privacy & Security** | Default Search Engine, Privacy level (`Standard` / `Strict` / `Custom`), AdBlock v2 (Ads / Trackers / Annoyances / Cosmetic hiding / Custom rules / Weekly updates / Allowed sites), Resist Fingerprinting, WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard blocks, HTTPS-Only, Strip URL tracking params, Strict Referrer, GPC, DNT, Block 3rd-party cookies, Clear Browsing Data (2-step), Delete All Bookmarks / Factory Reset (2-step) |
+| **Autofill & Vault** | Lazy AES-256-GCM local vault (Passwords, Payment methods [no CVV], Addresses & contact, Documents & travel), CSV import/export, fill-only-on-click guard, timed clipboard clear, dedicated `mbrowser://passwords` tab |
+| **Downloads** | Native download folder picker, Ask where to save each file, Show downloads panel on completion, Full downloads history & clear |
+| **Import & Export** | 3-step multi-profile Chromium/Gecko wizard with preview counts, nested folders, history range, Top Sites, Search Engines & Undo; drag-and-drop Netscape HTML / JSON backup |
 | **Site Scripts & Styles** | Per-domain Custom CSS & isolated JS rules |
-| **About** | Version, license, repository, Automatic update checks + *Check now*, Reset all settings (2-step) |
+| **About** | Version, license, repository, Update channel (`Stable` / `Beta`), Automatic update checks + *Check now* (with pre-release fallback), Reset all settings (2-step) |
 
 ![Settings](docs/screenshots/settings.png)
 
@@ -264,11 +288,11 @@ src/
   i18n.rs, adblock.rs, storage.rs, favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en.json and pt-BR.json (405 keys, exact parity tested)
-  shared/              6-theme design tokens, common helpers, shortcuts table
-  chrome/              top bar and lazy New Tab (Normal + Private)
-  overlay/             suggestions, bookmark, shield (per-site privacy), downloads, find
-  pages/               settings, about, history, bookmarks, downloads, https_warning, notfound
+  locales/             en.json and pt-BR.json (815 keys, exact parity tested)
+  shared/              10-theme + custom + group tokens, motion.css, common helpers, shortcuts table
+  chrome/              frameless top bar, vertical sidebar, Tab Groups, Split View, window controls, clean NTP + hover-reveal drawer
+  overlay/             suggestions, bookmark, shield, downloads, find, Tab Search, Tab Hover Card
+  pages/               settings (11 sections), passwords (local vault), welcome, about, history, bookmarks (folders), downloads, https_warning, notfound
 ```
 
 See [`CLAUDE.md`](CLAUDE.md) and [`design.md`](design.md) for architecture and visual conventions.
@@ -278,7 +302,7 @@ See [`CLAUDE.md`](CLAUDE.md) and [`design.md`](design.md) for architecture and v
 ```sh
 cargo check
 cargo clippy --all-targets -- -D warnings   # 0 warnings on Windows, Linux & macOS
-cargo test                                  # 152 unit tests
+cargo test                                  # 211 unit tests (+ live GitHub updater check)
 ```
 
 ## Known limitations
@@ -290,8 +314,8 @@ cargo test                                  # 152 unit tests
 
 ## Roadmap
 
-- **Phase 3 (Complete):** Lightweight Privacy Suite, Isolated Private Browsing, Multi-Browser Migration + 2-step data deletion, Lightweight Updater, Userscripts/Custom CSS, 6 Themes, full `pt-BR` localization, macOS `WKContentRuleListStore`, native icons, packaging, and GitHub Actions CI/Release.
-- **Later:** Additional languages, end-to-end encrypted optional sync, live macOS/Linux benchmark verification, and signed installers.
+- **v1.0.0-beta.2 (Current):** Frameless custom titlebar (`− □ ×`), unified tab history & mouse back/forward, `Alt+Tab` focus restoration, AdBlock v2 (same-site guard, categories, binary snapshots, cosmetic CSS, `ETag` updates), clean New Tab + live drawer, 10 themes + Custom Theme Studio, Vertical Sidebar (`Ctrl+B`), 5-step onboarding (`mbrowser://welcome`), Migration v3 (multi-profile, folders, preview, Undo), MUI2 NSIS / updated Linux packages.
+- **Later:** Additional languages, tab groups, end-to-end encrypted optional sync, live macOS/Linux benchmark verification, and signed installers.
 
 ## Contributing
 

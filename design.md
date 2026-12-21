@@ -14,7 +14,7 @@ Sources of truth: `ui/shared/tokens.css` (tokens & 6 themes), `ui/chrome/styles.
 
 ## 2. Design tokens (`ui/shared/tokens.css`)
 
-All tokens live on `:root` (`default-dark` default) and are overridden per theme on `:root[data-theme="..."]` (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`) with zero extra memory cost. Private Browsing windows add `data-private="true"` and use `--private-chrome`, `--private-tint`, `--private-bg`, and `--private-border`. Modals use `--scrim` (solid alpha scrim, never `backdrop-filter`).
+All tokens live on `:root` (`default-dark` default) and are overridden per theme on `:root[data-theme="..."]` (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`, `catppuccin-mocha`, `tokyo-night`, `rose-pine`, `warm-charcoal`, `custom`) with zero extra memory cost. Private Browsing windows add `data-private="true"` and use `--private-chrome`, `--private-tint`, `--private-bg`, and `--private-border`. Modals use `--scrim` (solid alpha scrim, never `backdrop-filter`).
 
 ### Color
 
@@ -65,12 +65,13 @@ Usage: tabs, buttons, inputs and the address bar use `--radius`. Cards use `--ra
 - Section captions are 11px, weight 600, uppercase, `letter-spacing: .08em`, `--text-tertiary`.
 - Numbers that change (counts, versions) use `font-variant-numeric: tabular-nums`.
 
-### Motion
+### Motion (`ui/shared/motion.css`)
 
-- One duration: `--ease` = `120ms ease`.
-- Animate only `opacity`, `background-color`, `border-color`, `color`. `transform` is allowed for the progress bar, the switch knob and the loading spinner.
-- Never animate `width`, `height`, `top`, `left`, `box-shadow` or filters.
-- `prefers-reduced-motion` turns all transitions and animations off globally. Keep it working.
+- Compositor-only motion: animate **exclusively `transform` and `opacity`** (plus lightweight color/border transitions). **Never** animate `width`, `height`, `top`, `left`, `margin`, `padding`, `box-shadow`, or `backdrop-filter`.
+- Zero idle cost: never set permanent `will-change` and never run infinite idle animations (`0%` GPU idle).
+- Curves: `--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1)` (entrances for drawers, modals, popovers, section switches), `--ease-standard: cubic-bezier(0.2, 0, 0, 1)` (switches, tabs, pills), `--ease-exit: cubic-bezier(0.4, 0, 1, 1)` (fast exits).
+- Durations scale with `data-motion`: **Smooth** (`140ms` / `190ms` / `110ms`), **Snappy** (`75ms` / `105ms` / `65ms`), **Reduced** (`0ms`). Both `prefers-reduced-motion: reduce` and active **Energy Saver** (`data-energy-saver="true"`) disable transitions/animations globally.
+- Reusable classes: `.mb-pop-enter`, `.mb-modal-enter`, `.mb-fade-enter`, `.mb-section-enter`, `.mb-tab-enter`, plus tactile `scale(0.97)` on `:active` buttons. Never start entrances from `scale(0)`.
 
 ### Focus
 
@@ -82,13 +83,19 @@ Settings change the UI by **setting CSS variables and data attributes on `<html>
 
 | Setting (config) | Applied as | Effect |
 |------------------|------------|--------|
-| `theme` | `data-theme="default-dark\|oled-black\|graphite\|midnight\|nord-dark\|clean-light"` | Full color palette + native OS title bar (DWM/GTK/NSAppearance) |
+| `theme` | `data-theme="default-dark\|...\|warm-charcoal\|custom"` | Full color palette (10 curated presets + Custom Theme Studio) + native OS title bar (DWM/GTK/NSAppearance) |
+| `customTheme` | inline `--bg-chrome`, `--bg-page`, `--bg-surface`, `--accent`, etc. | User-chosen base, surface, and accent colors with live contrast check + JSON import/export |
+| `borderIntensity` | `data-borders="none\|subtle\|crisp"` | Adjusts border token contrast globally |
 | `accentColor` | `--accent`, `--accent-rgb`, `--accent-contrast` | Highlights everywhere |
 | `cornerStyle` | `data-corners="sharp\|balanced\|rounded"` | Radius tokens |
 | `density` | `data-density="comfortable\|compact"` | Top bar sizes |
-| `layout` | `data-layout="standard\|compact"` | One-row or two-row top bar |
+| `layout` | `data-layout="standard\|compact\|sidebar-left\|sidebar-right"` | Two-row bar, single-row bar, or collapsible/resizable vertical tab rail (`Ctrl+B`) |
+| `tabStyle`, `tabWidth`, `closeButtonMode` | `data-tab-style`, `data-tab-width`, `data-close-mode` | Floating Pills / Classic / Minimal Underline; Dynamic / Compact / Wide; Always / Hover / Active |
+| `omniboxStyle`, `omniboxAlign` | `data-omnibox-style`, `data-omnibox-align` | Full Width / Centered Compact; Left / Centered when unfocused |
+| `uiFont`, `uiScale`, `motion` | `data-font`, `data-ui-scale`, `data-motion` | System/Sans/Geometric/Mono; 90–110%; Smooth (120ms) / Snappy (60ms) / Reduced (0ms) |
 | `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`) with no restart |
-| `showHomeButton`, `showMemoryIndicator`, `showNewTabBadge`, `showBookmarksBar` | Rust pushes state; JS toggles `hidden` | Optional UI |
+| `toolbarButtons`, `bookmarksBarMode`, `showMemoryIndicator` | Rust pushes state; JS toggles `hidden` | Modular toolbar buttons & bookmarks bar (`always` / `newTab` / `never`) |
+| `newTab` (`NewTabPrefs`) | CSS vars + drawer toggles | Solid, 4 ambient CSS gradients, local wallpaper + dim, clock 12/24h, greeting, search, links 4/6/8 & shape, notes |
 
 Rules for new UI:
 - Style with tokens so every setting applies automatically.
@@ -103,10 +110,10 @@ The bar is its own web view at the top of the window. **Its height is decided in
 
 | Layout | Density | Height | Rows |
 |--------|---------|--------|------|
-| Standard | Comfortable | 82px | tabs 40 + address 42 (includes 1px border) |
+| Standard | Comfortable | 82px | tabs + `− □ ×` 40 + address 42 (includes 1px border) |
 | Standard | Compact | 70px | 34 + 36 |
-| Compact | Comfortable | 44px | one row |
-| Compact | Compact | 38px | one row |
+| Compact / Sidebar | Comfortable | 44px | one row (plus optional left/right vertical tab rail) |
+| Compact / Sidebar | Compact | 38px | one row (plus optional left/right vertical tab rail) |
 
 When the **bookmarks bar** is on, the bar grows by 30px (Comfortable) or 26px (Compact), from `Appearance::bookmarks_bar_height()`; the CSS variable `--bm-row-h` must match. If you change any number, change both `src/config.rs` and `ui/chrome/styles.css` (`--tab-row-h`, `--tool-row-h`, `--single-row-h`), and run the `chrome_heights_are_ordered` test. A mismatch causes a gap or clipped bar.
 
@@ -162,7 +169,9 @@ Which control to use:
 - A destructive action (clear browsing data, delete bookmarks, reset settings, factory reset): a `.btn.danger` that opens a **2-step double-confirmation modal** (`.modal-backdrop` + `.modal` requiring explicit acknowledgement checkbox or typed confirmation word). Never use `alert`, `confirm` or `prompt`.
 - A mode that depends on another setting: keep it visible but dim it with `data-requires` (`.disabled`), instead of hiding it.
 
-Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, 1.6 stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the accent diamond.
+Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, `1.5` stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the accent diamond.
+
+Custom range sliders (`input[type="range"]` in `tokens.css`, synced via `MB.syncRange`) and refined switches (`34x19px`) replace all raw browser form controls across Chrome, Settings, Overlay, and Welcome.
 
 ### Popovers and the overlay (`ui/overlay/`)
 

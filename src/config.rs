@@ -11,9 +11,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::adblock::AdBlockConfig;
+use crate::autofill::AutofillPrefs;
 use crate::branding;
+use crate::energy::EnergySaverConfig;
 use crate::memory::{SleepAfter, SleepPolicy};
 use crate::navigation::{self, SearchEngine};
+use crate::preload::PreloadConfig;
 use crate::privacy::PrivacySettings;
 use crate::updater::UpdatePrefs;
 
@@ -45,6 +49,14 @@ pub enum LayoutMode {
     #[default]
     Standard,
     Compact,
+    SidebarLeft,
+    SidebarRight,
+}
+
+impl LayoutMode {
+    pub fn is_sidebar(self) -> bool {
+        matches!(self, Self::SidebarLeft | Self::SidebarRight)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -65,6 +77,56 @@ pub enum Theme {
     Midnight,
     NordDark,
     CleanLight,
+    CatppuccinMocha,
+    TokyoNight,
+    RosePine,
+    WarmCharcoal,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BorderIntensity {
+    None,
+    #[default]
+    Subtle,
+    Crisp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CustomTheme {
+    pub base_color: String,
+    pub surface_color: String,
+    pub accent_color: String,
+    pub border_intensity: BorderIntensity,
+}
+
+impl Default for CustomTheme {
+    fn default() -> Self {
+        Self {
+            base_color: "#0f1117".to_string(),
+            surface_color: "#181c26".to_string(),
+            accent_color: DEFAULT_ACCENT.to_string(),
+            border_intensity: BorderIntensity::Subtle,
+        }
+    }
+}
+
+pub fn parse_hex_rgb(s: &str) -> Option<(u8, u8, u8)> {
+    if !is_hex_color(s) {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[1..3], 16).ok()?;
+    let g = u8::from_str_radix(&s[3..5], 16).ok()?;
+    let b = u8::from_str_radix(&s[5..7], 16).ok()?;
+    Some((r, g, b))
+}
+
+fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
+    // Perceived luminance (Rec. 601).
+    let lum = 0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64;
+    lum < 140.0
 }
 
 impl Theme {
@@ -72,10 +134,25 @@ impl Theme {
         !matches!(self, Self::CleanLight)
     }
 
+    pub fn is_dark_with_custom(self, custom: &CustomTheme) -> bool {
+        match self {
+            Self::Custom => parse_hex_rgb(&custom.base_color).is_none_or(is_rgb_dark),
+            other => other.is_dark(),
+        }
+    }
+
     /// Native window chrome colors `(bg_rgb, text_rgb, dark_mode)` matching `ui/shared/tokens.css`.
     pub fn window_colors(self, private: bool) -> ((u8, u8, u8), (u8, u8, u8), bool) {
+        self.window_colors_with_custom(private, &CustomTheme::default())
+    }
+
+    pub fn window_colors_with_custom(
+        self,
+        private: bool,
+        custom: &CustomTheme,
+    ) -> ((u8, u8, u8), (u8, u8, u8), bool) {
         if private {
-            return if self.is_dark() {
+            return if self.is_dark_with_custom(custom) {
                 ((0x13, 0x11, 0x1c), (0xee, 0xf1, 0xf6), true)
             } else {
                 ((0xef, 0xec, 0xf8), (0x14, 0x17, 0x1f), false)
@@ -88,21 +165,262 @@ impl Theme {
             Self::Midnight => ((0x0a, 0x0f, 0x1a), (0xed, 0xf2, 0xfc), true),
             Self::NordDark => ((0x24, 0x29, 0x33), (0xec, 0xef, 0xf4), true),
             Self::CleanLight => ((0xf1, 0xf3, 0xf6), (0x14, 0x17, 0x1f), false),
+            Self::CatppuccinMocha => ((0x18, 0x18, 0x25), (0xcd, 0xd6, 0xf4), true),
+            Self::TokyoNight => ((0x16, 0x16, 0x1e), (0xc0, 0xca, 0xf5), true),
+            Self::RosePine => ((0x19, 0x17, 0x24), (0xe0, 0xde, 0xf4), true),
+            Self::WarmCharcoal => ((0x17, 0x15, 0x14), (0xf0, 0xea, 0xe2), true),
+            Self::Custom => {
+                let bg = parse_hex_rgb(&custom.base_color).unwrap_or((0x0f, 0x11, 0x17));
+                let dark = is_rgb_dark(bg);
+                let text = if dark { (0xee, 0xf1, 0xf6) } else { (0x14, 0x17, 0x1f) };
+                (bg, text, dark)
+            }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabStyle {
+    #[default]
+    Pills,
+    Attached,
+    Underline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabWidth {
+    #[default]
+    Dynamic,
+    Compact,
+    Wide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CloseButtonMode {
+    #[default]
+    Always,
+    Hover,
+    Active,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum OmniboxStyle {
+    #[default]
+    Full,
+    Centered,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum OmniboxAlign {
+    #[default]
+    Left,
+    Center,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BookmarksBarMode {
+    Always,
+    #[default]
+    NewTab,
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorMode {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabOverflow {
+    #[default]
+    Shrink,
+    Scroll,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SidePanelPosition {
+    Left,
+    #[default]
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WebFontSize {
+    VerySmall,
+    Small,
+    #[default]
+    Medium,
+    Large,
+    VeryLarge,
+}
+
+impl WebFontSize {
+    pub fn px(self) -> u32 {
+        match self {
+            Self::VerySmall => 12,
+            Self::Small => 14,
+            Self::Medium => 16,
+            Self::Large => 18,
+            Self::VeryLarge => 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebFonts {
+    pub standard: String,
+    pub serif: String,
+    pub sans: String,
+    pub mono: String,
+    pub min_size: u32,
+}
+
+impl WebFonts {
+    pub fn is_customized(&self, size: WebFontSize) -> bool {
+        size != WebFontSize::Medium
+            || !self.standard.is_empty()
+            || !self.serif.is_empty()
+            || !self.sans.is_empty()
+            || !self.mono.is_empty()
+            || self.min_size > 0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HoverCardPrefs {
+    pub enabled: bool,
+    pub show_memory: bool,
+    pub show_preview: bool,
+}
+
+impl Default for HoverCardPrefs {
+    fn default() -> Self {
+        Self { enabled: true, show_memory: true, show_preview: false }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UiFont {
+    #[default]
+    System,
+    Sans,
+    Geometric,
+    Mono,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MotionLevel {
+    #[default]
+    Smooth,
+    Snappy,
+    Reduced,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolbarButtons {
+    pub back_forward: bool,
+    pub reload: bool,
+    pub home: bool,
+    pub tab_search: bool,
+    pub private_window: bool,
+    pub shield: bool,
+    pub star: bool,
+    pub downloads: bool,
+    pub sleep_indicator: bool,
+    pub energy_indicator: bool,
+    pub side_panel: bool,
+    pub order: Vec<String>,
+}
+
+impl Default for ToolbarButtons {
+    fn default() -> Self {
+        Self {
+            back_forward: true,
+            reload: true,
+            home: false,
+            tab_search: true,
+            private_window: true,
+            shield: true,
+            star: true,
+            downloads: true,
+            sleep_indicator: true,
+            energy_indicator: true,
+            side_panel: false,
+            order: default_toolbar_order(),
+        }
+    }
+}
+
+pub fn default_toolbar_order() -> Vec<String> {
+    [
+        "backForward",
+        "reload",
+        "home",
+        "tabSearch",
+        "downloads",
+        "privateWindow",
+        "sidePanel",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Appearance {
     pub theme: Theme,
+    pub color_mode: ColorMode,
+    pub custom_theme: CustomTheme,
     pub accent_color: String,
     pub corner_style: CornerStyle,
+    pub border_intensity: BorderIntensity,
     pub layout: LayoutMode,
     pub density: Density,
+    pub sidebar_width: u32,
+    pub sidebar_collapsed: bool,
+    pub hover_expand_sidebar: bool,
+    pub side_panel_position: SidePanelPosition,
+    pub tab_style: TabStyle,
+    pub tab_width: TabWidth,
+    pub tab_overflow: TabOverflow,
+    pub close_button_mode: CloseButtonMode,
+    pub show_tab_groups_in_bookmarks: bool,
+    pub auto_pin_tab_groups: bool,
+    pub hover_card: HoverCardPrefs,
+    pub allow_drag_split: bool,
+    pub omnibox_style: OmniboxStyle,
+    pub omnibox_align: OmniboxAlign,
+    pub show_full_url: bool,
+    pub toolbar_buttons: ToolbarButtons,
+    pub bookmarks_bar_mode: BookmarksBarMode,
+    pub ui_font: UiFont,
+    /// Percentage: 90, 95, 100, 105, 110.
+    pub ui_scale: u32,
+    pub motion: MotionLevel,
+    pub web_font_size: WebFontSize,
+    pub web_fonts: WebFonts,
+    /// Legacy fields kept in sync with `toolbar_buttons` & `bookmarks_bar_mode`.
     pub show_home_button: bool,
     pub show_memory_indicator: bool,
-    pub show_new_tab_badge: bool,
     pub show_bookmarks_bar: bool,
 }
 
@@ -110,30 +428,88 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            color_mode: ColorMode::default(),
+            custom_theme: CustomTheme::default(),
             accent_color: DEFAULT_ACCENT.to_string(),
             corner_style: CornerStyle::default(),
+            border_intensity: BorderIntensity::default(),
             layout: LayoutMode::default(),
             density: Density::default(),
+            sidebar_width: 224,
+            sidebar_collapsed: false,
+            hover_expand_sidebar: false,
+            side_panel_position: SidePanelPosition::default(),
+            tab_style: TabStyle::default(),
+            tab_width: TabWidth::default(),
+            tab_overflow: TabOverflow::default(),
+            close_button_mode: CloseButtonMode::default(),
+            show_tab_groups_in_bookmarks: true,
+            auto_pin_tab_groups: false,
+            hover_card: HoverCardPrefs::default(),
+            allow_drag_split: true,
+            omnibox_style: OmniboxStyle::default(),
+            omnibox_align: OmniboxAlign::default(),
+            show_full_url: false,
+            toolbar_buttons: ToolbarButtons::default(),
+            bookmarks_bar_mode: BookmarksBarMode::NewTab,
+            ui_font: UiFont::default(),
+            ui_scale: 100,
+            motion: MotionLevel::default(),
+            web_font_size: WebFontSize::default(),
+            web_fonts: WebFonts::default(),
             show_home_button: false,
             show_memory_indicator: true,
-            show_new_tab_badge: true,
             show_bookmarks_bar: false,
         }
     }
 }
 
 impl Appearance {
+    /// Resolve the active theme taking `color_mode` (`Dark` / `Light` / `System`)
+    /// into account without overwriting the user's chosen dark preset.
+    pub fn resolved_theme(&self, system_dark: bool) -> Theme {
+        match self.color_mode {
+            ColorMode::Light => Theme::CleanLight,
+            ColorMode::System if !system_dark => Theme::CleanLight,
+            ColorMode::System if self.theme == Theme::CleanLight => Theme::DefaultDark,
+            ColorMode::Dark if self.theme == Theme::CleanLight => Theme::DefaultDark,
+            _ => self.theme,
+        }
+    }
+    pub fn bookmarks_bar_visible(&self, on_new_tab: bool) -> bool {
+        match self.bookmarks_bar_mode {
+            BookmarksBarMode::Always => true,
+            BookmarksBarMode::NewTab => on_new_tab,
+            BookmarksBarMode::Never => false,
+        }
+    }
+
     /// Height in logical pixels of the top bar for the current layout,
     /// including the optional bookmarks bar. The chrome UI's CSS uses the
     /// exact same numbers (`ui/chrome/styles.css`).
     pub fn chrome_height(&self) -> u32 {
+        self.chrome_height_for(false)
+    }
+
+    pub fn chrome_height_for(&self, on_new_tab: bool) -> u32 {
         let bar = match (self.layout, self.density) {
             (LayoutMode::Standard, Density::Comfortable) => 82,
             (LayoutMode::Standard, Density::Compact) => 70,
-            (LayoutMode::Compact, Density::Comfortable) => 44,
-            (LayoutMode::Compact, Density::Compact) => 38,
+            (LayoutMode::Compact | LayoutMode::SidebarLeft | LayoutMode::SidebarRight, Density::Comfortable) => 44,
+            (LayoutMode::Compact | LayoutMode::SidebarLeft | LayoutMode::SidebarRight, Density::Compact) => 38,
         };
-        bar + if self.show_bookmarks_bar { self.bookmarks_bar_height() } else { 0 }
+        bar + if self.bookmarks_bar_visible(on_new_tab) { self.bookmarks_bar_height() } else { 0 }
+    }
+
+    /// Logical width reserved by the vertical tab sidebar (0 when using horizontal tabs).
+    pub fn sidebar_width_px(&self) -> u32 {
+        if !self.layout.is_sidebar() {
+            0
+        } else if self.sidebar_collapsed {
+            48
+        } else {
+            self.sidebar_width.clamp(160, 360)
+        }
     }
 
     pub fn bookmarks_bar_height(&self) -> u32 {
@@ -142,6 +518,99 @@ impl Appearance {
             Density::Compact => 26,
         }
     }
+
+    pub fn dark_theme(&self) -> bool {
+        self.theme.is_dark_with_custom(&self.custom_theme)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NtpBackgroundMode {
+    #[default]
+    Solid,
+    Gradient,
+    Image,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NtpLinkShape {
+    #[default]
+    Rounded,
+    Square,
+    Circle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NewTabPrefs {
+    pub background_mode: NtpBackgroundMode,
+    /// Ambient gradient preset index (0..=3).
+    pub gradient_preset: u8,
+    /// True when a custom wallpaper image file exists in `data_dir`.
+    pub has_wallpaper: bool,
+    /// Wallpaper dim overlay percentage (0..=85).
+    pub image_dim: u8,
+    pub show_clock: bool,
+    pub clock_24h: bool,
+    pub show_greeting: bool,
+    pub greeting_text: String,
+    pub show_search: bool,
+    /// 4, 6 or 8 columns.
+    pub links_columns: u8,
+    pub links_shape: NtpLinkShape,
+    pub show_notes: bool,
+    /// Hide the hover-reveal customize button in the bottom-right corner of New Tab.
+    pub hide_customize_trigger: bool,
+}
+
+impl Default for NewTabPrefs {
+    fn default() -> Self {
+        Self {
+            background_mode: NtpBackgroundMode::Solid,
+            gradient_preset: 0,
+            has_wallpaper: false,
+            image_dim: 45,
+            show_clock: false,
+            clock_24h: true,
+            show_greeting: false,
+            greeting_text: String::new(),
+            show_search: true,
+            links_columns: 4,
+            links_shape: NtpLinkShape::Rounded,
+            show_notes: false,
+            hide_customize_trigger: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NewTabPlacement {
+    Next,
+    #[default]
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TabDoubleClick {
+    #[default]
+    None,
+    Close,
+    Pin,
+    Duplicate,
+    Sleep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupBehavior {
+    #[default]
+    Restore,
+    NewTab,
+    Pages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +621,8 @@ pub struct Performance {
     pub keep_pinned_awake: bool,
     pub hardware_acceleration: bool,
     pub restore_tabs: bool,
+    pub energy_saver: EnergySaverConfig,
+    pub preload: PreloadConfig,
 }
 
 impl Default for Performance {
@@ -162,6 +633,8 @@ impl Default for Performance {
             keep_pinned_awake: true,
             hardware_acceleration: true,
             restore_tabs: true,
+            energy_saver: EnergySaverConfig::default(),
+            preload: PreloadConfig::default(),
         }
     }
 }
@@ -183,18 +656,47 @@ pub struct Search {
 /// Privacy preferences (expanded in Phase 3, fully backward-compatible with Phase 2 JSON).
 pub type Privacy = PrivacySettings;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Downloads {
     /// Absolute folder for downloads. Empty = the system Downloads folder.
     pub folder: String,
+    /// Ask where to save each file before starting a download (off by default).
+    pub ask_before_download: bool,
+    /// Open the downloads panel briefly when a download completes.
+    pub show_panel_on_complete: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+impl Default for Downloads {
+    fn default() -> Self {
+        Self { folder: String::new(), ask_before_download: false, show_panel_on_complete: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TabsPrefs {
     /// When closing the last tab: close the window (true) or open a fresh New Tab (false).
     pub close_window_with_last_tab: bool,
+    pub placement: NewTabPlacement,
+    pub focus_new_tab: bool,
+    pub confirm_close_multiple: bool,
+    pub double_click: TabDoubleClick,
+    /// Switch between the two most recently used tabs with Ctrl+Tab.
+    pub mru_ctrl_tab: bool,
+}
+
+impl Default for TabsPrefs {
+    fn default() -> Self {
+        Self {
+            close_window_with_last_tab: false,
+            placement: NewTabPlacement::End,
+            focus_new_tab: true,
+            confirm_close_multiple: false,
+            double_click: TabDoubleClick::None,
+            mru_ctrl_tab: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,10 +711,20 @@ pub struct Config {
     pub version: u32,
     pub language: String,
     pub home_page: String,
+    pub onboarding_completed: bool,
+    pub startup_behavior: StartupBehavior,
+    pub startup_pages: Vec<String>,
+    /// Launch browser automatically when signing in to the OS (off by default).
+    pub start_with_os: bool,
+    /// Default web page zoom percentage (50..=200).
+    pub default_zoom: u32,
     pub appearance: Appearance,
+    pub new_tab: NewTabPrefs,
     pub performance: Performance,
     pub search: Search,
     pub privacy: Privacy,
+    pub adblock: AdBlockConfig,
+    pub autofill: AutofillPrefs,
     pub tabs: TabsPrefs,
     pub downloads: Downloads,
     pub updates: UpdatePrefs,
@@ -225,10 +737,18 @@ impl Default for Config {
             version: CONFIG_VERSION,
             language: "en".to_string(),
             home_page: branding::internal_url("newtab"),
+            onboarding_completed: false,
+            startup_behavior: StartupBehavior::Restore,
+            startup_pages: Vec::new(),
+            start_with_os: false,
+            default_zoom: 100,
             appearance: Appearance::default(),
+            new_tab: NewTabPrefs::default(),
             performance: Performance::default(),
             search: Search::default(),
             privacy: Privacy::default(),
+            adblock: AdBlockConfig::default(),
+            autofill: AutofillPrefs::default(),
             tabs: TabsPrefs::default(),
             downloads: Downloads::default(),
             updates: UpdatePrefs::default(),
@@ -263,6 +783,58 @@ impl Config {
             self.appearance.accent_color = DEFAULT_ACCENT.to_string();
         }
         self.appearance.accent_color.make_ascii_lowercase();
+        if !is_hex_color(&self.appearance.custom_theme.base_color) {
+            self.appearance.custom_theme.base_color = CustomTheme::default().base_color;
+        }
+        if !is_hex_color(&self.appearance.custom_theme.surface_color) {
+            self.appearance.custom_theme.surface_color = CustomTheme::default().surface_color;
+        }
+        if !is_hex_color(&self.appearance.custom_theme.accent_color) {
+            self.appearance.custom_theme.accent_color = DEFAULT_ACCENT.to_string();
+        }
+        self.appearance.custom_theme.base_color.make_ascii_lowercase();
+        self.appearance.custom_theme.surface_color.make_ascii_lowercase();
+        self.appearance.custom_theme.accent_color.make_ascii_lowercase();
+        self.appearance.sidebar_width = self.appearance.sidebar_width.clamp(160, 360);
+        self.appearance.ui_scale = match self.appearance.ui_scale {
+            0..=92 => 90,
+            93..=97 => 95,
+            98..=102 => 100,
+            103..=107 => 105,
+            _ => 110,
+        };
+        // Keep legacy booleans & new modular fields aligned.
+        self.appearance.show_home_button = self.appearance.toolbar_buttons.home;
+        self.appearance.show_memory_indicator = self.appearance.toolbar_buttons.sleep_indicator;
+        self.appearance.show_bookmarks_bar = self.appearance.bookmarks_bar_mode == BookmarksBarMode::Always;
+        // Keep legacy privacy.ad_blocker and adblock.enabled synchronized.
+        self.privacy.ad_blocker = self.adblock.enabled;
+        // New Tab prefs bounds.
+        self.new_tab.gradient_preset = self.new_tab.gradient_preset.min(3);
+        self.new_tab.image_dim = self.new_tab.image_dim.min(85);
+        self.new_tab.greeting_text = self.new_tab.greeting_text.trim().chars().take(60).collect();
+        self.new_tab.links_columns = match self.new_tab.links_columns {
+            0..=5 => 4,
+            6..=7 => 6,
+            _ => 8,
+        };
+        self.default_zoom = self.default_zoom.clamp(50, 200);
+        self.appearance.web_fonts.min_size = self.appearance.web_fonts.min_size.min(24);
+        if self.appearance.toolbar_buttons.order.is_empty() {
+            self.appearance.toolbar_buttons.order = default_toolbar_order();
+        }
+        self.autofill.sanitize();
+        self.startup_pages = crate::startup::sanitize_startup_pages(&self.startup_pages);
+        if self.startup_behavior == StartupBehavior::Pages && self.startup_pages.is_empty() {
+            self.startup_behavior = StartupBehavior::NewTab;
+        }
+        if self.adblock.custom_rules.len() > crate::adblock::MAX_CUSTOM_RULES_BYTES {
+            let mut end = crate::adblock::MAX_CUSTOM_RULES_BYTES;
+            while !self.adblock.custom_rules.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.adblock.custom_rules.truncate(end);
+        }
         self.language = crate::i18n::normalize_language(&self.language).to_string();
         if navigation::normalize_url(&self.home_page).is_none() {
             self.home_page = branding::internal_url("newtab");
@@ -375,6 +947,22 @@ impl Paths {
 
     pub fn userscripts_file(&self) -> PathBuf {
         self.config_dir.join(crate::userscripts::USERSCRIPTS_FILE)
+    }
+
+    pub fn notes_file(&self) -> PathBuf {
+        self.config_dir.join("notes.txt")
+    }
+
+    pub fn wallpaper_file(&self) -> PathBuf {
+        self.data_dir.join("ntp-wallpaper")
+    }
+
+    pub fn adblock_cache_file(&self) -> PathBuf {
+        self.filters_dir().join("engine.bin")
+    }
+
+    pub fn adblock_override_file(&self) -> PathBuf {
+        self.filters_dir().join("override.txt")
     }
 }
 
@@ -520,6 +1108,7 @@ mod tests {
     fn bookmarks_bar_adds_height() {
         let mut a = Appearance::default();
         let without = a.chrome_height();
+        a.bookmarks_bar_mode = BookmarksBarMode::Always;
         a.show_bookmarks_bar = true;
         assert_eq!(a.chrome_height(), without + a.bookmarks_bar_height());
     }

@@ -34,6 +34,11 @@ function mbResolveShortcut(e, isMac) {
     if (key === "]") return "forward";
   }
 
+  // Ctrl+Alt+S (Cmd+Alt+S on macOS) toggles Split View without colliding with Save Page.
+  if (mod && e.altKey && !e.shiftKey && (key.toLowerCase() === "s" || code === "KeyS")) {
+    return "toggle-split";
+  }
+
   if (!mod || e.altKey) return null;
 
   // Zoom: "+" usually needs Shift, so check it before the Shift shortcuts.
@@ -47,6 +52,8 @@ function mbResolveShortcut(e, isMac) {
     if (letter === "t") return "reopen-closed-tab";
     if (letter === "n") return "new-private-window";
     if (letter === "o") return "open-bookmarks";
+    if (letter === "a") return "tab-search";
+    if (letter === "e") return "toggle-side-panel";
     if (isMac && letter === "j") return "open-downloads";
     return null;
   }
@@ -61,6 +68,7 @@ function mbResolveShortcut(e, isMac) {
     case "f": return "find";
     case "p": return "print";
     case "d": return "bookmark-page";
+    case "b": return "toggle-sidebar";
     case ",": return "open-settings";
   }
   if (isMac ? letter === "y" : letter === "h") return "open-history";

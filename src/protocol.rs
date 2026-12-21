@@ -28,10 +28,12 @@ pub enum InternalPage {
     Downloads,
     About,
     HttpsWarning,
+    Welcome,
+    Passwords,
 }
 
 impl InternalPage {
-    pub const ALL: [InternalPage; 9] = [
+    pub const ALL: [InternalPage; 11] = [
         Self::Chrome,
         Self::Overlay,
         Self::NewTab,
@@ -41,6 +43,8 @@ impl InternalPage {
         Self::Downloads,
         Self::About,
         Self::HttpsWarning,
+        Self::Welcome,
+        Self::Passwords,
     ];
 
     pub fn host(self) -> &'static str {
@@ -54,6 +58,8 @@ impl InternalPage {
             Self::Downloads => "downloads",
             Self::About => "about",
             Self::HttpsWarning => "https-warning",
+            Self::Welcome => "welcome",
+            Self::Passwords => "passwords",
         }
     }
 
@@ -67,6 +73,8 @@ impl InternalPage {
                 | Self::Downloads
                 | Self::About
                 | Self::HttpsWarning
+                | Self::Welcome
+                | Self::Passwords
         )
     }
 
@@ -126,14 +134,27 @@ fn split_internal(url: &str) -> Option<(String, String)> {
 /// Host serving cached favicons: `<scheme>://favicon/<key>`.
 pub const FAVICON_HOST: &str = "favicon";
 
+/// Host serving the optional local New Tab wallpaper image.
+pub const WALLPAPER_HOST: &str = "wallpaper";
+
 /// URL of a cached favicon for the UI.
 pub fn favicon_url(key: &str) -> String {
     load_url_for(FAVICON_HOST, &format!("/{key}"))
 }
 
+/// URL of the optional custom New Tab wallpaper (`?v=<version>` busts cache).
+pub fn wallpaper_url(version: u64) -> String {
+    load_url_for(WALLPAPER_HOST, &format!("/bg?v={version}"))
+}
+
 /// Origin of the favicon host as it appears in CSP source lists.
 fn favicon_origin() -> String {
     load_url_for(FAVICON_HOST, "")
+}
+
+/// Origin of the wallpaper host as it appears in CSP source lists.
+fn wallpaper_origin() -> String {
+    load_url_for(WALLPAPER_HOST, "")
 }
 
 /// True for internal URLs a tab's internal view may show: our pages and the
@@ -142,7 +163,7 @@ fn favicon_origin() -> String {
 pub fn loads_in_internal_view(url: &str) -> bool {
     is_internal(url)
         && !matches!(page_of(url), Some(InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab))
-        && split_internal(url).is_some_and(|(host, _)| host != FAVICON_HOST)
+        && split_internal(url).is_some_and(|(host, _)| host != FAVICON_HOST && host != WALLPAPER_HOST)
 }
 
 /// Which internal page (if any) a URL points to, in either form.
@@ -177,6 +198,7 @@ pub fn to_load_url(display: &str) -> String {
 // ---------------------------------------------------------------------------
 
 const TOKENS_CSS: &str = include_str!("../ui/shared/tokens.css");
+const MOTION_CSS: &str = include_str!("../ui/shared/motion.css");
 const COMMON_JS: &str = include_str!("../ui/shared/common.js");
 const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
 const CHROME_HTML: &str = include_str!("../ui/chrome/index.html");
@@ -202,6 +224,10 @@ const NOT_FOUND_HTML: &str = include_str!("../ui/pages/notfound.html");
 const NOT_FOUND_JS: &str = include_str!("../ui/pages/notfound.js");
 const HTTPS_WARNING_HTML: &str = include_str!("../ui/pages/https_warning.html");
 const HTTPS_WARNING_JS: &str = include_str!("../ui/pages/https_warning.js");
+const WELCOME_HTML: &str = include_str!("../ui/pages/welcome.html");
+const WELCOME_JS: &str = include_str!("../ui/pages/welcome.js");
+const PASSWORDS_HTML: &str = include_str!("../ui/pages/passwords.html");
+const PASSWORDS_JS: &str = include_str!("../ui/pages/passwords.js");
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -209,13 +235,15 @@ const JS: &str = "text/javascript; charset=utf-8";
 
 /// Content Security Policy for every internal document: no inline scripts, no
 /// remote code, and no framing by other origins (blocks clickjacking).
-/// Images may also come from the favicon host (random-key cached icons).
+/// Images may also come from the favicon host (random-key cached icons) and
+/// the local New Tab wallpaper host.
 pub fn csp() -> String {
     format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: {}; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+img-src 'self' data: {} {}; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; \
 frame-ancestors 'none'",
-        favicon_origin()
+        favicon_origin(),
+        wallpaper_origin()
     )
 }
 
@@ -230,6 +258,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         "/shared/pages.css" => Some((Cow::Borrowed(PAGES_CSS), CSS)),
         "/shared/notfound.js" => Some((Cow::Borrowed(NOT_FOUND_JS), JS)),
         "/shared/tokens.css" => Some((Cow::Borrowed(TOKENS_CSS), CSS)),
+        "/shared/motion.css" => Some((Cow::Borrowed(MOTION_CSS), CSS)),
         "/shared/common.js" => Some((Cow::Borrowed(COMMON_JS), JS)),
         "/shared/shortcuts.js" => Some((Cow::Borrowed(SHORTCUTS_JS), JS)),
         "/shared/lists.js" => Some((Cow::Borrowed(LISTS_JS), JS)),
@@ -260,6 +289,10 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::About, "/about.js") => Some((ABOUT_JS, JS)),
         (InternalPage::HttpsWarning, "/" | "/index.html") => Some((HTTPS_WARNING_HTML, HTML)),
         (InternalPage::HttpsWarning, "/https-warning.js") => Some((HTTPS_WARNING_JS, JS)),
+        (InternalPage::Welcome, "/" | "/index.html") => Some((WELCOME_HTML, HTML)),
+        (InternalPage::Welcome, "/welcome.js") => Some((WELCOME_JS, JS)),
+        (InternalPage::Passwords, "/" | "/index.html") => Some((PASSWORDS_HTML, HTML)),
+        (InternalPage::Passwords, "/passwords.js") => Some((PASSWORDS_JS, JS)),
         _ => None,
     };
     found.map(|(body, mime)| (Cow::Borrowed(body), mime))
@@ -306,6 +339,31 @@ pub fn favicon_key_of(uri: &str) -> Option<String> {
     }
     let key = path.trim_start_matches('/').split(['?', '#']).next()?.to_string();
     crate::favicons::is_valid_key(&key).then_some(key)
+}
+
+/// True if `uri` targets the local New Tab wallpaper route.
+pub fn is_wallpaper_url(uri: &str) -> bool {
+    split_internal(uri).is_some_and(|(host, _)| host == WALLPAPER_HOST)
+}
+
+/// Response for the optional New Tab wallpaper (or 404).
+pub fn wallpaper_response(data: Option<(String, Vec<u8>)>) -> Response<Cow<'static, [u8]>> {
+    let Some((mime, bytes)) = data else {
+        return respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed(""));
+    };
+    let mime = match mime.as_str() {
+        "image/jpeg" => "image/jpeg",
+        "image/webp" => "image/webp",
+        _ => "image/png",
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", FAVICON_CSP)
+        .body(Cow::Owned(bytes))
+        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&b""[..])))
 }
 
 /// Response for a cached favicon (or 404).
@@ -410,10 +468,15 @@ mod tests {
             ("pages/downloads.js", DOWNLOADS_JS),
             ("pages/lists.js", LISTS_JS),
             ("shared/common.js", COMMON_JS),
+            ("shared/motion.css", MOTION_CSS),
             ("pages/notfound.html", NOT_FOUND_HTML),
             ("pages/notfound.js", NOT_FOUND_JS),
             ("pages/https_warning.html", HTTPS_WARNING_HTML),
             ("pages/https_warning.js", HTTPS_WARNING_JS),
+            ("pages/welcome.html", WELCOME_HTML),
+            ("pages/welcome.js", WELCOME_JS),
+            ("pages/passwords.html", PASSWORDS_HTML),
+            ("pages/passwords.js", PASSWORDS_JS),
         ] {
             assert!(!body.contains(crate::branding::APP_NAME), "{name} hardcodes the product name");
             assert!(!body.contains(&s("://")), "{name} hardcodes the internal scheme");
@@ -445,6 +508,8 @@ mod tests {
             ABOUT_HTML,
             NOT_FOUND_HTML,
             HTTPS_WARNING_HTML,
+            WELCOME_HTML,
+            PASSWORDS_HTML,
         ] {
             for (i, _) in body.match_indices("<script") {
                 let tag_end = body[i..].find('>').unwrap() + i;

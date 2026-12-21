@@ -41,7 +41,7 @@ use crate::platform::{
 };
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
-use crate::tabs::TabId;
+use crate::tabs::{SplitOrientation, SplitView, TabId};
 
 const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/mbrowser-32.png");
@@ -60,10 +60,21 @@ fn window_icon() -> Option<Icon> {
     cached.as_ref().and_then(|(rgba, w, h)| Icon::from_rgba(rgba.clone(), *w, *h).ok())
 }
 
+/// Optional vertical tab sidebar side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SidebarSide {
+    #[default]
+    None,
+    Left,
+    Right,
+}
+
 /// Inputs that decide where views go (logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     pub chrome_height: u32,
+    pub sidebar_side: SidebarSide,
+    pub sidebar_width: u32,
     pub fullscreen: bool,
     /// The top bar fills the window (New Tab page).
     pub expanded: bool,
@@ -73,6 +84,14 @@ impl Layout {
     /// Top of the content area in logical pixels.
     pub fn content_top(&self) -> u32 {
         if self.fullscreen { 0 } else { self.chrome_height }
+    }
+
+    pub fn sidebar_px(&self) -> u32 {
+        if self.fullscreen || self.sidebar_side == SidebarSide::None {
+            0
+        } else {
+            self.sidebar_width
+        }
     }
 }
 
@@ -122,10 +141,13 @@ struct Overlay {
     covered: bool,
 }
 
+type WallpaperSlot = Arc<RwLock<Option<(String, Vec<u8>)>>>;
+
 pub struct Views {
     // Field order matters for drop order: web views first, then the engine
     // state, context, host and finally the window.
     tabs: HashMap<TabId, TabView>,
+    split: Option<SplitView>,
     overlay: Option<Overlay>,
     chrome: WebView,
     engine: Engine,
@@ -139,6 +161,7 @@ pub struct Views {
     dark_theme: bool,
     bg_rgba: (u8, u8, u8, u8),
     language: Arc<RwLock<String>>,
+    wallpaper: WallpaperSlot,
     favicons: SharedFavicons,
     storage: StorageHandle,
     downloads: DownloadHooks,
@@ -241,15 +264,26 @@ impl Views {
             .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
+        wb = platform::configure_window_builder(wb);
         if let Some(icon) = window_icon() {
             wb = wb.with_window_icon(Some(icon));
         }
         let window = wb.build(target).map_err(ViewError::Window)?;
         let window_id = window.id();
         platform::apply_window_theme(&window, theme_colors);
+        {
+            let win_proxy = proxy.clone();
+            platform::install_window_hooks(
+                &window,
+                std::rc::Rc::new(move |signal| {
+                    let _ = win_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
+                }),
+            );
+        }
         let host = WebViewHost::new(&window);
         let mut context = WebContext::new(Some(web_data_dir));
         let language = Arc::new(RwLock::new(language.to_string()));
+        let wallpaper: WallpaperSlot = Arc::new(RwLock::new(None));
 
         let chrome = {
             let options = EngineOptions {
@@ -264,7 +298,14 @@ impl Views {
             let ipc_proxy = proxy.clone();
             let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
             let builder = WebViewBuilder::new_with_web_context(&mut context);
-            let builder = with_protocol(builder, Arc::clone(&language), register, &favicons, &storage)
+            let builder = with_protocol(
+                builder,
+                Arc::clone(&language),
+                Arc::clone(&wallpaper),
+                register,
+                &favicons,
+                &storage,
+            )
                 .with_url(InternalPage::Chrome.load_url())
                 .with_bounds(chrome_rect(&window, layout))
                 .with_background_color(bg_rgba)
@@ -286,9 +327,16 @@ impl Views {
             host.build(&window, builder)?
         };
         let engine = Engine::new(&chrome, paths, downloads.clone());
+        {
+            let sig_proxy = proxy.clone();
+            engine.set_window_signal_handler(std::rc::Rc::new(move |signal| {
+                let _ = sig_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
+            }));
+        }
 
         Ok(Self {
             tabs: HashMap::new(),
+            split: None,
             overlay: None,
             chrome,
             engine,
@@ -302,6 +350,7 @@ impl Views {
             dark_theme: theme_colors.dark,
             bg_rgba,
             language,
+            wallpaper,
             favicons,
             storage,
             downloads,
@@ -323,6 +372,36 @@ impl Views {
         if let Ok(mut guard) = self.language.write() {
             *guard = lang.to_string();
         }
+    }
+
+    pub fn set_wallpaper(&self, data: Option<(String, Vec<u8>)>) {
+        if let Ok(mut guard) = self.wallpaper.write() {
+            *guard = data;
+        }
+    }
+
+    pub fn set_titlebar_metrics(&self, metrics: platform::TitlebarMetrics) {
+        platform::set_titlebar_metrics(&self.window, metrics);
+    }
+
+    pub fn minimize(&self) {
+        platform::minimize_window(&self.window);
+    }
+
+    pub fn toggle_maximize(&self) -> bool {
+        platform::toggle_maximize_window(&self.window)
+    }
+
+    pub fn close_window(&self) {
+        platform::close_window(&self.window);
+    }
+
+    pub fn start_drag(&self) {
+        platform::start_drag_window(&self.window);
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        platform::is_window_maximized(&self.window)
     }
 
     pub fn engine(&self) -> &Engine {
@@ -388,12 +467,22 @@ impl Views {
 
         let register = !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
-        let mut builder = with_protocol(builder, Arc::clone(&self.language), register, &self.favicons, &self.storage)
+        // External websites use the standard white canvas (#FFFFFF) so pages
+        // without an explicit body background-color never become unreadable on dark chrome.
+        let view_bg = if kind == ViewKind::Web { (255, 255, 255, 255) } else { self.bg_rgba };
+        let mut builder = with_protocol(
+            builder,
+            Arc::clone(&self.language),
+            Arc::clone(&self.wallpaper),
+            register,
+            &self.favicons,
+            &self.storage,
+        )
             .with_url(load_url)
             .with_bounds(bounds)
             .with_visible(visible)
             .with_focused(visible)
-            .with_background_color(self.bg_rgba)
+            .with_background_color(view_bg)
             .with_clipboard(true)
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
@@ -489,19 +578,36 @@ impl Views {
             if !visible {
                 platform::set_background(&t.view, true, can_suspend);
             } else {
-                let _ = t.view.focus();
+                platform::raise(&t.view);
+                platform::focus_view(&t.view);
             }
         }
     }
 
     pub fn focus_tab(&self, id: TabId) {
         if let Some(t) = self.tabs.get(&id) {
-            let _ = t.view.focus();
+            platform::focus_view(&t.view);
         }
     }
 
     pub fn focus_chrome(&self) {
-        let _ = self.chrome.focus();
+        platform::focus_view(&self.chrome);
+    }
+
+    pub fn set_split(&mut self, split: Option<SplitView>) {
+        self.split = split;
+    }
+
+    pub fn tab_memory_mb(&self, id: TabId) -> Option<f32> {
+        self.tabs.get(&id).and_then(|t| platform::tab_memory_mb(&t.view))
+    }
+
+    pub fn pick_folder(&self, initial: Option<&std::path::Path>) -> Option<PathBuf> {
+        platform::pick_folder(&self.window, initial)
+    }
+
+    pub fn pick_save_file(&self, default_dir: Option<&std::path::Path>, suggested_name: &str) -> Option<PathBuf> {
+        platform::pick_save_file(&self.window, default_dir, suggested_name)
     }
 
     /// Recompute every bound after a resize, DPI change or layout switch.
@@ -511,10 +617,37 @@ impl Views {
         }
         let _ = self.chrome.set_visible(layout.expanded || !layout.fullscreen);
         let rect = content_rect(&self.window, layout);
-        for (id, t) in &self.tabs {
-            if let Err(e) = t.view.set_bounds(rect) {
-                tracing::warn!("set_bounds failed for tab {id}: {e}");
+        let active_split = if !layout.expanded {
+            self.split.filter(|sv| self.tabs.contains_key(&sv.primary) && self.tabs.contains_key(&sv.secondary))
+        } else {
+            None
+        };
+        if let Some(sv) = active_split {
+            let (rect_a, rect_b) = split_rects(&self.window, layout, sv);
+            for (id, t) in &self.tabs {
+                let target = if *id == sv.primary {
+                    rect_a
+                } else if *id == sv.secondary {
+                    rect_b
+                } else {
+                    rect
+                };
+                if let Err(e) = t.view.set_bounds(target) {
+                    tracing::warn!("set_bounds failed for tab {id}: {e}");
+                }
             }
+        } else {
+            for (id, t) in &self.tabs {
+                if let Err(e) = t.view.set_bounds(rect) {
+                    tracing::warn!("set_bounds failed for tab {id}: {e}");
+                }
+            }
+        }
+        if platform::CAN_RAISE
+            && let Some(o) = &self.overlay
+            && o.visible
+        {
+            platform::raise(&o.view);
         }
     }
 
@@ -614,7 +747,14 @@ impl Views {
         let window_id = self.window_id;
         let register = !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
-        let builder = with_protocol(builder, Arc::clone(&self.language), register, &self.favicons, &self.storage)
+        let builder = with_protocol(
+            builder,
+            Arc::clone(&self.language),
+            Arc::clone(&self.wallpaper),
+            register,
+            &self.favicons,
+            &self.storage,
+        )
             .with_url(InternalPage::Overlay.load_url())
             .with_bounds(Rect {
                 position: PhysicalPosition::new(0, 0).into(),
@@ -718,6 +858,7 @@ impl Views {
 fn with_protocol<'a>(
     builder: WebViewBuilder<'a>,
     language: Arc<RwLock<String>>,
+    wallpaper: WallpaperSlot,
     register: bool,
     favicons: &SharedFavicons,
     storage: &StorageHandle,
@@ -738,6 +879,11 @@ fn with_protocol<'a>(
                     respond: Box::new(move |icon| responder.respond(protocol::favicon_response(icon))),
                 }),
             }
+            return;
+        }
+        if protocol::is_wallpaper_url(&uri) {
+            let data = wallpaper.read().ok().and_then(|g| g.clone());
+            responder.respond(protocol::wallpaper_response(data));
             return;
         }
         let lang = language.read().map(|g| g.clone()).unwrap_or_else(|_| "en".to_string());
@@ -774,22 +920,64 @@ fn window_logical_size(window: &Window) -> (f64, f64) {
 
 /// Physical window size and the physical top of the content area. Working
 /// in physical pixels avoids 1px gaps from rounding at fractional scales.
-fn physical_layout(window: &Window, layout: Layout) -> (u32, u32, u32) {
+fn physical_layout(window: &Window, layout: Layout) -> (u32, u32, u32, u32) {
     let size = window.inner_size();
     let (w, h) = (size.width.max(1), size.height.max(1));
-    let top = (f64::from(layout.content_top()) * window.scale_factor()).round() as u32;
-    (w, h, top.min(h.saturating_sub(1)))
+    let scale = window.scale_factor();
+    let top = (f64::from(layout.content_top()) * scale).round() as u32;
+    let side = (f64::from(layout.sidebar_px()) * scale).round() as u32;
+    (w, h, top.min(h.saturating_sub(1)), side.min(w.saturating_sub(200)))
 }
 
 fn chrome_rect(window: &Window, layout: Layout) -> Rect {
-    let (w, h, top) = physical_layout(window, layout);
-    let height = if layout.expanded { h } else { top.max(1) };
+    let (w, h, top, side) = physical_layout(window, layout);
+    let height = if layout.expanded || side > 0 { h } else { top.max(1) };
     Rect { position: PhysicalPosition::new(0, 0).into(), size: PhysicalSize::new(w, height).into() }
 }
 
 fn content_rect(window: &Window, layout: Layout) -> Rect {
-    let (w, h, top) = physical_layout(window, layout);
-    Rect { position: PhysicalPosition::new(0, top as i32).into(), size: PhysicalSize::new(w, (h - top).max(1)).into() }
+    let (w, h, top, side) = physical_layout(window, layout);
+    let x = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
+    Rect {
+        position: PhysicalPosition::new(x as i32, top as i32).into(),
+        size: PhysicalSize::new((w - side).max(1), (h - top).max(1)).into(),
+    }
+}
+
+fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
+    let (w, h, top, side) = physical_layout(window, layout);
+    let scale = window.scale_factor();
+    let gap = (4.0 * scale).round().max(2.0) as u32;
+    let x0 = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
+    let cw = (w - side).max(2);
+    let ch = (h - top).max(2);
+    let ratio = f64::from(sv.ratio.clamp(0.25, 0.75));
+    match sv.orientation {
+        SplitOrientation::Horizontal => {
+            let avail = cw.saturating_sub(gap);
+            let w1 = ((f64::from(avail) * ratio).round() as u32).clamp(1, avail.saturating_sub(1).max(1));
+            let w2 = avail.saturating_sub(w1).max(1);
+            (
+                Rect { position: PhysicalPosition::new(x0 as i32, top as i32).into(), size: PhysicalSize::new(w1, ch).into() },
+                Rect {
+                    position: PhysicalPosition::new((x0 + w1 + gap) as i32, top as i32).into(),
+                    size: PhysicalSize::new(w2, ch).into(),
+                },
+            )
+        }
+        SplitOrientation::Vertical => {
+            let avail = ch.saturating_sub(gap);
+            let h1 = ((f64::from(avail) * ratio).round() as u32).clamp(1, avail.saturating_sub(1).max(1));
+            let h2 = avail.saturating_sub(h1).max(1);
+            (
+                Rect { position: PhysicalPosition::new(x0 as i32, top as i32).into(), size: PhysicalSize::new(cw, h1).into() },
+                Rect {
+                    position: PhysicalPosition::new(x0 as i32, (top + h1 + gap) as i32).into(),
+                    size: PhysicalSize::new(cw, h2).into(),
+                },
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -816,8 +1004,16 @@ mod tests {
 
     #[test]
     fn fullscreen_layout_hides_chrome() {
-        assert_eq!(Layout { chrome_height: 82, fullscreen: true, expanded: false }.content_top(), 0);
-        assert_eq!(Layout { chrome_height: 82, fullscreen: false, expanded: false }.content_top(), 82);
+        assert_eq!(
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, fullscreen: true, expanded: false }
+                .content_top(),
+            0
+        );
+        assert_eq!(
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, fullscreen: false, expanded: false }
+                .content_top(),
+            82
+        );
     }
 
     #[test]

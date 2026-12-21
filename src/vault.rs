@@ -1,0 +1,1738 @@
+//! Lazy local AES-256-GCM encrypted vault (zero RAM when unused).
+//!
+//! Security model:
+//! - 100% local SQLite storage (`vault.sqlite3`) with every sensitive field
+//!   encrypted under a random 256-bit master key using AES-256-GCM and a fresh
+//!   96-bit random nonce per encrypted blob (`base64(nonce || ciphertext || tag)`).
+//! - Master key (`vault.key`) is sealed with Windows DPAPI (`CryptProtectData`
+//!   with `CRYPTPROTECT_UI_FORBIDDEN`) on Windows and stored with `0o600` file
+//!   permissions on Unix.
+//! - Private Browsing (`ephemeral = true`) performs **zero** disk reads or
+//!   writes: reads return empty collections and writes return an explicit error.
+//! - Payment methods **never** store CVV codes.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::{Aead, OsRng};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::autofill;
+
+/// SQLite vault database filename inside the profile data directory.
+pub const VAULT_DB_FILE: &str = "vault.sqlite3";
+/// Master key filename inside the profile data directory.
+pub const VAULT_KEY_FILE: &str = "vault.key";
+
+const PRIVATE_BROWSING_ERR: &str = "vault is disabled in Private Browsing";
+const KIND_PASSWORD: &str = "password";
+const KIND_PAYMENT: &str = "payment";
+const KIND_CONTACT: &str = "contact";
+const KIND_DOCUMENT: &str = "document";
+
+const NONCE_LEN: usize = 12;
+const GCM_TAG_LEN: usize = 16;
+const MASTER_KEY_LEN: usize = 32;
+const CSV_HEADER: &str = "name,url,username,password,note\n";
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Saved website login credential.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PasswordEntry {
+    pub id: i64,
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Saved payment card (intentionally omits CVV — CVV is never stored).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PaymentMethod {
+    pub id: i64,
+    pub nickname: String,
+    pub cardholder: String,
+    pub brand: String,
+    pub last4: String,
+    pub number: String,
+    pub exp_month: u8,
+    pub exp_year: u16,
+    pub created_at: i64,
+}
+
+/// Saved personal/address contact profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ContactProfile {
+    pub id: i64,
+    pub label: String,
+    pub full_name: String,
+    pub email: String,
+    pub phone: String,
+    pub street: String,
+    pub city: String,
+    pub postal_code: String,
+    pub country: String,
+    pub created_at: i64,
+}
+
+/// Saved identity or personal document record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DocumentEntry {
+    pub id: i64,
+    pub label: String,
+    pub doc_type: String,
+    pub number: String,
+    pub country: String,
+    pub issued_at: String,
+    pub expires_at: String,
+    pub notes: String,
+    pub created_at: i64,
+}
+
+/// Item counts across all four vault categories.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VaultCounts {
+    pub passwords: usize,
+    pub payments: usize,
+    pub contacts: usize,
+    pub documents: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PasswordPayload {
+    origin: String,
+    username: String,
+    password: String,
+    note: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PaymentPayload {
+    nickname: String,
+    cardholder: String,
+    brand: String,
+    last4: String,
+    number: String,
+    exp_month: u8,
+    exp_year: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ContactPayload {
+    label: String,
+    full_name: String,
+    email: String,
+    phone: String,
+    street: String,
+    city: String,
+    postal_code: String,
+    country: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DocumentPayload {
+    label: String,
+    doc_type: String,
+    number: String,
+    country: String,
+    issued_at: String,
+    expires_at: String,
+    notes: String,
+}
+
+struct VaultInner {
+    conn: Connection,
+    key: [u8; MASTER_KEY_LEN],
+}
+
+impl Drop for VaultInner {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.key);
+    }
+}
+
+/// Local encrypted vault handle.
+///
+/// Callers should hold `Option<Vault>` and call [`Vault::open`] lazily on first
+/// access so the vault uses 0 bytes of RAM and zero SQLite handles when unused.
+pub struct Vault {
+    inner: Option<VaultInner>,
+}
+
+impl Vault {
+    /// Open (or initialize) the local vault inside `data_dir`.
+    ///
+    /// When `ephemeral == true` (Private Browsing), performs zero disk reads or
+    /// writes: every read returns empty and every write returns an error.
+    pub fn open(data_dir: &Path, ephemeral: bool) -> Result<Self, String> {
+        if ephemeral {
+            return Ok(Self { inner: None });
+        }
+        fs::create_dir_all(data_dir)
+            .map_err(|e| format!("failed to create vault directory: {e}"))?;
+        let key_path = data_dir.join(VAULT_KEY_FILE);
+        let key = load_or_create_master_key(&key_path)?;
+        let db_path = data_dir.join(VAULT_DB_FILE);
+        Self::open_with_key(&db_path, key)
+    }
+
+    /// Open a vault directly at `db_path` with an explicit 32-byte AES-256 key.
+    ///
+    /// Useful for isolated tests without touching OS key protection (DPAPI).
+    pub fn open_with_key(db_path: &Path, key: [u8; MASTER_KEY_LEN]) -> Result<Self, String> {
+        if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create vault db parent directory: {e}"))?;
+        }
+        let conn = Connection::open(db_path)
+            .map_err(|e| format!("failed to open vault database: {e}"))?;
+        configure_sqlite(&conn)?;
+        Ok(Self { inner: Some(VaultInner { conn, key }) })
+    }
+
+    /// Returns `true` when this vault is disabled for Private Browsing.
+    pub fn is_ephemeral(&self) -> bool {
+        self.inner.is_none()
+    }
+
+    fn require_writable(&self) -> Result<&VaultInner, String> {
+        self.inner.as_ref().ok_or_else(|| PRIVATE_BROWSING_ERR.to_string())
+    }
+
+    // -----------------------------------------------------------------------
+    // Passwords
+    // -----------------------------------------------------------------------
+
+    /// List all saved passwords ordered by most recently updated first.
+    pub fn list_passwords(&self) -> Result<Vec<PasswordEntry>, String> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = inner
+            .conn
+            .prepare(
+                "SELECT id, origin, payload_enc, created_at, updated_at
+                 FROM vault_items
+                 WHERE kind = ?1
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| format!("prepare list_passwords failed: {e}"))?;
+        let rows = stmt
+            .query_map([KIND_PASSWORD], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|e| format!("query list_passwords failed: {e}"))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, col_origin, payload_enc, created_at, updated_at) =
+                row.map_err(|e| format!("read password row failed: {e}"))?;
+            let payload: PasswordPayload = decrypt_json(&inner.key, &payload_enc)?;
+            let origin = if payload.origin.is_empty() { col_origin } else { payload.origin };
+            out.push(PasswordEntry {
+                id,
+                origin,
+                username: payload.username,
+                password: payload.password,
+                note: payload.note,
+                created_at,
+                updated_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Return passwords whose stored origin strictly matches `page_url`
+    /// (enforcing [`autofill::origin_matches`], including HTTPS→HTTP downgrade refusal).
+    pub fn passwords_for_origin(&self, page_url: &str) -> Result<Vec<PasswordEntry>, String> {
+        if self.inner.is_none() {
+            return Ok(Vec::new());
+        }
+        if autofill::normalize_origin(page_url).is_none() {
+            return Ok(Vec::new());
+        }
+        let all = self.list_passwords()?;
+        Ok(all.into_iter().filter(|p| autofill::origin_matches(&p.origin, page_url)).collect())
+    }
+
+    /// Insert a new password (`id <= 0`) or update an existing one (`id > 0`).
+    pub fn save_password(&self, entry: &PasswordEntry) -> Result<PasswordEntry, String> {
+        let inner = self.require_writable()?;
+        let origin = canonicalize_origin_for_storage(&entry.origin);
+        let payload = PasswordPayload {
+            origin: origin.clone(),
+            username: entry.username.clone(),
+            password: entry.password.clone(),
+            note: entry.note.clone(),
+        };
+        let payload_enc = encrypt_json(&inner.key, &payload)?;
+        let now = unix_now();
+
+        if entry.id > 0 {
+            let existing_created = fetch_created_at(&inner.conn, entry.id, KIND_PASSWORD)?
+                .ok_or_else(|| format!("password entry {} not found", entry.id))?;
+            inner
+                .conn
+                .execute(
+                    "UPDATE vault_items
+                     SET label = '', origin = ?1, payload_enc = ?2, updated_at = ?3
+                     WHERE id = ?4 AND kind = ?5",
+                    params![origin, payload_enc, now, entry.id, KIND_PASSWORD],
+                )
+                .map_err(|e| format!("update password failed: {e}"))?;
+            Ok(PasswordEntry {
+                id: entry.id,
+                origin,
+                username: payload.username,
+                password: payload.password,
+                note: payload.note,
+                created_at: existing_created,
+                updated_at: now,
+            })
+        } else {
+            let created_at = if entry.created_at > 0 { entry.created_at } else { now };
+            inner
+                .conn
+                .execute(
+                    "INSERT INTO vault_items (kind, label, origin, payload_enc, created_at, updated_at)
+                     VALUES (?1, '', ?2, ?3, ?4, ?5)",
+                    params![KIND_PASSWORD, origin, payload_enc, created_at, now],
+                )
+                .map_err(|e| format!("insert password failed: {e}"))?;
+            let id = inner.conn.last_insert_rowid();
+            Ok(PasswordEntry {
+                id,
+                origin,
+                username: payload.username,
+                password: payload.password,
+                note: payload.note,
+                created_at,
+                updated_at: now,
+            })
+        }
+    }
+
+    /// Delete a saved password by `id`. Returns `Ok(true)` if a row was deleted.
+    pub fn delete_password(&self, id: i64) -> Result<bool, String> {
+        self.delete_by_kind(id, KIND_PASSWORD)
+    }
+
+    /// Delete all saved passwords. Returns the number of rows removed.
+    pub fn clear_passwords(&self) -> Result<usize, String> {
+        let inner = self.require_writable()?;
+        inner
+            .conn
+            .execute("DELETE FROM vault_items WHERE kind = ?1", [KIND_PASSWORD])
+            .map_err(|e| format!("clear_passwords failed: {e}"))
+    }
+
+    // -----------------------------------------------------------------------
+    // Payments
+    // -----------------------------------------------------------------------
+
+    /// List all saved payment methods ordered by most recently updated first.
+    pub fn list_payments(&self) -> Result<Vec<PaymentMethod>, String> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = inner
+            .conn
+            .prepare(
+                "SELECT id, payload_enc, created_at
+                 FROM vault_items
+                 WHERE kind = ?1
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| format!("prepare list_payments failed: {e}"))?;
+        let rows = stmt
+            .query_map([KIND_PAYMENT], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })
+            .map_err(|e| format!("query list_payments failed: {e}"))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, payload_enc, created_at) =
+                row.map_err(|e| format!("read payment row failed: {e}"))?;
+            let payload: PaymentPayload = decrypt_json(&inner.key, &payload_enc)?;
+            out.push(PaymentMethod {
+                id,
+                nickname: payload.nickname,
+                cardholder: payload.cardholder,
+                brand: payload.brand,
+                last4: payload.last4,
+                number: payload.number,
+                exp_month: payload.exp_month,
+                exp_year: payload.exp_year,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Insert (`id <= 0`) or update (`id > 0`) a payment method.
+    ///
+    /// Auto-derives `brand` and `last4` from the card digits. Never stores CVV.
+    pub fn save_payment(&self, entry: &PaymentMethod) -> Result<PaymentMethod, String> {
+        let inner = self.require_writable()?;
+        let digits: String = entry.number.chars().filter(char::is_ascii_digit).collect();
+        let (brand, last4) = if !digits.is_empty() {
+            (detect_card_brand(&digits).to_string(), derive_last4(&digits))
+        } else {
+            let brand = if entry.brand.trim().is_empty() {
+                "Card".to_string()
+            } else {
+                entry.brand.trim().to_string()
+            };
+            let last4: String =
+                entry.last4.chars().filter(char::is_ascii_digit).take(4).collect();
+            (brand, last4)
+        };
+
+        let payload = PaymentPayload {
+            nickname: entry.nickname.trim().to_string(),
+            cardholder: entry.cardholder.trim().to_string(),
+            brand,
+            last4,
+            number: digits,
+            exp_month: entry.exp_month,
+            exp_year: entry.exp_year,
+        };
+        let payload_enc = encrypt_json(&inner.key, &payload)?;
+        let now = unix_now();
+
+        if entry.id > 0 {
+            let existing_created = fetch_created_at(&inner.conn, entry.id, KIND_PAYMENT)?
+                .ok_or_else(|| format!("payment entry {} not found", entry.id))?;
+            inner
+                .conn
+                .execute(
+                    "UPDATE vault_items
+                     SET label = '', origin = '', payload_enc = ?1, updated_at = ?2
+                     WHERE id = ?3 AND kind = ?4",
+                    params![payload_enc, now, entry.id, KIND_PAYMENT],
+                )
+                .map_err(|e| format!("update payment failed: {e}"))?;
+            Ok(PaymentMethod {
+                id: entry.id,
+                nickname: payload.nickname,
+                cardholder: payload.cardholder,
+                brand: payload.brand,
+                last4: payload.last4,
+                number: payload.number,
+                exp_month: payload.exp_month,
+                exp_year: payload.exp_year,
+                created_at: existing_created,
+            })
+        } else {
+            let created_at = if entry.created_at > 0 { entry.created_at } else { now };
+            inner
+                .conn
+                .execute(
+                    "INSERT INTO vault_items (kind, label, origin, payload_enc, created_at, updated_at)
+                     VALUES (?1, '', '', ?2, ?3, ?4)",
+                    params![KIND_PAYMENT, payload_enc, created_at, now],
+                )
+                .map_err(|e| format!("insert payment failed: {e}"))?;
+            let id = inner.conn.last_insert_rowid();
+            Ok(PaymentMethod {
+                id,
+                nickname: payload.nickname,
+                cardholder: payload.cardholder,
+                brand: payload.brand,
+                last4: payload.last4,
+                number: payload.number,
+                exp_month: payload.exp_month,
+                exp_year: payload.exp_year,
+                created_at,
+            })
+        }
+    }
+
+    /// Delete a payment method by `id`. Returns `Ok(true)` if a row was deleted.
+    pub fn delete_payment(&self, id: i64) -> Result<bool, String> {
+        self.delete_by_kind(id, KIND_PAYMENT)
+    }
+
+    // -----------------------------------------------------------------------
+    // Contacts
+    // -----------------------------------------------------------------------
+
+    /// List all saved contact profiles ordered by most recently updated first.
+    pub fn list_contacts(&self) -> Result<Vec<ContactProfile>, String> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = inner
+            .conn
+            .prepare(
+                "SELECT id, payload_enc, created_at
+                 FROM vault_items
+                 WHERE kind = ?1
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| format!("prepare list_contacts failed: {e}"))?;
+        let rows = stmt
+            .query_map([KIND_CONTACT], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })
+            .map_err(|e| format!("query list_contacts failed: {e}"))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, payload_enc, created_at) =
+                row.map_err(|e| format!("read contact row failed: {e}"))?;
+            let payload: ContactPayload = decrypt_json(&inner.key, &payload_enc)?;
+            out.push(ContactProfile {
+                id,
+                label: payload.label,
+                full_name: payload.full_name,
+                email: payload.email,
+                phone: payload.phone,
+                street: payload.street,
+                city: payload.city,
+                postal_code: payload.postal_code,
+                country: payload.country,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Insert (`id <= 0`) or update (`id > 0`) a contact profile.
+    pub fn save_contact(&self, entry: &ContactProfile) -> Result<ContactProfile, String> {
+        let inner = self.require_writable()?;
+        let payload = ContactPayload {
+            label: entry.label.trim().to_string(),
+            full_name: entry.full_name.trim().to_string(),
+            email: entry.email.trim().to_string(),
+            phone: entry.phone.trim().to_string(),
+            street: entry.street.trim().to_string(),
+            city: entry.city.trim().to_string(),
+            postal_code: entry.postal_code.trim().to_string(),
+            country: entry.country.trim().to_string(),
+        };
+        let payload_enc = encrypt_json(&inner.key, &payload)?;
+        let now = unix_now();
+
+        if entry.id > 0 {
+            let existing_created = fetch_created_at(&inner.conn, entry.id, KIND_CONTACT)?
+                .ok_or_else(|| format!("contact entry {} not found", entry.id))?;
+            inner
+                .conn
+                .execute(
+                    "UPDATE vault_items
+                     SET label = '', origin = '', payload_enc = ?1, updated_at = ?2
+                     WHERE id = ?3 AND kind = ?4",
+                    params![payload_enc, now, entry.id, KIND_CONTACT],
+                )
+                .map_err(|e| format!("update contact failed: {e}"))?;
+            Ok(ContactProfile {
+                id: entry.id,
+                label: payload.label,
+                full_name: payload.full_name,
+                email: payload.email,
+                phone: payload.phone,
+                street: payload.street,
+                city: payload.city,
+                postal_code: payload.postal_code,
+                country: payload.country,
+                created_at: existing_created,
+            })
+        } else {
+            let created_at = if entry.created_at > 0 { entry.created_at } else { now };
+            inner
+                .conn
+                .execute(
+                    "INSERT INTO vault_items (kind, label, origin, payload_enc, created_at, updated_at)
+                     VALUES (?1, '', '', ?2, ?3, ?4)",
+                    params![KIND_CONTACT, payload_enc, created_at, now],
+                )
+                .map_err(|e| format!("insert contact failed: {e}"))?;
+            let id = inner.conn.last_insert_rowid();
+            Ok(ContactProfile {
+                id,
+                label: payload.label,
+                full_name: payload.full_name,
+                email: payload.email,
+                phone: payload.phone,
+                street: payload.street,
+                city: payload.city,
+                postal_code: payload.postal_code,
+                country: payload.country,
+                created_at,
+            })
+        }
+    }
+
+    /// Delete a contact profile by `id`. Returns `Ok(true)` if a row was deleted.
+    pub fn delete_contact(&self, id: i64) -> Result<bool, String> {
+        self.delete_by_kind(id, KIND_CONTACT)
+    }
+
+    // -----------------------------------------------------------------------
+    // Documents
+    // -----------------------------------------------------------------------
+
+    /// List all saved documents ordered by most recently updated first.
+    pub fn list_documents(&self) -> Result<Vec<DocumentEntry>, String> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = inner
+            .conn
+            .prepare(
+                "SELECT id, payload_enc, created_at
+                 FROM vault_items
+                 WHERE kind = ?1
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(|e| format!("prepare list_documents failed: {e}"))?;
+        let rows = stmt
+            .query_map([KIND_DOCUMENT], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })
+            .map_err(|e| format!("query list_documents failed: {e}"))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, payload_enc, created_at) =
+                row.map_err(|e| format!("read document row failed: {e}"))?;
+            let payload: DocumentPayload = decrypt_json(&inner.key, &payload_enc)?;
+            out.push(DocumentEntry {
+                id,
+                label: payload.label,
+                doc_type: payload.doc_type,
+                number: payload.number,
+                country: payload.country,
+                issued_at: payload.issued_at,
+                expires_at: payload.expires_at,
+                notes: payload.notes,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Insert (`id <= 0`) or update (`id > 0`) a document entry.
+    pub fn save_document(&self, entry: &DocumentEntry) -> Result<DocumentEntry, String> {
+        let inner = self.require_writable()?;
+        let payload = DocumentPayload {
+            label: entry.label.trim().to_string(),
+            doc_type: entry.doc_type.trim().to_string(),
+            number: entry.number.trim().to_string(),
+            country: entry.country.trim().to_string(),
+            issued_at: entry.issued_at.trim().to_string(),
+            expires_at: entry.expires_at.trim().to_string(),
+            notes: entry.notes.clone(),
+        };
+        let payload_enc = encrypt_json(&inner.key, &payload)?;
+        let now = unix_now();
+
+        if entry.id > 0 {
+            let existing_created = fetch_created_at(&inner.conn, entry.id, KIND_DOCUMENT)?
+                .ok_or_else(|| format!("document entry {} not found", entry.id))?;
+            inner
+                .conn
+                .execute(
+                    "UPDATE vault_items
+                     SET label = '', origin = '', payload_enc = ?1, updated_at = ?2
+                     WHERE id = ?3 AND kind = ?4",
+                    params![payload_enc, now, entry.id, KIND_DOCUMENT],
+                )
+                .map_err(|e| format!("update document failed: {e}"))?;
+            Ok(DocumentEntry {
+                id: entry.id,
+                label: payload.label,
+                doc_type: payload.doc_type,
+                number: payload.number,
+                country: payload.country,
+                issued_at: payload.issued_at,
+                expires_at: payload.expires_at,
+                notes: payload.notes,
+                created_at: existing_created,
+            })
+        } else {
+            let created_at = if entry.created_at > 0 { entry.created_at } else { now };
+            inner
+                .conn
+                .execute(
+                    "INSERT INTO vault_items (kind, label, origin, payload_enc, created_at, updated_at)
+                     VALUES (?1, '', '', ?2, ?3, ?4)",
+                    params![KIND_DOCUMENT, payload_enc, created_at, now],
+                )
+                .map_err(|e| format!("insert document failed: {e}"))?;
+            let id = inner.conn.last_insert_rowid();
+            Ok(DocumentEntry {
+                id,
+                label: payload.label,
+                doc_type: payload.doc_type,
+                number: payload.number,
+                country: payload.country,
+                issued_at: payload.issued_at,
+                expires_at: payload.expires_at,
+                notes: payload.notes,
+                created_at,
+            })
+        }
+    }
+
+    /// Delete a document entry by `id`. Returns `Ok(true)` if a row was deleted.
+    pub fn delete_document(&self, id: i64) -> Result<bool, String> {
+        self.delete_by_kind(id, KIND_DOCUMENT)
+    }
+
+    // -----------------------------------------------------------------------
+    // Global operations & counts
+    // -----------------------------------------------------------------------
+
+    /// Delete every item across all vault categories.
+    pub fn wipe_all(&self) -> Result<usize, String> {
+        let inner = self.require_writable()?;
+        inner
+            .conn
+            .execute("DELETE FROM vault_items", [])
+            .map_err(|e| format!("wipe_all failed: {e}"))
+    }
+
+    /// Return item counts across all four vault categories without decrypting
+    /// any payloads.
+    pub fn counts(&self) -> VaultCounts {
+        let Some(inner) = self.inner.as_ref() else {
+            return VaultCounts::default();
+        };
+        let mut counts = VaultCounts::default();
+        let Ok(mut stmt) =
+            inner.conn.prepare("SELECT kind, COUNT(*) FROM vault_items GROUP BY kind")
+        else {
+            return counts;
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        }) else {
+            return counts;
+        };
+        for row in rows.flatten() {
+            let n = row.1.max(0) as usize;
+            match row.0.as_str() {
+                KIND_PASSWORD => counts.passwords = n,
+                KIND_PAYMENT => counts.payments = n,
+                KIND_CONTACT => counts.contacts = n,
+                KIND_DOCUMENT => counts.documents = n,
+                _ => {}
+            }
+        }
+        counts
+    }
+
+    // -----------------------------------------------------------------------
+    // Standard CSV import / export (Chrome, Edge, Brave, Firefox, Bitwarden)
+    // -----------------------------------------------------------------------
+
+    /// Export saved passwords in RFC 4180 CSV format compatible with Chrome,
+    /// Edge, Brave, Firefox, and Bitwarden (`name,url,username,password,note`).
+    pub fn export_passwords_csv(&self) -> Result<String, String> {
+        let entries = self.list_passwords()?;
+        let mut out = String::from(CSV_HEADER);
+        for entry in entries {
+            let name = display_name_for_origin(&entry.origin);
+            out.push_str(&csv_escape(&name));
+            out.push(',');
+            out.push_str(&csv_escape(&entry.origin));
+            out.push(',');
+            out.push_str(&csv_escape(&entry.username));
+            out.push(',');
+            out.push_str(&csv_escape(&entry.password));
+            out.push(',');
+            out.push_str(&csv_escape(&entry.note));
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    /// Parse passwords from a Chrome/Edge/Brave/Firefox/Bitwarden CSV string.
+    pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
+        parse_passwords_csv(csv)
+    }
+
+    /// Import passwords from a standard CSV string, skipping exact duplicates.
+    ///
+    /// Returns `Ok((imported, skipped_duplicates))`.
+    pub fn import_passwords_csv(&self, csv: &str) -> Result<(usize, usize), String> {
+        let _ = self.require_writable()?;
+        let parsed = parse_passwords_csv(csv);
+        let existing = self.list_passwords()?;
+        let mut seen: HashSet<(String, String, String)> = existing
+            .into_iter()
+            .map(|e| (canonicalize_origin_for_storage(&e.origin), e.username, e.password))
+            .collect();
+
+        let mut imported = 0usize;
+        let mut skipped = 0usize;
+        for entry in parsed {
+            let key = (
+                canonicalize_origin_for_storage(&entry.origin),
+                entry.username.clone(),
+                entry.password.clone(),
+            );
+            if !seen.insert(key) {
+                skipped += 1;
+                continue;
+            }
+            self.save_password(&entry)?;
+            imported += 1;
+        }
+        Ok((imported, skipped))
+    }
+
+    fn delete_by_kind(&self, id: i64, kind: &str) -> Result<bool, String> {
+        let inner = self.require_writable()?;
+        let affected = inner
+            .conn
+            .execute("DELETE FROM vault_items WHERE id = ?1 AND kind = ?2", params![id, kind])
+            .map_err(|e| format!("delete {kind} failed: {e}"))?;
+        Ok(affected > 0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Card brand & last4 derivation
+// ---------------------------------------------------------------------------
+
+/// Derive the last up to 4 ASCII digits from a card number string.
+pub fn derive_last4(number: &str) -> String {
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() <= 4 {
+        digits
+    } else {
+        digits[digits.len() - 4..].to_string()
+    }
+}
+
+/// Detect major payment card network from card digits (never stores or inspects CVV).
+pub fn detect_card_brand(number: &str) -> &'static str {
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    if digits.starts_with('4') {
+        return "Visa";
+    }
+    if digits.len() >= 2 {
+        let p2: u32 = digits[..2].parse().unwrap_or(0);
+        if p2 == 34 || p2 == 37 {
+            return "Amex";
+        }
+        if (51..=55).contains(&p2) {
+            return "Mastercard";
+        }
+        if p2 == 65 {
+            return "Discover";
+        }
+        if p2 == 36 || p2 == 38 {
+            return "Diners Club";
+        }
+    }
+    if digits.len() >= 3 {
+        let p3: u32 = digits[..3].parse().unwrap_or(0);
+        if (644..=649).contains(&p3) {
+            return "Discover";
+        }
+        if (300..=305).contains(&p3) {
+            return "Diners Club";
+        }
+    }
+    if digits.len() >= 4 {
+        let p4: u32 = digits[..4].parse().unwrap_or(0);
+        if (2221..=2720).contains(&p4) {
+            return "Mastercard";
+        }
+        if p4 == 6011 {
+            return "Discover";
+        }
+        if (3528..=3589).contains(&p4) {
+            return "JCB";
+        }
+    }
+    "Card"
+}
+
+// ---------------------------------------------------------------------------
+// Standard CSV parsing & escaping (RFC 4180)
+// ---------------------------------------------------------------------------
+
+/// Parse passwords from Chrome, Edge, Brave, Firefox, or Bitwarden CSV exports.
+///
+/// Maps headers case-insensitively (`url`/`origin`/`login_uri`,
+/// `username`/`login_username`, `password`/`login_password`, `name`/`title`,
+/// `note`/`notes`) and supports RFC 4180 quoted multiline fields and escaped
+/// `""` quotes.
+pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
+    let input = csv.strip_prefix('\u{feff}').unwrap_or(csv);
+    let records = parse_rfc4180_records(input);
+    let mut iter = records.into_iter().filter(|r| !r.iter().all(|c| c.trim().is_empty()));
+    let Some(header) = iter.next() else {
+        return Vec::new();
+    };
+
+    let mut url_col: Option<usize> = None;
+    let mut user_col: Option<usize> = None;
+    let mut pass_col: Option<usize> = None;
+    let mut name_col: Option<usize> = None;
+    let mut note_col: Option<usize> = None;
+    let mut type_col: Option<usize> = None;
+
+    for (idx, col) in header.iter().enumerate() {
+        match col.trim().to_ascii_lowercase().as_str() {
+            "url" | "origin" | "login_uri" | "uri" | "website" | "hostname" => {
+                url_col.get_or_insert(idx);
+            }
+            "username" | "login_username" | "user" | "email" => {
+                user_col.get_or_insert(idx);
+            }
+            "password" | "login_password" | "pass" => {
+                pass_col.get_or_insert(idx);
+            }
+            "name" | "title" => {
+                name_col.get_or_insert(idx);
+            }
+            "note" | "notes" | "extra" => {
+                note_col.get_or_insert(idx);
+            }
+            "type" => {
+                type_col.get_or_insert(idx);
+            }
+            _ => {}
+        }
+    }
+
+    let (Some(url_idx), Some(pass_idx)) = (url_col, pass_col) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for row in iter {
+        if let Some(t_idx) = type_col {
+            let kind = row.get(t_idx).map(|s| s.trim()).unwrap_or("");
+            if !kind.is_empty() && !kind.eq_ignore_ascii_case("login") {
+                continue;
+            }
+        }
+
+        let raw_url = row.get(url_idx).map(|s| s.trim()).unwrap_or("");
+        let username = user_col.and_then(|i| row.get(i)).cloned().unwrap_or_default();
+        let password = row.get(pass_idx).cloned().unwrap_or_default();
+        let note = note_col.and_then(|i| row.get(i)).cloned().unwrap_or_default();
+        let _name = name_col.and_then(|i| row.get(i));
+
+        if raw_url.is_empty() {
+            continue;
+        }
+        let Some(origin) = normalize_csv_origin(raw_url) else {
+            continue;
+        };
+        if username.is_empty() && password.is_empty() {
+            continue;
+        }
+
+        out.push(PasswordEntry {
+            id: 0,
+            origin,
+            username,
+            password,
+            note,
+            created_at: 0,
+            updated_at: 0,
+        });
+    }
+    out
+}
+
+fn normalize_csv_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(norm) = autofill::normalize_origin(trimmed) {
+        return Some(norm);
+    }
+    if !trimmed.contains("://") && !trimmed.is_empty() {
+        return autofill::normalize_origin(&format!("https://{trimmed}"));
+    }
+    None
+}
+
+fn parse_rfc4180_records(input: &str) -> Vec<Vec<String>> {
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(ch);
+            }
+        } else {
+            match ch {
+                '"' if field.is_empty() => {
+                    in_quotes = true;
+                }
+                ',' => {
+                    row.push(std::mem::take(&mut field));
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    row.push(std::mem::take(&mut field));
+                    records.push(std::mem::take(&mut row));
+                }
+                '\n' => {
+                    row.push(std::mem::take(&mut field));
+                    records.push(std::mem::take(&mut row));
+                }
+                other => {
+                    field.push(other);
+                }
+            }
+        }
+    }
+
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        records.push(row);
+    }
+    records
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        let mut escaped = String::with_capacity(field.len() + 2);
+        escaped.push('"');
+        for ch in field.chars() {
+            if ch == '"' {
+                escaped.push('"');
+            }
+            escaped.push(ch);
+        }
+        escaped.push('"');
+        escaped
+    } else {
+        field.to_string()
+    }
+}
+
+fn display_name_for_origin(origin: &str) -> String {
+    Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| origin.to_string())
+}
+
+fn canonicalize_origin_for_storage(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(norm) = autofill::normalize_origin(trimmed) {
+        return norm;
+    }
+    if !trimmed.is_empty()
+        && !trimmed.contains("://")
+        && let Some(norm) = autofill::normalize_origin(&format!("https://{trimmed}"))
+    {
+        return norm;
+    }
+    trimmed.to_string()
+}
+
+// ---------------------------------------------------------------------------
+// SQLite setup
+// ---------------------------------------------------------------------------
+
+fn configure_sqlite(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA cache_size = -256;
+         PRAGMA temp_store = FILE;
+         PRAGMA synchronous = NORMAL;
+         CREATE TABLE IF NOT EXISTS vault_items (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             kind TEXT NOT NULL,
+             label TEXT NOT NULL,
+             origin TEXT NOT NULL DEFAULT '',
+             payload_enc TEXT NOT NULL,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_vault_items_kind ON vault_items(kind);
+         CREATE INDEX IF NOT EXISTS idx_vault_items_kind_origin ON vault_items(kind, origin);",
+    )
+    .map_err(|e| format!("failed to initialize vault schema: {e}"))
+}
+
+fn fetch_created_at(conn: &Connection, id: i64, kind: &str) -> Result<Option<i64>, String> {
+    conn.query_row(
+        "SELECT created_at FROM vault_items WHERE id = ?1 AND kind = ?2",
+        params![id, kind],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .map_err(|e| format!("failed to query vault item {id}: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// AES-256-GCM encryption helpers
+// ---------------------------------------------------------------------------
+
+/// Encrypt `plaintext` with AES-256-GCM and a fresh random 96-bit nonce.
+///
+/// Output format: `base64(nonce_12_bytes || ciphertext_with_tag)`.
+pub fn encrypt_blob(key: &[u8; MASTER_KEY_LEN], plaintext: &[u8]) -> Result<String, String> {
+    let cipher = Aes256Gcm::new_from_slice(key)
+        .map_err(|e| format!("invalid AES-256-GCM key: {e}"))?;
+    let mut nonce_bytes = [0u8; NONCE_LEN];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext)
+        .map_err(|e| format!("AES-256-GCM encryption failed: {e}"))?;
+
+    let mut combined = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    combined.extend_from_slice(&nonce_bytes);
+    combined.extend_from_slice(&ciphertext);
+    Ok(BASE64.encode(combined))
+}
+
+/// Decrypt a blob produced by [`encrypt_blob`].
+pub fn decrypt_blob(key: &[u8; MASTER_KEY_LEN], encoded: &str) -> Result<Vec<u8>, String> {
+    let raw = BASE64
+        .decode(encoded.trim())
+        .map_err(|e| format!("invalid base64 vault payload: {e}"))?;
+    if raw.len() < NONCE_LEN + GCM_TAG_LEN {
+        return Err("corrupted vault payload: too short".to_string());
+    }
+    let (nonce_bytes, ciphertext) = raw.split_at(NONCE_LEN);
+    let cipher = Aes256Gcm::new_from_slice(key)
+        .map_err(|e| format!("invalid AES-256-GCM key: {e}"))?;
+    let nonce = Nonce::from_slice(nonce_bytes);
+    cipher
+        .decrypt(nonce, ciphertext)
+        .map_err(|_| "AES-256-GCM decryption failed (wrong key or tampered data)".to_string())
+}
+
+fn encrypt_json<T: Serialize>(key: &[u8; MASTER_KEY_LEN], value: &T) -> Result<String, String> {
+    let json =
+        serde_json::to_vec(value).map_err(|e| format!("failed to serialize vault payload: {e}"))?;
+    encrypt_blob(key, &json)
+}
+
+fn decrypt_json<T: for<'de> Deserialize<'de>>(
+    key: &[u8; MASTER_KEY_LEN],
+    encoded: &str,
+) -> Result<T, String> {
+    let mut plaintext = decrypt_blob(key, encoded)?;
+    let parsed = serde_json::from_slice(&plaintext)
+        .map_err(|e| format!("failed to deserialize vault payload: {e}"));
+    zeroize_bytes(&mut plaintext);
+    parsed
+}
+
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf {
+        // SAFETY: `b` is a valid, exclusively borrowed mutable reference.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+// ---------------------------------------------------------------------------
+// OS-protected master key persistence
+// ---------------------------------------------------------------------------
+
+fn load_or_create_master_key(key_path: &Path) -> Result<[u8; MASTER_KEY_LEN], String> {
+    if key_path.exists() {
+        let protected =
+            fs::read(key_path).map_err(|e| format!("failed to read vault key file: {e}"))?;
+        return unprotect_key_bytes(&protected);
+    }
+
+    let mut key = [0u8; MASTER_KEY_LEN];
+    OsRng.fill_bytes(&mut key);
+    let protected = protect_key_bytes(&key)?;
+    write_key_file(key_path, &protected)?;
+    Ok(key)
+}
+
+#[cfg(target_os = "windows")]
+fn protect_key_bytes(key: &[u8; MASTER_KEY_LEN]) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+    use windows::core::PCWSTR;
+
+    let mut input_copy = *key;
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input_copy.len() as u32,
+        pbData: input_copy.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+
+    // SAFETY: `in_blob` points to `input_copy` for the duration of the call;
+    // `out_blob` is allocated by DPAPI and freed via `LocalFree` below.
+    let res = unsafe {
+        CryptProtectData(
+            &in_blob,
+            PCWSTR::null(),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    zeroize_bytes(&mut input_copy);
+    res.map_err(|e| format!("DPAPI CryptProtectData failed: {e}"))?;
+
+    if out_blob.pbData.is_null() || out_blob.cbData == 0 {
+        return Err("DPAPI CryptProtectData returned empty buffer".to_string());
+    }
+
+    // SAFETY: `out_blob.pbData` is valid for `out_blob.cbData` bytes until `LocalFree`.
+    let protected = unsafe {
+        let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+        let vec = slice.to_vec();
+        let _ = LocalFree(Some(HLOCAL(out_blob.pbData.cast())));
+        vec
+    };
+    Ok(protected)
+}
+
+#[cfg(target_os = "windows")]
+fn unprotect_key_bytes(protected: &[u8]) -> Result<[u8; MASTER_KEY_LEN], String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    if protected.is_empty() {
+        return Err("vault key file is empty".to_string());
+    }
+    let mut input_copy = protected.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input_copy.len() as u32,
+        pbData: input_copy.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+
+    // SAFETY: `in_blob` points to `input_copy` for the duration of the call;
+    // `out_blob` is allocated by DPAPI, wiped, and freed via `LocalFree`.
+    unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    }
+    .map_err(|e| format!("DPAPI CryptUnprotectData failed: {e}"))?;
+
+    if out_blob.pbData.is_null() {
+        return Err("DPAPI CryptUnprotectData returned null buffer".to_string());
+    }
+
+    // SAFETY: `out_blob.pbData` is valid for `out_blob.cbData` bytes until `LocalFree`.
+    unsafe {
+        let slice = std::slice::from_raw_parts_mut(out_blob.pbData, out_blob.cbData as usize);
+        let res = if slice.len() == MASTER_KEY_LEN {
+            let mut key = [0u8; MASTER_KEY_LEN];
+            key.copy_from_slice(slice);
+            Ok(key)
+        } else {
+            Err(format!(
+                "invalid vault master key length: expected {MASTER_KEY_LEN}, got {}",
+                slice.len()
+            ))
+        };
+        zeroize_bytes(slice);
+        let _ = LocalFree(Some(HLOCAL(out_blob.pbData.cast())));
+        res
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn protect_key_bytes(key: &[u8; MASTER_KEY_LEN]) -> Result<Vec<u8>, String> {
+    Ok(key.to_vec())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unprotect_key_bytes(raw: &[u8]) -> Result<[u8; MASTER_KEY_LEN], String> {
+    if raw.len() != MASTER_KEY_LEN {
+        return Err(format!(
+            "invalid vault master key length: expected {MASTER_KEY_LEN}, got {}",
+            raw.len()
+        ));
+    }
+    let mut key = [0u8; MASTER_KEY_LEN];
+    key.copy_from_slice(raw);
+    Ok(key)
+}
+
+#[cfg(unix)]
+fn write_key_file(key_path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let tmp_path = key_path.with_extension("key.tmp");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp_path)
+        .map_err(|e| format!("failed to create vault key file: {e}"))?;
+    file.write_all(bytes).map_err(|e| format!("failed to write vault key file: {e}"))?;
+    file.sync_all().map_err(|e| format!("failed to sync vault key file: {e}"))?;
+    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("failed to set 0600 permissions on vault key: {e}"))?;
+    fs::rename(&tmp_path, key_path)
+        .map_err(|e| format!("failed to persist vault key file: {e}"))
+}
+
+#[cfg(not(unix))]
+fn write_key_file(key_path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+
+    let tmp_path = key_path.with_extension("key.tmp");
+    let mut file = fs::File::create(&tmp_path)
+        .map_err(|e| format!("failed to create vault key file: {e}"))?;
+    file.write_all(bytes).map_err(|e| format!("failed to write vault key file: {e}"))?;
+    file.sync_all().map_err(|e| format!("failed to sync vault key file: {e}"))?;
+    drop(file);
+    fs::rename(&tmp_path, key_path)
+        .map_err(|e| format!("failed to persist vault key file: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn test_key(seed: u8) -> [u8; MASTER_KEY_LEN] {
+        [seed; MASTER_KEY_LEN]
+    }
+
+    #[test]
+    fn aes_gcm_roundtrip_and_wrong_key_failure() {
+        let key = test_key(0x42);
+        let wrong_key = test_key(0x99);
+        let secret = b"correct-horse-battery-staple!";
+
+        let enc1 = encrypt_blob(&key, secret).expect("encrypt 1");
+        let enc2 = encrypt_blob(&key, secret).expect("encrypt 2");
+        assert_ne!(enc1, enc2, "fresh random nonce must produce distinct ciphertexts");
+
+        let dec = decrypt_blob(&key, &enc1).expect("decrypt with right key");
+        assert_eq!(dec, secret);
+
+        let err = decrypt_blob(&wrong_key, &enc1).expect_err("wrong key must fail");
+        assert!(err.contains("decryption failed"), "unexpected error: {err}");
+
+        // Tampered ciphertext must fail authentication tag verification.
+        let mut raw = BASE64.decode(&enc1).expect("decode");
+        let last = raw.len() - 1;
+        raw[last] ^= 0x01;
+        let tampered = BASE64.encode(raw);
+        assert!(decrypt_blob(&key, &tampered).is_err());
+    }
+
+    #[test]
+    fn sqlite_file_contains_no_plaintext_secrets() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(VAULT_DB_FILE);
+        let secret_pass = "SuperSecretPassword_XYZ_987654321!";
+        let secret_user = "alice.secret.user@example.test";
+        let secret_card = "4111222233334444";
+        let secret_doc = "PASSPORT-99887766";
+
+        {
+            let vault = Vault::open_with_key(&db_path, test_key(0x11)).expect("open");
+            vault
+                .save_password(&PasswordEntry {
+                    origin: "https://example.com/login".into(),
+                    username: secret_user.into(),
+                    password: secret_pass.into(),
+                    note: "ultra-confidential-note".into(),
+                    ..Default::default()
+                })
+                .expect("save password");
+            vault
+                .save_payment(&PaymentMethod {
+                    nickname: "Personal Visa".into(),
+                    cardholder: "Alice Secret".into(),
+                    number: secret_card.into(),
+                    exp_month: 12,
+                    exp_year: 2029,
+                    ..Default::default()
+                })
+                .expect("save payment");
+            vault
+                .save_document(&DocumentEntry {
+                    label: "Main Passport".into(),
+                    doc_type: "Passport".into(),
+                    number: secret_doc.into(),
+                    country: "US".into(),
+                    ..Default::default()
+                })
+                .expect("save doc");
+        }
+
+        // Inspect both main SQLite file and WAL file (if present) for any plaintext leak.
+        let mut combined_bytes = fs::read(&db_path).expect("read sqlite file");
+        let wal_path = dir.path().join(format!("{VAULT_DB_FILE}-wal"));
+        if wal_path.exists() {
+            combined_bytes.extend_from_slice(&fs::read(&wal_path).expect("read wal"));
+        }
+        let haystack = String::from_utf8_lossy(&combined_bytes);
+        assert!(!haystack.contains(secret_pass), "plaintext password leaked to SQLite!");
+        assert!(!haystack.contains(secret_user), "plaintext username leaked to SQLite!");
+        assert!(!haystack.contains("ultra-confidential-note"), "plaintext note leaked!");
+        assert!(!haystack.contains(secret_card), "plaintext card number leaked!");
+        assert!(!haystack.contains("Alice Secret"), "plaintext cardholder leaked!");
+        assert!(!haystack.contains(secret_doc), "plaintext document number leaked!");
+    }
+
+    #[test]
+    fn crud_for_all_four_kinds_and_counts_and_wipe() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join(VAULT_DB_FILE);
+        let vault = Vault::open_with_key(&db_path, test_key(0x22)).expect("open");
+
+        assert_eq!(vault.counts(), VaultCounts::default());
+
+        // 1. Passwords: insert, list, origin match, update, delete, clear
+        let saved_pw = vault
+            .save_password(&PasswordEntry {
+                origin: "https://GitHub.com:443/login".into(),
+                username: "octocat".into(),
+                password: "pw1".into(),
+                note: "work".into(),
+                ..Default::default()
+            })
+            .expect("insert password");
+        assert!(saved_pw.id > 0);
+        assert_eq!(saved_pw.origin, "https://github.com");
+
+        let updated_pw = vault
+            .save_password(&PasswordEntry {
+                id: saved_pw.id,
+                origin: "https://github.com".into(),
+                username: "octocat".into(),
+                password: "pw2".into(),
+                note: "updated".into(),
+                ..Default::default()
+            })
+            .expect("update password");
+        assert_eq!(updated_pw.id, saved_pw.id);
+        assert_eq!(updated_pw.password, "pw2");
+        assert_eq!(updated_pw.created_at, saved_pw.created_at);
+
+        let matched = vault.passwords_for_origin("https://github.com/settings").expect("match");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].password, "pw2");
+        let downgraded = vault.passwords_for_origin("http://github.com/login").expect("downgrade");
+        assert!(downgraded.is_empty(), "HTTPS credential must never match HTTP page");
+
+        // 2. Payments: insert, auto-derive brand & last4, update, delete
+        let saved_pay = vault
+            .save_payment(&PaymentMethod {
+                nickname: "Travel Card".into(),
+                cardholder: "Jane Doe".into(),
+                number: "4532 0151 1283 0366".into(),
+                exp_month: 8,
+                exp_year: 2028,
+                ..Default::default()
+            })
+            .expect("insert payment");
+        assert_eq!(saved_pay.brand, "Visa");
+        assert_eq!(saved_pay.last4, "0366");
+        assert_eq!(saved_pay.number, "4532015112830366");
+
+        let amex = vault
+            .save_payment(&PaymentMethod {
+                nickname: "Corp".into(),
+                cardholder: "Jane Doe".into(),
+                number: "3782-822463-10005".into(),
+                exp_month: 1,
+                exp_year: 2030,
+                ..Default::default()
+            })
+            .expect("insert amex");
+        assert_eq!(amex.brand, "Amex");
+        assert_eq!(amex.last4, "0005");
+
+        let mc = vault
+            .save_payment(&PaymentMethod {
+                nickname: "MC".into(),
+                cardholder: "Jane Doe".into(),
+                number: "5425233430109903".into(),
+                exp_month: 5,
+                exp_year: 2029,
+                ..Default::default()
+            })
+            .expect("insert mc");
+        assert_eq!(mc.brand, "Mastercard");
+        assert_eq!(mc.last4, "9903");
+
+        assert!(vault.delete_payment(amex.id).expect("delete amex"));
+        assert!(!vault.delete_payment(amex.id).expect("delete missing"));
+
+        // 3. Contacts: insert, update, list, delete
+        let saved_contact = vault
+            .save_contact(&ContactProfile {
+                label: "Home".into(),
+                full_name: "Jane Doe".into(),
+                email: "jane@example.com".into(),
+                phone: "+1-555-0100".into(),
+                street: "123 Main St".into(),
+                city: "Springfield".into(),
+                postal_code: "12345".into(),
+                country: "US".into(),
+                ..Default::default()
+            })
+            .expect("insert contact");
+        assert_eq!(vault.list_contacts().expect("list contacts").len(), 1);
+        let updated_contact = vault
+            .save_contact(&ContactProfile {
+                id: saved_contact.id,
+                city: "Shelbyville".into(),
+                ..saved_contact.clone()
+            })
+            .expect("update contact");
+        assert_eq!(updated_contact.city, "Shelbyville");
+
+        // 4. Documents: insert, update, list, delete
+        let saved_doc = vault
+            .save_document(&DocumentEntry {
+                label: "Passport".into(),
+                doc_type: "Passport".into(),
+                number: "X1234567".into(),
+                country: "US".into(),
+                issued_at: "2020-01-01".into(),
+                expires_at: "2030-01-01".into(),
+                notes: "Keep safe".into(),
+                ..Default::default()
+            })
+            .expect("insert document");
+        assert_eq!(vault.list_documents().expect("list docs").len(), 1);
+        let updated_doc = vault
+            .save_document(&DocumentEntry {
+                id: saved_doc.id,
+                notes: "Renew in 2029".into(),
+                ..saved_doc.clone()
+            })
+            .expect("update document");
+        assert_eq!(updated_doc.notes, "Renew in 2029");
+
+        // Counts check
+        assert_eq!(
+            vault.counts(),
+            VaultCounts { passwords: 1, payments: 2, contacts: 1, documents: 1 }
+        );
+
+        // Delete individual items & clear_passwords
+        assert!(vault.delete_contact(saved_contact.id).expect("delete contact"));
+        assert!(vault.delete_document(saved_doc.id).expect("delete doc"));
+        assert!(vault.delete_password(saved_pw.id).expect("delete pw"));
+        assert_eq!(
+            vault.counts(),
+            VaultCounts { passwords: 0, payments: 2, contacts: 0, documents: 0 }
+        );
+
+        vault
+            .save_password(&PasswordEntry {
+                origin: "https://a.test".into(),
+                username: "u".into(),
+                password: "p".into(),
+                ..Default::default()
+            })
+            .expect("save pw");
+        assert_eq!(vault.clear_passwords().expect("clear_passwords"), 1);
+        assert_eq!(vault.counts().passwords, 0);
+
+        // Wipe all
+        assert_eq!(vault.wipe_all().expect("wipe_all"), 2);
+        assert_eq!(vault.counts(), VaultCounts::default());
+    }
+
+    #[test]
+    fn csv_export_import_roundtrip_with_quotes_commas_and_multiline() {
+        let dir = tempdir().expect("tempdir");
+        let vault1 = Vault::open_with_key(&dir.path().join("v1.sqlite3"), test_key(0x31))
+            .expect("open v1");
+
+        vault1
+            .save_password(&PasswordEntry {
+                origin: "https://example.com".into(),
+                username: "alice, \"admin\"".into(),
+                password: "p@ss,w\"ord\nline2".into(),
+                note: "line 1\nline \"2\", with comma".into(),
+                ..Default::default()
+            })
+            .expect("save complex");
+        vault1
+            .save_password(&PasswordEntry {
+                origin: "http://localhost:8080".into(),
+                username: "dev".into(),
+                password: "simple".into(),
+                note: String::new(),
+                ..Default::default()
+            })
+            .expect("save simple");
+
+        let csv = vault1.export_passwords_csv().expect("export");
+        assert!(csv.starts_with("name,url,username,password,note\n"));
+
+        let vault2 = Vault::open_with_key(&dir.path().join("v2.sqlite3"), test_key(0x32))
+            .expect("open v2");
+        let (imported, skipped) = vault2.import_passwords_csv(&csv).expect("import 1");
+        assert_eq!((imported, skipped), (2, 0));
+
+        // Re-importing the exact same CSV skips all duplicates.
+        let (imported2, skipped2) = vault2.import_passwords_csv(&csv).expect("import 2");
+        assert_eq!((imported2, skipped2), (0, 2));
+
+        let listed = vault2.list_passwords().expect("list");
+        assert_eq!(listed.len(), 2);
+        let complex = listed.iter().find(|p| p.origin == "https://example.com").expect("complex");
+        assert_eq!(complex.username, "alice, \"admin\"");
+        assert_eq!(complex.password, "p@ss,w\"ord\nline2");
+        assert_eq!(complex.note, "line 1\nline \"2\", with comma");
+    }
+
+    #[test]
+    fn csv_parser_supports_chrome_firefox_and_bitwarden_headers() {
+        // Firefox logins.csv format (with BOM and CRLF)
+        let firefox_csv = "\u{feff}\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\"\r\n\
+\"https://mozilla.org/login\",\"fox\",\"secret123\",\"\",\"https://mozilla.org\"\r\n";
+        let fx = parse_passwords_csv(firefox_csv);
+        assert_eq!(fx.len(), 1);
+        assert_eq!(fx[0].origin, "https://mozilla.org");
+        assert_eq!(fx[0].username, "fox");
+        assert_eq!(fx[0].password, "secret123");
+
+        // Bitwarden CSV format (includes non-login note row that must be skipped)
+        let bitwarden_csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+Work,0,login,GitLab,\"my, note\",,0,https://gitlab.com/users/sign_in,dev@co.io,bwPass!,\n\
+Personal,0,note,WiFi,\"home wifi\",,0,,,,\n";
+        let bw = parse_passwords_csv(bitwarden_csv);
+        assert_eq!(bw.len(), 1);
+        assert_eq!(bw[0].origin, "https://gitlab.com");
+        assert_eq!(bw[0].username, "dev@co.io");
+        assert_eq!(bw[0].password, "bwPass!");
+        assert_eq!(bw[0].note, "my, note");
+
+        // Chrome / Edge / Brave format with Android app entry skipped and bare host upgraded
+        let chrome_csv = "NAME,URL,USERNAME,PASSWORD,NOTE\n\
+App,android://hash@com.app,u,p,\n\
+Site,https://brave.com/login,user1,pass1,note1\n";
+        let ch = parse_passwords_csv(chrome_csv);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0].origin, "https://brave.com");
+        assert_eq!(ch[0].username, "user1");
+        assert_eq!(ch[0].password, "pass1");
+        assert_eq!(ch[0].note, "note1");
+    }
+
+    #[test]
+    fn private_browsing_ephemeral_mode_touches_no_disk_and_refuses_writes() {
+        let dir = tempdir().expect("tempdir");
+        let missing_dir = dir.path().join("never_created");
+
+        let vault = Vault::open(&missing_dir, true).expect("open ephemeral");
+        assert!(vault.is_ephemeral());
+        assert!(!missing_dir.exists(), "ephemeral mode must not create directory");
+
+        // Reads return empty
+        assert!(vault.list_passwords().expect("list pw").is_empty());
+        assert!(vault.passwords_for_origin("https://example.com").expect("match").is_empty());
+        assert!(vault.list_payments().expect("list pay").is_empty());
+        assert!(vault.list_contacts().expect("list contacts").is_empty());
+        assert!(vault.list_documents().expect("list docs").is_empty());
+        assert_eq!(vault.counts(), VaultCounts::default());
+        assert_eq!(vault.export_passwords_csv().expect("export"), CSV_HEADER);
+
+        // Writes are refused with Private Browsing error
+        for err in [
+            vault.save_password(&PasswordEntry::default()).unwrap_err(),
+            vault.delete_password(1).unwrap_err(),
+            vault.clear_passwords().unwrap_err(),
+            vault.save_payment(&PaymentMethod::default()).unwrap_err(),
+            vault.delete_payment(1).unwrap_err(),
+            vault.save_contact(&ContactProfile::default()).unwrap_err(),
+            vault.delete_contact(1).unwrap_err(),
+            vault.save_document(&DocumentEntry::default()).unwrap_err(),
+            vault.delete_document(1).unwrap_err(),
+            vault.wipe_all().unwrap_err(),
+            vault
+                .import_passwords_csv("url,username,password\nhttps://a.test,u,p\n")
+                .unwrap_err(),
+        ] {
+            assert_eq!(err, PRIVATE_BROWSING_ERR);
+        }
+
+        assert!(!missing_dir.exists(), "ephemeral mode must never write to disk");
+    }
+
+    #[test]
+    fn open_persists_os_protected_master_key_across_reopens() {
+        let dir = tempdir().expect("tempdir");
+        {
+            let vault = Vault::open(dir.path(), false).expect("open 1");
+            vault
+                .save_password(&PasswordEntry {
+                    origin: "https://persisted.test".into(),
+                    username: "bob".into(),
+                    password: "dpapi-protected-secret".into(),
+                    ..Default::default()
+                })
+                .expect("save");
+        }
+        assert!(dir.path().join(VAULT_KEY_FILE).exists());
+        assert!(dir.path().join(VAULT_DB_FILE).exists());
+
+        let reopened = Vault::open(dir.path(), false).expect("open 2");
+        let list = reopened.list_passwords().expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].username, "bob");
+        assert_eq!(list[0].password, "dpapi-protected-secret");
+    }
+}

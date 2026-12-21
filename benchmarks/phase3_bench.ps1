@@ -485,7 +485,7 @@ try {
     if (-not $OnlyTenTabs) {
     # 1. Cold start (1 warm-up + ColdRuns)
     for ($i = 0; $i -le $ColdRuns; $i++) {
-        Reset-CleanProfile @{ performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
+        Reset-CleanProfile @{ onboardingCompleted = $true; performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $p = Start-Process -FilePath $Binary -PassThru
         try {
@@ -501,7 +501,7 @@ try {
 
     # 2. 0 tabs (idle): RAM + CPU 10s + GPU 10s
     Write-Host "--- Scenario: 0 tabs (idle) ---"
-    Reset-CleanProfile @{ performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
+    Reset-CleanProfile @{ onboardingCompleted = $true; performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $Binary -PassThru
     try {
@@ -521,19 +521,23 @@ try {
     for ($k = 1; $k -le 5; $k++) {
         $tabs5 += @{ url = "http://127.0.0.1:$Port/tab$k.html?t=$k"; title = "Tab $k"; pinned = $false }
     }
-    Reset-CleanProfile @{ performance = @{ hardwareAcceleration = $true; memorySaver = $false; restoreTabs = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } } @{ tabs = $tabs5; activeIndex = 0 }
+    Reset-CleanProfile @{ onboardingCompleted = $true; performance = @{ hardwareAcceleration = $true; memorySaver = $false; restoreTabs = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } } @{ tabs = $tabs5; activeIndex = 0 }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $Binary -PassThru
     try {
         $pt = Wait-Painted $p $sw 20000 $false
         Start-Sleep -Seconds 2
         # Click each of the 5 tabs directly in the top-bar WebView2 HWND (works regardless of foreground lock)
+        $lw5 = [WinBench3]::ClientLogicalWidth($pt.hwnd)
+        # Account for frameless window controls (138px + 4px margin + 6px gap = 148px) on the right
+        $avail5 = $lw5 - 114.0 - 148.0
+        $tabW5 = [math]::Min(200.0, [math]::Max(96.0, ($avail5 - 8.0) / 5.0))
         for ($k = 2; $k -le 5; $k++) {
-            $tx = 8.0 + (($k - 1) * 202.0) + 80.0
+            $tx = 8.0 + (($k - 1) * ($tabW5 + 2.0)) + ($tabW5 * 0.45)
             [WinBench3]::ClickTopBarLogical($pt.hwnd, $tx, 22.0)
             Start-Sleep -Milliseconds 1400
         }
-        [WinBench3]::ClickTopBarLogical($pt.hwnd, 88.0, 22.0)
+        [WinBench3]::ClickTopBarLogical($pt.hwnd, 8.0 + ($tabW5 * 0.45), 22.0)
         Start-Sleep -Seconds $SettleSeconds
         $hits5 = if (Test-Path $HitsFile) { ((Get-Content $HitsFile) | Select-Object -Unique).Count } else { 0 }
         $mem5 = Get-Memory $p.Id
@@ -546,14 +550,14 @@ try {
         $script:swIdx = 0
         $switchCg = Measure-CpuGpuWindow $p.Id $SampleSeconds {
             $script:swIdx = ($script:swIdx + 1) % 5
-            $tx = 8.0 + ($script:swIdx * 202.0) + 80.0
+            $tx = 8.0 + ($script:swIdx * ($tabW5 + 2.0)) + ($tabW5 * 0.45)
             [WinBench3]::ClickTopBarLogical($hwndRef, $tx, 22.0)
             Start-Sleep -Milliseconds 420
         }
         Write-Host ("  5 tabs switching (10s): cpu={0}% gpu={1}% vram={2}MB" -f $switchCg.total_cpu_pct, $switchCg.gpu_util_pct, $switchCg.gpu_dedicated_mb)
 
         # Continuous scrolling CPU test (10s)
-        [WinBench3]::ClickTopBarLogical($pt.hwnd, 88.0, 22.0)
+        [WinBench3]::ClickTopBarLogical($pt.hwnd, 8.0 + ($tabW5 * 0.45), 22.0)
         Start-Sleep -Milliseconds 300
         $script:scrollStep = 0
         $scrollCg = Measure-CpuGpuWindow $p.Id $SampleSeconds {
@@ -575,6 +579,7 @@ try {
         $tabs10 += @{ url = "http://127.0.0.1:$Port/tab$pg.html?t=$k"; title = "Tab $k"; pinned = $false }
     }
     Reset-CleanProfile @{
+        onboardingCompleted = $true
         appearance  = @{ showMemoryIndicator = $true; layout = "standard"; density = "comfortable" }
         performance = @{ hardwareAcceleration = $true; memorySaver = $true; sleepAfter = "1h"; restoreTabs = $true }
         privacy     = @{ adBlocker = $true }
@@ -586,9 +591,9 @@ try {
         $pt = Wait-Painted $p $sw 20000 $false
         Start-Sleep -Seconds 2
         $lw = [WinBench3]::ClientLogicalWidth($pt.hwnd)
-        # Available width for #tabs = lw - 16(pad) - 30(+) - 8(spacer) - 42(sleep pill) - 18(row gaps) = lw - 114
-        $avail = $lw - 114.0
-        $tabW = [math]::Min(200.0, [math]::Max(96.0, ($avail - 18.0) / 10.0))
+        # Available width for #tabs = lw - 16(pad) - 30(+) - 8(spacer) - 42(sleep pill) - 18(row gaps) - 148(window controls)
+        $avail = $lw - 114.0 - 148.0
+        $tabW = [math]::Min(200.0, [math]::Max(72.0, ($avail - 18.0) / 10.0))
         for ($k = 2; $k -le 10; $k++) {
             $tx = 8.0 + (($k - 1) * ($tabW + 2.0)) + ($tabW * 0.38)
             [WinBench3]::ClickTopBarLogical($pt.hwnd, $tx, 22.0)
@@ -601,8 +606,8 @@ try {
         Write-Host ("  10 tabs ({0}/10 loaded): priv={1}MB (rust={2}MB) ws={3}MB procs={4}" -f `
             $hits10, $mem10.private_mb, $mem10.browser_private_mb, $mem10.working_set_mb, $mem10.processes)
 
-        # Click Sleep Now pill at top-right of tab row (x = clientWidth - 26, y = 22 logical px)
-        [WinBench3]::ClickTopBarLogical($pt.hwnd, $lw - 26.0, 22.0)
+        # Click Sleep Now pill just left of the 138px frameless window controls (center ~ lw - 169, y = 22)
+        [WinBench3]::ClickTopBarLogical($pt.hwnd, $lw - 169.0, 22.0)
         Start-Sleep -Seconds $SettleSeconds
         $mem10Sleep = Get-Memory $p.Id
         Write-Host ("  10 tabs after Sleep Now: priv={0}MB (rust={1}MB) ws={2}MB procs={3}" -f `
@@ -613,7 +618,7 @@ try {
     $churnMemBefore = $null; $churnMemAfter = $null
     if (-not $OnlyTenTabs) {
         Write-Host "--- Scenario: 50-tab open/close churn (leak check) ---"
-        Reset-CleanProfile @{ performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
+        Reset-CleanProfile @{ onboardingCompleted = $true; performance = @{ hardwareAcceleration = $true; memorySaver = $true }; privacy = @{ adBlocker = $true }; updates = @{ autoCheck = $false } }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $p = Start-Process -FilePath $Binary -PassThru
         try {

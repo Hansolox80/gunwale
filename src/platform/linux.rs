@@ -25,7 +25,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use tao::dpi::LogicalPosition;
 use tao::platform::unix::WindowExtUnix;
-use tao::window::Window;
+use tao::window::{Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
@@ -35,7 +35,10 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal, WindowThemeColors};
+use super::{
+    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
+    WindowThemeColors,
+};
 use crate::adblock;
 use crate::config::Paths;
 
@@ -52,6 +55,10 @@ pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report requests its content filter blocked, so the
 /// per-page counter comes from a scan of the page's resources.
 pub const BLOCK_COUNT_PROBE: bool = true;
+/// Render custom window controls in the browser chrome (minimize/maximize/close).
+pub const CUSTOM_WINDOW_CONTROLS: bool = true;
+/// Extra left titlebar padding reserved for macOS traffic lights (0 on Linux).
+pub const MACOS_TRAFFIC_LIGHTS_PAD: u32 = 0;
 
 pub struct WebViewHost {
     fixed: gtk::Fixed,
@@ -84,6 +91,87 @@ pub fn prepare_environment(hardware_acceleration: bool) {
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
     }
+}
+
+/// Configure the window builder for a frameless window with custom controls.
+pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
+    wb.with_decorations(false)
+}
+
+/// Connect GTK window signals for mouse back/forward buttons (8/9),
+/// maximize/restore state changes, and window focus activation.
+pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
+    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
+    gtk_window.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+
+    let cb = Rc::clone(&proxy_cb);
+    gtk_window.connect_button_press_event(move |_, event| match event.button() {
+        8 => {
+            cb(WindowEventSignal::NavigateBack);
+            glib::Propagation::Stop
+        }
+        9 => {
+            cb(WindowEventSignal::NavigateForward);
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    });
+
+    let cb = Rc::clone(&proxy_cb);
+    gtk_window.connect_window_state_event(move |_, event| {
+        if event.changed_mask().contains(gdk::WindowState::MAXIMIZED) {
+            cb(WindowEventSignal::MaximizedChanged(
+                event.new_window_state().contains(gdk::WindowState::MAXIMIZED),
+            ));
+        }
+        glib::Propagation::Proceed
+    });
+
+    let cb = proxy_cb;
+    gtk_window.connect_focus_in_event(move |_, _| {
+        cb(WindowEventSignal::Activated);
+        glib::Propagation::Proceed
+    });
+}
+
+/// No-op on Linux (titlebar drag is initiated via [`start_drag_window`]).
+pub fn set_titlebar_metrics(_window: &Window, _metrics: TitlebarMetrics) {}
+
+/// No-op on Linux (shortcuts are forwarded via the shared JS listener).
+pub fn attach_chrome_hooks(_chrome: &WebView, _on_signal: Rc<dyn Fn(WindowEventSignal)>) {}
+
+pub fn minimize_window(window: &Window) {
+    window.set_minimized(true);
+}
+
+pub fn toggle_maximize_window(window: &Window) -> bool {
+    let next = !window.is_maximized();
+    window.set_maximized(next);
+    next
+}
+
+pub fn close_window(window: &Window) {
+    window.gtk_window().close();
+}
+
+pub fn start_drag_window(window: &Window) {
+    let _ = window.drag_window();
+}
+
+pub fn is_window_maximized(window: &Window) -> bool {
+    window.is_maximized()
+}
+
+/// Linux desktops do not share a single default-apps settings URI.
+pub fn open_default_apps_settings() -> bool {
+    false
+}
+
+/// Set the default background colour painted by WebKitGTK behind page content.
+pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
+    let (r, g, b, a) = rgba;
+    let color = gdk::RGBA::new(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, a as f64 / 255.0);
+    view.webview().set_background_color(&color);
 }
 
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
@@ -161,6 +249,125 @@ fn spawn_detached(program: &str, args: &[&std::ffi::OsStr]) -> bool {
             false
         }
     }
+}
+
+/// Query current battery and AC status on demand by scanning `/sys/class/power_supply/`.
+pub fn system_power() -> SystemPower {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return SystemPower::default();
+    };
+    let mut has_battery = false;
+    let mut any_discharging = false;
+    let mut mains_seen = false;
+    let mut mains_online = false;
+    let mut best: Option<(bool, Option<u8>)> = None;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = std::fs::read_to_string(path.join("type")) else { continue };
+        match kind.trim() {
+            "Mains" => {
+                mains_seen = true;
+                if let Ok(online) = std::fs::read_to_string(path.join("online"))
+                    && online.trim() == "1"
+                {
+                    mains_online = true;
+                }
+            }
+            "Battery" => {
+                // Ignore HID/peripheral batteries (e.g. wireless mice/keyboards).
+                if let Ok(scope) = std::fs::read_to_string(path.join("scope"))
+                    && scope.trim().eq_ignore_ascii_case("Device")
+                {
+                    continue;
+                }
+                has_battery = true;
+                if let Ok(status) = std::fs::read_to_string(path.join("status"))
+                    && status.trim().eq_ignore_ascii_case("Discharging")
+                {
+                    any_discharging = true;
+                }
+                let is_bat = entry.file_name().to_string_lossy().starts_with("BAT");
+                let cap = std::fs::read_to_string(path.join("capacity"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .filter(|&v| v <= 100);
+                let replace = match best {
+                    None => true,
+                    Some((prev_bat, prev_cap)) => {
+                        (is_bat && !prev_bat) || (is_bat == prev_bat && prev_cap.is_none() && cap.is_some())
+                    }
+                };
+                if replace {
+                    best = Some((is_bat, cap));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !has_battery {
+        return SystemPower::default();
+    }
+    let on_battery = any_discharging || (mains_seen && !mains_online);
+    let battery_percent = best.and_then(|(_, cap)| cap);
+    SystemPower { has_battery, on_battery, battery_percent }
+}
+
+/// Detect whether the active GTK theme prefers dark mode; defaults to `true`.
+pub fn system_prefers_dark() -> bool {
+    let Some(settings) = gtk::Settings::default() else {
+        return true;
+    };
+    if settings.is_gtk_application_prefer_dark_theme() {
+        return true;
+    }
+    settings.gtk_theme_name().is_none_or(|name| name.to_ascii_lowercase().contains("dark"))
+}
+
+/// Open a native GTK folder chooser dialog parented to `window`.
+pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
+    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
+    let dialog = gtk::FileChooserDialog::with_buttons(
+        Some("Select Folder"),
+        Some(gtk_window),
+        gtk::FileChooserAction::SelectFolder,
+        &[("Cancel", gtk::ResponseType::Cancel), ("Select", gtk::ResponseType::Accept)],
+    );
+    if let Some(dir) = initial.filter(|p| p.exists()) {
+        dialog.set_current_folder(dir);
+    }
+    let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+    dialog.close();
+    chosen
+}
+
+/// Open a native GTK save-file dialog parented to `window`.
+pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
+    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
+    let dialog = gtk::FileChooserDialog::with_buttons(
+        Some("Save File"),
+        Some(gtk_window),
+        gtk::FileChooserAction::Save,
+        &[("Cancel", gtk::ResponseType::Cancel), ("Save", gtk::ResponseType::Accept)],
+    );
+    dialog.set_do_overwrite_confirmation(true);
+    if let Some(dir) = default_dir.filter(|p| p.exists()) {
+        dialog.set_current_folder(dir);
+    }
+    if !suggested_name.is_empty() {
+        dialog.set_current_name(suggested_name);
+    }
+    let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+    dialog.close();
+    chosen
+}
+
+/// On-demand per-tab renderer memory estimate in MiB.
+/// WebKitGTK does not expose a per-tab web process PID on `WebView`, so this
+/// returns `None`.
+pub fn tab_memory_mb(_view: &WebView) -> Option<f32> {
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +692,9 @@ impl Engine {
         // 0-tab startup or when the blocker is turned off.
         Self { context, filter: Rc::default(), filters_dir: paths.filters_dir(), filter_started: Cell::new(false) }
     }
+
+    /// No-op on Linux (window signals come from [`install_window_hooks`]).
+    pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 
     fn ensure_filter_loaded(&self) {
         if !self.filter_started.replace(true) {

@@ -4,11 +4,12 @@
 use serde::Serialize;
 
 use super::{Browser, is_new_tab, is_web};
-use crate::config::{Appearance, QuickLink};
+use crate::config::{NewTabPrefs, QuickLink, Theme};
+use crate::energy::PowerStatus;
 use crate::navigation::{self, Security};
 use crate::protocol;
 use crate::storage::DownloadState;
-use crate::tabs::{TabId, TabState};
+use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState};
 use crate::zoom;
 
 /// Bookmarks shown on the bookmarks bar (the rest are on the Bookmarks page).
@@ -26,15 +27,17 @@ struct TabInfo<'a> {
     favicon: Option<String>,
     audio: bool,
     muted: bool,
+    group_id: Option<TabGroupId>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NewTabInfo<'a> {
     quick_links: Vec<LinkInfo<'a>>,
-    show_badge: bool,
-    sleeping: usize,
     is_private: bool,
+    prefs: &'a NewTabPrefs,
+    wallpaper_url: Option<String>,
+    notes: &'a str,
 }
 
 /// A Quick Link with its site icon, if one is cached.
@@ -51,6 +54,8 @@ struct LinkInfo<'a> {
 struct ShieldInfo {
     active: bool,
     blocked: u32,
+    blocked_network: u32,
+    blocked_cosmetic: u32,
 }
 
 #[derive(Serialize)]
@@ -92,9 +97,20 @@ struct ChromeState<'a> {
     sleeping_count: usize,
     memory_saver: bool,
     fullscreen: bool,
+    maximized: bool,
+    custom_window_controls: bool,
+    macos_traffic_lights_pad: u32,
     is_private: bool,
     chrome_height: u32,
-    appearance: &'a Appearance,
+    sidebar_width: u32,
+    appearance: serde_json::Value,
+    resolved_theme: Theme,
+    groups: &'a [TabGroup],
+    pinned_tab_groups: Vec<&'a TabGroup>,
+    split: Option<SplitView>,
+    side_panel_open: bool,
+    energy_saver_active: bool,
+    power_status: PowerStatus,
     /// Present while the active tab shows the New Tab page.
     new_tab: Option<NewTabInfo<'a>>,
     /// Zoom percentage when it is not 100%.
@@ -156,7 +172,8 @@ impl Browser {
                 progress: (total > 0).then(|| got as f64 / total as f64),
             }
         };
-        let bar = if self.config.appearance.show_bookmarks_bar && !is_private {
+        let on_new_tab = is_new_tab(url);
+        let bar = if self.config.appearance.bookmarks_bar_visible(on_new_tab) && !is_private {
             self.bookmarks
                 .iter()
                 .take(BAR_ITEMS)
@@ -172,11 +189,18 @@ impl Browser {
         } else {
             Vec::new()
         };
+        let wallpaper_url = (on_new_tab && !is_private && self.config.new_tab.has_wallpaper)
+            .then(|| protocol::wallpaper_url(self.wallpaper_version));
         let update = if is_private {
             None
         } else {
             self.visible_update()
                 .map(|info| UpdatePill { version: &info.version, release_url: &info.release_url })
+        };
+        let pinned_tab_groups = if self.config.appearance.show_tab_groups_in_bookmarks && !is_private {
+            self.tabs.groups().iter().filter(|g| g.pinned_to_bookmarks).collect()
+        } else {
+            Vec::new()
         };
         ChromeState {
             tabs: self
@@ -193,30 +217,43 @@ impl Browser {
                     favicon: t.favicon.as_deref().map(protocol::favicon_url),
                     audio: t.playing_audio,
                     muted: t.muted,
+                    group_id: t.group_id,
                 })
                 .collect(),
             active_id: self.tabs.active_id(),
             url,
             security: navigation::security_of(url),
             loading: active.is_some_and(|t| t.loading),
-            can_go_back: active.is_some_and(|t| t.can_go_back || t.back_url.is_some()),
-            can_go_forward: active.is_some_and(|t| t.can_go_forward),
+            can_go_back: active.is_some_and(|t| t.can_go_back || !t.back_stack.is_empty()),
+            can_go_forward: active.is_some_and(|t| t.can_go_forward || !t.forward_stack.is_empty()),
             can_reopen: self.tabs.closed_count() > 0,
             sleeping_count: self.tabs.sleeping_count(),
             memory_saver: self.config.performance.memory_saver,
             fullscreen: self.fullscreen,
+            maximized: self.maximized,
+            custom_window_controls: crate::platform::CUSTOM_WINDOW_CONTROLS,
+            macos_traffic_lights_pad: crate::platform::MACOS_TRAFFIC_LIGHTS_PAD,
             is_private,
-            chrome_height: self.config.appearance.chrome_height(),
-            appearance: &self.config.appearance,
-            new_tab: is_new_tab(url).then(|| NewTabInfo {
+            chrome_height: self.config.appearance.chrome_height_for(on_new_tab),
+            sidebar_width: self.config.appearance.sidebar_width_px(),
+            appearance: self.appearance_payload(),
+            resolved_theme: self.resolved_theme(),
+            groups: self.tabs.groups(),
+            pinned_tab_groups,
+            split: self.tabs.split_view(),
+            side_panel_open: self.side_panel_open,
+            energy_saver_active: self.energy_saver_active(),
+            power_status: self.power_status,
+            new_tab: on_new_tab.then(|| NewTabInfo {
                 quick_links: if is_private {
                     Vec::new()
                 } else {
                     self.config.quick_links.iter().map(|l| self.link_info(l)).collect()
                 },
-                show_badge: self.config.appearance.show_new_tab_badge && self.config.performance.memory_saver,
-                sleeping: self.tabs.sleeping_count(),
                 is_private,
+                prefs: &self.config.new_tab,
+                wallpaper_url,
+                notes: if is_private { "" } else { &self.notes_text },
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
             bookmarkable: web && !is_private,
@@ -224,6 +261,10 @@ impl Browser {
             shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),
                 blocked: active.map_or(0, |t| t.blocked),
+                blocked_network: active.map_or(0, |t| {
+                    self.blocked_network_by_tab.get(&t.id).copied().unwrap_or(t.blocked)
+                }),
+                blocked_cosmetic: active.map_or(0, |t| self.blocked_cosmetic_by_tab.get(&t.id).copied().unwrap_or(0)),
             }),
             downloads,
             bookmarks_bar: bar,

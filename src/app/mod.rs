@@ -31,26 +31,40 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Fullscreen, WindowId};
 
-use crate::adblock::AdBlocker;
+use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::branding;
-use crate::config::{Config, Paths, QuickLink, Session};
+use crate::config::{
+    ColorMode, Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, StartupBehavior, Theme, WebFontSize,
+    WebFonts,
+};
 use crate::downloads::{self, Downloads};
+use crate::energy::{self, EnergySaverMode, PowerStatus};
 use crate::favicons::{self, SharedFavicons};
 use crate::i18n;
 use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
 use crate::memory::{self, SleepAfter};
-use crate::migration::{DetectedBrowser, ImportOptions};
+use crate::migration::{
+    AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
+};
 use crate::navigation;
 use crate::page_scripts::{self, SleepProbe};
-use crate::platform::{self, DownloadHooks, PrivacyRequestPolicy, TabHooks, TabSignal, WindowThemeColors};
+use crate::platform::{
+    self, DownloadHooks, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
+    WindowThemeColors,
+};
+use crate::preload;
 use crate::privacy::{self, PrivacySettings};
 use crate::private_mode::{PrivateProfile, StoragePolicy};
 use crate::protocol::{self, InternalPage};
-use crate::storage::{Bookmark, DownloadRecord, Job, Query, StorageEvent, StorageHandle, Tag, unix_now};
-use crate::tabs::{Activation, Placement, TabId, TabManager, TabState};
+use crate::storage::{
+    Bookmark, BookmarkFolder, DownloadRecord, HistoryEntry, ImportBatchSummary, ImportBookmark, ImportFolder, Job,
+    Query, StorageEvent, StorageHandle, Tag, unix_now,
+};
+use crate::tabs::{Activation, Placement, SplitOrientation, TabGroupColor, TabId, TabManager, TabState};
 use crate::updater::{self, UpdateOutcome};
 use crate::userscripts::UserScriptStore;
-use crate::webview::{Layout, TabPrivacyOptions, ViewError, ViewKind, Views};
+use crate::vault::Vault;
+use crate::webview::{Layout, SidebarSide, TabPrivacyOptions, ViewError, ViewKind, Views};
 use crate::zoom;
 
 use overlay::{FindState, OverlayState};
@@ -82,10 +96,16 @@ pub enum DownloadNotice {
 /// Extracted data returned from the off-UI migration thread.
 #[derive(Debug, Clone)]
 pub struct MigrationPayload {
+    pub batch_id: Option<String>,
+    pub source_name: String,
+    pub folders: Vec<ImportFolder>,
+    pub bookmarks_v3: Vec<ImportBookmark>,
     pub bookmarks: Vec<(String, String, i64)>,
-    pub history: Vec<(String, String, i64, i64)>,
+    pub history: Vec<HistoryEntry>,
     pub quick_links: Vec<QuickLink>,
-    pub error: Option<String>,
+    pub search_engines: Vec<DetectedSearchEngine>,
+    pub duplicate_policy: DuplicatePolicy,
+    pub errors: Vec<String>,
 }
 
 /// Events delivered to the event loop from web view callbacks, the storage
@@ -158,10 +178,33 @@ pub enum UserEvent {
         cap: Capability,
         payload: Box<MigrationPayload>,
     },
+    MigrationProgress {
+        window: WindowId,
+        tab: TabId,
+        cap: Capability,
+        stage: String,
+        percent: u8,
+    },
+    MigrationPreview {
+        window: WindowId,
+        tab: TabId,
+        cap: Capability,
+        preview: BrowserPreview,
+    },
+    AdblockUpdated {
+        window: WindowId,
+        reply: Option<(TabId, Capability)>,
+        result: Result<ListUpdateResult, String>,
+    },
+    /// Native OS window events (frameless controls, focus, mouse back/forward, shortcuts).
+    WindowSignal {
+        window: WindowId,
+        signal: WindowEventSignal,
+    },
 }
 
 /// Where a storage answer should go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum QueryTarget {
     /// Reply to an internal page in a tab.
     Page(TabId, Capability),
@@ -175,6 +218,14 @@ enum QueryTarget {
         tab: TabId,
         cap: Capability,
         quick_links_added: usize,
+    },
+    ImportReplyV3 {
+        tab: TabId,
+        cap: Capability,
+        source_name: String,
+        quick_links_added: usize,
+        search_engines_found: usize,
+        errors: Vec<String>,
     },
 }
 
@@ -219,15 +270,34 @@ pub struct Browser {
     /// Blocked resources already counted per tab since its page started
     /// loading (only where the engine doesn't report blocked requests).
     blocked_urls: HashMap<TabId, HashSet<String>>,
+    /// Per-tab breakdown of network vs. cosmetic blocks for the Shield popover.
+    blocked_network_by_tab: HashMap<TabId, u32>,
+    blocked_cosmetic_by_tab: HashMap<TabId, u32>,
     bookmarks: Vec<Bookmark>,
+    bookmark_folders: Vec<BookmarkFolder>,
     bookmark_urls: HashSet<String>,
+    latest_import_batch: Option<ImportBatchSummary>,
     /// Lazy per-site userscripts & custom CSS (empty = zero overhead).
     userscripts: UserScriptStore,
+    /// Local New Tab scratchpad notes (loaded lazily only if enabled).
+    notes_text: String,
+    wallpaper_version: u64,
     /// Cached detected browsers (empty until the user opens Migration).
     detected_browsers: Vec<DetectedBrowser>,
     /// Hardware acceleration as applied at startup (changes need a restart).
     startup_hardware_acceleration: bool,
+    /// Snapshot of host battery / AC state (queried on demand, never idle-polled).
+    power_status: PowerStatus,
+    /// OS dark mode preference (queried once at startup and when switching to System mode).
+    system_dark: bool,
+    /// Local encrypted vault — opened lazily on first Vault command ONLY (0 RAM when unused).
+    vault: Option<Vault>,
+    /// Whether the optional side panel is currently open.
+    side_panel_open: bool,
+    /// Scheduled clipboard auto-clear for copied vault secrets (None when idle).
+    pending_clipboard_clear: Option<(Instant, String)>,
     fullscreen: bool,
+    maximized: bool,
     chrome_ready: bool,
     chrome_dirty: bool,
     downloads_dirty: bool,
@@ -237,6 +307,8 @@ pub struct Browser {
     /// Deferred 15-second startup update check (None if skipped/already done/private).
     pending_update_check: Option<Instant>,
     update_checking: bool,
+    /// Deferred weekly AdBlock list update check.
+    pending_adblock_update: Option<Instant>,
     overlay: OverlayState,
     find: FindState,
     pending_sleep: HashMap<TabId, PendingSleep>,
@@ -263,9 +335,88 @@ fn random_seed() -> u64 {
     h.finish()
 }
 
-fn theme_colors_for(config: &Config, private: bool) -> WindowThemeColors {
-    let (bg, text, dark) = config.appearance.theme.window_colors(private);
+fn power_status_from(sys: platform::SystemPower) -> PowerStatus {
+    PowerStatus { has_battery: sys.has_battery, on_battery: sys.on_battery, battery_percent: sys.battery_percent }
+}
+
+fn theme_colors_for(config: &Config, private: bool, system_dark: bool) -> WindowThemeColors {
+    let resolved = config.appearance.resolved_theme(system_dark);
+    let (bg, text, dark) = resolved.window_colors_with_custom(private, &config.appearance.custom_theme);
     WindowThemeColors { bg, text, dark }
+}
+
+fn t_or(lang: &str, key: &str, fallback: &str) -> String {
+    let val = i18n::t(lang, key);
+    if val == key { fallback.to_string() } else { val }
+}
+
+fn next_group_color(index: usize) -> TabGroupColor {
+    const PALETTE: [TabGroupColor; 9] = [
+        TabGroupColor::Blue,
+        TabGroupColor::Purple,
+        TabGroupColor::Teal,
+        TabGroupColor::Green,
+        TabGroupColor::Orange,
+        TabGroupColor::Pink,
+        TabGroupColor::Yellow,
+        TabGroupColor::Red,
+        TabGroupColor::Gray,
+    ];
+    PALETTE[index % PALETTE.len()]
+}
+
+fn sanitize_css_font(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | ',' | '\'' | '"'))
+        .take(120)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Build a tiny, injection-safe style script for external web pages ONLY when
+/// the user customized web font size or font families. Returns `None` (0 bytes)
+/// when defaults are active.
+fn build_web_fonts_script(size: WebFontSize, fonts: &WebFonts) -> Option<String> {
+    if !fonts.is_customized(size) {
+        return None;
+    }
+    let mut css = String::new();
+    if size != WebFontSize::Medium || fonts.min_size > 0 {
+        let base_px = size.px().max(fonts.min_size);
+        css.push_str(&format!("html{{font-size:{base_px}px;}}"));
+    }
+    let standard = sanitize_css_font(&fonts.standard);
+    let sans = sanitize_css_font(&fonts.sans);
+    let serif = sanitize_css_font(&fonts.serif);
+    let mono = sanitize_css_font(&fonts.mono);
+    if !standard.is_empty() {
+        css.push_str(&format!("body{{font-family:{standard},sans-serif;}}"));
+    } else if !sans.is_empty() {
+        css.push_str(&format!("body{{font-family:{sans},sans-serif;}}"));
+    }
+    if !serif.is_empty() {
+        css.push_str(&format!("blockquote{{font-family:{serif},serif;}}"));
+    }
+    if !mono.is_empty() {
+        css.push_str(&format!("pre,code,kbd,samp,tt{{font-family:{mono},monospace;}}"));
+    }
+    if css.is_empty() {
+        return None;
+    }
+    let css_json = serde_json::to_string(&css).ok()?;
+    Some(format!(
+        "(function(){{var s=document.getElementById('mb-web-fonts');if(!s){{s=document.createElement('style');s.id='mb-web-fonts';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}})();"
+    ))
+}
+
+fn sidebar_side_for(mode: LayoutMode) -> SidebarSide {
+    match mode {
+        LayoutMode::SidebarLeft => SidebarSide::Left,
+        LayoutMode::SidebarRight => SidebarSide::Right,
+        LayoutMode::Standard | LayoutMode::Compact => SidebarSide::None,
+    }
 }
 
 /// Download callbacks: they run inside engine signals, update the shared
@@ -358,27 +509,43 @@ impl Browser {
         private_profile: Option<PrivateProfile>,
     ) -> Result<Self, ViewError> {
         let is_private = storage_policy.is_ephemeral();
-        let adblock = Rc::new(AdBlocker::new(config.privacy.ad_blocker, &config.privacy.paused_sites));
+        let adblock = Rc::new(AdBlocker::new(config.adblock.enabled, &config.privacy.paused_sites));
+        adblock.set_cache_path(paths.adblock_cache_file());
+        adblock.set_override_rules_path(paths.adblock_override_file());
+        adblock.configure(&config.adblock, &config.privacy.paused_sites);
         let shared_privacy = Rc::new(RefCell::new(config.privacy.clone()));
         let downloads = Rc::new(RefCell::new(Downloads::new()));
         let download_folder = Rc::new(RefCell::new(config.downloads.folder.clone()));
 
         // Start expanded when the first visible tab will be the New Tab page.
-        let restoring = !is_private && config.performance.restore_tabs && !session.tabs.is_empty();
-        let first_url = if restoring {
+        let show_welcome = !is_private && !config.onboarding_completed;
+        let restoring = !is_private
+            && !show_welcome
+            && config.startup_behavior == StartupBehavior::Restore
+            && config.performance.restore_tabs
+            && !session.tabs.is_empty();
+        let first_url = if show_welcome {
+            InternalPage::Welcome.display_url()
+        } else if restoring {
             session.tabs.get(session.active_index).or(session.tabs.first()).map(|t| t.url.clone()).unwrap_or_default()
+        } else if config.startup_behavior == StartupBehavior::Pages && !config.startup_pages.is_empty() {
+            config.startup_pages[0].clone()
         } else {
             config.home_page.clone()
         };
         let layout = Layout {
-            chrome_height: config.appearance.chrome_height(),
+            chrome_height: config.appearance.chrome_height_for(is_new_tab(&first_url)),
+            sidebar_side: sidebar_side_for(config.appearance.layout),
+            sidebar_width: config.appearance.sidebar_width_px(),
             fullscreen: false,
             expanded: is_new_tab(&first_url),
         };
         let web_data_dir = private_profile
             .as_ref()
             .map_or_else(|| paths.web_data_dir.clone(), |p| p.web_data_dir());
-        let theme_colors = theme_colors_for(&config, is_private);
+        let power_status = power_status_from(platform::system_power());
+        let system_dark = platform::system_prefers_dark();
+        let theme_colors = theme_colors_for(&config, is_private, system_dark);
         let title = if is_private {
             format!("{} — {}", branding::APP_NAME, i18n::t(&config.language, "chrome.privateBadge"))
         } else {
@@ -455,6 +622,24 @@ impl Browser {
         } else {
             None
         };
+        let pending_adblock_update = if !is_private && adblock::should_auto_update(&config.adblock, unix_now()) {
+            Some(now + Duration::from_secs(updater::STARTUP_DELAY_SECS + 5))
+        } else {
+            None
+        };
+        let notes_text = if !is_private && config.new_tab.show_notes {
+            std::fs::read_to_string(paths.notes_file()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let wallpaper_loaded = (!is_private && config.new_tab.has_wallpaper)
+            .then(|| std::fs::read(paths.wallpaper_file()).ok())
+            .flatten()
+            .map(|bytes| ("image/jpeg".to_string(), bytes));
+        let maximized = views.is_maximized();
+        if wallpaper_loaded.is_some() {
+            views.set_wallpaper(wallpaper_loaded);
+        }
 
         let mut browser = Self {
             views,
@@ -477,11 +662,23 @@ impl Browser {
             zoom_levels: HashMap::new(),
             favicon_keys: HashMap::new(),
             blocked_urls: HashMap::new(),
+            blocked_network_by_tab: HashMap::new(),
+            blocked_cosmetic_by_tab: HashMap::new(),
             bookmarks: Vec::new(),
+            bookmark_folders: Vec::new(),
             bookmark_urls: HashSet::new(),
+            latest_import_batch: None,
             userscripts,
+            notes_text,
+            wallpaper_version: 1,
             detected_browsers: Vec::new(),
+            power_status,
+            system_dark,
+            vault: None,
+            side_panel_open: false,
+            pending_clipboard_clear: None,
             fullscreen: false,
+            maximized,
             chrome_ready: false,
             chrome_dirty: true,
             downloads_dirty: false,
@@ -490,6 +687,7 @@ impl Browser {
             next_memory_check: now + memory::CHECK_INTERVAL,
             pending_update_check,
             update_checking: false,
+            pending_adblock_update,
             overlay: OverlayState::default(),
             find: FindState::default(),
             pending_sleep: HashMap::new(),
@@ -500,10 +698,13 @@ impl Browser {
             exit_requested: false,
             shut_down: false,
         };
+        browser.sync_titlebar_metrics();
         browser.restore_session(session);
         if !is_private {
             browser.query(QueryTarget::Startup, Query::ZoomLevels);
             browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
+            browser.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
+            browser.query(QueryTarget::BookmarkCache, Query::LatestImportBatch);
             let origins: Vec<String> = {
                 let set: HashSet<String> =
                     browser.tabs.tabs().iter().filter_map(|t| favicons::origin_of(&t.url)).collect();
@@ -528,6 +729,84 @@ impl Browser {
         &self.config
     }
 
+    pub(super) fn resolved_theme(&self) -> Theme {
+        self.config.appearance.resolved_theme(self.system_dark)
+    }
+
+    pub(super) fn energy_saver_active(&self) -> bool {
+        energy::is_active(self.config.performance.energy_saver.mode, self.power_status)
+    }
+
+    pub(super) fn appearance_payload(&self) -> serde_json::Value {
+        let mut val = serde_json::to_value(&self.config.appearance).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("resolvedTheme".to_string(), serde_json::json!(self.resolved_theme()));
+            obj.insert("energySaverActive".to_string(), serde_json::json!(self.energy_saver_active()));
+        }
+        val
+    }
+
+    pub(super) fn refresh_power_status(&mut self) -> bool {
+        let was_active = self.energy_saver_active();
+        let next = power_status_from(platform::system_power());
+        if next != self.power_status {
+            self.power_status = next;
+            self.chrome_dirty = true;
+        }
+        let now_active = self.energy_saver_active();
+        if now_active != was_active {
+            self.chrome_dirty = true;
+            self.broadcast_appearance_to_internal_pages();
+            if self.overlay.panel.is_some() {
+                self.overlay.refresh_pending = true;
+            }
+            return true;
+        }
+        false
+    }
+
+    fn broadcast_appearance_to_internal_pages(&self) {
+        for page in [
+            InternalPage::Settings,
+            InternalPage::History,
+            InternalPage::Bookmarks,
+            InternalPage::Downloads,
+            InternalPage::About,
+            InternalPage::HttpsWarning,
+            InternalPage::Welcome,
+            InternalPage::Passwords,
+        ] {
+            for tab_id in self.tabs_showing(page) {
+                if let Some(cap) = page_cap(page) {
+                    self.send_page_state(tab_id, cap);
+                }
+            }
+        }
+    }
+
+    fn effective_sleep_policy(&self) -> memory::SleepPolicy {
+        let base = self.config.performance.sleep_policy();
+        let user_mins = if base.enabled { base.after.duration().map(|d| d.as_secs() / 60) } else { None };
+        let eff_mins = energy::effective_sleep_minutes(user_mins, self.energy_saver_active());
+        match eff_mins {
+            None => memory::SleepPolicy {
+                enabled: false,
+                after: SleepAfter::Never,
+                keep_pinned_awake: base.keep_pinned_awake,
+            },
+            Some(m) => {
+                let after = match m {
+                    0..=5 => SleepAfter::Minutes5,
+                    6..=10 => SleepAfter::Minutes10,
+                    11..=15 => SleepAfter::Minutes15,
+                    16..=30 => SleepAfter::Minutes30,
+                    _ => SleepAfter::Hour1,
+                };
+                memory::SleepPolicy { enabled: true, after, keep_pinned_awake: base.keep_pinned_awake }
+            }
+        }
+    }
+
     /// Take ownership of the ephemeral private profile directory so the caller
     /// can drop `Browser` (releasing WebView/WebContext handles) before wiping disk.
     pub fn take_private_profile(&mut self) -> Option<PrivateProfile> {
@@ -535,21 +814,44 @@ impl Browser {
     }
 
     /// Restore saved tabs as *sleeping* (no web view, almost no memory); only
-    /// the previously active tab is loaded.
+    /// the previously active tab is loaded. Shows `mbrowser://welcome` on first launch.
     fn restore_session(&mut self, session: Session) {
         let now = Instant::now();
-        if !self.is_private() && self.config.performance.restore_tabs && !session.tabs.is_empty() {
-            let mut ids = Vec::with_capacity(session.tabs.len());
-            for t in session.tabs.iter().filter(|t| navigation::normalize_url(&t.url).is_some()) {
-                let id = self.tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
-                if let Some(tab) = self.tabs.get_mut(id) {
-                    tab.scroll = t.scroll.map(|[x, y]| (x, y));
+        if !self.is_private() && !self.config.onboarding_completed {
+            self.open_tab(&InternalPage::Welcome.display_url(), Placement::End);
+            return;
+        }
+        if !self.is_private() {
+            match self.config.startup_behavior {
+                StartupBehavior::Restore if self.config.performance.restore_tabs && !session.tabs.is_empty() => {
+                    let mut ids = Vec::with_capacity(session.tabs.len());
+                    for t in session.tabs.iter().filter(|t| navigation::normalize_url(&t.url).is_some()) {
+                        let id = self.tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
+                        if let Some(tab) = self.tabs.get_mut(id) {
+                            tab.scroll = t.scroll.map(|[x, y]| (x, y));
+                        }
+                        ids.push(id);
+                    }
+                    if let Some(&id) = ids.get(session.active_index.min(ids.len().saturating_sub(1))) {
+                        self.activate_tab(id);
+                        return;
+                    }
                 }
-                ids.push(id);
-            }
-            if let Some(&id) = ids.get(session.active_index.min(ids.len().saturating_sub(1))) {
-                self.activate_tab(id);
-                return;
+                StartupBehavior::Pages if !self.config.startup_pages.is_empty() => {
+                    let pages = self.config.startup_pages.clone();
+                    let mut first = None;
+                    for p in pages {
+                        let id = self.tabs.open(&p, "", Placement::End, false, true, now);
+                        if first.is_none() {
+                            first = Some(id);
+                        }
+                    }
+                    if let Some(id) = first {
+                        self.activate_tab(id);
+                        return;
+                    }
+                }
+                _ => {}
             }
         }
         let home = self.config.home_page.clone();
@@ -558,7 +860,39 @@ impl Browser {
 
     fn layout(&self) -> Layout {
         let expanded = self.tabs.active().is_some_and(|t| is_new_tab(&t.url));
-        Layout { chrome_height: self.config.appearance.chrome_height(), fullscreen: self.fullscreen, expanded }
+        Layout {
+            chrome_height: self.config.appearance.chrome_height_for(expanded),
+            sidebar_side: sidebar_side_for(self.config.appearance.layout),
+            sidebar_width: self.config.appearance.sidebar_width_px(),
+            fullscreen: self.fullscreen,
+            expanded,
+        }
+    }
+
+    pub fn sync_titlebar_metrics(&self) {
+        let drag_height = match (self.config.appearance.layout, self.config.appearance.density) {
+            (LayoutMode::Standard, crate::config::Density::Comfortable) => 40,
+            (LayoutMode::Standard, crate::config::Density::Compact) => 34,
+            (_, crate::config::Density::Comfortable) => 44,
+            (_, crate::config::Density::Compact) => 38,
+        };
+        let right_reserved = if platform::CUSTOM_WINDOW_CONTROLS { 138 } else { 44 };
+        let left_reserved = platform::MACOS_TRAFFIC_LIGHTS_PAD + 200;
+        self.views.set_titlebar_metrics(TitlebarMetrics {
+            drag_height,
+            left_reserved,
+            right_reserved,
+            fullscreen: self.fullscreen,
+            maximized: self.maximized,
+        });
+    }
+
+    pub fn on_window_focused(&mut self) {
+        if self.views.overlay_visible() {
+            self.views.focus_overlay();
+        } else {
+            self.focus_active();
+        }
     }
 
     pub fn exit_requested(&self) -> bool {
@@ -568,6 +902,7 @@ impl Browser {
     pub fn relayout(&mut self) {
         let layout = self.layout();
         self.views.relayout(layout);
+        self.sync_titlebar_metrics();
         self.reposition_overlay();
     }
 
@@ -692,7 +1027,23 @@ impl Browser {
             self.close_find();
         }
         self.hide_overlay();
-        if let Some(prev) = act.previous {
+        let stay_in_split = self.tabs.split_view().is_some_and(|sv| sv.primary == act.current || sv.secondary == act.current);
+        if !stay_in_split
+            && let Some(sv) = self.tabs.split_view()
+        {
+            self.tabs.exit_split();
+            self.views.set_split(None);
+            for tid in [sv.primary, sv.secondary] {
+                if tid != act.current {
+                    let can_suspend =
+                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
+                    self.views.set_tab_visible(tid, false, can_suspend);
+                }
+            }
+        }
+        if let Some(prev) = act.previous
+            && !(stay_in_split && self.tabs.is_in_split(prev))
+        {
             // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
             let can_suspend =
                 self.tabs.get(prev).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
@@ -704,11 +1055,116 @@ impl Browser {
         } else if !is_new_tab(&url) {
             self.create_view(act.current, &url, true);
         }
-        self.relayout();
+        if stay_in_split {
+            self.sync_split_views();
+        } else {
+            self.views.set_split(self.tabs.split_view());
+            self.relayout();
+        }
         if is_new_tab(&url) {
             self.focus_address_bar();
         }
         self.mark_changed();
+    }
+
+    fn sync_split_views(&mut self) {
+        let split = self.tabs.split_view();
+        self.views.set_split(split);
+        if let Some(sv) = split {
+            let active = self.tabs.active_id();
+            for tid in [sv.primary, sv.secondary] {
+                let Some(url) = self.tabs.get(tid).map(|t| t.url.clone()) else { continue };
+                if !is_new_tab(&url) {
+                    if let Some(tab) = self.tabs.get_mut(tid)
+                        && tab.state == TabState::Sleeping
+                    {
+                        tab.state = if active == Some(tid) { TabState::Active } else { TabState::Background };
+                    }
+                    if self.views.has_view(tid) {
+                        self.views.set_tab_visible(tid, true, false);
+                    } else {
+                        self.create_view(tid, &url, true);
+                    }
+                }
+            }
+            if let Some(act) = active.filter(|&a| a == sv.primary || a == sv.secondary)
+                && self.views.has_view(act)
+            {
+                self.views.focus_tab(act);
+            }
+        }
+        self.relayout();
+    }
+
+    fn enter_split_view(&mut self, primary: TabId, secondary: TabId, orientation: SplitOrientation) {
+        let old_split = self.tabs.split_view();
+        if !self.tabs.enter_split(primary, secondary, orientation) {
+            return;
+        }
+        if let Some(old) = old_split {
+            for tid in [old.primary, old.secondary] {
+                if tid != primary && tid != secondary && self.tabs.active_id() != Some(tid) {
+                    let can_suspend =
+                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
+                    self.views.set_tab_visible(tid, false, can_suspend);
+                }
+            }
+        }
+        let active = self.tabs.active_id();
+        if active != Some(primary) && active != Some(secondary) {
+            self.activate_tab(primary);
+        } else {
+            self.sync_split_views();
+            self.mark_changed();
+        }
+    }
+
+    fn exit_split_view(&mut self) {
+        let old_split = self.tabs.split_view();
+        if !self.tabs.exit_split() {
+            return;
+        }
+        self.views.set_split(None);
+        if let Some(sv) = old_split {
+            let active = self.tabs.active_id();
+            for tid in [sv.primary, sv.secondary] {
+                if Some(tid) != active {
+                    let can_suspend =
+                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
+                    self.views.set_tab_visible(tid, false, can_suspend);
+                }
+            }
+        }
+        self.relayout();
+        self.mark_changed();
+    }
+
+    fn swap_split_view(&mut self) {
+        if self.tabs.swap_split() {
+            self.views.set_split(self.tabs.split_view());
+            self.relayout();
+            self.mark_changed();
+        }
+    }
+
+    fn set_split_ratio(&mut self, ratio: f32) {
+        if self.tabs.set_split_ratio(ratio) {
+            self.views.set_split(self.tabs.split_view());
+            self.relayout();
+            self.chrome_dirty = true;
+        }
+    }
+
+    fn toggle_split_view(&mut self) {
+        if self.tabs.split_view().is_some() {
+            self.exit_split_view();
+            return;
+        }
+        if let Some(active) = self.tabs.active_id()
+            && let Some(other) = self.tabs.next_id_after(active, true).filter(|&o| o != active)
+        {
+            self.enter_split_view(active, other, SplitOrientation::Horizontal);
+        }
     }
 
     fn close_tab(&mut self, id: TabId) {
@@ -727,13 +1183,29 @@ impl Browser {
         if self.find.tab == Some(id) {
             self.close_find();
         }
+        let old_split = self.tabs.split_view();
         self.pending_sleep.remove(&id);
         self.blocked_urls.remove(&id);
+        self.blocked_network_by_tab.remove(&id);
+        self.blocked_cosmetic_by_tab.remove(&id);
         self.https_upgraded.remove(&id);
         if let Some(outcome) = self.tabs.close(id, Instant::now()) {
             self.views.destroy_tab_view(id);
+            self.views.set_split(self.tabs.split_view());
             if let Some(act) = outcome.activation {
                 self.apply_activation(act);
+            } else if let Some(sv) = old_split
+                && self.tabs.split_view().is_none()
+            {
+                let active = self.tabs.active_id();
+                for tid in [sv.primary, sv.secondary] {
+                    if tid != id && Some(tid) != active {
+                        let can_suspend =
+                            self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
+                        self.views.set_tab_visible(tid, false, can_suspend);
+                    }
+                }
+                self.relayout();
             }
         }
         self.mark_changed();
@@ -743,7 +1215,11 @@ impl Browser {
     /// (and whether media is playing) with a short timeout.
     fn sleep_tab(&mut self, id: TabId, force: bool) {
         let Some(tab) = self.tabs.get(id) else { return };
-        if tab.state != TabState::Background || is_new_tab(&tab.url) || self.pending_sleep.contains_key(&id) {
+        if tab.state != TabState::Background
+            || is_new_tab(&tab.url)
+            || self.pending_sleep.contains_key(&id)
+            || self.tabs.is_in_split(id)
+        {
             return;
         }
         if self.views.kind(id) == Some(ViewKind::Web)
@@ -777,8 +1253,11 @@ impl Browser {
     }
 
     fn sleep_inactive_now(&mut self) {
-        for id in memory::tabs_to_sleep_now(self.tabs.tabs(), &self.config.performance.sleep_policy()) {
-            self.sleep_tab(id, false);
+        let policy = self.effective_sleep_policy();
+        for id in memory::tabs_to_sleep_now(self.tabs.tabs(), &policy) {
+            if !self.tabs.is_in_split(id) {
+                self.sleep_tab(id, false);
+            }
         }
     }
 
@@ -810,6 +1289,27 @@ impl Browser {
                 }
                 self.activate_tab(id);
             }
+            TabAction::AddToNewGroup => {
+                let color = next_group_color(self.tabs.groups().len());
+                let pinned = self.config.appearance.auto_pin_tab_groups;
+                self.tabs.create_group("", color, Some(id), pinned);
+                self.mark_changed();
+            }
+            TabAction::RemoveFromGroup => {
+                if self.tabs.set_tab_group(id, None) {
+                    self.mark_changed();
+                }
+            }
+            TabAction::OpenInSplit => {
+                let active = self.tabs.active_id();
+                let pair = match active {
+                    Some(act) if act != id => Some((act, id)),
+                    _ => self.tabs.next_id_after(id, true).filter(|&o| o != id).map(|o| (id, o)),
+                };
+                if let Some((primary, secondary)) = pair {
+                    self.enter_split_view(primary, secondary, SplitOrientation::Horizontal);
+                }
+            }
         }
     }
 
@@ -828,6 +1328,10 @@ impl Browser {
     /// the tab between the New Tab page, internal views and website views
     /// as needed.
     fn load_in_tab(&mut self, tab: Option<TabId>, display_url: &str) {
+        self.load_in_tab_inner(tab, display_url, true);
+    }
+
+    fn load_in_tab_inner(&mut self, tab: Option<TabId>, display_url: &str, record_history: bool) {
         let (processed_url, upgraded_from) = self.preprocess_navigation_url(display_url);
         let display_url = processed_url.as_str();
         let Some(id) = tab.filter(|id| self.tabs.get(*id).is_some()) else {
@@ -843,6 +1347,9 @@ impl Browser {
         let is_active = self.tabs.active_id() == Some(id);
         if self.find.tab == Some(id) {
             self.close_find();
+        }
+        if record_history && let Some(t) = self.tabs.get_mut(id) {
+            t.push_history(&old_url, display_url);
         }
         self.tabs.set_url(id, display_url);
         // Same internal page, other `#section`: no title event will follow.
@@ -860,9 +1367,7 @@ impl Browser {
             || navigation::host_of(&old_url).is_some_and(|h| !self.config.privacy.exception_for(&h).is_empty());
 
         if is_new_tab(display_url) {
-            if self.views.destroy_tab_view(id) {
-                self.set_back_url(id, &old_url);
-            }
+            self.views.destroy_tab_view(id);
             self.tabs.set_loading(id, false);
             self.tabs.set_history(id, false, false);
         } else if current_kind == Some(target_kind) && !(target_kind == ViewKind::Web && host_changed && has_site_ex) {
@@ -872,12 +1377,12 @@ impl Browser {
                 tracing::warn!("load failed: {e}");
             }
             self.views.focus_tab(id);
+            if let Some(t) = self.tabs.get_mut(id) {
+                t.update_nav_flags(false, false);
+            }
         } else {
             // New view: different kind, per-site exception change, or no view yet (New Tab / asleep).
             self.views.destroy_tab_view(id);
-            if current_kind.is_some() || is_new_tab(&old_url) {
-                self.set_back_url(id, &old_url);
-            }
             self.tabs.set_history(id, false, false);
             if is_active {
                 self.create_view(id, display_url, true);
@@ -892,12 +1397,6 @@ impl Browser {
             }
         }
         self.mark_changed();
-    }
-
-    fn set_back_url(&mut self, id: TabId, old_url: &str) {
-        if let Some(t) = self.tabs.get_mut(id) {
-            t.back_url = (!old_url.is_empty()).then(|| old_url.to_string());
-        }
     }
 
     fn navigate(&mut self, tab: Option<TabId>, input: &str) {
@@ -930,18 +1429,30 @@ impl Browser {
 
     fn go_back(&mut self) {
         let Some(id) = self.tabs.active_id() else { return };
-        let view_can = self.views.view(id).is_some_and(|v| v.can_go_back().unwrap_or(false));
+        let is_web_view = self.views.kind(id) == Some(ViewKind::Web);
+        let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_back().unwrap_or(false));
         if view_can {
             self.with_active_view(|v| v.go_back());
             return;
         }
-        let back = self.tabs.get_mut(id).and_then(|t| t.back_url.take());
+        let back = self.tabs.get_mut(id).and_then(|t| t.pop_back());
         if let Some(url) = back {
-            self.load_in_tab(Some(id), &url);
-            // Going back is not a new step forward: no "back" from there.
-            if let Some(t) = self.tabs.get_mut(id) {
-                t.back_url = None;
-            }
+            self.load_in_tab_inner(Some(id), &url, false);
+            self.chrome_dirty = true;
+        }
+    }
+
+    fn go_forward(&mut self) {
+        let Some(id) = self.tabs.active_id() else { return };
+        let is_web_view = self.views.kind(id) == Some(ViewKind::Web);
+        let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_forward().unwrap_or(false));
+        if view_can {
+            self.with_active_view(|v| v.go_forward());
+            return;
+        }
+        let next = self.tabs.get_mut(id).and_then(|t| t.pop_forward());
+        if let Some(url) = next {
+            self.load_in_tab_inner(Some(id), &url, false);
             self.chrome_dirty = true;
         }
     }
@@ -983,11 +1494,26 @@ impl Browser {
             Shortcut::ReopenClosedTab => self.reopen_closed(),
             Shortcut::FocusAddressBar => self.focus_address_bar(),
             Shortcut::Reload => self.reload(),
-            Shortcut::NextTab => self.select_tab(active.and_then(|id| self.tabs.next_id_after(id, true))),
-            Shortcut::PreviousTab => self.select_tab(active.and_then(|id| self.tabs.next_id_after(id, false))),
+            Shortcut::NextTab => self.select_tab(self.tabs.next_id_for_ctrl_tab(true, self.config.tabs.mru_ctrl_tab)),
+            Shortcut::PreviousTab => {
+                self.select_tab(self.tabs.next_id_for_ctrl_tab(false, self.config.tabs.mru_ctrl_tab))
+            }
             Shortcut::LastTab => self.select_tab(self.tabs.last()),
             Shortcut::Back => self.go_back(),
-            Shortcut::Forward => self.with_active_view(|v| v.go_forward()),
+            Shortcut::Forward => self.go_forward(),
+            Shortcut::ToggleSidebar => {
+                if self.config.appearance.layout.is_sidebar() {
+                    let mut next = self.config.clone();
+                    next.appearance.sidebar_collapsed = !next.appearance.sidebar_collapsed;
+                    self.apply_config(next);
+                }
+            }
+            Shortcut::TabSearch => self.open_tab_search(),
+            Shortcut::ToggleSplit => self.toggle_split_view(),
+            Shortcut::ToggleSidePanel => {
+                self.side_panel_open = !self.side_panel_open;
+                self.chrome_dirty = true;
+            }
             Shortcut::OpenSettings => self.open_internal(InternalPage::Settings),
             Shortcut::ToggleFullscreen => self.toggle_fullscreen(),
             Shortcut::Find => self.open_find(),
@@ -1067,9 +1593,10 @@ impl Browser {
         self.chrome_dirty = true;
     }
 
-    /// Apply the remembered zoom of `url`'s site to a tab.
+    /// Apply the remembered zoom of `url`'s site to a tab (falling back to `config.default_zoom`).
     fn apply_site_zoom(&mut self, id: TabId, url: &str, force: bool) {
-        let level = navigation::host_of(url).and_then(|h| self.zoom_levels.get(&h).copied()).unwrap_or(1.0);
+        let default_lvl = f64::from(self.config.default_zoom) / 100.0;
+        let level = navigation::host_of(url).and_then(|h| self.zoom_levels.get(&h).copied()).unwrap_or(default_lvl);
         let current = self.tabs.get(id).map_or(1.0, |t| t.zoom);
         if force || (level - current).abs() > 0.001 {
             self.set_tab_zoom(id, level, false);
@@ -1132,6 +1659,32 @@ impl Browser {
             UserEvent::MigrationLoaded { tab, cap, payload, .. } => {
                 self.on_migration_loaded(tab, cap, *payload);
             }
+            UserEvent::MigrationProgress { tab, cap, stage, percent, .. } => {
+                self.on_migration_progress(tab, cap, &stage, percent);
+            }
+            UserEvent::MigrationPreview { tab, cap, preview, .. } => {
+                self.on_migration_preview(tab, cap, preview);
+            }
+            UserEvent::AdblockUpdated { reply, result, .. } => {
+                self.on_adblock_updated(reply, result);
+            }
+            UserEvent::WindowSignal { signal, .. } => match signal {
+                WindowEventSignal::NavigateBack => self.go_back(),
+                WindowEventSignal::NavigateForward => self.go_forward(),
+                WindowEventSignal::Shortcut(name) => {
+                    if let Ok(action) = serde_json::from_value::<Shortcut>(serde_json::Value::String(name)) {
+                        self.shortcut(action);
+                    }
+                }
+                WindowEventSignal::MaximizedChanged(max) => {
+                    if self.maximized != max {
+                        self.maximized = max;
+                        self.sync_titlebar_metrics();
+                        self.chrome_dirty = true;
+                    }
+                }
+                WindowEventSignal::Activated => self.on_window_focused(),
+            },
             UserEvent::OpenPrivateWindow => {}
         }
     }
@@ -1185,6 +1738,8 @@ impl Browser {
                 t.playing_audio = false;
             }
             self.blocked_urls.remove(&tab);
+            self.blocked_network_by_tab.remove(&tab);
+            self.blocked_cosmetic_by_tab.remove(&tab);
             if self.find.tab == Some(tab) {
                 self.close_find();
             }
@@ -1199,6 +1754,20 @@ impl Browser {
                     self.https_upgraded.remove(&tab);
                 }
                 self.probe_blocked(tab);
+                // Domain-specific lightweight cosmetic element hiding (pure CSS, zero scripts).
+                if let Some((css, count)) = self.adblock.cosmetic_rules_for(&url) {
+                    let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into());
+                    let js = format!(
+                        "(function(){{var s=document.getElementById('mb-cosmetic');if(!s){{s=document.createElement('style');s.id='mb-cosmetic';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}})();"
+                    );
+                    self.views.eval_tab(tab, &js);
+                    let c = u32::try_from(count).unwrap_or(u32::MAX);
+                    self.adblock.record_cosmetic_hidden(count as u64);
+                    self.blocked_cosmetic_by_tab.insert(tab, c);
+                    if let Some(t_mut) = self.tabs.get_mut(tab) {
+                        t_mut.blocked = t_mut.blocked.saturating_add(c);
+                    }
+                }
                 if self.storage_policy.allows_history_write() {
                     self.storage.send(Job::RecordVisit { url: url.clone(), title });
                 }
@@ -1211,6 +1780,23 @@ impl Browser {
                 {
                     self.views.eval_tab(tab, &js);
                 }
+                // Inject hover preloading (0 bytes when Off / Private / Energy Saver) and
+                // customized web-content fonts (external web pages ONLY, never internal chrome/NTP).
+                if self.views.kind(tab) == Some(ViewKind::Web) {
+                    let preload_js = preload::build_hover_preload_script(
+                        self.config.performance.preload.mode,
+                        self.is_private(),
+                        self.energy_saver_active(),
+                    );
+                    if !preload_js.is_empty() {
+                        self.views.eval_tab(tab, &preload_js);
+                    }
+                    if let Some(fonts_js) =
+                        build_web_fonts_script(self.config.appearance.web_font_size, &self.config.appearance.web_fonts)
+                    {
+                        self.views.eval_tab(tab, &fonts_js);
+                    }
+                }
             }
             if let Some((x, y)) = scroll {
                 self.views.eval_tab(tab, &page_scripts::restore_scroll(x, y));
@@ -1219,6 +1805,7 @@ impl Browser {
                 }
             }
             if self.tabs.active_id() != Some(tab)
+                && !self.tabs.is_in_split(tab)
                 && self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !is_new_tab(&t.url))
             {
                 self.views.set_tab_visible(tab, false, true);
@@ -1231,8 +1818,21 @@ impl Browser {
         let display = protocol::to_display_url(url);
         // Websites may only open websites.
         if is_web(&display) {
-            let placement = if self.tabs.get(opener).is_some() { Placement::After(opener) } else { Placement::End };
-            self.open_tab(&display, placement);
+            let placement = match self.config.tabs.placement {
+                NewTabPlacement::Next if self.tabs.get(opener).is_some() => Placement::After(opener),
+                _ => Placement::End,
+            };
+            if self.config.tabs.focus_new_tab {
+                self.open_tab(&display, placement);
+            } else {
+                let (final_url, upgraded_from) = self.preprocess_navigation_url(&display);
+                let id = self.tabs.open(&final_url, "", placement, false, true, Instant::now());
+                if let Some(orig) = upgraded_from {
+                    self.https_upgraded.insert(id, (orig, final_url));
+                }
+                self.refresh_favicon(id);
+                self.mark_changed();
+            }
         }
     }
 
@@ -1251,6 +1851,7 @@ impl Browser {
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.blocked = t.blocked.saturating_add(1);
                 }
+                *self.blocked_network_by_tab.entry(id).or_insert(0) += 1;
                 if self.tabs.active_id() == Some(id) {
                     self.chrome_dirty = true;
                     if self.overlay.panel == Some(overlay::PanelKind::Shield) {
@@ -1390,13 +1991,224 @@ impl Browser {
             IpcMessage::DismissUpdate { version } | IpcMessage::SkipUpdateVersion { version } => {
                 self.skip_update_version(version);
             }
-            IpcMessage::ActivateTab { id } => self.activate_tab(id),
-            IpcMessage::CloseTab { id } => self.close_tab(id),
+            IpcMessage::WindowMinimize => self.views.minimize(),
+            IpcMessage::WindowToggleMaximize => {
+                let max = self.views.toggle_maximize();
+                self.maximized = max;
+                self.sync_titlebar_metrics();
+                self.chrome_dirty = true;
+            }
+            IpcMessage::WindowClose => self.views.close_window(),
+            IpcMessage::WindowDrag => self.views.start_drag(),
+            IpcMessage::ToggleSidebar => {
+                if self.config.appearance.layout.is_sidebar() {
+                    let mut next = self.config.clone();
+                    next.appearance.sidebar_collapsed = !next.appearance.sidebar_collapsed;
+                    self.apply_config(next);
+                }
+            }
+            IpcMessage::SetSidebarWidth { width } => {
+                let mut next = self.config.clone();
+                next.appearance.sidebar_width = width.clamp(160, 360);
+                self.apply_config(next);
+            }
+            IpcMessage::SetTitlebarMetrics { drag_height, left_reserved, right_reserved } => {
+                self.views.set_titlebar_metrics(TitlebarMetrics {
+                    drag_height,
+                    left_reserved,
+                    right_reserved,
+                    fullscreen: self.fullscreen,
+                    maximized: self.maximized,
+                });
+            }
+            IpcMessage::SaveNewTabPrefs { prefs } => {
+                let mut next = self.config.clone();
+                next.new_tab = prefs;
+                self.apply_config(next);
+            }
+            IpcMessage::SaveNotes { text } => self.save_notes(&text),
+            IpcMessage::SetNewTabWallpaper { data_url } => {
+                self.save_wallpaper_data_url(source_tab.map(|t| (t, cap)), &data_url);
+            }
+            IpcMessage::ClearNewTabWallpaper => {
+                self.clear_wallpaper(source_tab.map(|t| (t, cap)));
+            }
+            IpcMessage::ActivateTab { id } => {
+                if source == Source::Overlay {
+                    self.hide_overlay();
+                }
+                self.activate_tab(id);
+            }
+            IpcMessage::CloseTab { id } => {
+                self.close_tab(id);
+                if source == Source::Overlay && self.overlay.panel == Some(overlay::PanelKind::TabSearch) {
+                    self.overlay.refresh_pending = true;
+                }
+            }
             IpcMessage::ReopenClosedTab => self.reopen_closed(),
+            IpcMessage::ReopenClosedAt { index } => {
+                if let Some(id) = self.tabs.reopen_closed_at(index, Instant::now()) {
+                    self.refresh_favicon(id);
+                    self.activate_tab(id);
+                }
+                if source == Source::Overlay {
+                    self.hide_overlay();
+                }
+            }
+            IpcMessage::CreateTabGroup { tab_id, name, color } => {
+                let pinned = self.config.appearance.auto_pin_tab_groups;
+                self.tabs.create_group(&name, color, Some(tab_id), pinned);
+                self.mark_changed();
+            }
+            IpcMessage::RenameTabGroup { id, name } => {
+                if self.tabs.rename_group(id, &name) {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::SetTabGroupColor { id, color } => {
+                if self.tabs.set_group_color(id, color) {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::ToggleTabGroup { id } => {
+                if self.tabs.toggle_group_collapsed(id).is_some() {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::SetTabGroupPinned { id, pinned } => {
+                if self.tabs.set_group_pinned(id, pinned) {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::SetTabGroup { tab_id, group_id } => {
+                if self.tabs.set_tab_group(tab_id, group_id) {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::UngroupTabs { id } => {
+                if self.tabs.ungroup(id) {
+                    self.mark_changed();
+                }
+            }
+            IpcMessage::CloseTabGroup { id } => {
+                let ids: Vec<TabId> =
+                    self.tabs.tabs().iter().filter(|t| t.group_id == Some(id)).map(|t| t.id).collect();
+                for tid in ids {
+                    self.close_tab(tid);
+                }
+                self.tabs.ungroup(id);
+                self.mark_changed();
+            }
+            IpcMessage::EnterSplitView { primary, secondary, orientation } => {
+                self.enter_split_view(primary, secondary, orientation);
+            }
+            IpcMessage::ExitSplitView => self.exit_split_view(),
+            IpcMessage::SwapSplitView => self.swap_split_view(),
+            IpcMessage::SetSplitRatio { ratio } => self.set_split_ratio(ratio),
+            IpcMessage::ToggleSidePanel => {
+                self.side_panel_open = !self.side_panel_open;
+                self.chrome_dirty = true;
+            }
+            IpcMessage::TabHover { id, x, y } => self.show_tab_hover(id, x, y),
+            IpcMessage::TabHoverEnd => self.hide_tab_hover(),
+            IpcMessage::SearchTabs { query } => self.search_tabs(query),
+            IpcMessage::PickDownloadFolder => {
+                if let Some(id) = source_tab {
+                    self.pick_download_folder(id, cap);
+                }
+            }
+            IpcMessage::SetAutostart { enabled } => {
+                if let Some(id) = source_tab {
+                    self.set_autostart(id, cap, enabled);
+                }
+            }
+            IpcMessage::UseOpenPagesForStartup => {
+                if let Some(id) = source_tab {
+                    self.use_open_pages_for_startup(id, cap);
+                }
+            }
+            IpcMessage::GetPowerStatus => {
+                if let Some(id) = source_tab {
+                    self.send_power_status(id, cap);
+                }
+            }
+            IpcMessage::CheckUpdatesChannel { channel } => {
+                self.check_updates_channel(channel, source_tab.map(|t| (t, cap)));
+            }
+            IpcMessage::VaultList => {
+                if let Some(id) = source_tab {
+                    self.vault_list(id, cap);
+                }
+            }
+            IpcMessage::VaultSavePassword { entry } => {
+                if let Some(id) = source_tab {
+                    self.vault_save_password(id, cap, entry);
+                }
+            }
+            IpcMessage::VaultDeletePassword { id: entry_id } => {
+                if let Some(id) = source_tab {
+                    self.vault_delete_password(id, cap, entry_id);
+                }
+            }
+            IpcMessage::VaultClearPasswords { confirm } => {
+                if let Some(id) = source_tab {
+                    self.vault_clear_passwords(id, cap, &confirm);
+                }
+            }
+            IpcMessage::VaultExportPasswordsCsv => {
+                if let Some(id) = source_tab {
+                    self.vault_export_passwords_csv(id, cap);
+                }
+            }
+            IpcMessage::VaultImportPasswordsCsv { csv } => {
+                if let Some(id) = source_tab {
+                    self.vault_import_passwords_csv(id, cap, &csv);
+                }
+            }
+            IpcMessage::VaultSavePayment { entry } => {
+                if let Some(id) = source_tab {
+                    self.vault_save_payment(id, cap, entry);
+                }
+            }
+            IpcMessage::VaultDeletePayment { id: entry_id } => {
+                if let Some(id) = source_tab {
+                    self.vault_delete_payment(id, cap, entry_id);
+                }
+            }
+            IpcMessage::VaultSaveContact { entry } => {
+                if let Some(id) = source_tab {
+                    self.vault_save_contact(id, cap, entry);
+                }
+            }
+            IpcMessage::VaultDeleteContact { id: entry_id } => {
+                if let Some(id) = source_tab {
+                    self.vault_delete_contact(id, cap, entry_id);
+                }
+            }
+            IpcMessage::VaultSaveDocument { entry } => {
+                if let Some(id) = source_tab {
+                    self.vault_save_document(id, cap, entry);
+                }
+            }
+            IpcMessage::VaultDeleteDocument { id: entry_id } => {
+                if let Some(id) = source_tab {
+                    self.vault_delete_document(id, cap, entry_id);
+                }
+            }
+            IpcMessage::VaultWipeAll { confirm } => {
+                if let Some(id) = source_tab {
+                    self.vault_wipe_all(id, cap, &confirm);
+                }
+            }
+            IpcMessage::CopySecret { text } => {
+                if let Some(id) = source_tab {
+                    self.copy_secret(id, cap, text);
+                }
+            }
             IpcMessage::TabContextMenu { id, x, y } => self.show_tab_menu(id, x, y),
             IpcMessage::TabAction { id, action } => self.tab_action(id, action),
             IpcMessage::Back => self.go_back(),
-            IpcMessage::Forward => self.with_active_view(|v| v.go_forward()),
+            IpcMessage::Forward => self.go_forward(),
             IpcMessage::Reload => self.reload(),
             IpcMessage::Stop => self.with_active_view(|v| v.evaluate_script("window.stop();")),
             IpcMessage::Home => {
@@ -1471,6 +2283,7 @@ impl Browser {
             IpcMessage::SetSiteException { pause_adblock, allow_fingerprinting, allow_webgl, allow_http } => {
                 self.set_site_exception(pause_adblock, allow_fingerprinting, allow_webgl, allow_http);
             }
+            IpcMessage::ReloadWithoutProtections => self.reload_without_protections(),
             IpcMessage::Shortcut { action, .. } => self.shortcut(action),
             IpcMessage::GetState => {
                 if let Some(id) = source_tab {
@@ -1515,6 +2328,65 @@ impl Browser {
             IpcMessage::ImportFromBrowser { browser_id, bookmarks, history, quick_links } => {
                 if let Some(id) = source_tab {
                     self.import_from_browser(id, cap, &browser_id, ImportOptions { bookmarks, history, quick_links });
+                }
+            }
+            IpcMessage::PreviewBrowser { browser_id, history_range } => {
+                if let Some(id) = source_tab {
+                    self.preview_browser(id, cap, &browser_id, history_range);
+                }
+            }
+            IpcMessage::ImportFromBrowserV3 {
+                browser_id,
+                bookmarks,
+                preserve_folders,
+                history,
+                history_range,
+                quick_links,
+                search_engines,
+                duplicate_policy,
+            } => {
+                if let Some(id) = source_tab {
+                    self.import_from_browser_v3(
+                        id,
+                        cap,
+                        &browser_id,
+                        AdvancedImportOptions {
+                            bookmarks,
+                            preserve_folders,
+                            history,
+                            history_range,
+                            quick_links,
+                            search_engines,
+                            duplicate_policy,
+                        },
+                    );
+                }
+            }
+            IpcMessage::GetLatestImportBatch => {
+                if let Some(id) = source_tab {
+                    self.request_latest_import_batch(id, cap);
+                }
+            }
+            IpcMessage::UndoImportBatch { batch_id } => {
+                if let Some(id) = source_tab {
+                    self.undo_import_batch(id, cap, &batch_id);
+                }
+            }
+            IpcMessage::UpdateAdblockLists => {
+                self.start_adblock_list_update(source_tab.map(|t| (t, cap)));
+            }
+            IpcMessage::OpenDefaultApps => {
+                let ok = platform::open_default_apps_settings();
+                if let Some(id) = source_tab {
+                    self.send_to_page(id, cap, &serde_json::json!({ "type": "defaultAppsOpened", "ok": ok }));
+                }
+            }
+            IpcMessage::CompleteOnboarding => {
+                let mut next = self.config.clone();
+                next.onboarding_completed = true;
+                self.apply_config(next);
+                if let Some(id) = source_tab {
+                    self.load_in_tab_inner(Some(id), &InternalPage::NewTab.display_url(), false);
                 }
             }
             IpcMessage::ExportBookmarksHtml => {
@@ -1606,12 +2478,27 @@ impl Browser {
             IpcMessage::GetBookmarks { query } => {
                 if let Some(id) = source_tab {
                     if self.is_private() {
-                        self.send_to_page(id, cap, &serde_json::json!({ "type": "bookmarks", "items": [] }));
+                        self.send_to_page(
+                            id,
+                            cap,
+                            &serde_json::json!({ "type": "bookmarks", "items": [], "folders": [] }),
+                        );
                     } else {
                         self.query(QueryTarget::Page(id, cap), Query::Bookmarks { text: query });
                     }
                 }
             }
+            IpcMessage::GetBookmarkFolders => {
+                if let Some(id) = source_tab {
+                    self.get_bookmark_folders(id, cap);
+                }
+            }
+            IpcMessage::CreateBookmarkFolder { name, parent_id, is_toolbar } => {
+                self.create_bookmark_folder(&name, parent_id, is_toolbar);
+            }
+            IpcMessage::RenameBookmarkFolder { id, name } => self.rename_bookmark_folder(id, &name),
+            IpcMessage::DeleteBookmarkFolder { id } => self.delete_bookmark_folder(id),
+            IpcMessage::MoveBookmarkToFolder { url, folder_id } => self.move_bookmark_to_folder(&url, folder_id),
             IpcMessage::RenameBookmark { url, title } => self.rename_bookmark(&url, &title),
             IpcMessage::GetDownloads => {
                 if let Some(id) = source_tab {
@@ -1640,19 +2527,52 @@ impl Browser {
         let is_active = self.tabs.active_id() == Some(id);
         let pin_key = if tab.pinned { "tabMenu.unpinTab" } else { "tabMenu.pinTab" };
         let mute_key = if tab.muted { "tabMenu.unmuteTab" } else { "tabMenu.muteTab" };
-        let can_sleep = !is_active && tab.state == TabState::Background && !is_new_tab(&tab.url);
+        let can_sleep = !is_active && tab.state == TabState::Background && !is_new_tab(&tab.url) && !self.tabs.is_in_split(id);
         let has_others = !self.tabs.others_to_close(id).is_empty();
         let has_view = self.views.kind(id) == Some(ViewKind::Web);
+        let in_group = tab.group_id.is_some();
+        let can_split = self.tabs.len() >= 2;
 
         let menu = muda::Menu::new();
         let duplicate = item(TabAction::Duplicate, "tabMenu.duplicateTab", true);
         let pin = item(TabAction::TogglePin, pin_key, true);
         let mute = item(TabAction::ToggleMute, mute_key, has_view || tab.muted);
         let sleep = item(TabAction::Sleep, "tabMenu.sleepTab", can_sleep);
+        let sep_group = muda::PredefinedMenuItem::separator();
+        let add_group = muda::MenuItem::with_id(
+            TabAction::AddToNewGroup.menu_id(id),
+            t_or(lang, "tabMenu.addToNewGroup", "Add Tab to New Group"),
+            !tab.pinned,
+            None,
+        );
+        let remove_group = muda::MenuItem::with_id(
+            TabAction::RemoveFromGroup.menu_id(id),
+            t_or(lang, "tabMenu.removeFromGroup", "Remove from Group"),
+            in_group,
+            None,
+        );
+        let open_split = muda::MenuItem::with_id(
+            TabAction::OpenInSplit.menu_id(id),
+            t_or(lang, "tabMenu.openInSplit", "Open in Split View"),
+            can_split,
+            None,
+        );
         let close = item(TabAction::Close, "tabMenu.closeTab", true);
         let close_others = item(TabAction::CloseOthers, "tabMenu.closeOtherTabs", has_others);
         let separator = muda::PredefinedMenuItem::separator();
-        let result = menu.append_items(&[&duplicate, &pin, &mute, &sleep, &separator, &close, &close_others]);
+        let result = menu.append_items(&[
+            &duplicate,
+            &pin,
+            &mute,
+            &sleep,
+            &sep_group,
+            &add_group,
+            &remove_group,
+            &open_split,
+            &separator,
+            &close,
+            &close_others,
+        ]);
         if let Err(e) = result {
             tracing::warn!("could not build tab menu: {e}");
             return;
@@ -1668,36 +2588,44 @@ impl Browser {
 
     fn apply_config(&mut self, mut next: Config) {
         next.sanitize();
-        let relayout = next.appearance.chrome_height() != self.config.appearance.chrome_height();
-        let theme_changed = next.appearance.theme != self.config.appearance.theme;
+        if next.appearance.color_mode == ColorMode::System {
+            self.system_dark = platform::system_prefers_dark();
+        }
+        let relayout = next.appearance.chrome_height() != self.config.appearance.chrome_height()
+            || next.appearance.layout != self.config.appearance.layout
+            || next.appearance.sidebar_width_px() != self.config.appearance.sidebar_width_px()
+            || next.appearance.bookmarks_bar_mode != self.config.appearance.bookmarks_bar_mode;
+        let theme_changed = next.appearance.theme != self.config.appearance.theme
+            || next.appearance.color_mode != self.config.appearance.color_mode
+            || next.appearance.custom_theme != self.config.appearance.custom_theme
+            || next.appearance.accent_color != self.config.appearance.accent_color
+            || next.appearance.corner_style != self.config.appearance.corner_style
+            || next.appearance.border_intensity != self.config.appearance.border_intensity
+            || next.appearance.ui_font != self.config.appearance.ui_font
+            || next.appearance.ui_scale != self.config.appearance.ui_scale
+            || next.appearance.motion != self.config.appearance.motion
+            || next.performance.energy_saver != self.config.performance.energy_saver;
         let lang_changed = next.language != self.config.language;
-        let filters_changed = next.privacy.ad_blocker != self.config.privacy.ad_blocker
-            || next.privacy.paused_sites != self.config.privacy.paused_sites;
-        self.adblock.set_enabled(next.privacy.ad_blocker);
-        self.adblock.set_paused_sites(&next.privacy.paused_sites);
+        let filters_changed =
+            next.adblock != self.config.adblock || next.privacy.paused_sites != self.config.privacy.paused_sites;
+        let notes_turned_on = next.new_tab.show_notes && !self.config.new_tab.show_notes;
+        self.adblock.configure(&next.adblock, &next.privacy.paused_sites);
         *self.shared_privacy.borrow_mut() = next.privacy.clone();
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.config = next;
+        if notes_turned_on && self.notes_text.is_empty() && !self.is_private() {
+            self.notes_text = std::fs::read_to_string(self.paths.notes_file()).unwrap_or_default();
+        }
         if self.storage_policy.allows_config_write() {
             self.save_file(self.paths.config_file(), &self.config);
         }
         if theme_changed {
-            self.views.set_window_theme(theme_colors_for(&self.config, self.is_private()));
-            // Propagate theme/appearance immediately to every open internal page.
-            for page in [
-                InternalPage::Settings,
-                InternalPage::History,
-                InternalPage::Bookmarks,
-                InternalPage::Downloads,
-                InternalPage::About,
-                InternalPage::HttpsWarning,
-            ] {
-                for tab_id in self.tabs_showing(page) {
-                    if let Some(cap) = page_cap(page) {
-                        self.send_page_state(tab_id, cap);
-                    }
-                }
+            self.views.set_window_theme(theme_colors_for(&self.config, self.is_private(), self.system_dark));
+            // Propagate theme/appearance immediately to every open internal page & overlay.
+            self.broadcast_appearance_to_internal_pages();
+            if self.overlay.panel.is_some() {
+                self.overlay.refresh_pending = true;
             }
         }
         if lang_changed {
@@ -1744,22 +2672,47 @@ impl Browser {
             });
         };
 
-        // Memory Saver only needs a timer when enabled AND there is at least one
-        // awake background tab that could eventually sleep.
+        // Memory Saver only needs a timer when enabled (or Energy Saver battery mode
+        // is watching a laptop battery) AND there is at least one awake background tab.
         let has_bg_awake = self.tabs.tabs().iter().any(|t| t.state == TabState::Background && !is_new_tab(&t.url));
-        let memory_active = self.config.performance.memory_saver
-            && self.config.performance.sleep_after != SleepAfter::Never
-            && has_bg_awake;
+        let battery_mode = matches!(
+            self.config.performance.energy_saver.mode,
+            EnergySaverMode::Below20 | EnergySaverMode::OnBattery
+        );
+        let eff_policy = self.effective_sleep_policy();
+        let memory_active = has_bg_awake
+            && ((eff_policy.enabled && eff_policy.after != SleepAfter::Never)
+                || (battery_mode && self.power_status.has_battery));
         if memory_active {
             if now >= self.next_memory_check {
                 self.next_memory_check = now + memory::CHECK_INTERVAL;
-                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &self.config.performance.sleep_policy(), now);
+                if battery_mode {
+                    self.refresh_power_status();
+                }
+                let policy = self.effective_sleep_policy();
+                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &policy, now);
                 for id in due {
-                    self.sleep_tab(id, false);
+                    if !self.tabs.is_in_split(id) {
+                        self.sleep_tab(id, false);
+                    }
                 }
                 self.flush();
             }
             push_deadline(self.next_memory_check);
+        }
+
+        if let Some((clear_at, _)) = &self.pending_clipboard_clear {
+            if now >= *clear_at {
+                if let Some((_, secret)) = self.pending_clipboard_clear.take() {
+                    let secret_json = serde_json::to_string(&secret).unwrap_or_else(|_| "\"\"".to_string());
+                    let js = format!(
+                        "(function(){{try{{if(!navigator.clipboard)return;navigator.clipboard.readText().then(function(cur){{if(cur==={secret_json})return navigator.clipboard.writeText('');}}).catch(function(){{navigator.clipboard.writeText('').catch(function(){{}});}});}}catch(_){{}}}})();"
+                    );
+                    self.views.eval_chrome(&js);
+                }
+            } else {
+                push_deadline(*clear_at);
+            }
         }
 
         let expired: Vec<TabId> =
@@ -1794,6 +2747,15 @@ impl Browser {
                 self.start_update_check(false, None);
             } else {
                 push_deadline(check_at);
+            }
+        }
+
+        if let Some(ad_at) = self.pending_adblock_update {
+            if now >= ad_at {
+                self.pending_adblock_update = None;
+                self.start_adblock_list_update(None);
+            } else {
+                push_deadline(ad_at);
             }
         }
 
@@ -1835,6 +2797,7 @@ impl Browser {
             return;
         }
         self.shut_down = true;
+        self.pending_clipboard_clear = None;
         if self.storage_policy.allows_session_write() {
             self.save_session(Instant::now());
         }
@@ -1849,6 +2812,56 @@ fn page_cap(page: InternalPage) -> Option<Capability> {
         InternalPage::Downloads => Some(Capability::Downloads),
         InternalPage::About => Some(Capability::About),
         InternalPage::HttpsWarning => Some(Capability::HttpsWarning),
+        InternalPage::Welcome => Some(Capability::Welcome),
+        InternalPage::Passwords => Some(Capability::Passwords),
         InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_fonts_script_is_none_by_default_and_sanitizes_custom_fonts() {
+        assert!(build_web_fonts_script(WebFontSize::Medium, &WebFonts::default()).is_none());
+
+        let custom = WebFonts {
+            standard: "Inter; } body{background:red}".into(),
+            serif: "Georgia".into(),
+            sans: String::new(),
+            mono: "JetBrains Mono".into(),
+            min_size: 14,
+        };
+        let js = build_web_fonts_script(WebFontSize::Large, &custom).expect("customized fonts generate script");
+        assert!(js.contains("mb-web-fonts"));
+        assert!(js.contains("html{font-size:18px;}"));
+        assert!(js.contains("JetBrains Mono"));
+        assert!(!js.contains("background:red"));
+    }
+
+    #[test]
+    fn theme_colors_respect_system_and_explicit_color_modes() {
+        let mut cfg = Config::default();
+        cfg.appearance.theme = Theme::TokyoNight;
+
+        cfg.appearance.color_mode = ColorMode::System;
+        assert!(!theme_colors_for(&cfg, false, false).dark);
+        assert!(theme_colors_for(&cfg, false, true).dark);
+
+        cfg.appearance.color_mode = ColorMode::Light;
+        assert!(!theme_colors_for(&cfg, false, true).dark);
+
+        cfg.appearance.color_mode = ColorMode::Dark;
+        assert!(theme_colors_for(&cfg, false, false).dark);
+    }
+
+    #[test]
+    fn page_cap_maps_passwords_and_excludes_chrome_overlay_newtab() {
+        assert_eq!(page_cap(InternalPage::Passwords), Some(Capability::Passwords));
+        assert_eq!(page_cap(InternalPage::Settings), Some(Capability::Settings));
+        assert_eq!(page_cap(InternalPage::Chrome), None);
+        assert_eq!(page_cap(InternalPage::Overlay), None);
+        assert_eq!(page_cap(InternalPage::NewTab), None);
     }
 }

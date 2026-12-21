@@ -23,6 +23,8 @@ use crate::webview::LogicalRect;
 /// Suggestions from history and bookmarks (plus the typed text itself).
 const SUGGESTIONS: usize = 6;
 const FIND_WIDTH: f64 = 380.0;
+const TAB_SEARCH_WIDTH: f64 = 380.0;
+const HOVER_CARD_WIDTH: f64 = 280.0;
 const MARGIN: f64 = 8.0;
 /// A popover closed this recently by losing focus counts as "toggled off".
 const REOPEN_GUARD: Duration = Duration::from_millis(350);
@@ -34,6 +36,8 @@ pub(super) enum PanelKind {
     Bookmark,
     Shield,
     Downloads,
+    TabSearch,
+    HoverCard,
 }
 
 #[derive(Debug, Default)]
@@ -48,6 +52,8 @@ pub(super) struct OverlayState {
     pending: Option<String>,
     /// Latest text typed in the address bar (older answers are dropped).
     suggest_text: String,
+    /// Latest query typed inside Tab Search.
+    tab_search_query: String,
     /// Where the suggestion list goes (under the address bar).
     anchor_hint: Option<LogicalRect>,
     /// The panel's data changed while it was open (re-render on flush).
@@ -70,6 +76,8 @@ fn panel_width(panel: Panel) -> f64 {
         Panel::Bookmark => 320.0,
         Panel::Shield => 340.0,
         Panel::Downloads => 360.0,
+        Panel::TabSearch => TAB_SEARCH_WIDTH,
+        Panel::HoverCard => HOVER_CARD_WIDTH,
     }
 }
 
@@ -92,7 +100,7 @@ impl Browser {
         // The page lays the panel out at this width before the view is
         // placed, so the height it reports is the final one.
         content["width"] = json!(anchor.width);
-        content["appearance"] = json!(self.config.appearance);
+        content["appearance"] = self.appearance_payload();
         let js = format!("window.ov && window.ov.show({content});");
         if self.overlay.ready {
             self.views.eval_overlay(&js);
@@ -115,8 +123,8 @@ impl Browser {
         }
         self.overlay.last_height = height.min(900.0);
         let rect = LogicalRect { height: self.overlay.last_height, ..anchor };
-        // Suggestions keep the keyboard in the address bar.
-        let focus = kind != PanelKind::Suggestions;
+        // Suggestions and hover cards never steal keyboard focus.
+        let focus = !matches!(kind, PanelKind::Suggestions | PanelKind::HoverCard);
         let was_visible = self.views.overlay_visible();
         self.views.show_overlay(rect, focus && !was_visible);
     }
@@ -149,6 +157,9 @@ impl Browser {
             PanelKind::Suggestions => {
                 self.overlay.suggest_text.clear();
                 self.views.eval_chrome("window.mb && window.mb.suggestionsClosed();");
+            }
+            PanelKind::TabSearch => {
+                self.overlay.tab_search_query.clear();
             }
             _ => {}
         }
@@ -226,6 +237,8 @@ impl Browser {
             Panel::Bookmark => PanelKind::Bookmark,
             Panel::Shield => PanelKind::Shield,
             Panel::Downloads => PanelKind::Downloads,
+            Panel::TabSearch => PanelKind::TabSearch,
+            Panel::HoverCard => PanelKind::HoverCard,
         };
         // A second click on the same button closes it.
         if self.overlay.panel == Some(kind) && self.views.overlay_visible() {
@@ -234,6 +247,9 @@ impl Browser {
         }
         if self.overlay.closed.is_some_and(|(k, at)| k == kind && at.elapsed() < REOPEN_GUARD) {
             return;
+        }
+        if kind == PanelKind::TabSearch {
+            self.overlay.tab_search_query.clear();
         }
         let (w, _) = self.views.window_size();
         let width = panel_width(panel).min(w - 2.0 * MARGIN);
@@ -271,13 +287,17 @@ impl Browser {
 
     /// Current data for a popover.
     fn panel_content(&self, kind: PanelKind) -> Option<serde_json::Value> {
+        if kind == PanelKind::TabSearch {
+            return Some(self.tab_search_content(&self.overlay.tab_search_query));
+        }
         let active = self.tabs.active()?;
+        let appearance = self.appearance_payload();
         Some(match kind {
             PanelKind::Bookmark => {
                 let bookmark = self.bookmarks.iter().find(|b| b.url == active.url);
                 json!({
                     "panel": "bookmark",
-                    "appearance": self.config.appearance,
+                    "appearance": appearance,
                     "url": active.url,
                     "title": bookmark.map_or(active.title.as_str(), |b| b.title.as_str()),
                     "bookmarked": bookmark.is_some(),
@@ -293,11 +313,13 @@ impl Browser {
                 };
                 json!({
                     "panel": "shield",
-                    "appearance": self.config.appearance,
+                    "appearance": appearance,
                     "host": host,
-                    "enabled": p.ad_blocker,
+                    "enabled": self.config.adblock.enabled,
                     "paused": p.paused_sites.contains(&host) || ex.pause_adblock,
                     "blockedPage": active.blocked,
+                    "blockedNetwork": self.blocked_network_by_tab.get(&active.id).copied().unwrap_or(active.blocked),
+                    "blockedCosmetic": self.blocked_cosmetic_by_tab.get(&active.id).copied().unwrap_or(0),
                     "blockedTotal": self.adblock.blocked_count(),
                     "protections": {
                         "resistFingerprinting": p.resist_fingerprinting,
@@ -305,6 +327,7 @@ impl Browser {
                         "httpsOnly": p.https_only,
                         "webrtcIpProtection": p.webrtc_ip_protection,
                         "stripTrackingParams": p.strip_tracking_params,
+                        "cosmeticHiding": self.config.adblock.cosmetic_hiding,
                     },
                     "exceptions": {
                         "pauseAdblock": ex.pause_adblock || p.paused_sites.contains(&host),
@@ -317,10 +340,112 @@ impl Browser {
             PanelKind::Downloads => {
                 let items: Vec<serde_json::Value> =
                     self.downloads.borrow().items().iter().take(6).map(super::pages::download_json).collect();
-                json!({ "panel": "downloads", "appearance": self.config.appearance, "items": items })
+                json!({ "panel": "downloads", "appearance": appearance, "items": items })
             }
-            PanelKind::Suggestions | PanelKind::Find => return None,
+            PanelKind::TabSearch | PanelKind::Suggestions | PanelKind::Find | PanelKind::HoverCard => return None,
         })
+    }
+
+    // ------------------------------------------------------------------
+    // Tab Search & Tab Hover Card
+    // ------------------------------------------------------------------
+
+    fn tab_search_content(&self, query: &str) -> serde_json::Value {
+        let mut res = self.tabs.search(query);
+        for item in &mut res.open {
+            item.favicon = item.favicon.take().map(|k| protocol::favicon_url(&k));
+        }
+        json!({
+            "panel": "tabSearch",
+            "appearance": self.appearance_payload(),
+            "query": query,
+            "open": res.open,
+            "closed": res.closed,
+        })
+    }
+
+    fn tab_search_anchor(&self) -> LogicalRect {
+        let (w, _) = self.views.window_size();
+        let width = TAB_SEARCH_WIDTH.min(w - 2.0 * MARGIN);
+        let layout = self.layout();
+        let top = f64::from(layout.content_top());
+        let right_side = if layout.sidebar_side == crate::webview::SidebarSide::Right {
+            f64::from(layout.sidebar_px())
+        } else {
+            0.0
+        };
+        LogicalRect { x: (w - right_side - width - MARGIN - 8.0).max(MARGIN), y: top + MARGIN, width, height: 0.0 }
+    }
+
+    pub(super) fn open_tab_search(&mut self) {
+        if self.overlay.panel == Some(PanelKind::TabSearch) && self.views.overlay_visible() {
+            self.hide_overlay();
+            return;
+        }
+        self.overlay.tab_search_query.clear();
+        let anchor = self.tab_search_anchor();
+        let content = self.tab_search_content("");
+        self.show_panel(PanelKind::TabSearch, anchor, content);
+        if self.views.overlay_visible() {
+            self.views.focus_overlay();
+        }
+    }
+
+    pub(super) fn search_tabs(&mut self, query: String) {
+        self.overlay.tab_search_query = query;
+        let content = self.tab_search_content(&self.overlay.tab_search_query);
+        if self.overlay.panel == Some(PanelKind::TabSearch) && self.overlay.ready {
+            self.views.eval_overlay(&format!("window.ov && window.ov.update({content});"));
+        } else {
+            let anchor = self.tab_search_anchor();
+            self.show_panel(PanelKind::TabSearch, anchor, content);
+        }
+    }
+
+    pub(super) fn show_tab_hover(&mut self, id: TabId, x: f64, y: f64) {
+        if !self.config.appearance.hover_card.enabled || !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        // Never interrupt another active popover or find bar.
+        if self.overlay.panel.is_some_and(|p| p != PanelKind::HoverCard) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(id) else { return };
+        let memory_mb = if self.config.appearance.hover_card.show_memory && self.views.has_view(id) {
+            self.views.tab_memory_mb(id)
+        } else {
+            None
+        };
+        let group = tab.group_id.and_then(|gid| self.tabs.group(gid));
+        let (w, h) = self.views.window_size();
+        let width = HOVER_CARD_WIDTH.min((w - 2.0 * MARGIN).max(120.0));
+        let anchor = LogicalRect {
+            x: x.clamp(MARGIN, (w - width - MARGIN).max(MARGIN)),
+            y: (y + 6.0).clamp(MARGIN, (h - 48.0).max(MARGIN)),
+            width,
+            height: 0.0,
+        };
+        let content = json!({
+            "panel": "hoverCard",
+            "id": tab.id,
+            "title": tab.title,
+            "url": tab.url,
+            "state": tab.state,
+            "memoryMb": memory_mb,
+            "audio": tab.playing_audio,
+            "muted": tab.muted,
+            "pinned": tab.pinned,
+            "favicon": tab.favicon.as_deref().map(protocol::favicon_url),
+            "groupName": group.map(|g| g.name.as_str()),
+            "groupColor": group.map(|g| g.color),
+        });
+        self.show_panel(PanelKind::HoverCard, anchor, content);
+    }
+
+    pub(super) fn hide_tab_hover(&mut self) {
+        if self.overlay.panel == Some(PanelKind::HoverCard) {
+            self.hide_overlay();
+        }
     }
 
     /// Re-render an open popover whose data changed (downloads progress,
@@ -347,8 +472,10 @@ impl Browser {
         self.storage.send(Job::AddBookmark { url: url.to_string(), title: title.to_string() });
         if self.bookmark_urls.insert(url.to_string()) {
             let favicon = crate::favicons::origin_of(url).and_then(|o| self.favicon_keys.get(&o).cloned());
-            self.bookmarks
-                .insert(0, Bookmark { url: url.to_string(), title: title.to_string(), added_at: unix_now(), favicon });
+            self.bookmarks.insert(
+                0,
+                Bookmark { url: url.to_string(), title: title.to_string(), added_at: unix_now(), favicon, folder_id: None },
+            );
         }
         self.chrome_dirty = true;
     }
@@ -452,6 +579,11 @@ impl Browser {
         self.overlay.refresh_pending = true;
     }
 
+    pub(super) fn reload_without_protections(&mut self) {
+        self.set_site_exception(Some(true), Some(true), Some(true), Some(true));
+        self.hide_overlay();
+    }
+
     // ------------------------------------------------------------------
     // Find in page
     // ------------------------------------------------------------------
@@ -459,8 +591,14 @@ impl Browser {
     fn find_anchor(&self) -> LogicalRect {
         let (w, _) = self.views.window_size();
         let width = FIND_WIDTH.min(w - 2.0 * MARGIN);
-        let top = f64::from(self.layout().content_top());
-        LogicalRect { x: (w - width - MARGIN - 8.0).max(MARGIN), y: top + MARGIN, width, height: 0.0 }
+        let layout = self.layout();
+        let top = f64::from(layout.content_top());
+        let right_side = if layout.sidebar_side == crate::webview::SidebarSide::Right {
+            f64::from(layout.sidebar_px())
+        } else {
+            0.0
+        };
+        LogicalRect { x: (w - right_side - width - MARGIN - 8.0).max(MARGIN), y: top + MARGIN, width, height: 0.0 }
     }
 
     pub(super) fn open_find(&mut self) {

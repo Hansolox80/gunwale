@@ -80,6 +80,8 @@ Quick Start
 -----------
 1. Extract this folder anywhere on your PC or USB drive.
 2. Run mbrowser.exe.
+3. Optional: Launch a private browsing window with:
+     mbrowser.exe --private
 
 Requirements
 ------------
@@ -89,12 +91,20 @@ Requirements
 Configuration & Profile Data
 ----------------------------
 mBrowser stores your settings, bookmarks, history, and WebView2
-profile in your user data directory:
+profile in your user data directories:
   %APPDATA%\mBrowser Project\mBrowser
+  %LOCALAPPDATA%\mBrowser Project\mBrowser
 
 No installer or administrator privileges are required. To remove
 mBrowser, simply delete this extracted folder (and optionally the
-user data directory above).
+user data directories above).
+
+Verifying Your Download (SHA256)
+--------------------------------
+Compare this archive's hash against SHA256SUMS.txt from the
+same GitHub Release before running:
+  Get-FileHash -Path ".\$bundleName.zip" -Algorithm SHA256
+  Select-String -Path ".\SHA256SUMS.txt" -Pattern "$bundleName.zip"
 
 More Information
 ----------------

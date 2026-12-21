@@ -2,21 +2,26 @@
 //! answers from the storage thread, downloads, migration, userscripts, updater,
 //! and granular double-confirmed data clearing.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
 
-use super::{Browser, ClearJob, DownloadNotice, MigrationPayload, QueryTarget, UserEvent};
+use super::{Browser, ClearJob, DownloadNotice, MigrationPayload, QueryTarget, UserEvent, is_new_tab};
 use crate::branding;
-use crate::config::Config;
+use crate::config::{Config, StartupBehavior};
 use crate::downloads::{self, DownloadItem};
+use crate::energy;
 use crate::i18n;
 use crate::ipc::{Capability, ClearRange, Source};
-use crate::migration::{self, BrowserFamily, ImportOptions};
+use crate::migration::{self, AdvancedImportOptions, BrowserFamily, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
 use crate::platform::{self, ClearKinds};
 use crate::protocol::{self, InternalPage};
-use crate::storage::{Answer, ClearSelection, DownloadRecord, DownloadState, Job, StorageEvent, unix_now};
+use crate::startup;
+use crate::storage::{Answer, ClearSelection, DownloadRecord, DownloadState, ImportBatchSummary, Job, StorageEvent, unix_now};
 use crate::tabs::{Placement, TabId};
-use crate::updater::{self, UpdateOutcome};
+use crate::updater::{self, UpdateChannel, UpdateOutcome};
 use crate::userscripts::UserScriptRule;
+use crate::vault::{ContactProfile, DocumentEntry, PasswordEntry, PaymentMethod, Vault};
 
 /// History entries per page (the History page loads more on scroll).
 pub(super) const HISTORY_PAGE: usize = 100;
@@ -84,35 +89,65 @@ impl Browser {
             "awake": self.views.awake_count(),
             "sleeping": self.tabs.sleeping_count(),
             "blocked": self.adblock.blocked_count(),
+            "blockedNetwork": self.adblock.blocked_network_count(),
+            "blockedCosmetic": self.adblock.blocked_cosmetic_count(),
             "memorySaver": self.config.performance.memory_saver,
             "sleepAfter": self.config.performance.sleep_after,
         });
+        let appearance = self.appearance_payload();
+        let energy_active = self.energy_saver_active();
         match cap {
             Capability::Settings => json!({
                 "type": "state",
                 "config": self.config,
+                "appearance": appearance,
                 "stats": stats,
                 "restartRequired": self.config.performance.hardware_acceleration != self.startup_hardware_acceleration,
                 "defaultDownloadFolder": downloads::download_dir("").display().to_string(),
                 "update": self.visible_update(),
                 "isPrivate": self.is_private(),
+                "latestImportBatch": self.latest_import_batch,
+                "wallpaperUrl": self.config.new_tab.has_wallpaper.then(|| protocol::wallpaper_url(self.wallpaper_version)),
+                "powerStatus": self.power_status,
+                "energySaverActive": energy_active,
+                "availableEnergyModes": energy::available_modes(self.power_status.has_battery),
+                "autostartEnabled": startup::is_autostart_enabled(),
+            }),
+            Capability::Welcome => json!({
+                "type": "state",
+                "config": self.config,
+                "appearance": appearance,
+                "stats": stats,
+                "defaultDownloadFolder": downloads::download_dir("").display().to_string(),
+                "isPrivate": self.is_private(),
+                "latestImportBatch": self.latest_import_batch,
+                "powerStatus": self.power_status,
+                "energySaverActive": energy_active,
+                "availableEnergyModes": energy::available_modes(self.power_status.has_battery),
+                "autostartEnabled": startup::is_autostart_enabled(),
             }),
             Capability::About => json!({
                 "type": "state",
-                "appearance": self.config.appearance,
+                "appearance": appearance,
                 "stats": stats,
             }),
             Capability::HttpsWarning => {
                 let target = self.tabs.get(tab).map(|t| extract_warning_target(&t.url)).unwrap_or_default();
                 json!({
                     "type": "state",
-                    "appearance": self.config.appearance,
+                    "appearance": appearance,
                     "targetUrl": target,
                 })
             }
             Capability::History | Capability::Bookmarks | Capability::Downloads => json!({
                 "type": "state",
-                "appearance": self.config.appearance,
+                "appearance": appearance,
+            }),
+            Capability::Passwords => json!({
+                "type": "state",
+                "appearance": appearance,
+                "isPrivate": self.is_private(),
+                "autofill": self.config.autofill,
             }),
             Capability::Chrome | Capability::Overlay | Capability::Web => json!({ "type": "state" }),
         }
@@ -189,7 +224,11 @@ impl Browser {
                     for b in &mut list {
                         b.favicon = b.favicon.take().map(|k| protocol::favicon_url(&k));
                     }
-                    self.send_to_page(tab, cap, &json!({ "type": "bookmarks", "items": list }));
+                    self.send_to_page(
+                        tab,
+                        cap,
+                        &json!({ "type": "bookmarks", "items": list, "folders": self.bookmark_folders }),
+                    );
                 }
                 _ => {
                     self.bookmark_urls = list.iter().map(|b| b.url.clone()).collect();
@@ -197,6 +236,74 @@ impl Browser {
                     self.chrome_dirty = true;
                 }
             },
+            Answer::BookmarkFolders(folders) => {
+                self.bookmark_folders = folders.clone();
+                if let Some(QueryTarget::Page(tab, cap)) = target {
+                    self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));
+                }
+            }
+            Answer::LatestImportBatch(summary) => {
+                self.latest_import_batch = summary.clone();
+                if let Some(QueryTarget::Page(tab, cap)) = target {
+                    self.send_to_page(tab, cap, &json!({ "type": "latestImportBatch", "batch": summary }));
+                }
+            }
+            Answer::ImportBatchV3 {
+                batch_id,
+                bookmarks_added,
+                folders_added,
+                duplicates_skipped,
+                history_added,
+                history_skipped,
+            } => {
+                if let Some(QueryTarget::ImportReplyV3 {
+                    tab,
+                    cap,
+                    source_name,
+                    quick_links_added,
+                    search_engines_found,
+                    errors,
+                }) = target
+                {
+                    let summary = ImportBatchSummary {
+                        id: batch_id.clone(),
+                        source_name,
+                        created_at: unix_now(),
+                        bookmarks_count: bookmarks_added,
+                        folders_count: folders_added,
+                        history_count: history_added,
+                        quick_links_count: quick_links_added,
+                        search_engines_count: search_engines_found,
+                    };
+                    self.latest_import_batch = Some(summary.clone());
+                    self.send_to_page(
+                        tab,
+                        cap,
+                        &json!({
+                            "type": "importResult",
+                            "ok": true,
+                            "batchId": batch_id,
+                            "bookmarksImported": bookmarks_added,
+                            "bookmarksSkipped": duplicates_skipped,
+                            "foldersAdded": folders_added,
+                            "historyImported": history_added,
+                            "historySkipped": history_skipped,
+                            "quickLinksAdded": quick_links_added,
+                            "searchEnginesFound": search_engines_found,
+                            "errors": errors,
+                            "latestImportBatch": summary,
+                        }),
+                    );
+                }
+            }
+            Answer::ImportUndone(undone) => {
+                if self.latest_import_batch.as_ref().is_some_and(|b| b.id == undone.batch_id) {
+                    self.latest_import_batch = None;
+                }
+                if let Some(QueryTarget::Page(tab, cap)) = target {
+                    self.send_to_page(tab, cap, &json!({ "type": "importUndone", "ok": true, "result": undone }));
+                }
+            }
             Answer::Suggest { text, items } => self.show_suggestions(&text, items),
             Answer::Bookmarked { .. } => {}
             Answer::Downloads(records) => {
@@ -229,6 +336,7 @@ impl Browser {
             Answer::BookmarksChanged => {
                 if !self.is_private() {
                     self.query(QueryTarget::BookmarkCache, crate::storage::Query::Bookmarks { text: String::new() });
+                    self.query(QueryTarget::BookmarkCache, crate::storage::Query::BookmarkFolders);
                     for tab in self.tabs_showing(InternalPage::Bookmarks) {
                         self.send_to_page(tab, Capability::Bookmarks, &json!({ "type": "bookmarksChanged" }));
                     }
@@ -298,6 +406,11 @@ impl Browser {
                     {
                         self.storage.send(finish_job(db, item));
                     }
+                }
+                if self.config.downloads.show_panel_on_complete && self.overlay.panel.is_none() {
+                    self.views.eval_chrome(
+                        "window.mb && window.mb.onDownloadComplete && window.mb.onDownloadComplete();",
+                    );
                 }
             }
         }
@@ -498,6 +611,9 @@ impl Browser {
         self.stored_downloads.clear();
         self.userscripts.rules.clear();
         let _ = std::fs::remove_file(self.paths.userscripts_file());
+        if let Some(v) = &self.vault {
+            let _ = v.wipe_all();
+        }
         self.apply_config(Config::default());
 
         let db_pending = !self.is_private();
@@ -560,12 +676,404 @@ impl Browser {
                     "id": b.id,
                     "name": b.name,
                     "profileName": b.profile_name,
+                    "iconId": b.icon_id,
                     "hasBookmarks": b.has_bookmarks,
                     "hasHistory": b.has_history,
+                    "hasTopSites": b.has_top_sites,
+                    "hasSearchEngines": b.has_search_engines,
                 })
             })
             .collect();
         self.send_to_page(tab, cap, &json!({ "type": "browsers", "browsers": list }));
+    }
+
+    pub(super) fn preview_browser(
+        &mut self,
+        tab: TabId,
+        cap: Capability,
+        browser_id: &str,
+        history_range: HistoryRange,
+    ) {
+        if self.detected_browsers.is_empty() {
+            self.detected_browsers = migration::detect_browsers();
+        }
+        let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        let existing_links = self.config.quick_links.clone();
+        let _ = std::thread::Builder::new().name("migration-preview".into()).spawn(move || {
+            let preview = migration::preview_browser(&browser, history_range, &existing_links);
+            let _ = proxy.send_event(UserEvent::MigrationPreview { window, tab, cap, preview });
+        });
+    }
+
+    pub(super) fn on_migration_preview(&self, tab: TabId, cap: Capability, preview: BrowserPreview) {
+        self.send_to_page(tab, cap, &json!({ "type": "browserPreview", "preview": preview }));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn import_from_browser_v3(
+        &mut self,
+        tab: TabId,
+        cap: Capability,
+        browser_id: &str,
+        opts: AdvancedImportOptions,
+    ) {
+        if self.is_private() {
+            return;
+        }
+        if self.detected_browsers.is_empty() {
+            self.detected_browsers = migration::detect_browsers();
+        }
+        let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
+            self.send_to_page(
+                tab,
+                cap,
+                &json!({ "type": "importResult", "ok": false, "error": "Selected browser profile not found" }),
+            );
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        let existing_links = self.config.quick_links.clone();
+        let _ = std::thread::Builder::new().name("migration-v3".into()).spawn(move || {
+            let source_name = if browser.profile_name.is_empty() || browser.profile_name == browser.name {
+                browser.name.clone()
+            } else {
+                format!("{} ({})", browser.name, browser.profile_name)
+            };
+            let batch_id = migration::generate_import_batch_id();
+            let send_prog = |stage: &str, percent: u8| {
+                let _ = proxy.send_event(UserEvent::MigrationProgress {
+                    window,
+                    tab,
+                    cap,
+                    stage: stage.to_string(),
+                    percent,
+                });
+            };
+            send_prog("reading", 10);
+            let mut folders = Vec::new();
+            let mut bms = Vec::new();
+            let mut hist = Vec::new();
+            let mut search_engines = Vec::new();
+            let mut errors = Vec::new();
+            match browser.family {
+                BrowserFamily::Chromium => {
+                    if opts.bookmarks || opts.quick_links {
+                        let path = browser.profile_path.join("Bookmarks");
+                        if path.is_file() {
+                            match std::fs::read_to_string(&path)
+                                .map_err(|e| e.to_string())
+                                .and_then(|s| migration::parse_chromium_bookmarks_tree(&s))
+                            {
+                                Ok(tree) => {
+                                    folders = tree.folders;
+                                    bms = tree.bookmarks;
+                                }
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                    }
+                    send_prog("history", 35);
+                    let now = unix_now();
+                    if opts.history || opts.quick_links {
+                        let path = browser.profile_path.join("History");
+                        if path.is_file() {
+                            match migration::read_chromium_history_range(
+                                &path,
+                                opts.history_range,
+                                now,
+                                migration::MAX_IMPORT_HISTORY,
+                            ) {
+                                Ok(v) => hist = v,
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                    }
+                    if opts.search_engines {
+                        send_prog("search", 60);
+                        match migration::read_chromium_search_engines_from_profile(&browser.profile_path) {
+                            Ok(v) => search_engines = v,
+                            Err(e) => errors.push(e),
+                        }
+                    }
+                }
+                BrowserFamily::Gecko => {
+                    let places = browser.profile_path.join("places.sqlite");
+                    if places.is_file() {
+                        if opts.bookmarks || opts.quick_links {
+                            match migration::read_firefox_bookmarks_tree(&places) {
+                                Ok(tree) => {
+                                    folders = tree.folders;
+                                    bms = tree.bookmarks;
+                                }
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                        send_prog("history", 45);
+                        if opts.history || opts.quick_links {
+                            match migration::read_firefox_history_range(
+                                &places,
+                                opts.history_range,
+                                unix_now(),
+                                migration::MAX_IMPORT_HISTORY,
+                            ) {
+                                Ok(v) => hist = v,
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                    }
+                }
+            }
+            send_prog("saving", 75);
+            let quick_links = if opts.quick_links {
+                let remaining = crate::config::MAX_QUICK_LINKS.saturating_sub(existing_links.len());
+                let top_entries = match browser.family {
+                    BrowserFamily::Chromium => migration::read_chromium_top_sites(&browser.profile_path, remaining),
+                    BrowserFamily::Gecko => {
+                        migration::read_firefox_top_sites(&browser.profile_path.join("places.sqlite"), remaining)
+                    }
+                }
+                .unwrap_or_default();
+                let mut candidates = if !top_entries.is_empty() {
+                    let empty_bms = Vec::new();
+                    migration::extract_top_quick_links(&top_entries, &empty_bms, &existing_links, remaining)
+                } else {
+                    Vec::new()
+                };
+                if candidates.is_empty() {
+                    let flat_bms: Vec<migration::ImportedBookmark> = bms
+                        .iter()
+                        .map(|b| migration::ImportedBookmark {
+                            url: b.url.clone(),
+                            title: b.title.clone(),
+                            added_at: b.added_at,
+                        })
+                        .collect();
+                    candidates = migration::extract_top_quick_links(&hist, &flat_bms, &existing_links, remaining);
+                }
+                candidates
+            } else {
+                Vec::new()
+            };
+            let (final_folders, final_bms) = if opts.bookmarks {
+                if opts.preserve_folders {
+                    (folders, bms)
+                } else {
+                    (
+                        Vec::new(),
+                        bms.into_iter()
+                            .map(|mut b| {
+                                b.folder_index = None;
+                                b
+                            })
+                            .collect(),
+                    )
+                }
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let final_hist: Vec<crate::storage::HistoryEntry> = if opts.history {
+                hist.into_iter()
+                    .map(|h| crate::storage::HistoryEntry {
+                        url: h.url,
+                        title: h.title,
+                        visit_count: h.visit_count,
+                        last_visit: h.last_visit,
+                        favicon: None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let _ = proxy.send_event(UserEvent::MigrationLoaded {
+                window,
+                tab,
+                cap,
+                payload: Box::new(MigrationPayload {
+                    batch_id: Some(batch_id),
+                    source_name,
+                    folders: final_folders,
+                    bookmarks_v3: final_bms,
+                    bookmarks: Vec::new(),
+                    history: final_hist,
+                    quick_links,
+                    search_engines,
+                    duplicate_policy: opts.duplicate_policy,
+                    errors,
+                }),
+            });
+        });
+    }
+
+    pub(super) fn on_migration_progress(&self, tab: TabId, cap: Capability, stage: &str, percent: u8) {
+        self.send_to_page(tab, cap, &json!({ "type": "importProgress", "stage": stage, "percent": percent }));
+    }
+
+    pub(super) fn undo_import_batch(&mut self, tab: TabId, cap: Capability, batch_id: &str) {
+        if self.is_private() || batch_id.trim().is_empty() {
+            return;
+        }
+        let tag = self.new_tag(QueryTarget::Page(tab, cap));
+        self.storage.send(Job::UndoImportBatch { tag, batch_id: batch_id.trim().to_string() });
+    }
+
+    pub(super) fn request_latest_import_batch(&mut self, tab: TabId, cap: Capability) {
+        if self.is_private() {
+            self.send_to_page(tab, cap, &json!({ "type": "latestImportBatch", "batch": null }));
+            return;
+        }
+        self.query(QueryTarget::Page(tab, cap), crate::storage::Query::LatestImportBatch);
+    }
+
+    pub(super) fn get_bookmark_folders(&mut self, tab: TabId, cap: Capability) {
+        if self.is_private() {
+            self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": [] }));
+            return;
+        }
+        self.query(QueryTarget::Page(tab, cap), crate::storage::Query::BookmarkFolders);
+    }
+
+    pub(super) fn create_bookmark_folder(&mut self, name: &str, parent_id: Option<i64>, is_toolbar: bool) {
+        if self.is_private() {
+            return;
+        }
+        let tag = self.new_tag(QueryTarget::BookmarkCache);
+        self.storage.send(Job::CreateBookmarkFolder {
+            tag,
+            name: name.trim().to_string(),
+            parent_id,
+            is_toolbar,
+        });
+    }
+
+    pub(super) fn rename_bookmark_folder(&mut self, id: i64, name: &str) {
+        if !self.is_private() {
+            self.storage.send(Job::RenameBookmarkFolder { id, name: name.trim().to_string() });
+        }
+    }
+
+    pub(super) fn delete_bookmark_folder(&mut self, id: i64) {
+        if !self.is_private() {
+            self.storage.send(Job::DeleteBookmarkFolder { id });
+        }
+    }
+
+    pub(super) fn move_bookmark_to_folder(&mut self, url: &str, folder_id: Option<i64>) {
+        if !self.is_private() {
+            self.storage.send(Job::MoveBookmarkUrlToFolder { url: url.to_string(), folder_id });
+        }
+    }
+
+    pub(super) fn save_wallpaper_data_url(&mut self, tab: Option<(TabId, Capability)>, data_url: &str) {
+        if self.is_private() {
+            return;
+        }
+        let decoded = decode_image_data_url(data_url);
+        let Some((mime, bytes)) = decoded else {
+            if let Some((t, c)) = tab {
+                self.send_to_page(t, c, &json!({ "type": "wallpaperResult", "ok": false }));
+            }
+            return;
+        };
+        let path = self.paths.wallpaper_file();
+        if crate::config::write_atomic(&path, &bytes).is_ok() {
+            self.wallpaper_version = self.wallpaper_version.wrapping_add(1);
+            self.views.set_wallpaper(Some((mime, bytes)));
+            let mut next = self.config.clone();
+            next.new_tab.has_wallpaper = true;
+            next.new_tab.background_mode = crate::config::NtpBackgroundMode::Image;
+            self.apply_config(next);
+            if let Some((t, c)) = tab {
+                self.send_to_page(
+                    t,
+                    c,
+                    &json!({ "type": "wallpaperResult", "ok": true, "wallpaperUrl": protocol::wallpaper_url(self.wallpaper_version) }),
+                );
+            }
+        }
+    }
+
+    pub(super) fn clear_wallpaper(&mut self, tab: Option<(TabId, Capability)>) {
+        let _ = std::fs::remove_file(self.paths.wallpaper_file());
+        self.views.set_wallpaper(None);
+        let mut next = self.config.clone();
+        next.new_tab.has_wallpaper = false;
+        if next.new_tab.background_mode == crate::config::NtpBackgroundMode::Image {
+            next.new_tab.background_mode = crate::config::NtpBackgroundMode::Solid;
+        }
+        self.apply_config(next);
+        if let Some((t, c)) = tab {
+            self.send_to_page(t, c, &json!({ "type": "wallpaperResult", "ok": true, "wallpaperUrl": null }));
+        }
+    }
+
+    pub(super) fn save_notes(&mut self, text: &str) {
+        if self.is_private() {
+            return;
+        }
+        let mut trimmed: String = text.chars().take(16_384).collect();
+        if trimmed.len() > 16_384 {
+            while !trimmed.is_char_boundary(trimmed.len()) {
+                trimmed.pop();
+            }
+        }
+        self.notes_text = trimmed.clone();
+        self.storage.send(Job::SaveFile { path: self.paths.notes_file(), bytes: trimmed.into_bytes() });
+    }
+
+    pub(super) fn start_adblock_list_update(&mut self, reply: Option<(TabId, Capability)>) {
+        let etag = self.config.adblock.lists_etag.clone();
+        let override_path = self.paths.adblock_override_file();
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        // Lightweight EasyList-style hosts/filter URL if configured via repo releases or fallback check.
+        let url = format!(
+            "https://raw.githubusercontent.com/{}/{}/main/filters/builtin.txt",
+            branding::REPO_OWNER,
+            branding::REPO_NAME
+        );
+        let _ = std::thread::Builder::new().name("adblock-update".into()).spawn(move || {
+            let result = crate::adblock::update_rules_blocking(&url, &etag, &override_path);
+            let _ = proxy.send_event(UserEvent::AdblockUpdated { window, reply, result });
+        });
+    }
+
+    pub(super) fn on_adblock_updated(
+        &mut self,
+        reply: Option<(TabId, Capability)>,
+        result: Result<crate::adblock::ListUpdateResult, String>,
+    ) {
+        use crate::adblock::ListUpdateResult;
+        let payload = match result {
+            Ok(ListUpdateResult::Updated { rules, etag }) => {
+                let bytes = rules.len();
+                let mut next = self.config.clone();
+                next.adblock.last_updated = unix_now();
+                if !etag.is_empty() {
+                    next.adblock.lists_etag = etag;
+                }
+                self.apply_config(next);
+                json!({ "type": "adblockUpdateStatus", "status": "updated", "bytes": bytes })
+            }
+            Ok(ListUpdateResult::NotModified) => {
+                self.config.adblock.last_updated = unix_now();
+                if self.storage_policy.allows_config_write() {
+                    self.save_file(self.paths.config_file(), &self.config);
+                }
+                json!({ "type": "adblockUpdateStatus", "status": "upToDate" })
+            }
+            Err(err) => {
+                tracing::debug!("adblock update failed: {err}");
+                json!({ "type": "adblockUpdateStatus", "status": "error", "error": err })
+            }
+        };
+        if let Some((tab, cap)) = reply {
+            self.send_to_page(tab, cap, &payload);
+        }
     }
 
     pub(super) fn import_from_browser(
@@ -659,40 +1167,97 @@ impl Browser {
                 tab,
                 cap,
                 payload: Box::new(MigrationPayload {
+                    batch_id: None,
+                    source_name: browser.name.clone(),
+                    folders: Vec::new(),
+                    bookmarks_v3: Vec::new(),
                     bookmarks: bm_rows,
-                    history: hist_rows,
+                    history: hist_rows.into_iter().map(|(url, title, visit_count, last_visit)| {
+                        crate::storage::HistoryEntry { url, title, visit_count, last_visit, favicon: None }
+                    }).collect(),
                     quick_links: new_links,
-                    error: err,
+                    search_engines: Vec::new(),
+                    duplicate_policy: DuplicatePolicy::Skip,
+                    errors: err.into_iter().collect(),
                 }),
             });
         });
     }
 
     pub(super) fn on_migration_loaded(&mut self, tab: TabId, cap: Capability, payload: MigrationPayload) {
-        if let Some(err) = payload.error
+        if !payload.errors.is_empty()
             && payload.bookmarks.is_empty()
+            && payload.bookmarks_v3.is_empty()
             && payload.history.is_empty()
             && payload.quick_links.is_empty()
         {
-            self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": err }));
+            self.send_to_page(
+                tab,
+                cap,
+                &json!({ "type": "importResult", "ok": false, "error": payload.errors.join("; ") }),
+            );
             return;
         }
         let added_links = payload.quick_links.len();
-        if added_links > 0 {
+        let search_engines_found = payload.search_engines.len();
+        if added_links > 0 || search_engines_found > 0 {
             let mut next = self.config.clone();
-            next.quick_links.extend(payload.quick_links);
+            if added_links > 0 {
+                next.quick_links.extend(payload.quick_links);
+            }
+            if let Some(def) = payload.search_engines.iter().find(|s| s.is_default) {
+                next.search.engine = crate::navigation::SearchEngine::Custom;
+                next.search.custom_url = def.url_template.clone();
+            }
             self.apply_config(next);
         }
+        // Light async favicon pre-warm for up to 32 imported bookmarks.
+        for bm in payload.bookmarks_v3.iter().take(32) {
+            if let Some(origin) = crate::favicons::origin_of(&bm.url)
+                && !self.favicon_keys.contains_key(&origin)
+            {
+                let icon_url = format!("{origin}/favicon.ico");
+                self.storage.send(Job::CheckFavicon { origin, icon_url });
+            }
+        }
+        if let Some(batch_id) = payload.batch_id {
+            let source_name = payload.source_name.clone();
+            let tag = self.new_tag(QueryTarget::ImportReplyV3 {
+                tab,
+                cap,
+                source_name: source_name.clone(),
+                quick_links_added: added_links,
+                search_engines_found,
+                errors: payload.errors,
+            });
+            self.storage.send(Job::ImportBatchV3 {
+                tag,
+                batch_id,
+                source_name,
+                folders: payload.folders,
+                bookmarks: payload.bookmarks_v3,
+                history: payload.history,
+                duplicate_policy: payload.duplicate_policy,
+                quick_links_count: added_links,
+                search_engines_count: search_engines_found,
+            });
+            return;
+        }
         let tag = self.new_tag(QueryTarget::ImportReply { tab, cap, quick_links_added: added_links });
+        let hist_rows = payload
+            .history
+            .into_iter()
+            .map(|h| (h.url, h.title, h.visit_count, h.last_visit))
+            .collect();
         self.storage.send(Job::ImportBatch {
             tag,
             bookmarks: payload.bookmarks,
-            history: payload.history,
+            history: hist_rows,
         });
     }
 
     pub(super) fn export_bookmarks_html(&self, tab: TabId, cap: Capability) {
-        let html = migration::export_netscape_html(&self.bookmarks);
+        let html = migration::export_netscape_html_with_folders(&self.bookmarks, &self.bookmark_folders);
         let dir = downloads::download_dir(&self.config.downloads.folder);
         let res = std::fs::create_dir_all(&dir).and_then(|()| {
             let path = downloads::unique_path(&dir, "bookmarks.html", |p| p.exists(), &std::collections::HashSet::new());
@@ -714,10 +1279,27 @@ impl Browser {
         if self.is_private() {
             return;
         }
-        let parsed = migration::import_netscape_html(html);
-        let rows: Vec<(String, String, i64)> = parsed.into_iter().map(|b| (b.url, b.title, b.added_at)).collect();
-        let tag = self.new_tag(QueryTarget::ImportReply { tab, cap, quick_links_added: 0 });
-        self.storage.send(Job::ImportBatch { tag, bookmarks: rows, history: Vec::new() });
+        let tree = migration::import_netscape_html_tree(html);
+        let batch_id = migration::generate_import_batch_id();
+        let tag = self.new_tag(QueryTarget::ImportReplyV3 {
+            tab,
+            cap,
+            source_name: "Netscape HTML".to_string(),
+            quick_links_added: 0,
+            search_engines_found: 0,
+            errors: Vec::new(),
+        });
+        self.storage.send(Job::ImportBatchV3 {
+            tag,
+            batch_id,
+            source_name: "Netscape HTML".to_string(),
+            folders: tree.folders,
+            bookmarks: tree.bookmarks,
+            history: Vec::new(),
+            duplicate_policy: DuplicatePolicy::Skip,
+            quick_links_count: 0,
+            search_engines_count: 0,
+        });
     }
 
     pub(super) fn export_portable_config(&self, tab: TabId, cap: Capability) {
@@ -799,11 +1381,27 @@ impl Browser {
         self.update_checking = true;
         let current = branding::APP_VERSION.to_string();
         let etag = self.config.updates.etag.clone();
+        let channel = self.config.updates.channel;
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
-        updater::spawn_check(current, etag, move |outcome| {
+        updater::spawn_check_channel(current, etag, channel, move |outcome| {
             let _ = proxy.send_event(UserEvent::UpdateChecked { window, manual, reply, outcome });
         });
+    }
+
+    pub(super) fn check_updates_channel(
+        &mut self,
+        channel: UpdateChannel,
+        reply: Option<(TabId, Capability)>,
+    ) {
+        self.config.updates.channel = channel;
+        self.config.updates.etag.clear();
+        self.config.updates.cached_latest = None;
+        if self.storage_policy.allows_config_write() {
+            self.save_file(self.paths.config_file(), &self.config);
+        }
+        self.chrome_dirty = true;
+        self.start_update_check(true, reply);
     }
 
     pub(super) fn on_update_checked(
@@ -824,7 +1422,12 @@ impl Browser {
                 self.config.updates.cached_latest = Some(info.clone());
                 config_changed = true;
                 self.chrome_dirty = true;
-                json!({ "type": "updateStatus", "status": "available", "info": info })
+                json!({
+                    "type": "updateStatus",
+                    "status": "available",
+                    "info": info,
+                    "currentVersion": branding::APP_VERSION,
+                })
             }
             UpdateOutcome::UpToDate { etag } => {
                 self.config.updates.last_checked = now;
@@ -834,20 +1437,40 @@ impl Browser {
                 self.config.updates.cached_latest = None;
                 config_changed = true;
                 self.chrome_dirty = true;
-                json!({ "type": "updateStatus", "status": "upToDate" })
+                json!({
+                    "type": "updateStatus",
+                    "status": "upToDate",
+                    "currentVersion": branding::APP_VERSION,
+                })
             }
             UpdateOutcome::NotModified => {
                 self.config.updates.last_checked = now;
                 config_changed = true;
                 if let Some(info) = self.visible_update().cloned() {
-                    json!({ "type": "updateStatus", "status": "available", "info": info })
+                    json!({
+                        "type": "updateStatus",
+                        "status": "available",
+                        "info": info,
+                        "currentVersion": branding::APP_VERSION,
+                    })
                 } else {
-                    json!({ "type": "updateStatus", "status": "upToDate" })
+                    json!({
+                        "type": "updateStatus",
+                        "status": "upToDate",
+                        "currentVersion": branding::APP_VERSION,
+                    })
                 }
             }
             UpdateOutcome::Error(err) => {
-                tracing::debug!("update check failed: {err}");
-                json!({ "type": "updateStatus", "status": "error", "error": err })
+                tracing::warn!("update check failed: {err}");
+                let kind = updater::classify_error(&err);
+                let error_key = updater::error_i18n_key(kind);
+                json!({
+                    "type": "updateStatus",
+                    "status": "error",
+                    "error": err,
+                    "errorKey": error_key,
+                })
             }
         };
         if config_changed && self.storage_policy.allows_config_write() {
@@ -875,6 +1498,352 @@ impl Browser {
             .unwrap_or_else(branding::releases_page_url);
         self.open_tab(&url, Placement::End);
     }
+
+    // ------------------------------------------------------------------
+    // Power Status, Startup & Download Folder Settings
+    // ------------------------------------------------------------------
+
+    pub(super) fn send_power_status(&mut self, tab: TabId, cap: Capability) {
+        self.refresh_power_status();
+        self.send_to_page(
+            tab,
+            cap,
+            &json!({
+                "type": "powerStatus",
+                "status": self.power_status,
+                "active": self.energy_saver_active(),
+                "availableModes": energy::available_modes(self.power_status.has_battery),
+            }),
+        );
+    }
+
+    pub(super) fn set_autostart(&mut self, tab: TabId, cap: Capability, enabled: bool) {
+        match startup::set_autostart(enabled) {
+            Ok(()) => {
+                self.config.start_with_os = enabled;
+                if self.storage_policy.allows_config_write() {
+                    self.save_file(self.paths.config_file(), &self.config);
+                }
+                self.send_to_page(
+                    tab,
+                    cap,
+                    &json!({
+                        "type": "autostartResult",
+                        "ok": true,
+                        "enabled": enabled,
+                        "error": serde_json::Value::Null,
+                    }),
+                );
+            }
+            Err(err) => {
+                tracing::warn!("set_autostart({enabled}) failed: {err}");
+                self.send_to_page(
+                    tab,
+                    cap,
+                    &json!({
+                        "type": "autostartResult",
+                        "ok": false,
+                        "enabled": startup::is_autostart_enabled(),
+                        "error": err,
+                    }),
+                );
+            }
+        }
+    }
+
+    pub(super) fn use_open_pages_for_startup(&mut self, tab: TabId, cap: Capability) {
+        let raw: Vec<String> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|t| !is_new_tab(&t.url))
+            .map(|t| t.url.clone())
+            .collect();
+        let pages = startup::sanitize_startup_pages(&raw);
+        let mut next = self.config.clone();
+        next.startup_pages = pages;
+        if !next.startup_pages.is_empty() {
+            next.startup_behavior = StartupBehavior::Pages;
+        }
+        self.apply_config(next);
+        self.send_page_state(tab, cap);
+    }
+
+    pub(super) fn pick_download_folder(&mut self, tab: TabId, cap: Capability) {
+        let initial = downloads::download_dir(&self.config.downloads.folder);
+        if let Some(dir) = self.views.pick_folder(initial.is_dir().then_some(initial.as_path())) {
+            let mut next = self.config.clone();
+            next.downloads.folder = dir.display().to_string();
+            self.apply_config(next);
+            self.send_page_state(tab, cap);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Lazy Local Encrypted Vault (Settings & Passwords ONLY)
+    // ------------------------------------------------------------------
+
+    fn ensure_vault(&mut self) -> Result<&Vault, String> {
+        if self.vault.is_none() {
+            let opened = Vault::open(&self.paths.data_dir, self.is_private())?;
+            self.vault = Some(opened);
+        }
+        self.vault.as_ref().ok_or_else(|| "vault unavailable".to_string())
+    }
+
+    pub(super) fn vault_list(&mut self, tab: TabId, cap: Capability) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let is_private = self.is_private();
+        let payload = match self.ensure_vault() {
+            Ok(v) => {
+                let passwords = v.list_passwords();
+                let (payments, contacts, documents) = if cap == Capability::Settings {
+                    (v.list_payments(), v.list_contacts(), v.list_documents())
+                } else {
+                    (Ok(Vec::new()), Ok(Vec::new()), Ok(Vec::new()))
+                };
+                let counts = v.counts();
+                match (passwords, payments, contacts, documents) {
+                    (Ok(passwords), Ok(payments), Ok(contacts), Ok(documents)) => json!({
+                        "type": "vaultData",
+                        "ok": true,
+                        "isPrivate": is_private,
+                        "passwords": passwords,
+                        "payments": payments,
+                        "contacts": contacts,
+                        "documents": documents,
+                        "counts": counts,
+                    }),
+                    (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+                        json!({ "type": "vaultData", "ok": false, "isPrivate": is_private, "error": e })
+                    }
+                }
+            }
+            Err(e) => json!({ "type": "vaultData", "ok": false, "isPrivate": is_private, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_save_password(&mut self, tab: TabId, cap: Capability, entry: PasswordEntry) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_password(&entry)?, v.counts()))) {
+            Ok((saved, counts)) => {
+                json!({ "type": "vaultSaved", "kind": "password", "ok": true, "entry": saved, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultSaved", "kind": "password", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_delete_password(&mut self, tab: TabId, cap: Capability, id: i64) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_password(id)?, v.counts()))) {
+            Ok((deleted, counts)) => {
+                json!({ "type": "vaultDeleted", "kind": "password", "ok": true, "id": id, "deleted": deleted, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultDeleted", "kind": "password", "ok": false, "id": id, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_clear_passwords(&mut self, tab: TabId, cap: Capability, confirm: &str) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        if confirm.trim() != "DELETE" {
+            tracing::warn!("rejected vaultClearPasswords without DELETE confirmation token");
+            self.send_to_page(
+                tab,
+                cap,
+                &json!({ "type": "vaultCleared", "kind": "passwords", "ok": false, "error": "confirmation required" }),
+            );
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.clear_passwords()?, v.counts()))) {
+            Ok((removed, counts)) => {
+                json!({ "type": "vaultCleared", "kind": "passwords", "ok": true, "removed": removed, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultCleared", "kind": "passwords", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_export_passwords_csv(&mut self, tab: TabId, cap: Capability) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let dir = downloads::download_dir(&self.config.downloads.folder);
+        let csv_res = self.ensure_vault().and_then(Vault::export_passwords_csv);
+        let payload = match csv_res {
+            Ok(csv) => {
+                let res = std::fs::create_dir_all(&dir).and_then(|()| {
+                    let path =
+                        downloads::unique_path(&dir, "passwords.csv", |p| p.exists(), &std::collections::HashSet::new());
+                    crate::config::write_atomic(&path, csv.as_bytes()).map(|()| path)
+                });
+                match res {
+                    Ok(path) => {
+                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("passwords.csv");
+                        json!({
+                            "type": "vaultExportResult",
+                            "ok": true,
+                            "path": path.display().to_string(),
+                            "fileName": file_name,
+                        })
+                    }
+                    Err(e) => json!({ "type": "vaultExportResult", "ok": false, "error": e.to_string() }),
+                }
+            }
+            Err(e) => json!({ "type": "vaultExportResult", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_import_passwords_csv(&mut self, tab: TabId, cap: Capability, csv: &str) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.import_passwords_csv(csv)?, v.counts()))) {
+            Ok(((imported, skipped), counts)) => json!({
+                "type": "vaultImportResult",
+                "ok": true,
+                "imported": imported,
+                "skipped": skipped,
+                "counts": counts,
+            }),
+            Err(e) => json!({ "type": "vaultImportResult", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_save_payment(&mut self, tab: TabId, cap: Capability, entry: PaymentMethod) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_payment(&entry)?, v.counts()))) {
+            Ok((saved, counts)) => {
+                json!({ "type": "vaultSaved", "kind": "payment", "ok": true, "entry": saved, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultSaved", "kind": "payment", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_delete_payment(&mut self, tab: TabId, cap: Capability, id: i64) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_payment(id)?, v.counts()))) {
+            Ok((deleted, counts)) => {
+                json!({ "type": "vaultDeleted", "kind": "payment", "ok": true, "id": id, "deleted": deleted, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultDeleted", "kind": "payment", "ok": false, "id": id, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_save_contact(&mut self, tab: TabId, cap: Capability, entry: ContactProfile) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_contact(&entry)?, v.counts()))) {
+            Ok((saved, counts)) => {
+                json!({ "type": "vaultSaved", "kind": "contact", "ok": true, "entry": saved, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultSaved", "kind": "contact", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_delete_contact(&mut self, tab: TabId, cap: Capability, id: i64) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_contact(id)?, v.counts()))) {
+            Ok((deleted, counts)) => {
+                json!({ "type": "vaultDeleted", "kind": "contact", "ok": true, "id": id, "deleted": deleted, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultDeleted", "kind": "contact", "ok": false, "id": id, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_save_document(&mut self, tab: TabId, cap: Capability, entry: DocumentEntry) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_document(&entry)?, v.counts()))) {
+            Ok((saved, counts)) => {
+                json!({ "type": "vaultSaved", "kind": "document", "ok": true, "entry": saved, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultSaved", "kind": "document", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_delete_document(&mut self, tab: TabId, cap: Capability, id: i64) {
+        if cap != Capability::Settings {
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_document(id)?, v.counts()))) {
+            Ok((deleted, counts)) => {
+                json!({ "type": "vaultDeleted", "kind": "document", "ok": true, "id": id, "deleted": deleted, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultDeleted", "kind": "document", "ok": false, "id": id, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn vault_wipe_all(&mut self, tab: TabId, cap: Capability, confirm: &str) {
+        if cap != Capability::Settings {
+            return;
+        }
+        if confirm.trim() != "RESET" {
+            tracing::warn!("rejected vaultWipeAll without RESET confirmation token");
+            self.send_to_page(
+                tab,
+                cap,
+                &json!({ "type": "vaultWiped", "ok": false, "error": "confirmation required" }),
+            );
+            return;
+        }
+        let payload = match self.ensure_vault().and_then(|v| Ok((v.wipe_all()?, v.counts()))) {
+            Ok((removed, counts)) => {
+                json!({ "type": "vaultWiped", "ok": true, "removed": removed, "counts": counts })
+            }
+            Err(e) => json!({ "type": "vaultWiped", "ok": false, "error": e }),
+        };
+        self.send_to_page(tab, cap, &payload);
+    }
+
+    pub(super) fn copy_secret(&mut self, tab: TabId, cap: Capability, text: String) {
+        if !matches!(cap, Capability::Settings | Capability::Passwords) {
+            return;
+        }
+        let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+        let js = format!(
+            "(function(){{try{{if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText({text_json}).catch(function(){{}});}}}}catch(_){{}}}})();"
+        );
+        self.views.eval_tab(tab, &js);
+        let clear_secs = self.config.autofill.clipboard_clear_secs;
+        if clear_secs > 0 {
+            let clear_at = Instant::now() + Duration::from_secs(u64::from(clear_secs));
+            self.pending_clipboard_clear = Some((clear_at, text));
+        } else {
+            self.pending_clipboard_clear = None;
+        }
+        self.send_to_page(
+            tab,
+            cap,
+            &json!({ "type": "secretCopied", "ok": true, "clearAfterSecs": clear_secs }),
+        );
+    }
 }
 
 fn finish_job(db_id: i64, item: &DownloadItem) -> Job {
@@ -884,6 +1853,54 @@ fn finish_job(db_id: i64, item: &DownloadItem) -> Job {
         path: Some(item.path.display().to_string()),
         received: i64::try_from(item.received).unwrap_or(i64::MAX),
     }
+}
+
+/// Decode and optionally downscale a user-selected wallpaper data URL to max 1920x1080 JPEG/PNG.
+fn decode_image_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
+    let (header, b64) = data_url.split_once(',')?;
+    if !header.starts_with("data:image/") || !header.ends_with(";base64") {
+        return None;
+    }
+    let raw = decode_base64(b64.trim())?;
+    if raw.is_empty() || raw.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let img = image::load_from_memory(&raw).ok()?;
+    let resized = if img.width() > 1920 || img.height() > 1080 {
+        img.resize(1920, 1080, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    resized.to_rgb8().write_to(&mut cursor, image::ImageFormat::Jpeg).ok()?;
+    Some(("image/jpeg".to_string(), out))
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\r' | b'\n' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]

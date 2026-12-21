@@ -1,0 +1,161 @@
+/* Lightweight GPU-compositor-only motion system.
+   Animates transform and opacity only, with zero idle GPU cost. */
+
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --dur-fast: 140ms;
+  --dur-med: 190ms;
+  --dur-exit: 110ms;
+}
+
+:root[data-motion="smooth"] {
+  --dur-fast: 140ms;
+  --dur-med: 190ms;
+  --dur-exit: 110ms;
+}
+
+:root[data-motion="snappy"] {
+  --dur-fast: 75ms;
+  --dur-med: 105ms;
+  --dur-exit: 65ms;
+}
+
+:root[data-motion="reduced"],
+:root[data-energy-saver="true"] {
+  --dur-fast: 0ms;
+  --dur-med: 0ms;
+  --dur-exit: 0ms;
+  --ease: 0ms;
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after,
+:root[data-energy-saver="true"] *,
+:root[data-energy-saver="true"] *::before,
+:root[data-energy-saver="true"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* Reusable compositor-only entrance keyframes (never start from scale(0)) */
+
+@keyframes mb-pop-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mb-modal-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mb-fade-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mb-section-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mb-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.mb-pop-enter {
+  animation: mb-pop-enter var(--dur-med) var(--ease-out-expo) both;
+}
+
+.mb-modal-enter {
+  animation: mb-modal-enter var(--dur-med) var(--ease-out-expo) both;
+}
+
+.mb-fade-enter {
+  animation: mb-fade-enter var(--dur-fast) var(--ease-standard) both;
+}
+
+.mb-section-enter {
+  animation: mb-section-enter var(--dur-med) var(--ease-out-expo) both;
+}
+
+.mb-tab-enter {
+  animation: mb-tab-enter var(--dur-fast) var(--ease-out-expo) both;
+}
+
+/* Tactile press feedback on interactive buttons (never on :disabled) */
+
+.btn:not(:disabled),
+.drawer-btn:not(:disabled),
+.primary-btn:not(:disabled),
+.icon-btn:not(:disabled) {
+  transition:
+    background-color var(--ease, 120ms ease),
+    border-color var(--ease, 120ms ease),
+    color var(--ease, 120ms ease),
+    opacity var(--ease, 120ms ease),
+    transform var(--dur-fast) var(--ease-standard);
+}
+
+:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .btn:not(:disabled):active,
+:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .drawer-btn:not(:disabled):active,
+:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .primary-btn:not(:disabled):active,
+:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .icon-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med: 0ms;
+    --dur-exit: 0ms;
+    --ease: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .btn:not(:disabled):active,
+  .drawer-btn:not(:disabled):active,
+  .primary-btn:not(:disabled):active,
+  .icon-btn:not(:disabled):active {
+    transform: none;
+  }
+}

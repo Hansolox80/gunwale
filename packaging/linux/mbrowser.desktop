@@ -3,7 +3,10 @@ Version=1.0
 Type=Application
 Name=mBrowser
 GenericName=Web Browser
+GenericName[pt_BR]=Navegador Web
 Comment=A lightweight, minimalist desktop web browser
+Comment[pt_BR]=Um navegador web leve e minimalista
+Keywords=web;browser;internet;http;https;private;tabs;
 Exec=mbrowser %U
 Icon=mbrowser
 Terminal=false
@@ -15,8 +18,10 @@ Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
 Name=New Window
+Name[pt_BR]=Nova Janela
 Exec=mbrowser
 
 [Desktop Action new-private-window]
 Name=New Private Window
+Name[pt_BR]=Nova Janela Privativa
 Exec=mbrowser --private

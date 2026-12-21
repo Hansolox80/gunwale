@@ -1,0 +1,107 @@
+{
+    "label":  "beta2-final",
+    "date":  "2026-12-20 15:10:04",
+    "binary_mb":  9.12,
+    "cold_start":  {
+                       "window_ms":  98,
+                       "top_bar_ms":  1068,
+                       "new_tab_ms":  null,
+                       "runs":  [
+                                    {
+                                        "window_ms":  89,
+                                        "top_bar_ms":  1068,
+                                        "new_tab_ms":  null
+                                    },
+                                    {
+                                        "window_ms":  107,
+                                        "top_bar_ms":  1115,
+                                        "new_tab_ms":  null
+                                    },
+                                    {
+                                        "window_ms":  98,
+                                        "top_bar_ms":  1044,
+                                        "new_tab_ms":  null
+                                    }
+                                ]
+                   },
+    "idle_0_tabs":  {
+                        "memory":  {
+                                       "processes":  7,
+                                       "browser_private_mb":  6,
+                                       "engine_private_mb":  138.46,
+                                       "private_mb":  144.46,
+                                       "working_set_mb":  353.46
+                                   },
+                        "cpu_gpu":  {
+                                        "seconds":  27.53,
+                                        "total_cpu_pct":  0.12,
+                                        "browser_cpu_pct":  0.02,
+                                        "gpu_util_pct":  0,
+                                        "gpu_dedicated_mb":  0
+                                    }
+                    },
+    "active_5_tabs":  {
+                          "loaded":  "5/5",
+                          "memory":  {
+                                         "processes":  12,
+                                         "browser_private_mb":  6.48,
+                                         "engine_private_mb":  360.36,
+                                         "private_mb":  366.83,
+                                         "working_set_mb":  542.61
+                                     },
+                          "idle_cg":  {
+                                          "seconds":  24.14,
+                                          "total_cpu_pct":  0.12,
+                                          "browser_cpu_pct":  0.02,
+                                          "gpu_util_pct":  0,
+                                          "gpu_dedicated_mb":  0
+                                      },
+                          "switch_cg":  {
+                                            "seconds":  22.27,
+                                            "total_cpu_pct":  0.2,
+                                            "browser_cpu_pct":  0.02,
+                                            "gpu_util_pct":  0,
+                                            "gpu_dedicated_mb":  0
+                                        },
+                          "scroll_cg":  {
+                                            "seconds":  21.47,
+                                            "total_cpu_pct":  0.03,
+                                            "browser_cpu_pct":  0,
+                                            "gpu_util_pct":  0,
+                                            "gpu_dedicated_mb":  0
+                                        }
+                      },
+    "active_10_tabs":  {
+                           "loaded":  "6/10",
+                           "memory":  {
+                                          "processes":  17,
+                                          "browser_private_mb":  7.88,
+                                          "engine_private_mb":  496.43,
+                                          "private_mb":  504.31,
+                                          "working_set_mb":  619.95
+                                      },
+                           "after_sleep_now":  {
+                                                   "processes":  8,
+                                                   "browser_private_mb":  7.94,
+                                                   "engine_private_mb":  211.64,
+                                                   "private_mb":  219.58,
+                                                   "working_set_mb":  454.11
+                                               }
+                       },
+    "churn_50_tabs":  {
+                          "before":  {
+                                         "processes":  7,
+                                         "browser_private_mb":  5.63,
+                                         "engine_private_mb":  154.62,
+                                         "private_mb":  160.26,
+                                         "working_set_mb":  365.89
+                                     },
+                          "after":  {
+                                        "processes":  7,
+                                        "browser_private_mb":  7.36,
+                                        "engine_private_mb":  188,
+                                        "private_mb":  195.36,
+                                        "working_set_mb":  412.41
+                                    }
+                      }
+}

@@ -1,0 +1,97 @@
+! mBrowser built-in Annoyances & Cosmetic Filter list.
+! Hand-curated for this project (MIT, like the rest of the code): safe rules
+! for cookie consent banners, GDPR overlays, newsletter popups and empty ad
+! containers. Carefully scoped so normal page content and logins keep working.
+!
+! --- Third-party cookie-consent, push-prompt and popup scripts
+||consent.cookiebot.com^$third-party
+||consentcdn.cookiebot.com^$third-party
+||cdn.cookielaw.org^$third-party
+||geolocation.onetrust.com^$third-party
+||consent.trustarc.com^$third-party
+||cmp.quantcast.com^$third-party
+||cdn.privacy-mgmt.com^$third-party
+||sdk.privacy-center.org^$third-party
+||cdn.iubenda.com/cs/$third-party
+||consent.cmp.oath.com^$third-party
+||static.klaviyo.com/onsite/js/$third-party
+||js.hsleadflows.net^$third-party
+||a.optmnstr.com^$third-party
+||a.omappapi.com^$third-party
+||load.sumo.com^$third-party
+||static.privy.com^$third-party
+||cdn.pushcrew.com^$third-party
+||cdn.subscribers.com^$third-party
+||cdn.izooto.com^$third-party
+!
+! --- Empty ad containers (cosmetic)
+##.adsbygoogle
+##ins.adsbygoogle
+##[id^="google_ads_"]
+##[id^="div-gpt-ad-"]
+##[id^="ad-slot-"]
+##[id^="taboola-"]
+##.taboola-widget
+##.OUTBRAIN
+##[data-ad-slot]
+##[data-ad-unit]
+##[data-google-query-id]
+##iframe[src*="doubleclick.net"]
+##iframe[src*="googlesyndication.com"]
+##iframe[id^="google_ads_iframe_"]
+##div[aria-label="Advertisement"]
+##aside[aria-label="Advertisement"]
+##section[aria-label="Advertisement"]
+##.ad-container
+##.ad-placeholder
+##.ad-banner-wrapper
+##.advertisement-container
+##.sponsored-content-widget
+!
+! --- Cookie consent banners and GDPR overlays (cosmetic)
+##.cookie-banner
+##.cookie-consent
+##.cookie-consent-banner
+##.cookie-notice
+##.cookie-popup
+##.cookie-bar
+##.cookie-policy-banner
+##.gdpr-banner
+##.gdpr-consent
+##.gdpr-notice
+##.cc-banner
+##.cc-window
+###onetrust-consent-sdk
+###onetrust-banner-sdk
+###CybotCookiebotDialog
+###CybotCookiebotDialogBodyUnderlay
+###qc-cmp2-container
+###didomi-host
+###truste_box_overlay
+###consent_blackbar
+###usercentrics-root
+###cookieConsent
+###cookie-banner
+###cookie-notice
+###cookie-consent-banner
+###gdpr-cookie-notice
+##[id^="sp_message_container_"]
+##[id^="onetrust-consent-sdk"]
+##[id^="CybotCookiebotDialog"]
+##[aria-label="cookieconsent"]
+##[aria-label="Cookie Consent"]
+##[data-testid="cookie-policy-dialog"]
+##[data-testid="cookie-banner"]
+##div[class*="onetrust-pc-dark-filter"]
+!
+! --- Newsletter and push-notification popups (cosmetic)
+##.newsletter-popup
+##.newsletter-modal
+##.newsletter-overlay
+##.exit-intent-popup
+##.klaviyo-popup
+###onesignal-slidedown-container
+###onesignal-popover-container
+###om-campaign
+##div[id^="om-"][id$="-holder"]
+##.sumome-smartbar

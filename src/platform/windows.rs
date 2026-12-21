@@ -17,25 +17,59 @@
 //! * Selective "Clear browsing data" (with optional time range) via the profile.
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use tao::dpi::LogicalPosition;
 use tao::platform::windows::WindowExtWindows;
-use tao::window::Window;
+use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    ClearBrowsingDataCompletedHandler, IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, PermissionRequestedEventHandler, TrySuspendCompletedHandler,
-    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, ZoomFactorChangedEventHandler, take_pwstr,
+    AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler, IsDocumentPlayingAudioChangedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler,
+    ZoomFactorChangedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
+};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
+    VK_F11, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
+    VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
+};
+use windows::Win32::UI::Shell::{
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FOS_FORCEFILESYSTEM,
+    FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+    SHAppBarMessage, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO,
+    NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, WM_ACTIVATE,
+    WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_SIZE, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_THICKFRAME, XBUTTON1, XBUTTON2,
+};
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
-use super::{ClearKinds, DownloadHooks, EngineOptions, TabHooks, TabSignal, WindowThemeColors};
+use super::{
+    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
+    WindowThemeColors,
+};
 use crate::adblock::ResourceType;
 use crate::config::Paths;
 
@@ -49,12 +83,26 @@ pub const CAN_RAISE: bool = true;
 pub const CONTENT_BLOCKING: bool = true;
 /// Blocked requests are counted where they are blocked.
 pub const BLOCK_COUNT_PROBE: bool = false;
+/// Render custom window controls in the browser chrome (minimize/maximize/close).
+pub const CUSTOM_WINDOW_CONTROLS: bool = true;
+/// Extra left titlebar padding reserved for macOS traffic lights (0 on Windows).
+pub const MACOS_TRAFFIC_LIGHTS_PAD: u32 = 0;
 
 // DWM attributes (not all are in older SDK headers).
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWA_BORDER_COLOR: u32 = 34;
 const DWMWA_CAPTION_COLOR: u32 = 35;
 const DWMWA_TEXT_COLOR: u32 = 36;
+const DWMWCP_ROUND: u32 = 2;
+
+// `WM_APPCOMMAND` browser navigation codes.
+const APPCOMMAND_BROWSER_BACKWARD: u16 = 1;
+const APPCOMMAND_BROWSER_FORWARD: u16 = 2;
+
+/// Deduplication window for back/forward mouse buttons fired across multiple
+/// Win32/WebView2 paths (`WM_XBUTTONDOWN`, `WM_APPCOMMAND`, `VK_BROWSER_*`).
+const NAV_DEDUP_WINDOW: Duration = Duration::from_millis(80);
 
 /// `COLORREF` is `0x00BBGGRR`.
 const fn colorref(r: u8, g: u8, b: u8) -> u32 {
@@ -88,6 +136,572 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// Prepare the window builder for a native frameless frame while keeping
+/// `WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU`
+/// so Aero Snap, Snap Layouts, Win+Left/Right, shadows, and animations work.
+pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
+    wb.with_decorations(true)
+}
+
+type WindowSignalCb = Rc<dyn Fn(WindowEventSignal)>;
+
+#[derive(Default)]
+struct WindowHookState {
+    orig_proc: WNDPROC,
+    on_signal: Option<WindowSignalCb>,
+    metrics: TitlebarMetrics,
+    last_maximized: bool,
+}
+
+thread_local! {
+    /// Per-HWND state for the frameless window subclass, cleaned up on `WM_NCDESTROY`.
+    static WINDOW_STATES: RefCell<HashMap<isize, WindowHookState>> = RefCell::default();
+    /// Deduplicates mouse back/forward signals fired across WM_XBUTTONDOWN,
+    /// WM_APPCOMMAND, and WebView2 `VK_BROWSER_BACK`/`VK_BROWSER_FORWARD`.
+    static LAST_NAV: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
+}
+
+fn should_emit_nav(forward: bool) -> bool {
+    let now = Instant::now();
+    LAST_NAV.with(|cell| {
+        if let Some((prev_forward, at)) = cell.get()
+            && prev_forward == forward
+            && now.duration_since(at) < NAV_DEDUP_WINDOW
+        {
+            return false;
+        }
+        cell.set(Some((forward, now)));
+        true
+    })
+}
+
+fn emit_nav(cb: &WindowSignalCb, forward: bool) {
+    if should_emit_nav(forward) {
+        cb(if forward { WindowEventSignal::NavigateForward } else { WindowEventSignal::NavigateBack });
+    }
+}
+
+fn emit_nav_slot(slot: &RefCell<Option<WindowSignalCb>>, forward: bool) {
+    let cb = slot.borrow().clone();
+    if let Some(cb) = cb {
+        emit_nav(&cb, forward);
+    }
+}
+
+#[inline]
+fn get_x_lparam(lparam: LPARAM) -> i32 {
+    (lparam.0 & 0xffff) as u16 as i16 as i32
+}
+
+#[inline]
+fn get_y_lparam(lparam: LPARAM) -> i32 {
+    ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32
+}
+
+#[inline]
+fn loword_wparam(wparam: WPARAM) -> u16 {
+    (wparam.0 & 0xffff) as u16
+}
+
+#[inline]
+fn hiword_wparam(wparam: WPARAM) -> u16 {
+    ((wparam.0 >> 16) & 0xffff) as u16
+}
+
+#[inline]
+fn appcommand_lparam(lparam: LPARAM) -> u16 {
+    ((lparam.0 as usize >> 16) & 0x0fff) as u16
+}
+
+fn key_down(vk: VIRTUAL_KEY) -> bool {
+    // SAFETY: `GetKeyState` reads the calling thread's message-queue key state.
+    unsafe { GetKeyState(i32::from(vk.0)) < 0 }
+}
+
+fn has_autohide_bar(edge: u32) -> bool {
+    let mut app_data = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        uEdge: edge,
+        ..Default::default()
+    };
+    // SAFETY: `app_data` is fully initialized with `cbSize` set.
+    unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAR, &mut app_data) != 0 }
+}
+
+fn monitor_info(hwnd: HWND) -> Option<MONITORINFO> {
+    // SAFETY: valid top-level HWND; `cbSize` is initialized before calling.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info)
+    }
+}
+
+fn dpi_for(hwnd: HWND) -> u32 {
+    // SAFETY: valid live HWND.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 { 96 } else { dpi }
+}
+
+/// Map a Win32 virtual key + modifiers to our shared browser shortcut action
+/// name (matching `ui/shared/shortcuts.js`). Leaves editing keys (`Ctrl+C/V/X/A/Z/Y`),
+/// `Enter`, `Backspace`, `Space`, arrows, `Escape`, `AltGr` (`ctrl && alt`), and
+/// normal typing untouched.
+fn resolve_win32_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> {
+    if vk == u32::from(VK_F11.0) && !ctrl && !alt {
+        return Some("toggle-fullscreen");
+    }
+    if vk == u32::from(VK_F5.0) && !alt {
+        return Some("reload");
+    }
+    if vk == u32::from(VK_F3.0) && !alt {
+        return Some("find");
+    }
+    if ctrl && !alt && vk == u32::from(VK_TAB.0) {
+        return Some(if shift { "previous-tab" } else { "next-tab" });
+    }
+    if ctrl && !alt && !shift {
+        if vk == u32::from(VK_NEXT.0) {
+            return Some("next-tab");
+        }
+        if vk == u32::from(VK_PRIOR.0) {
+            return Some("previous-tab");
+        }
+    }
+    if alt && !ctrl && !shift {
+        if vk == u32::from(VK_LEFT.0) {
+            return Some("back");
+        }
+        if vk == u32::from(VK_RIGHT.0) {
+            return Some("forward");
+        }
+    }
+    if alt && shift && !ctrl && vk == u32::from(b'S') {
+        return Some("toggle-split");
+    }
+    // Reject AltGr (`ctrl && alt`) and plain keys.
+    if !ctrl || alt {
+        return None;
+    }
+
+    if vk == u32::from(VK_OEM_PLUS.0) || vk == u32::from(VK_ADD.0) {
+        return Some("zoom-in");
+    }
+    if vk == u32::from(VK_OEM_MINUS.0) || vk == u32::from(VK_SUBTRACT.0) {
+        return Some("zoom-out");
+    }
+    if !shift && (vk == u32::from(b'0') || vk == u32::from(VK_NUMPAD0.0)) {
+        return Some("zoom-reset");
+    }
+
+    if shift {
+        return match vk {
+            v if v == u32::from(b'T') => Some("reopen-closed-tab"),
+            v if v == u32::from(b'N') => Some("new-private-window"),
+            v if v == u32::from(b'O') => Some("open-bookmarks"),
+            v if v == u32::from(b'A') => Some("tab-search"),
+            v if v == u32::from(b'E') => Some("toggle-side-panel"),
+            _ => None,
+        };
+    }
+
+    match vk {
+        v if v == u32::from(b'R') => Some("reload"),
+        v if v == u32::from(b'T') => Some("new-tab"),
+        v if v == u32::from(b'W') => Some("close-tab"),
+        v if v == u32::from(b'L') => Some("focus-address-bar"),
+        v if v == u32::from(b'F') => Some("find"),
+        v if v == u32::from(VK_OEM_COMMA.0) => Some("open-settings"),
+        v if v == u32::from(b'B') => Some("toggle-sidebar"),
+        v if v == u32::from(b'D') => Some("bookmark-page"),
+        v if v == u32::from(b'H') => Some("open-history"),
+        v if v == u32::from(b'J') => Some("open-downloads"),
+        v if v == u32::from(b'P') => Some("print"),
+        v if v == u32::from(b'1') || v == u32::from(VK_NUMPAD1.0) => Some("tab-1"),
+        v if v == u32::from(b'2') || v == u32::from(VK_NUMPAD1.0) + 1 => Some("tab-2"),
+        v if v == u32::from(b'3') || v == u32::from(VK_NUMPAD1.0) + 2 => Some("tab-3"),
+        v if v == u32::from(b'4') || v == u32::from(VK_NUMPAD1.0) + 3 => Some("tab-4"),
+        v if v == u32::from(b'5') || v == u32::from(VK_NUMPAD1.0) + 4 => Some("tab-5"),
+        v if v == u32::from(b'6') || v == u32::from(VK_NUMPAD1.0) + 5 => Some("tab-6"),
+        v if v == u32::from(b'7') || v == u32::from(VK_NUMPAD1.0) + 6 => Some("tab-7"),
+        v if v == u32::from(b'8') || v == u32::from(VK_NUMPAD1.0) + 7 => Some("tab-8"),
+        v if v == u32::from(b'9') || v == u32::from(VK_NUMPAD9.0) => Some("last-tab"),
+        _ => None,
+    }
+}
+
+fn call_orig(orig: WNDPROC, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: `orig` is the saved window procedure (or falls back to `DefWindowProcW`).
+    unsafe {
+        match orig {
+            Some(proc_fn) => CallWindowProcW(Some(proc_fn), hwnd, msg, wparam, lparam),
+            None => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let key = hwnd.0 as isize;
+    let snapshot = WINDOW_STATES.with(|m| {
+        m.borrow().get(&key).map(|s| (s.orig_proc, s.on_signal.clone(), s.metrics, s.last_maximized))
+    });
+    let Some((orig_proc, on_signal, metrics, last_maximized)) = snapshot else {
+        // SAFETY: no state registered for this HWND; delegate to the default proc.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
+
+    match msg {
+        WM_NCCALCSIZE => {
+            if wparam.0 != 0 && lparam.0 != 0 {
+                // SAFETY: when `wparam != 0`, Windows passes a valid `NCCALCSIZE_PARAMS*`.
+                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                let rect = &mut params.rgrc[0];
+                if metrics.fullscreen {
+                    return LRESULT(0);
+                }
+                // SAFETY: `hwnd` is our live top-level window.
+                let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+                if zoomed {
+                    if let Some(info) = monitor_info(hwnd) {
+                        let mut work = info.rcWork;
+                        let mon = info.rcMonitor;
+                        // Leave 1px on edges with an auto-hide taskbar when work == monitor.
+                        if has_autohide_bar(ABE_BOTTOM) && work.bottom == mon.bottom {
+                            work.bottom -= 1;
+                        }
+                        if has_autohide_bar(ABE_LEFT) && work.left == mon.left {
+                            work.left += 1;
+                        }
+                        if has_autohide_bar(ABE_TOP) && work.top == mon.top {
+                            work.top += 1;
+                        }
+                        if has_autohide_bar(ABE_RIGHT) && work.right == mon.right {
+                            work.right -= 1;
+                        }
+                        *rect = work;
+                    }
+                    return LRESULT(0);
+                }
+                let dpi = dpi_for(hwnd);
+                // SAFETY: `GetSystemMetricsForDpi` takes valid metric constants and DPI.
+                let (frame_x, frame_y) = unsafe {
+                    let padded = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    let fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padded;
+                    let fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padded;
+                    (fx, fy)
+                };
+                rect.left += frame_x;
+                rect.right -= frame_x;
+                rect.bottom -= frame_y;
+                // Keep `rect.top` unchanged so Windows 10 never paints a native
+                // title bar ghost strip while `DwmExtendFrameIntoClientArea`
+                // provides the 1px DWM border and shadow on Windows 10 & 11.
+                return LRESULT(0);
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_GETMINMAXINFO => {
+            // Let tao populate `ptMinTrackSize` / `ptMaxTrackSize` first.
+            let _ = call_orig(orig_proc, hwnd, msg, wparam, lparam);
+            if lparam.0 != 0 && !metrics.fullscreen
+                && let Some(info) = monitor_info(hwnd)
+            {
+                // SAFETY: Windows passes a valid `MINMAXINFO*` for `WM_GETMINMAXINFO`.
+                let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                let work = info.rcWork;
+                let mon = info.rcMonitor;
+                mmi.ptMaxPosition.x = work.left - mon.left;
+                mmi.ptMaxPosition.y = work.top - mon.top;
+                mmi.ptMaxSize.x = work.right - work.left;
+                mmi.ptMaxSize.y = work.bottom - work.top;
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            // SAFETY: `DefWindowProcW` handles invisible thickframe outer edges.
+            let hit = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            let hit_code = hit.0 as u32;
+            if metrics.fullscreen {
+                return LRESULT(HTCLIENT as isize);
+            }
+            // SAFETY: `hwnd` is our live top-level window.
+            let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+            if !zoomed && (HTLEFT..=HTBOTTOMRIGHT).contains(&hit_code) {
+                return hit;
+            }
+
+            let mut pt = POINT { x: get_x_lparam(lparam), y: get_y_lparam(lparam) };
+            let mut client = RECT::default();
+            // SAFETY: valid pointers for live `hwnd`.
+            let ok = unsafe { ScreenToClient(hwnd, &mut pt).as_bool() && GetClientRect(hwnd, &mut client).is_ok() };
+            if !ok {
+                return LRESULT(HTCLIENT as isize);
+            }
+            let scale = f64::from(dpi_for(hwnd)) / 96.0;
+            if !zoomed {
+                let border = (6.0 * scale).round().max(6.0) as i32;
+                let on_left = pt.x >= 0 && pt.x < border;
+                let on_right = pt.x >= client.right - border && pt.x < client.right;
+                let on_top = pt.y >= 0 && pt.y < border;
+                let on_bottom = pt.y >= client.bottom - border && pt.y < client.bottom;
+                let resize = match (on_left, on_right, on_top, on_bottom) {
+                    (true, _, true, _) => Some(HTTOPLEFT),
+                    (_, true, true, _) => Some(HTTOPRIGHT),
+                    (true, _, _, true) => Some(HTBOTTOMLEFT),
+                    (_, true, _, true) => Some(HTBOTTOMRIGHT),
+                    (true, _, _, _) => Some(HTLEFT),
+                    (_, true, _, _) => Some(HTRIGHT),
+                    (_, _, true, _) => Some(HTTOP),
+                    (_, _, _, true) => Some(HTBOTTOM),
+                    _ => None,
+                };
+                if let Some(code) = resize {
+                    return LRESULT(code as isize);
+                }
+            }
+            if metrics.drag_height > 0 {
+                let drag_h = (f64::from(metrics.drag_height) * scale).round() as i32;
+                let left_res = (f64::from(metrics.left_reserved) * scale).round() as i32;
+                let right_res = (f64::from(metrics.right_reserved) * scale).round() as i32;
+                if pt.y >= 0 && pt.y < drag_h && pt.x >= left_res && pt.x < client.right - right_res {
+                    return LRESULT(HTCAPTION as isize);
+                }
+            }
+            LRESULT(HTCLIENT as isize)
+        }
+        WM_SIZE => {
+            let kind = wparam.0 as u32;
+            if kind == SIZE_MAXIMIZED || kind == SIZE_RESTORED {
+                let zoomed = kind == SIZE_MAXIMIZED;
+                if zoomed != last_maximized {
+                    WINDOW_STATES.with(|m| {
+                        if let Some(s) = m.borrow_mut().get_mut(&key) {
+                            s.last_maximized = zoomed;
+                            s.metrics.maximized = zoomed;
+                        }
+                    });
+                    if let Some(cb) = &on_signal {
+                        cb(WindowEventSignal::MaximizedChanged(zoomed));
+                    }
+                }
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_ACTIVATE => {
+            let active = loword_wparam(wparam) as u32;
+            if (active == WA_ACTIVE || active == WA_CLICKACTIVE)
+                && let Some(cb) = &on_signal
+            {
+                cb(WindowEventSignal::Activated);
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_XBUTTONDOWN => {
+            if let Some(cb) = &on_signal {
+                match hiword_wparam(wparam) {
+                    XBUTTON1 => {
+                        emit_nav(cb, false);
+                        return LRESULT(1);
+                    }
+                    XBUTTON2 => {
+                        emit_nav(cb, true);
+                        return LRESULT(1);
+                    }
+                    _ => {}
+                }
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_APPCOMMAND => {
+            if let Some(cb) = &on_signal {
+                match appcommand_lparam(lparam) {
+                    APPCOMMAND_BROWSER_BACKWARD => {
+                        emit_nav(cb, false);
+                        return LRESULT(1);
+                    }
+                    APPCOMMAND_BROWSER_FORWARD => {
+                        emit_nav(cb, true);
+                        return LRESULT(1);
+                    }
+                    _ => {}
+                }
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            if let Some(cb) = &on_signal {
+                let vk = wparam.0 as u32;
+                if vk == u32::from(VK_BROWSER_BACK.0) {
+                    emit_nav(cb, false);
+                    return LRESULT(0);
+                }
+                if vk == u32::from(VK_BROWSER_FORWARD.0) {
+                    emit_nav(cb, true);
+                    return LRESULT(0);
+                }
+                let ctrl = key_down(VK_CONTROL);
+                let shift = key_down(VK_SHIFT);
+                let alt = key_down(VK_MENU);
+                if let Some(action) = resolve_win32_shortcut(vk, ctrl, shift, alt) {
+                    cb(WindowEventSignal::Shortcut(action.to_string()));
+                    return LRESULT(0);
+                }
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_NCDESTROY => {
+            let removed = WINDOW_STATES.with(|m| m.borrow_mut().remove(&key));
+            let orig = removed.and_then(|s| s.orig_proc);
+            if let Some(proc_fn) = orig {
+                // SAFETY: restore original wndproc before the HWND finishes tearing down.
+                unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_fn as usize as isize) };
+            }
+            call_orig(orig, hwnd, msg, wparam, lparam)
+        }
+        _ => call_orig(orig_proc, hwnd, msg, wparam, lparam),
+    }
+}
+
+/// Subclass the top-level HWND for true native frameless rendering (Aero Snap,
+/// Snap Layouts, taskbar-aware maximize, subtle DWM shadow & Win11 rounded
+/// corners), mouse back/forward buttons, keyboard shortcuts, and activation.
+pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
+    let hwnd = HWND(window.hwnd() as _);
+    let key = hwnd.0 as isize;
+    // SAFETY: `hwnd` is the live top-level window owned by tao on the UI thread.
+    let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+
+    let already_hooked = WINDOW_STATES.with(|m| {
+        let mut map = m.borrow_mut();
+        let entry = map.entry(key).or_default();
+        entry.on_signal = Some(proxy_cb);
+        entry.last_maximized = zoomed;
+        entry.metrics.maximized = zoomed;
+        entry.orig_proc.is_some()
+    });
+
+    if already_hooked {
+        return;
+    }
+
+    // SAFETY: `hwnd` is owned by tao and accessed strictly on its UI thread.
+    unsafe {
+        // Ensure thickframe/caption/min/max/sysmenu stay intact for Aero Snap & Snap Layouts.
+        let required = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if (style & required.0) != required.0 {
+            SetWindowLongW(hwnd, GWL_STYLE, (style | required.0) as i32);
+        }
+
+        let prev_raw = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, frameless_wndproc as *const () as isize);
+        let orig_proc: WNDPROC = if prev_raw != 0 {
+            Some(std::mem::transmute::<isize, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>(
+                prev_raw,
+            ))
+        } else {
+            None
+        };
+        WINDOW_STATES.with(|m| {
+            if let Some(entry) = m.borrow_mut().get_mut(&key) {
+                entry.orig_proc = orig_proc;
+            }
+        });
+
+        let margins = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
+        if let Err(e) = DwmExtendFrameIntoClientArea(hwnd, &margins) {
+            tracing::debug!("DwmExtendFrameIntoClientArea failed: {e}");
+        }
+        let round = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&round as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        // Trigger an immediate `WM_NCCALCSIZE` pass so the OS title bar vanishes before first paint.
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Update draggable titlebar metrics consumed by `WM_NCHITTEST` and `WM_NCCALCSIZE`.
+pub fn set_titlebar_metrics(window: &Window, metrics: TitlebarMetrics) {
+    let key = window.hwnd();
+    WINDOW_STATES.with(|m| {
+        m.borrow_mut().entry(key).or_default().metrics = metrics;
+    });
+}
+
+/// Attach WebView2 `AcceleratorKeyPressed` shortcut & browser mouse-button hooks
+/// to the chrome top-bar web view.
+pub fn attach_chrome_hooks(chrome: &WebView, on_signal: Rc<dyn Fn(WindowEventSignal)>) {
+    let slot = Rc::new(RefCell::new(Some(on_signal)));
+    if let Err(e) = install_accelerator_hook(&chrome.controller(), slot) {
+        tracing::warn!("could not install chrome accelerator hook: {e}");
+    }
+}
+
+pub fn minimize_window(window: &Window) {
+    window.set_minimized(true);
+}
+
+pub fn toggle_maximize_window(window: &Window) -> bool {
+    let next = !is_window_maximized(window);
+    window.set_maximized(next);
+    next
+}
+
+pub fn close_window(window: &Window) {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: `hwnd` is our live top-level window; `WM_CLOSE` routes cleanly through tao.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
+/// Initiate native OS caption dragging synchronously while the mouse button is down,
+/// preserving Aero Snap and Snap Layouts.
+pub fn start_drag_window(window: &Window) {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: `hwnd` is our live top-level window on the UI thread.
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+    }
+}
+
+pub fn is_window_maximized(window: &Window) -> bool {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: `hwnd` is our live top-level window.
+    unsafe { IsZoomed(hwnd).as_bool() }
+}
+
+/// Open Windows Settings to the Default Apps page (`ms-settings:defaultapps`).
+pub fn open_default_apps_settings() -> bool {
+    let op = HSTRING::from("open");
+    let target = HSTRING::from("ms-settings:defaultapps");
+    // SAFETY: static valid UTF-16 strings passed to `ShellExecuteW`.
+    let res = unsafe { ShellExecuteW(None, &op, &target, None, None, SW_SHOWNORMAL) };
+    (res.0 as isize) > 32
+}
+
+/// Set the default background colour painted by WebView2 behind page content.
+pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
+    if let Ok(c2) = view.controller().cast::<ICoreWebView2Controller2>() {
+        let (r, g, b, a) = rgba;
+        // SAFETY: valid COM object owned by the live web view.
+        let _ = unsafe { c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: a, R: r, G: g, B: b }) };
+    }
+}
 
 /// Theme the native title bar via DWM. On Windows 11 the caption, border and
 /// text colours match the active theme (dark, light, OLED, Private Mode); on
@@ -187,9 +801,14 @@ pub fn raise(view: &WebView) {
     }
 }
 
-/// Give a view the keyboard focus.
+/// Give a view the keyboard focus and move WebView2's inner focus immediately
+/// (fixes typing & shortcuts right after `Alt+Tab` without clicking).
 pub fn focus_view(view: &WebView) {
     let _ = view.focus();
+    // SAFETY: valid COM controller owned by the live web view.
+    if let Err(e) = unsafe { view.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) } {
+        tracing::debug!("MoveFocus failed: {e}");
+    }
 }
 
 pub fn open_path(path: &Path) -> bool {
@@ -201,8 +820,108 @@ pub fn reveal_path(path: &Path) -> bool {
     std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().is_ok()
 }
 
+/// Query current battery and AC status on demand via `GetSystemPowerStatus`.
+pub fn system_power() -> SystemPower {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `status` is a valid writable `SYSTEM_POWER_STATUS` struct.
+    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
+        return SystemPower::default();
+    }
+    let has_battery = (status.BatteryFlag & 128) == 0 && status.BatteryFlag != 255;
+    let on_battery = has_battery && status.ACLineStatus == 0;
+    let battery_percent =
+        if has_battery && status.BatteryLifePercent <= 100 { Some(status.BatteryLifePercent) } else { None };
+    SystemPower { has_battery, on_battery, battery_percent }
+}
+
+/// Read the Windows dark/light app theme preference from the user registry.
+/// Defaults to `true` (dark) if the key is absent or unreadable.
+pub fn system_prefers_dark() -> bool {
+    let subkey = HSTRING::from("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value_name = HSTRING::from("AppsUseLightTheme");
+    let mut data: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: `subkey` and `value_name` are valid null-terminated UTF-16 strings;
+    // `data` and `size` point to properly aligned writable stack storage.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &subkey,
+            &value_name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if status == ERROR_SUCCESS { data == 0 } else { true }
+}
+
+/// Open a native Windows folder picker dialog parented to `window`.
+pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: COM is initialized on the main UI thread by tao/wry; every COM
+    // interface pointer is RAII-managed and `CoTaskMemFree` frees `GetDisplayName`.
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        if let Some(dir) = initial.filter(|p| p.exists()) {
+            let wide = HSTRING::from(dir.as_os_str());
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&wide, None) {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+        dialog.Show(Some(hwnd)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = raw.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(raw.0.cast()));
+        path
+    }
+}
+
+/// Open a native Windows save-file dialog parented to `window`.
+pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: COM is initialized on the main UI thread by tao/wry; every COM
+    // interface pointer is RAII-managed and `CoTaskMemFree` frees `GetDisplayName`.
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM);
+        if let Some(dir) = default_dir.filter(|p| p.exists()) {
+            let wide = HSTRING::from(dir.as_os_str());
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&wide, None) {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+        if !suggested_name.is_empty() {
+            let name = HSTRING::from(suggested_name);
+            let _ = dialog.SetFileName(&name);
+        }
+        dialog.Show(Some(hwnd)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = raw.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(raw.0.cast()));
+        path
+    }
+}
+
+/// On-demand per-tab renderer memory estimate in MiB.
+/// WebView2 does not expose a per-tab renderer PID (`BrowserProcessId` is the
+/// shared browser manager process), so this returns `None` to avoid reporting
+/// misleading numbers.
+pub fn tab_memory_mb(_view: &WebView) -> Option<f32> {
+    None
+}
+
 pub struct Engine {
     chrome: ICoreWebView2,
+    chrome_controller: ICoreWebView2Controller,
+    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
+    chrome_accel_installed: Cell<bool>,
 }
 
 fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
@@ -224,7 +943,25 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
 
 impl Engine {
     pub fn new(chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks) -> Self {
-        Self { chrome: chrome.webview() }
+        Self {
+            chrome: chrome.webview(),
+            chrome_controller: chrome.controller(),
+            window_signal: Rc::default(),
+            chrome_accel_installed: Cell::new(false),
+        }
+    }
+
+    /// Register the window-level signal handler for `AcceleratorKeyPressed`
+    /// shortcuts and browser back/forward keys on both the chrome bar and tabs.
+    pub fn set_window_signal_handler(&self, handler: Rc<dyn Fn(WindowEventSignal)>) {
+        *self.window_signal.borrow_mut() = Some(handler);
+        if !self.chrome_accel_installed.replace(true) {
+            let slot = Rc::clone(&self.window_signal);
+            if let Err(e) = install_accelerator_hook(&self.chrome_controller, slot) {
+                self.chrome_accel_installed.set(false);
+                tracing::warn!("could not install chrome accelerator hook: {e}");
+            }
+        }
     }
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
@@ -243,7 +980,9 @@ impl Engine {
                 .and_then(|p| p.cast::<ICoreWebView2Profile3>())
                 .and_then(|p3| unsafe { p3.SetPreferredTrackingPreventionLevel(level) });
         }
-        if let Err(e) = attach(view, hooks) {
+        // External websites expect a white default canvas when omitting `body { background-color }`.
+        set_default_background(view, (255, 255, 255, 255));
+        if let Err(e) = attach(view, hooks, Rc::clone(&self.window_signal)) {
             tracing::warn!("could not install tab hooks: {e}");
         }
     }
@@ -315,10 +1054,63 @@ impl Engine {
     }
 }
 
-fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
+fn install_accelerator_hook(
+    controller: &ICoreWebView2Controller,
+    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
+) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    // SAFETY: `controller` is a live COM object owned by the web view on the UI thread.
+    unsafe {
+        controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                args.KeyEventKind(&mut kind)?;
+                if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
+                    return Ok(());
+                }
+                if window_signal.borrow().is_none() {
+                    return Ok(());
+                }
+                let mut vk = 0u32;
+                args.VirtualKey(&mut vk)?;
+                if vk == u32::from(VK_BROWSER_BACK.0) {
+                    emit_nav_slot(&window_signal, false);
+                    let _ = args.SetHandled(true);
+                    return Ok(());
+                }
+                if vk == u32::from(VK_BROWSER_FORWARD.0) {
+                    emit_nav_slot(&window_signal, true);
+                    let _ = args.SetHandled(true);
+                    return Ok(());
+                }
+                let ctrl = key_down(VK_CONTROL);
+                let shift = key_down(VK_SHIFT);
+                let alt = key_down(VK_MENU);
+                if let Some(action) = resolve_win32_shortcut(vk, ctrl, shift, alt) {
+                    let cb = window_signal.borrow().clone();
+                    if let Some(cb) = cb {
+                        cb(WindowEventSignal::Shortcut(action.to_string()));
+                        let _ = args.SetHandled(true);
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    }
+}
+
+fn attach(
+    view: &WebView,
+    hooks: TabHooks,
+    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
+) -> windows::core::Result<()> {
     let webview = view.webview();
     let env = view.environment();
     let mut token = Default::default();
+    let initial_url = view.url().ok().filter(|u| u.starts_with("http://") || u.starts_with("https://")).unwrap_or_default();
+    let current_doc_url: Rc<RefCell<String>> = Rc::new(RefCell::new(initial_url));
 
     // SAFETY: all calls below are on live COM objects owned by this web view,
     // made on the UI thread that created it.
@@ -336,6 +1128,7 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
         let block = Rc::clone(&hooks.block);
         let signal = Rc::clone(&hooks.signal);
         let privacy_policy = Rc::clone(&hooks.privacy_policy);
+        let doc_url_req = Rc::clone(&current_doc_url);
         webview.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
@@ -398,9 +1191,14 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
                     return Ok(());
                 }
 
-                let mut page = PWSTR::null();
-                sender.Source(&mut page)?;
-                let page = take_pwstr(page);
+                let tracked = doc_url_req.borrow().clone();
+                let page = if tracked.starts_with("http://") || tracked.starts_with("https://") {
+                    tracked
+                } else {
+                    let mut raw = PWSTR::null();
+                    let src = if sender.Source(&mut raw).is_ok() { take_pwstr(raw) } else { String::new() };
+                    if src.starts_with("http://") || src.starts_with("https://") { src } else { String::new() }
+                };
                 if block(&uri, &page, kind) {
                     let response =
                         env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
@@ -452,13 +1250,18 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
         let pending_nav: Rc<RefCell<Option<(u64, String)>>> = Rc::default();
         {
             let pending_nav = Rc::clone(&pending_nav);
+            let doc_url_nav = Rc::clone(&current_doc_url);
             webview.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
                     let mut nav_id = 0u64;
                     let mut uri = PWSTR::null();
                     if args.NavigationId(&mut nav_id).is_ok() && args.Uri(&mut uri).is_ok() {
-                        *pending_nav.borrow_mut() = Some((nav_id, take_pwstr(uri)));
+                        let uri = take_pwstr(uri);
+                        if uri.starts_with("http://") || uri.starts_with("https://") {
+                            *doc_url_nav.borrow_mut() = uri.clone();
+                        }
+                        *pending_nav.borrow_mut() = Some((nav_id, uri));
                     }
                     Ok(())
                 })),
@@ -468,6 +1271,7 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
         {
             let signal = Rc::clone(&hooks.signal);
             let pending_nav = Rc::clone(&pending_nav);
+            let doc_url_done = Rc::clone(&current_doc_url);
             webview.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                     let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
@@ -484,6 +1288,13 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
                         }
                     };
                     if is_success.as_bool() {
+                        let mut raw = PWSTR::null();
+                        if sender.Source(&mut raw).is_ok() {
+                            let src = take_pwstr(raw);
+                            if src.starts_with("http://") || src.starts_with("https://") {
+                                *doc_url_done.borrow_mut() = src;
+                            }
+                        }
                         return Ok(());
                     }
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
@@ -557,5 +1368,7 @@ fn attach(view: &WebView, hooks: TabHooks) -> windows::core::Result<()> {
             &mut token,
         )?;
     }
+
+    install_accelerator_hook(&view.controller(), window_signal)?;
     Ok(())
 }
