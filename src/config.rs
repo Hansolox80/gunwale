@@ -944,10 +944,21 @@ impl Paths {
     fn resolve_os() -> Option<Self> {
         let dirs =
             directories::ProjectDirs::from(branding::QUALIFIER, branding::ORGANIZATION, branding::CONFIG_DIR_NAME)?;
+        let config_dir = dirs.config_dir().to_path_buf();
+        let data_dir = dirs.data_local_dir().to_path_buf();
+
+        // One-time lightweight migration from the former provisional product folder.
+        if let Some(legacy) =
+            directories::ProjectDirs::from(branding::QUALIFIER, "mBrowser Project", "mBrowser")
+        {
+            maybe_migrate_legacy_dir(&config_dir, legacy.config_dir());
+            maybe_migrate_legacy_dir(&data_dir, legacy.data_local_dir());
+        }
+
         Some(Self {
-            config_dir: dirs.config_dir().to_path_buf(),
-            web_data_dir: dirs.data_local_dir().join("web-data"),
-            data_dir: dirs.data_local_dir().to_path_buf(),
+            web_data_dir: data_dir.join("web-data"),
+            config_dir,
+            data_dir,
         })
     }
 
@@ -985,6 +996,27 @@ impl Paths {
 
     pub fn adblock_override_file(&self) -> PathBuf {
         self.filters_dir().join("override.txt")
+    }
+}
+
+/// Atomically move a legacy profile directory to the new location on first launch
+/// if the new directory does not exist yet. Instant on the same filesystem and
+/// never blocks or crashes startup if the move cannot complete.
+fn maybe_migrate_legacy_dir(new_dir: &Path, old_dir: &Path) {
+    if new_dir.exists() || !old_dir.exists() {
+        return;
+    }
+    if let Some(parent) = new_dir.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        tracing::warn!("could not create parent dir {} for profile migration: {e}", parent.display());
+        return;
+    }
+    match fs::rename(old_dir, new_dir) {
+        Ok(()) => tracing::info!("migrated legacy profile {} -> {}", old_dir.display(), new_dir.display()),
+        Err(e) => {
+            tracing::warn!("could not migrate legacy profile {} -> {}: {e}", old_dir.display(), new_dir.display());
+        }
     }
 }
 

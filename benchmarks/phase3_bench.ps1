@@ -5,7 +5,7 @@
 # GPU (% avg & Dedicated VRAM MB over 10s) at 0 tabs idle and switching tabs/UI.
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File benchmarks\phase3_bench.ps1 -Binary target\release\mbrowser.exe -Label phase2-baseline
+#   powershell -ExecutionPolicy Bypass -File benchmarks\phase3_bench.ps1 -Binary target\release\gunwale.exe -Label phase2-baseline
 param(
     [Parameter(Mandatory = $true)][string]$Binary,
     [string]$Label = "phase2-baseline",
@@ -71,7 +71,7 @@ public static class WinBench3 {
                 RECT r;
                 if (GetWindowRect(h, out r)) {
                     int w = r.R - r.L, ht = r.B - r.T;
-                    if (w >= 400 && ht >= 300 && t.ToString().IndexOf("mBrowser", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    if (w >= 400 && ht >= 300 && t.ToString().IndexOf("Gunwale", StringComparison.OrdinalIgnoreCase) >= 0) {
                         if (w * ht > bestArea) { bestArea = w * ht; found = h; }
                     }
                 }
@@ -396,15 +396,15 @@ function Median($values) {
     $clean[[int][math]::Floor(($clean.Count - 1) / 2)]
 }
 
-# Backup real mBrowser profile dirs because Windows SHGetKnownFolderPath ignores $env:APPDATA
-$RoamingDir = Join-Path $env:APPDATA "mBrowser Project"
-$LocalDir   = Join-Path $env:LOCALAPPDATA "mBrowser Project"
+# Backup real Gunwale profile dirs because Windows SHGetKnownFolderPath ignores $env:APPDATA
+$RoamingDir = Join-Path $env:APPDATA "Gunwale Project"
+$LocalDir   = Join-Path $env:LOCALAPPDATA "Gunwale Project"
 $BackupTag  = "mb-profile-backup-" + [guid]::NewGuid().ToString("N")
 $BackupRoot = Join-Path $env:TEMP $BackupTag
 $HadRoaming = Test-Path $RoamingDir
 $HadLocal   = Test-Path $LocalDir
 
-$CfgDir = Join-Path $RoamingDir "mBrowser\config"
+$CfgDir = Join-Path $RoamingDir "Gunwale\config"
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 

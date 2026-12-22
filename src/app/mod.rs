@@ -814,7 +814,7 @@ impl Browser {
     }
 
     /// Restore saved tabs as *sleeping* (no web view, almost no memory); only
-    /// the previously active tab is loaded. Shows `mbrowser://welcome` on first launch.
+    /// the previously active tab is loaded. Shows `gunwale://welcome` on first launch.
     fn restore_session(&mut self, session: Session) {
         let now = Instant::now();
         if !self.is_private() && !self.config.onboarding_completed {

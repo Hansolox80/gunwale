@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/logo-32.png">
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
   <link rel="stylesheet" href="/styles.css">
@@ -141,7 +142,10 @@
     <div class="ntp-inner">
       <div class="ntp-clock" id="ntp-clock" hidden></div>
       <div class="ntp-greeting" id="ntp-greeting" hidden></div>
-      <div class="wordmark" id="wordmark"></div>
+      <div class="wordmark" id="wordmark">
+        <img class="wordmark-logo" src="/assets/logo-64.png" width="28" height="28" decoding="async" alt="">
+        <span id="wordmark-text"></span>
+      </div>
       <form class="search" id="ntp-search" autocomplete="off">
         <svg class="icon" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
         <input id="ntp-query" type="text" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder">

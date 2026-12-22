@@ -94,7 +94,7 @@
   var typed = "";
   var blurTimer = null;
 
-  var ICON_DIAMOND = '<svg class="icon" viewBox="0 0 16 16"><path d="M8 2.8 13.2 8 8 13.2 2.8 8Z"/></svg>';
+  var ICON_INTERNAL_LOGO = '<img class="internal-logo" src="/assets/logo-32.png" width="16" height="16" decoding="async" alt="">';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
@@ -120,7 +120,7 @@
       return;
     }
     if (kind === "internal") {
-      iconEl.innerHTML = ICON_DIAMOND;
+      iconEl.innerHTML = ICON_INTERNAL_LOGO;
       return;
     }
     var mono = document.createElement("span");

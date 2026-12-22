@@ -1,24 +1,24 @@
-//! Product identity.
+//! Product identity for Gunwale.
 //!
-//! The product name is provisional. Every user-visible or on-disk reference to
-//! it must come from this module so a rename is a one-file change. The UI never
-//! hard-codes the name either: it receives it through the generated `/i18n.js`
-//! script (see `protocol.rs`), and locale strings use the `{app}` placeholder.
+//! Every user-visible or on-disk reference to the product identity comes from
+//! this module. The UI never hard-codes the name either: it receives it through
+//! the generated `/i18n.js` script (see `protocol.rs`), and locale strings use
+//! the `{app}` placeholder.
 
 /// Human-readable product name shown in the window title and UI.
-pub const APP_NAME: &str = "mBrowser";
+pub const APP_NAME: &str = "Gunwale";
 
 /// Reverse-DNS application identifier (used for OS integration).
-pub const APP_ID: &str = "dev.mbrowser.Browser";
+pub const APP_ID: &str = "dev.gunwale.Browser";
 
-/// Scheme used for internal pages, e.g. `mbrowser://settings`.
-pub const PROTOCOL_SCHEME: &str = "mbrowser";
+/// Scheme used for internal pages, e.g. `gunwale://settings`.
+pub const PROTOCOL_SCHEME: &str = "gunwale";
 
 /// Directory name used under the OS config/data directories.
-pub const CONFIG_DIR_NAME: &str = "mBrowser";
+pub const CONFIG_DIR_NAME: &str = "Gunwale";
 
 /// Organisation segment used by `directories::ProjectDirs` (macOS / Windows).
-pub const ORGANIZATION: &str = "mBrowser Project";
+pub const ORGANIZATION: &str = "Gunwale Project";
 
 /// Qualifier segment used by `directories::ProjectDirs` (macOS bundle style).
 pub const QUALIFIER: &str = "dev";
@@ -30,10 +30,10 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPO_OWNER: &str = "Hansolox80";
 
 /// GitHub repository name (used by the lightweight update checker and links).
-pub const REPO_NAME: &str = "mbrowser";
+pub const REPO_NAME: &str = "gunwale";
 
 /// Source repository URL.
-pub const REPOSITORY_URL: &str = "https://github.com/Hansolox80/mbrowser";
+pub const REPOSITORY_URL: &str = "https://github.com/Hansolox80/gunwale";
 
 /// GitHub Releases API endpoint for checking the latest version.
 pub fn releases_api_url() -> String {

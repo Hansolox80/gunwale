@@ -1,27 +1,27 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=mBrowser
+Name=Gunwale
 GenericName=Web Browser
 GenericName[pt_BR]=Navegador Web
 Comment=A lightweight, minimalist desktop web browser
 Comment[pt_BR]=Um navegador web leve e minimalista
 Keywords=web;browser;internet;http;https;private;tabs;
-Exec=mbrowser %U
-Icon=mbrowser
+Exec=gunwale %U
+Icon=gunwale
 Terminal=false
 Categories=Network;WebBrowser;
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
 StartupNotify=true
-StartupWMClass=dev.mbrowser.Browser
+StartupWMClass=dev.gunwale.Browser
 Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
 Name=New Window
 Name[pt_BR]=Nova Janela
-Exec=mbrowser
+Exec=gunwale
 
 [Desktop Action new-private-window]
 Name=New Private Window
 Name[pt_BR]=Nova Janela Privativa
-Exec=mbrowser --private
+Exec=gunwale --private

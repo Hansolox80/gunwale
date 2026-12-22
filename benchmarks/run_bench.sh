@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/.."
 LABEL="${1:-current}"
 [ $# -gt 0 ] && shift
-BIN="${BIN:-target/release/mbrowser}"
+BIN="${BIN:-target/release/gunwale}"
 if [ -z "${SKIP_BUILD:-}" ]; then
   cargo build --release
 fi

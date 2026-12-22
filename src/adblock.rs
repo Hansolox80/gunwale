@@ -732,7 +732,7 @@ pub fn update_rules_blocking(url: &str, etag: &str, cache_path: &Path) -> Result
         .timeout_connect(Some(Duration::from_secs(5)))
         .max_redirects(3)
         .http_status_as_error(false)
-        .user_agent("mBrowser-AdBlock/1.0")
+        .user_agent("Gunwale-AdBlock/1.0")
         .build()
         .into();
 

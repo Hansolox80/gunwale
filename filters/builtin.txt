@@ -1,4 +1,4 @@
-! mBrowser built-in Ad & Tracker Blocker list.
+! Gunwale built-in Ad & Tracker Blocker list.
 ! Hand-curated for this project (MIT, like the rest of the code): well-known
 ! advertising and tracking hosts plus generic ad-server URL patterns in
 ! Adblock Plus syntax. Kept lean on purpose: low memory, few false positives.

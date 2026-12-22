@@ -59,15 +59,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item -LiteralPath target/x86_64-pc-windows-msvc/release/mbrowser.exe `
-            -Destination "dist/mbrowser-v$($env:VERSION)-windows-x64.exe" -Force
+          Copy-Item -LiteralPath target/x86_64-pc-windows-msvc/release/gunwale.exe `
+            -Destination "dist/gunwale-v$($env:VERSION)-windows-x64.exe" -Force
 
       - name: Build portable ZIP
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           pwsh -NoProfile -File packaging/windows/make_portable.ps1 `
-            -Binary target/x86_64-pc-windows-msvc/release/mbrowser.exe `
+            -Binary target/x86_64-pc-windows-msvc/release/gunwale.exe `
             -OutDir dist `
             -Version "$env:VERSION" `
             -Arch x64
@@ -93,9 +93,9 @@ jobs:
               throw "makensis.exe not found after installing NSIS"
             }
           }
-          $binPath = (Resolve-Path target/x86_64-pc-windows-msvc/release/mbrowser.exe).Path
+          $binPath = (Resolve-Path target/x86_64-pc-windows-msvc/release/gunwale.exe).Path
           $distPath = (Resolve-Path dist).Path
-          $outFile = Join-Path $distPath "mbrowser-v$($env:VERSION)-windows-x64-setup.exe"
+          $outFile = Join-Path $distPath "gunwale-v$($env:VERSION)-windows-x64-setup.exe"
           & $makensis `
             "/DVERSION=$($env:VERSION)" `
             "/DVI_VERSION=$($env:VI_VERSION)" `
@@ -160,22 +160,21 @@ jobs:
       - name: Package tar.gz archive and standalone binary
         run: |
           mkdir -p dist
-          install -m 0755 target/x86_64-unknown-linux-gnu/release/mbrowser "dist/mbrowser-v${VERSION}-linux-x86_64"
-          STAGE="dist-stage/mbrowser-v${VERSION}-linux-x86_64"
+          install -m 0755 target/x86_64-unknown-linux-gnu/release/gunwale "dist/gunwale-v${VERSION}-linux-x86_64"
+          STAGE="dist-stage/gunwale-v${VERSION}-linux-x86_64"
           mkdir -p "${STAGE}"
-          install -m 0755 target/x86_64-unknown-linux-gnu/release/mbrowser "${STAGE}/mbrowser"
+          install -m 0755 target/x86_64-unknown-linux-gnu/release/gunwale "${STAGE}/gunwale"
           install -m 0644 LICENSE "${STAGE}/LICENSE"
           install -m 0644 README.md "${STAGE}/README.md"
-          install -m 0644 packaging/linux/mbrowser.desktop "${STAGE}/mbrowser.desktop"
-          install -m 0644 assets/icons/mbrowser.png "${STAGE}/mbrowser.png"
-          install -m 0644 assets/icons/mbrowser.svg "${STAGE}/mbrowser.svg"
-          tar -C dist-stage -czf "dist/mbrowser-v${VERSION}-linux-x86_64.tar.gz" "mbrowser-v${VERSION}-linux-x86_64"
+          install -m 0644 packaging/linux/gunwale.desktop "${STAGE}/gunwale.desktop"
+          install -m 0644 assets/icons/gunwale-256.png "${STAGE}/gunwale.png"
+          tar -C dist-stage -czf "dist/gunwale-v${VERSION}-linux-x86_64.tar.gz" "gunwale-v${VERSION}-linux-x86_64"
           rm -rf dist-stage
 
       - name: Package Debian (.deb)
         run: |
           bash packaging/linux/build_deb.sh \
-            --binary target/x86_64-unknown-linux-gnu/release/mbrowser \
+            --binary target/x86_64-unknown-linux-gnu/release/gunwale \
             --version "${VERSION}" \
             --arch amd64 \
             --out-dir dist
@@ -183,7 +182,7 @@ jobs:
       - name: Package AppImage
         run: |
           bash packaging/linux/build_appimage.sh \
-            --binary target/x86_64-unknown-linux-gnu/release/mbrowser \
+            --binary target/x86_64-unknown-linux-gnu/release/gunwale \
             --version "${VERSION}" \
             --arch x86_64 \
             --out-dir dist
@@ -240,13 +239,13 @@ jobs:
         run: |
           mkdir -p dist
           bash packaging/macos/build_app.sh \
-            --binary "target/${{ matrix.target }}/release/mbrowser" \
+            --binary "target/${{ matrix.target }}/release/gunwale" \
             --version "${VERSION}" \
             --arch "${{ matrix.arch }}" \
             --out-dir dist \
             --dmg
           # Upload archives (.zip / .dmg) rather than the loose .app bundle directory
-          rm -rf dist/mBrowser.app
+          rm -rf dist/Gunwale.app
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -290,7 +289,7 @@ jobs:
           VER="${TAG#v}"
           BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
           cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
-          ## mBrowser ${TAG}
+          ## Gunwale ${TAG}
 
           A lightweight, minimalist desktop web browser built with Rust on each OS's native web engine.
 
@@ -298,17 +297,17 @@ jobs:
 
           | Platform | Format | File |
           | --- | --- | --- |
-          | Windows (x64) | Installer (NSIS) | [\`mbrowser-v${VER}-windows-x64-setup.exe\`](${BASE_URL}/mbrowser-v${VER}-windows-x64-setup.exe) |
-          | Windows (x64) | Portable ZIP | [\`mbrowser-v${VER}-windows-x64-portable.zip\`](${BASE_URL}/mbrowser-v${VER}-windows-x64-portable.zip) |
-          | Windows (x64) | Standalone Binary | [\`mbrowser-v${VER}-windows-x64.exe\`](${BASE_URL}/mbrowser-v${VER}-windows-x64.exe) |
-          | Linux (x86_64) | Debian / Ubuntu (\`.deb\`) | [\`mbrowser_${VER}_amd64.deb\`](${BASE_URL}/mbrowser_${VER}_amd64.deb) |
-          | Linux (x86_64) | AppImage | [\`mBrowser-v${VER}-linux-x86_64.AppImage\`](${BASE_URL}/mBrowser-v${VER}-linux-x86_64.AppImage) |
-          | Linux (x86_64) | Archive (\`.tar.gz\`) | [\`mbrowser-v${VER}-linux-x86_64.tar.gz\`](${BASE_URL}/mbrowser-v${VER}-linux-x86_64.tar.gz) |
-          | Linux (x86_64) | Standalone Binary | [\`mbrowser-v${VER}-linux-x86_64\`](${BASE_URL}/mbrowser-v${VER}-linux-x86_64) |
-          | macOS (Apple Silicon / arm64) | Disk Image (\`.dmg\`) | [\`mBrowser-v${VER}-macos-arm64.dmg\`](${BASE_URL}/mBrowser-v${VER}-macos-arm64.dmg) |
-          | macOS (Apple Silicon / arm64) | App Bundle (\`.zip\`) | [\`mBrowser-v${VER}-macos-arm64.zip\`](${BASE_URL}/mBrowser-v${VER}-macos-arm64.zip) |
-          | macOS (Intel / x86_64) | Disk Image (\`.dmg\`) | [\`mBrowser-v${VER}-macos-x86_64.dmg\`](${BASE_URL}/mBrowser-v${VER}-macos-x86_64.dmg) |
-          | macOS (Intel / x86_64) | App Bundle (\`.zip\`) | [\`mBrowser-v${VER}-macos-x86_64.zip\`](${BASE_URL}/mBrowser-v${VER}-macos-x86_64.zip) |
+          | Windows (x64) | Installer (NSIS) | [\`gunwale-v${VER}-windows-x64-setup.exe\`](${BASE_URL}/gunwale-v${VER}-windows-x64-setup.exe) |
+          | Windows (x64) | Portable ZIP | [\`gunwale-v${VER}-windows-x64-portable.zip\`](${BASE_URL}/gunwale-v${VER}-windows-x64-portable.zip) |
+          | Windows (x64) | Standalone Binary | [\`gunwale-v${VER}-windows-x64.exe\`](${BASE_URL}/gunwale-v${VER}-windows-x64.exe) |
+          | Linux (x86_64) | Debian / Ubuntu (\`.deb\`) | [\`gunwale_${VER}_amd64.deb\`](${BASE_URL}/gunwale_${VER}_amd64.deb) |
+          | Linux (x86_64) | AppImage | [\`Gunwale-v${VER}-linux-x86_64.AppImage\`](${BASE_URL}/Gunwale-v${VER}-linux-x86_64.AppImage) |
+          | Linux (x86_64) | Archive (\`.tar.gz\`) | [\`gunwale-v${VER}-linux-x86_64.tar.gz\`](${BASE_URL}/gunwale-v${VER}-linux-x86_64.tar.gz) |
+          | Linux (x86_64) | Standalone Binary | [\`gunwale-v${VER}-linux-x86_64\`](${BASE_URL}/gunwale-v${VER}-linux-x86_64) |
+          | macOS (Apple Silicon / arm64) | Disk Image (\`.dmg\`) | [\`Gunwale-v${VER}-macos-arm64.dmg\`](${BASE_URL}/Gunwale-v${VER}-macos-arm64.dmg) |
+          | macOS (Apple Silicon / arm64) | App Bundle (\`.zip\`) | [\`Gunwale-v${VER}-macos-arm64.zip\`](${BASE_URL}/Gunwale-v${VER}-macos-arm64.zip) |
+          | macOS (Intel / x86_64) | Disk Image (\`.dmg\`) | [\`Gunwale-v${VER}-macos-x86_64.dmg\`](${BASE_URL}/Gunwale-v${VER}-macos-x86_64.dmg) |
+          | macOS (Intel / x86_64) | App Bundle (\`.zip\`) | [\`Gunwale-v${VER}-macos-x86_64.zip\`](${BASE_URL}/Gunwale-v${VER}-macos-x86_64.zip) |
           | All | Checksums | [\`SHA256SUMS.txt\`](${BASE_URL}/SHA256SUMS.txt) |
 
           ### Verify Checksums (SHA256)
@@ -317,8 +316,8 @@ jobs:
 
           **Windows (PowerShell):**
           \`\`\`powershell
-          Get-FileHash -Path ".\\mbrowser-v${VER}-windows-x64-setup.exe" -Algorithm SHA256
-          Select-String -Path ".\\SHA256SUMS.txt" -Pattern "mbrowser-v${VER}-windows-x64-setup.exe"
+          Get-FileHash -Path ".\\gunwale-v${VER}-windows-x64-setup.exe" -Algorithm SHA256
+          Select-String -Path ".\\SHA256SUMS.txt" -Pattern "gunwale-v${VER}-windows-x64-setup.exe"
           \`\`\`
 
           **Linux:**

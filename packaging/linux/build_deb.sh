@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a reproducible Debian (.deb) package for mBrowser.
+# Build a reproducible Debian (.deb) package for Gunwale.
 #
 # Usage:
 #   packaging/linux/build_deb.sh [--binary PATH] [--version VER] [--arch ARCH] [--out-dir DIR]
@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
-BINARY="${REPO_ROOT}/target/release/mbrowser"
+BINARY="${REPO_ROOT}/target/release/gunwale"
 VERSION=""
 ARCH=""
 OUT_DIR="${REPO_ROOT}/dist"
@@ -66,30 +66,32 @@ mkdir -p "${OUT_DIR}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-PKG_DIR="${WORK_DIR}/mbrowser_${VERSION}_${ARCH}"
+PKG_DIR="${WORK_DIR}/gunwale_${VERSION}_${ARCH}"
 
 install_hicolor_icons() {
   local icon_root="$1"
-  local src_256="${REPO_ROOT}/assets/icons/mbrowser.png"
-  local src_32="${REPO_ROOT}/assets/icons/mbrowser-32.png"
-  local src_svg="${REPO_ROOT}/assets/icons/mbrowser.svg"
+  local src_256="${REPO_ROOT}/assets/icons/gunwale-256.png"
+  local src_128="${REPO_ROOT}/assets/icons/gunwale-128.png"
+  local src_48="${REPO_ROOT}/assets/icons/gunwale-48.png"
+  local src_32="${REPO_ROOT}/assets/icons/logo-32.png"
 
   install -d -m 0755 \
     "${icon_root}/32x32/apps" \
-    "${icon_root}/256x256/apps" \
-    "${icon_root}/scalable/apps"
+    "${icon_root}/48x48/apps" \
+    "${icon_root}/128x128/apps" \
+    "${icon_root}/256x256/apps"
 
-  install -m 0644 "${src_32}" "${icon_root}/32x32/apps/mbrowser.png"
-  install -m 0644 "${src_256}" "${icon_root}/256x256/apps/mbrowser.png"
-  install -m 0644 "${src_svg}" "${icon_root}/scalable/apps/mbrowser.svg"
+  install -m 0644 "${src_32}" "${icon_root}/32x32/apps/gunwale.png"
+  install -m 0644 "${src_48}" "${icon_root}/48x48/apps/gunwale.png"
+  install -m 0644 "${src_128}" "${icon_root}/128x128/apps/gunwale.png"
+  install -m 0644 "${src_256}" "${icon_root}/256x256/apps/gunwale.png"
 
-  local size dest_dir dest
-  for size in 16 48 128; do
-    dest_dir="${icon_root}/${size}x${size}/apps"
-    dest="${dest_dir}/mbrowser.png"
-    if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
-      install -d -m 0755 "${dest_dir}"
-      if python3 - "${src_256}" "${dest}" "${size}" <<'PYEOF'
+  local dest_dir dest
+  dest_dir="${icon_root}/16x16/apps"
+  dest="${dest_dir}/gunwale.png"
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import PIL" >/dev/null 2>&1; then
+    install -d -m 0755 "${dest_dir}"
+    if python3 - "${src_256}" "${dest}" 16 <<'PYEOF'
 import sys
 from PIL import Image
 src, dst, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -97,58 +99,57 @@ with Image.open(src) as img:
     resample = getattr(Image, "Resampling", Image).LANCZOS
     img.convert("RGBA").resize((size, size), resample).save(dst, format="PNG")
 PYEOF
-      then
-        chmod 0644 "${dest}"
-      else
-        rm -f "${dest}"
-        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
-      fi
-    elif command -v magick >/dev/null 2>&1; then
-      install -d -m 0755 "${dest_dir}"
-      if magick "${src_256}" -resize "${size}x${size}" "${dest}"; then
-        chmod 0644 "${dest}"
-      else
-        rm -f "${dest}"
-        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
-      fi
-    elif command -v convert >/dev/null 2>&1; then
-      install -d -m 0755 "${dest_dir}"
-      if convert "${src_256}" -resize "${size}x${size}" "${dest}"; then
-        chmod 0644 "${dest}"
-      else
-        rm -f "${dest}"
-        rmdir "${dest_dir}" "${icon_root}/${size}x${size}" 2>/dev/null || true
-      fi
+    then
+      chmod 0644 "${dest}"
+    else
+      rm -f "${dest}"
+      rmdir "${dest_dir}" "${icon_root}/16x16" 2>/dev/null || true
     fi
-  done
+  elif command -v magick >/dev/null 2>&1; then
+    install -d -m 0755 "${dest_dir}"
+    if magick "${src_256}" -resize 16x16 "${dest}"; then
+      chmod 0644 "${dest}"
+    else
+      rm -f "${dest}"
+      rmdir "${dest_dir}" "${icon_root}/16x16" 2>/dev/null || true
+    fi
+  elif command -v convert >/dev/null 2>&1; then
+    install -d -m 0755 "${dest_dir}"
+    if convert "${src_256}" -resize 16x16 "${dest}"; then
+      chmod 0644 "${dest}"
+    else
+      rm -f "${dest}"
+      rmdir "${dest_dir}" "${icon_root}/16x16" 2>/dev/null || true
+    fi
+  fi
 }
 
 install -d -m 0755 \
   "${PKG_DIR}/DEBIAN" \
   "${PKG_DIR}/usr/bin" \
   "${PKG_DIR}/usr/share/applications" \
-  "${PKG_DIR}/usr/share/doc/mbrowser"
+  "${PKG_DIR}/usr/share/doc/gunwale"
 
-install -m 0755 "${BINARY}" "${PKG_DIR}/usr/bin/mbrowser"
-install -m 0644 "${SCRIPT_DIR}/mbrowser.desktop" "${PKG_DIR}/usr/share/applications/mbrowser.desktop"
+install -m 0755 "${BINARY}" "${PKG_DIR}/usr/bin/gunwale"
+install -m 0644 "${SCRIPT_DIR}/gunwale.desktop" "${PKG_DIR}/usr/share/applications/gunwale.desktop"
 install_hicolor_icons "${PKG_DIR}/usr/share/icons/hicolor"
-install -m 0644 "${REPO_ROOT}/LICENSE" "${PKG_DIR}/usr/share/doc/mbrowser/copyright"
+install -m 0644 "${REPO_ROOT}/LICENSE" "${PKG_DIR}/usr/share/doc/gunwale/copyright"
 
 INSTALLED_SIZE="$(du -sk "${PKG_DIR}/usr" | awk '{print $1}')"
 
 cat > "${PKG_DIR}/DEBIAN/control" <<EOF
-Package: mbrowser
+Package: gunwale
 Version: ${VERSION}
 Section: web
 Priority: optional
 Architecture: ${ARCH}
-Maintainer: mBrowser Contributors <https://github.com/Hansolox80/mbrowser>
-Homepage: https://github.com/Hansolox80/mbrowser
+Maintainer: Gunwale Contributors <https://github.com/Hansolox80/gunwale>
+Homepage: https://github.com/Hansolox80/gunwale
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libsoup-3.0-0
 Provides: www-browser, x-www-browser
 Installed-Size: ${INSTALLED_SIZE}
 Description: Lightweight, minimalist desktop web browser
- mBrowser is a fast, low-memory desktop web browser written in Rust
+ Gunwale is a fast, low-memory desktop web browser written in Rust
  using the operating system's native WebKitGTK engine.
 EOF
 chmod 0644 "${PKG_DIR}/DEBIAN/control"
@@ -182,7 +183,7 @@ if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
   find "${PKG_DIR}" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 fi
 
-OUT_FILE="${OUT_DIR}/mbrowser_${VERSION}_${ARCH}.deb"
+OUT_FILE="${OUT_DIR}/gunwale_${VERSION}_${ARCH}.deb"
 if dpkg-deb --help 2>&1 | grep -q -- '--root-owner-group'; then
   dpkg-deb --root-owner-group --build "${PKG_DIR}" "${OUT_FILE}"
 else

@@ -9,12 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use mbrowser::app::{Browser, UserEvent};
-use mbrowser::config::{self, Paths, Session};
-use mbrowser::favicons::{self, Fetcher};
-use mbrowser::private_mode;
-use mbrowser::storage::{self, StorageHandle};
-use mbrowser::{branding, platform};
+use gunwale::app::{Browser, UserEvent};
+use gunwale::config::{self, Paths, Session};
+use gunwale::favicons::{self, Fetcher};
+use gunwale::private_mode;
+use gunwale::storage::{self, StorageHandle};
+use gunwale::{branding, platform};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowId;

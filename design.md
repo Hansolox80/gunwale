@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `ui/shared/tokens.css` (tokens & 6 themes), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0 b2 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -38,6 +38,7 @@ All tokens live on `:root` (`default-dark` default) and are overridden per theme
 | `--sleep-opacity`, `--sleep-dot` | `.5`, secondary text | Sleeping tabs |
 
 Rules:
+- Keep internal page brand marks using `/assets/logo-32.png` (567 B) and `/assets/logo-64.png` (1.44 KB) served immutably via `protocol.rs` (zero base64 duplication, explicit `width`, `height`, `decoding="async"`, `border-radius` via tokens, no drop-shadow or blur).
 - Text on `--bg-surface` or darker uses `--text-primary` or `--text-secondary`. Keep body text at 4.5:1 contrast or better.
 - The accent marks **one thing at a time**: focus, the selected control, the loading bar, an internal-page icon. Do not use it for large fills.
 - For a tint of the accent use `--accent-rgb`, never a hard-coded hex, so a user's custom color flows through.
@@ -169,7 +170,7 @@ Which control to use:
 - A destructive action (clear browsing data, delete bookmarks, reset settings, factory reset): a `.btn.danger` that opens a **2-step double-confirmation modal** (`.modal-backdrop` + `.modal` requiring explicit acknowledgement checkbox or typed confirmation word). Never use `alert`, `confirm` or `prompt`.
 - A mode that depends on another setting: keep it visible but dim it with `data-requires` (`.disabled`), instead of hiding it.
 
-Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, `1.5` stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the accent diamond.
+Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, `1.5` stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the Gunwale logo (`/assets/logo-32.png`).
 
 Custom range sliders (`input[type="range"]` in `tokens.css`, synced via `MB.syncRange`) and refined switches (`34x19px`) replace all raw browser form controls across Chrome, Settings, Overlay, and Welcome.
 
@@ -186,7 +187,7 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 ## 6. Writing (copy)
 
 - All user-visible text lives in `ui/locales/en.json` and `ui/locales/pt-BR.json` (100% key parity enforced by `cargo test`). Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title` in HTML, `MB.t()` in JS and `i18n::t()` in Rust. Never type text directly in HTML, JS or Rust.
-- Use `{app}` instead of the product name. The name is provisional (see `src/branding.rs`).
+- Use `{app}` instead of the product name (see `src/branding.rs`).
 - Plurals use `...One` and `...Other` keys with `MB.plural()`.
 - Style: sentence-case labels ("Show Home button"), but established browser terms keep their capitals (Memory Saver, Hardware Acceleration, Default Search Engine, Clear Cache & Cookies). Titles of settings sections use Title Case ("Performance & Memory").
 - Hints are one short sentence in plain language. Explain the benefit, not the mechanism ("Uses your graphics card to draw pages faster", not "enables GPU compositing").

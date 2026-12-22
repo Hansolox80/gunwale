@@ -1004,23 +1004,23 @@ mod tests {
     fn unified_history_home_settings_back_and_forward() {
         let now = Instant::now();
         let mut m = TabManager::new();
-        let id = open(&mut m, "mbrowser://newtab", now);
+        let id = open(&mut m, "gunwale://newtab", now);
         let t = m.get_mut(id).unwrap();
-        t.push_history("mbrowser://newtab", "mbrowser://settings");
-        t.url = "mbrowser://settings".into();
+        t.push_history("gunwale://newtab", "gunwale://settings");
+        t.url = "gunwale://settings".into();
         t.update_nav_flags(false, false);
         assert!(t.can_go_back);
         assert!(!t.can_go_forward);
 
         let dest = t.pop_back().unwrap();
-        assert_eq!(dest, "mbrowser://newtab");
+        assert_eq!(dest, "gunwale://newtab");
         t.url = dest;
         t.update_nav_flags(false, false);
         assert!(!t.can_go_back);
         assert!(t.can_go_forward);
 
         let fwd = t.pop_forward().unwrap();
-        assert_eq!(fwd, "mbrowser://settings");
+        assert_eq!(fwd, "gunwale://settings");
         t.url = fwd;
         t.update_nav_flags(false, false);
         assert!(t.can_go_back);
@@ -1031,18 +1031,18 @@ mod tests {
     fn unified_history_home_site_settings_round_trip() {
         let now = Instant::now();
         let mut m = TabManager::new();
-        let id = open(&mut m, "mbrowser://newtab", now);
+        let id = open(&mut m, "gunwale://newtab", now);
         let t = m.get_mut(id).unwrap();
-        t.push_history("mbrowser://newtab", "https://example.com/");
+        t.push_history("gunwale://newtab", "https://example.com/");
         t.url = "https://example.com/".into();
-        t.push_history("https://example.com/", "mbrowser://settings");
-        t.url = "mbrowser://settings".into();
+        t.push_history("https://example.com/", "gunwale://settings");
+        t.url = "gunwale://settings".into();
         assert_eq!(t.pop_back().as_deref(), Some("https://example.com/"));
         t.url = "https://example.com/".into();
-        assert_eq!(t.pop_back().as_deref(), Some("mbrowser://newtab"));
-        t.url = "mbrowser://newtab".into();
+        assert_eq!(t.pop_back().as_deref(), Some("gunwale://newtab"));
+        t.url = "gunwale://newtab".into();
         assert_eq!(t.pop_back(), None);
-        assert_eq!(t.forward_stack, vec!["mbrowser://settings", "https://example.com/"]);
+        assert_eq!(t.forward_stack, vec!["gunwale://settings", "https://example.com/"]);
         assert_eq!(t.pop_forward().as_deref(), Some("https://example.com/"));
         t.url = "https://example.com/".into();
         t.push_history("https://example.com/", "https://github.com/");

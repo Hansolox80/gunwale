@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Packages a portable Windows ZIP archive for mBrowser.
+    Packages a portable Windows ZIP archive for Gunwale.
 
 .PARAMETER Binary
-    Path to the compiled release mbrowser.exe binary.
+    Path to the compiled release gunwale.exe binary.
 
 .PARAMETER OutDir
     Output directory where the portable ZIP archive will be written.
@@ -28,7 +28,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
 if ([string]::IsNullOrWhiteSpace($Binary)) {
-    $Binary = Join-Path $RepoRoot "target\release\mbrowser.exe"
+    $Binary = Join-Path $RepoRoot "target\release\gunwale.exe"
 }
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $RepoRoot "dist"
@@ -60,28 +60,28 @@ if (-not (Test-Path -LiteralPath $readmeFile -PathType Leaf)) {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDirFull = (Resolve-Path -LiteralPath $OutDir).Path
 
-$bundleName = "mbrowser-v$Version-windows-$Arch-portable"
+$bundleName = "gunwale-v$Version-windows-$Arch-portable"
 $zipPath = Join-Path $OutDirFull "$bundleName.zip"
-$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mbrowser-portable-" + [System.Guid]::NewGuid().ToString("N"))
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("gunwale-portable-" + [System.Guid]::NewGuid().ToString("N"))
 $stageDir = Join-Path $tempRoot $bundleName
 
 try {
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-    Copy-Item -LiteralPath $Binary -Destination (Join-Path $stageDir "mbrowser.exe")
+    Copy-Item -LiteralPath $Binary -Destination (Join-Path $stageDir "gunwale.exe")
     Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $stageDir "LICENSE")
     Copy-Item -LiteralPath $readmeFile -Destination (Join-Path $stageDir "README.md")
 
     $portableTxt = @"
-mBrowser v$Version (Portable - Windows $Arch)
+Gunwale v$Version (Portable - Windows $Arch)
 ============================================================
 
 Quick Start
 -----------
 1. Extract this folder anywhere on your PC or USB drive.
-2. Run mbrowser.exe.
+2. Run gunwale.exe.
 3. Optional: Launch a private browsing window with:
-     mbrowser.exe --private
+     gunwale.exe --private
 
 Requirements
 ------------
@@ -90,13 +90,13 @@ Requirements
 
 Configuration & Profile Data
 ----------------------------
-mBrowser stores your settings, bookmarks, history, and WebView2
+Gunwale stores your settings, bookmarks, history, and WebView2
 profile in your user data directories:
-  %APPDATA%\mBrowser Project\mBrowser
-  %LOCALAPPDATA%\mBrowser Project\mBrowser
+  %APPDATA%\Gunwale Project\Gunwale
+  %LOCALAPPDATA%\Gunwale Project\Gunwale
 
 No installer or administrator privileges are required. To remove
-mBrowser, simply delete this extracted folder (and optionally the
+Gunwale, simply delete this extracted folder (and optionally the
 user data directories above).
 
 Verifying Your Download (SHA256)
@@ -108,7 +108,7 @@ same GitHub Release before running:
 
 More Information
 ----------------
-Repository & Releases: https://github.com/Hansolox80/mbrowser
+Repository & Releases: https://github.com/Hansolox80/gunwale
 License: MIT (see LICENSE)
 "@
     [System.IO.File]::WriteAllText(

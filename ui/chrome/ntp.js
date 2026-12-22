@@ -53,6 +53,7 @@
   var clockEl = $("ntp-clock");
   var greetingEl = $("ntp-greeting");
   var wordmarkEl = $("wordmark");
+  var wordmarkTextEl = $("wordmark-text");
   var searchEl = $("ntp-search");
   var queryEl = $("ntp-query");
   var linksHeaderEl = $("links-header");
@@ -88,7 +89,7 @@
   var optHideTriggerEl = $("ntp-opt-hide-trigger");
   var openSettingsBtn = $("ntp-open-settings");
 
-  wordmarkEl.textContent = MB.meta.appName || "";
+  wordmarkTextEl.textContent = MB.meta.appName || "";
 
   function normalizePrefs(raw) {
     var p = Object.assign({}, DEFAULT_PREFS, raw && typeof raw === "object" ? raw : {});
@@ -741,7 +742,7 @@
       }
     },
     refreshLocale: function () {
-      wordmarkEl.textContent = MB.meta.appName || "";
+      wordmarkTextEl.textContent = MB.meta.appName || "";
       if (!shown || !lastInfo) return;
       if (!lastInfo.isPrivate) {
         renderLinks();

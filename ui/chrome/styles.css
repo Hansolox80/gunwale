@@ -520,8 +520,18 @@ body {
 }
 
 .tab-icon.internal {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent);
+}
+
+.tab-icon.internal .internal-logo {
+  position: static;
+  width: 16px;
+  height: 16px;
+  display: block;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+  opacity: 1;
 }
 
 :root[data-theme="clean-light"] .tab-icon:not(.internal):not(.loading):not(.has-img) {
@@ -1721,6 +1731,9 @@ body {
 }
 
 #ntp .wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 26px;
   color: var(--text-tertiary);
   font-family: var(--font-sans);
@@ -1728,6 +1741,14 @@ body {
   font-weight: 600;
   letter-spacing: 0.18em;
   text-transform: uppercase;
+}
+
+#ntp .wordmark-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: block;
+  flex: none;
 }
 
 #ntp .search {

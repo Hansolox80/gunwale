@@ -1,20 +1,20 @@
-﻿; mBrowser Windows Installer (NSIS 3.x + MUI2 + MultiUser)
+﻿; Gunwale Windows Installer (NSIS 3.x + MUI2 + MultiUser)
 ;
 ; Build from repo root:
 ;   makensis packaging\windows\installer.nsi
 ; Or with overrides:
-;   makensis /DVERSION=1.0.0-beta.2 /DVI_VERSION=1.0.0.0 /DBINARY=target\release\mbrowser.exe /DOUTFILE=dist\mbrowser-v1.0.0-beta.2-windows-x64-setup.exe packaging\windows\installer.nsi
+;   makensis /DVERSION=1.0.0-beta.2 /DVI_VERSION=1.0.0.0 /DBINARY=target\release\gunwale.exe /DOUTFILE=dist\gunwale-v1.0.0-beta.2-windows-x64-setup.exe packaging\windows\installer.nsi
 
 Unicode True
 SetCompressor /SOLID lzma
 
-!define APP_NAME "mBrowser"
-!define APP_EXE "mbrowser.exe"
-!define APP_ID "dev.mbrowser.Browser"
-!define APP_PUBLISHER "mBrowser Project"
-!define APP_URL "https://github.com/Hansolox80/mbrowser"
+!define APP_NAME "Gunwale"
+!define APP_EXE "gunwale.exe"
+!define APP_ID "dev.gunwale.Browser"
+!define APP_PUBLISHER "Gunwale Project"
+!define APP_URL "https://github.com/Hansolox80/gunwale"
 !define APP_DESC "A lightweight, minimalist desktop web browser."
-!define PROGID "mBrowserHTML"
+!define PROGID "GunwaleHTML"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
 !ifndef VERSION
@@ -28,21 +28,21 @@ SetCompressor /SOLID lzma
   !define VI_VERSION "${_VI_BASE}.0"
 !endif
 !ifndef BINARY
-  !define BINARY "..\..\target\release\mbrowser.exe"
+  !define BINARY "..\..\target\release\gunwale.exe"
 !endif
 !ifndef ICON_FILE
-  !define ICON_FILE "..\..\assets\icons\mbrowser.ico"
+  !define ICON_FILE "..\..\assets\icons\gunwale.ico"
 !endif
 !ifndef LICENSE_FILE
   !define LICENSE_FILE "..\..\LICENSE"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "..\..\mbrowser-v${VERSION}-windows-x64-setup.exe"
+  !define OUTFILE "..\..\gunwale-v${VERSION}-windows-x64-setup.exe"
 !endif
 
 ; MultiUser configuration:
-;   - Defaults to CurrentUser (%LOCALAPPDATA%\Programs\mBrowser, no admin required).
-;   - Supports AllUsers ($PROGRAMFILES64\mBrowser) when run with elevation or /AllUsers.
+;   - Defaults to CurrentUser (%LOCALAPPDATA%\Programs\Gunwale, no admin required).
+;   - Supports AllUsers ($PROGRAMFILES64\Gunwale) when run with elevation or /AllUsers.
 !define MULTIUSER_EXECUTIONLEVEL Highest
 !define MULTIUSER_MUI
 !define MULTIUSER_INSTALLMODE_COMMANDLINE
@@ -109,13 +109,13 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "${APP_NAME} Installer"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) 2026 The mBrowser Contributors"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) 2026 The Gunwale Contributors"
 VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "FileDescription" "Instalador do ${APP_NAME}"
 VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "LegalCopyright" "Copyright (c) 2026 The mBrowser Contributors"
+VIAddVersionKey /LANG=${LANG_PORTUGUESEBR} "LegalCopyright" "Copyright (c) 2026 The Gunwale Contributors"
 
 ; ---------------------------------------------------------------------------
 ; Localized Strings (English & Português (Brasil))
@@ -166,8 +166,8 @@ LangString ShortUninstallName ${LANG_PORTUGUESEBR} "Desinstalar o ${APP_NAME}"
 LangString UninstConfirmText ${LANG_ENGLISH} "${APP_NAME} will be removed from the following folder. Your browsing data and bookmarks will be kept unless you choose to remove them."
 LangString UninstConfirmText ${LANG_PORTUGUESEBR} "O ${APP_NAME} será removido da pasta abaixo. Seus dados de navegação e favoritos serão mantidos, a menos que você escolha removê-los."
 
-LangString UninstRemoveDataPrompt ${LANG_ENGLISH} "Do you also want to delete your browsing data, bookmarks, and settings?$\r$\n$\r$\nThis will remove:$\r$\n  $APPDATA\mBrowser Project$\r$\n  $LOCALAPPDATA\mBrowser Project$\r$\n$\r$\nSelect No to keep your data for a future reinstall."
-LangString UninstRemoveDataPrompt ${LANG_PORTUGUESEBR} "Deseja também excluir seus dados de navegação, favoritos e configurações?$\r$\n$\r$\nIsso removerá:$\r$\n  $APPDATA\mBrowser Project$\r$\n  $LOCALAPPDATA\mBrowser Project$\r$\n$\r$\nSelecione Não para manter seus dados para uma futura reinstalação."
+LangString UninstRemoveDataPrompt ${LANG_ENGLISH} "Do you also want to delete your browsing data, bookmarks, and settings?$\r$\n$\r$\nThis will remove:$\r$\n  $APPDATA\Gunwale Project$\r$\n  $LOCALAPPDATA\Gunwale Project$\r$\n$\r$\nSelect No to keep your data for a future reinstall."
+LangString UninstRemoveDataPrompt ${LANG_PORTUGUESEBR} "Deseja também excluir seus dados de navegação, favoritos e configurações?$\r$\n$\r$\nIsso removerá:$\r$\n  $APPDATA\Gunwale Project$\r$\n  $LOCALAPPDATA\Gunwale Project$\r$\n$\r$\nSelecione Não para manter seus dados para uma futura reinstalação."
 
 ; ---------------------------------------------------------------------------
 ; Initialization & MultiUser Callbacks
@@ -221,7 +221,7 @@ Section "$(SecCoreTitle)" SecCore
 
   File "/oname=${APP_EXE}" "${BINARY}"
   File "/oname=LICENSE" "${LICENSE_FILE}"
-  File "/oname=mbrowser.ico" "${ICON_FILE}"
+  File "/oname=gunwale.ico" "${ICON_FILE}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -232,7 +232,7 @@ Section "$(SecCoreTitle)" SecCore
   WriteRegStr SHCTX "${UNINST_KEY}" "URLInfoAbout" "${APP_URL}"
   WriteRegStr SHCTX "${UNINST_KEY}" "URLUpdateInfo" "${APP_URL}/releases"
   WriteRegStr SHCTX "${UNINST_KEY}" "HelpLink" "${APP_URL}/issues"
-  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\mbrowser.ico"
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\gunwale.ico"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallMode" "$MultiUser.InstallMode"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallerLanguage" "$LANGUAGE"
@@ -247,13 +247,13 @@ Section "$(SecCoreTitle)" SecCore
 SectionEnd
 
 Section "$(SecDesktopTitle)" SecDesktop
-  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\mbrowser.ico" 0
+  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\gunwale.ico" 0
 SectionEnd
 
 Section "$(SecStartMenuTitle)" SecStartMenu
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\mbrowser.ico" 0
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$MultiUser.InstallMode" "$INSTDIR\mbrowser.ico" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\gunwale.ico" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$MultiUser.InstallMode" "$INSTDIR\gunwale.ico" 0
 SectionEnd
 
 Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
@@ -275,7 +275,7 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   WriteRegStr SHCTX "Software\Clients\StartMenuInternet\${APP_NAME}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
   WriteRegStr SHCTX "Software\Clients\StartMenuInternet\${APP_NAME}\shell\open\command" "" '"$INSTDIR\${APP_EXE}"'
 
-  ; RegisteredApplications entry so Windows Default Apps lists mBrowser
+  ; RegisteredApplications entry so Windows Default Apps lists Gunwale
   WriteRegStr SHCTX "Software\RegisteredApplications" "${APP_NAME}" "Software\Clients\StartMenuInternet\${APP_NAME}\Capabilities"
 
   ; ProgID handler for http/https URLs and HTML documents
@@ -287,7 +287,7 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   WriteRegStr SHCTX "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
   WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
 
-  ; OpenWithProgids entries (adds mBrowser to "Open with" without overriding existing defaults)
+  ; OpenWithProgids entries (adds Gunwale to "Open with" without overriding existing defaults)
   WriteRegNone SHCTX "Software\Classes\.htm\OpenWithProgids" "${PROGID}"
   WriteRegNone SHCTX "Software\Classes\.html\OpenWithProgids" "${PROGID}"
 
@@ -320,7 +320,7 @@ Section "Uninstall"
   ; Remove installed files
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\LICENSE"
-  Delete "$INSTDIR\mbrowser.ico"
+  Delete "$INSTDIR\gunwale.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
@@ -340,8 +340,8 @@ Section "Uninstall"
   SetShellVarContext current
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
   remove_userdata:
-    RMDir /r "$APPDATA\mBrowser Project"
-    RMDir /r "$LOCALAPPDATA\mBrowser Project"
+    RMDir /r "$APPDATA\Gunwale Project"
+    RMDir /r "$LOCALAPPDATA\Gunwale Project"
   restore_context:
     ${If} $MultiUser.InstallMode == "AllUsers"
       SetShellVarContext all

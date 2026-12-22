@@ -251,6 +251,27 @@ select.field option {
   font-size: 18px;
 }
 
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 18px;
+}
+
+.sidebar-logo {
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-brand h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
 .sidebar nav {
   display: flex;
   flex-direction: column;
@@ -459,13 +480,15 @@ select.field option {
   place-items: center;
   margin-bottom: 18px;
   border-radius: var(--radius-lg);
-  background: var(--accent-soft);
-  color: var(--accent);
+  overflow: hidden;
+  background: transparent;
 }
 
-.about-card .logo .icon {
-  width: 22px;
-  height: 22px;
+.about-card .logo .logo-img {
+  width: 44px;
+  height: 44px;
+  display: block;
+  border-radius: var(--radius-lg);
 }
 
 .about-card h1 {
@@ -1896,13 +1919,15 @@ a.row-detail:hover {
   place-items: center;
   margin-bottom: 10px;
   border-radius: var(--radius-lg);
-  background: var(--accent-soft);
-  color: var(--accent);
+  overflow: hidden;
+  background: transparent;
 }
 
-.welcome-logo .icon {
-  width: 20px;
-  height: 20px;
+.welcome-logo .logo-img {
+  width: 40px;
+  height: 40px;
+  display: block;
+  border-radius: var(--radius-lg);
 }
 
 .welcome-header h1,
@@ -2272,6 +2297,11 @@ textarea.code-field {
 .https-card .warn-logo {
   background: rgba(232, 180, 90, 0.16);
   color: var(--warning);
+}
+
+.https-card .warn-logo .icon {
+  width: 22px;
+  height: 22px;
 }
 
 .https-detail {

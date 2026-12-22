@@ -295,7 +295,7 @@ class Browser:
             "XDG_STATE_HOME": str(self.home / "state"),
             "RUST_LOG": "warn",
         })
-        cfg_dir = self.home / "config" / "mbrowser"
+        cfg_dir = self.home / "config" / "gunwale"
         cfg_dir.mkdir(parents=True)
         if session is not None:
             (cfg_dir / "session.json").write_text(json.dumps(session))

@@ -270,7 +270,7 @@ mod tests {
         let blocked_urls = [
             "",
             "not a url",
-            "mbrowser://settings",
+            "gunwale://settings",
             "about:blank",
             "file:///etc/hosts",
             "javascript:alert(1)",

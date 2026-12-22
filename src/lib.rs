@@ -1,7 +1,7 @@
 //! Core library of the browser. The binary (`main.rs`) only wires the event
 //! loop; every module here is usable (and tested) on its own.
 //!
-//! The product name is provisional: see [`branding`].
+//! Product identity constants live in [`branding`].
 
 pub mod adblock;
 pub mod app;

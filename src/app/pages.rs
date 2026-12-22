@@ -67,7 +67,7 @@ fn parse_download_id(id: &str) -> Option<DownloadRef> {
     }
 }
 
-/// Extract the `url` query parameter from `mbrowser://https-warning?url=...`.
+/// Extract the `url` query parameter from `gunwale://https-warning?url=...`.
 fn extract_warning_target(tab_url: &str) -> String {
     let Some((_, query)) = tab_url.split_once('?') else { return String::new() };
     for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {

@@ -310,7 +310,7 @@ impl TempSqliteGuard {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let pid = std::process::id();
-        let base = std::env::temp_dir().join(format!("mbrowser-import-{pid}-{seq}-{nanos}.sqlite"));
+        let base = std::env::temp_dir().join(format!("gunwale-import-{pid}-{seq}-{nanos}.sqlite"));
         let guard =
             Self { wal_path: append_suffix(&base, "-wal"), shm_path: append_suffix(&base, "-shm"), db_path: base };
 

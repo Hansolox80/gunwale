@@ -1,4 +1,4 @@
-! mBrowser built-in Annoyances & Cosmetic Filter list.
+! Gunwale built-in Annoyances & Cosmetic Filter list.
 ! Hand-curated for this project (MIT, like the rest of the code): safe rules
 ! for cookie consent banners, GDPR overlays, newsletter popups and empty ad
 ! containers. Carefully scoped so normal page content and logins keep working.

@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::storage::Store;
 
 /// Prefix shared by every ephemeral private browsing profile directory.
-pub const PRIVATE_DIR_PREFIX: &str = "mbrowser-private-";
+pub const PRIVATE_DIR_PREFIX: &str = "gunwale-private-";
 
 /// Marker file locked exclusively while a [`PrivateProfile`] is live.
 const LOCK_FILE: &str = ".lock";
@@ -214,7 +214,7 @@ pub fn cleanup_orphaned_profiles() -> usize {
     cleanup_orphaned_profiles_in(&std::env::temp_dir())
 }
 
-/// Remove orphaned `mbrowser-private-*` subdirectories inside `base`.
+/// Remove orphaned `gunwale-private-*` subdirectories inside `base`.
 ///
 /// Never follows symlinks, never touches unrelated directories, never removes
 /// profiles owned by the current process PID, and skips profiles whose `.lock`
@@ -256,7 +256,7 @@ pub fn cleanup_orphaned_profiles_in(base: &Path) -> usize {
     removed
 }
 
-/// Parse `<pid>` from `mbrowser-private-<pid>-...`.
+/// Parse `<pid>` from `gunwale-private-<pid>-...`.
 fn parse_profile_pid(dir_name: &str) -> Option<u32> {
     let rest = dir_name.strip_prefix(PRIVATE_DIR_PREFIX)?;
     let pid_part = rest.split('-').next()?;

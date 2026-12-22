@@ -1,6 +1,6 @@
 //! Internal `scheme://` protocol: serves the embedded UI (top bar and internal
 //! pages) straight from the binary, and converts between the URL users see
-//! (`mbrowser://settings`) and the URL each engine actually loads.
+//! (`gunwale://settings`) and the URL each engine actually loads.
 //!
 //! WebView2 (Windows) exposes custom schemes as `https://<scheme>.<host>/`, so
 //! on Windows the load URL differs from the display URL. Everything else in the
@@ -82,7 +82,7 @@ impl InternalPage {
         Self::ALL.into_iter().find(|p| p.host().eq_ignore_ascii_case(host))
     }
 
-    /// `mbrowser://settings` style URL shown to the user.
+    /// `gunwale://settings` style URL shown to the user.
     pub fn display_url(self) -> String {
         format!("{PROTOCOL_SCHEME}://{}", self.host())
     }
@@ -104,7 +104,7 @@ fn load_url_for(host: &str, path: &str) -> String {
 }
 
 /// Parse either URL form into `(host, path-with-query)`.
-/// Accepts `mbrowser://host/path` and the WebView2 form `http(s)://mbrowser.host/path`.
+/// Accepts `gunwale://host/path` and the WebView2 form `http(s)://gunwale.host/path`.
 fn split_internal(url: &str) -> Option<(String, String)> {
     let lower = url.to_ascii_lowercase();
     let scheme_prefix = format!("{PROTOCOL_SCHEME}://");
@@ -133,6 +133,9 @@ fn split_internal(url: &str) -> Option<(String, String)> {
 
 /// Host serving cached favicons: `<scheme>://favicon/<key>`.
 pub const FAVICON_HOST: &str = "favicon";
+
+/// Host serving embedded static UI images: `<scheme>://assets/logo-32.png`.
+pub const ASSETS_HOST: &str = "assets";
 
 /// Host serving the optional local New Tab wallpaper image.
 pub const WALLPAPER_HOST: &str = "wallpaper";
@@ -163,7 +166,8 @@ fn wallpaper_origin() -> String {
 pub fn loads_in_internal_view(url: &str) -> bool {
     is_internal(url)
         && !matches!(page_of(url), Some(InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab))
-        && split_internal(url).is_some_and(|(host, _)| host != FAVICON_HOST && host != WALLPAPER_HOST)
+        && split_internal(url)
+            .is_some_and(|(host, _)| host != FAVICON_HOST && host != WALLPAPER_HOST && host != ASSETS_HOST)
 }
 
 /// Which internal page (if any) a URL points to, in either form.
@@ -232,6 +236,32 @@ const PASSWORDS_JS: &str = include_str!("../ui/pages/passwords.js");
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
+const PNG: &str = "image/png";
+
+const LOGO_32_PNG: &[u8] = include_bytes!("../assets/icons/logo-32.png");
+const LOGO_64_PNG: &[u8] = include_bytes!("../assets/icons/logo-64.png");
+
+fn static_image(path: &str) -> Option<&'static [u8]> {
+    match path {
+        "/assets/logo-32.png" | "/logo-32.png" => Some(LOGO_32_PNG),
+        "/assets/logo-64.png" | "/logo-64.png" => Some(LOGO_64_PNG),
+        _ => None,
+    }
+}
+
+fn respond_immutable_png(bytes: &'static [u8]) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, PNG)
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Referrer-Policy", "no-referrer")
+        .body(Cow::Borrowed(bytes))
+        .unwrap_or_else(|e| {
+            tracing::error!("failed to build immutable image response: {e}");
+            Response::new(Cow::Borrowed(&b""[..]))
+        })
+}
 
 /// Content Security Policy for every internal document: no inline scripts, no
 /// remote code, and no framing by other origins (blocks clickjacking).
@@ -325,6 +355,18 @@ pub fn handle(request: &Request<Vec<u8>>, lang: &str) -> Response<Cow<'static, [
     let Some((host, path)) = split_internal(&uri) else {
         return respond(StatusCode::BAD_REQUEST, HTML, Cow::Borrowed(NOT_FOUND_HTML));
     };
+    let clean_path = path.split(['?', '#']).next().unwrap_or("/");
+    if host == ASSETS_HOST {
+        return match static_image(clean_path) {
+            Some(bytes) => respond_immutable_png(bytes),
+            None => respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed("")),
+        };
+    }
+    if clean_path.starts_with("/assets/")
+        && let Some(bytes) = static_image(clean_path)
+    {
+        return respond_immutable_png(bytes);
+    }
     match asset(InternalPage::from_host(&host), &path, lang) {
         Some((body, mime)) => respond(StatusCode::OK, mime, body),
         None => respond(StatusCode::NOT_FOUND, HTML, Cow::Borrowed(NOT_FOUND_HTML)),
@@ -442,6 +484,16 @@ mod tests {
         assert_eq!(get(&load_url_for("settings", "/app.js")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("chrome", "/settings.js")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("history", "/overlay.js")).status(), StatusCode::NOT_FOUND);
+        // Embedded brand icons are served immutably via both assets host and /assets/*.
+        for url in [load_url_for(ASSETS_HOST, "/logo-32.png"), load_url_for("about", "/assets/logo-64.png")] {
+            let res = get(&url);
+            assert_eq!(res.status(), StatusCode::OK, "{url}");
+            assert_eq!(res.headers()[header::CONTENT_TYPE], PNG);
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+            assert!(!res.body().is_empty());
+        }
+        assert_eq!(get(&load_url_for(ASSETS_HOST, "/nope.png")).status(), StatusCode::NOT_FOUND);
+        assert!(!loads_in_internal_view(&s("://assets/logo-32.png")));
         // The New Tab page is drawn by the top bar: nothing to load in a tab.
         assert_eq!(get(&load_url_for("newtab", "/")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("nope", "/")).status(), StatusCode::NOT_FOUND);

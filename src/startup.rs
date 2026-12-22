@@ -349,30 +349,30 @@ mod tests {
 
     #[test]
     fn linux_autostart_desktop_formatting() {
-        let content = format_linux_autostart_desktop("/usr/local/bin/mbrowser");
+        let content = format_linux_autostart_desktop("/usr/local/bin/gunwale");
         assert!(content.starts_with("[Desktop Entry]\n"));
         assert!(content.contains(&format!("Name={}\n", branding::APP_NAME)));
         assert!(content.contains(&format!("Icon={}\n", branding::APP_ID)));
-        assert!(content.contains("Exec=\"/usr/local/bin/mbrowser\"\n"));
+        assert!(content.contains("Exec=\"/usr/local/bin/gunwale\"\n"));
         assert!(content.contains("X-GNOME-Autostart-enabled=true\n"));
 
         // Escapes quotes, dollar signs, and strips newlines.
-        let tricky = format_linux_autostart_desktop("/opt/my \"app\"/$HOME\n/mbrowser");
-        assert!(tricky.contains(r#"Exec="/opt/my \"app\"/\$HOME/mbrowser""#));
-        assert!(!tricky.contains("Exec=\"/opt/my \"app\"/$HOME\n/mbrowser\""));
+        let tricky = format_linux_autostart_desktop("/opt/my \"app\"/$HOME\n/gunwale");
+        assert!(tricky.contains(r#"Exec="/opt/my \"app\"/\$HOME/gunwale""#));
+        assert!(!tricky.contains("Exec=\"/opt/my \"app\"/$HOME\n/gunwale\""));
     }
 
     #[test]
     fn macos_launch_agent_plist_formatting() {
-        let content = format_macos_launch_agent_plist("/Applications/mBrowser.app/Contents/MacOS/mbrowser");
+        let content = format_macos_launch_agent_plist("/Applications/Gunwale.app/Contents/MacOS/gunwale");
         assert!(content.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
         assert!(content.contains(&format!("<string>{}</string>", branding::APP_ID)));
-        assert!(content.contains("<string>/Applications/mBrowser.app/Contents/MacOS/mbrowser</string>"));
+        assert!(content.contains("<string>/Applications/Gunwale.app/Contents/MacOS/gunwale</string>"));
         assert!(content.contains("<key>RunAtLoad</key>"));
         assert!(content.contains("<true/>"));
 
         // Escapes XML metacharacters.
-        let tricky = format_macos_launch_agent_plist("/Users/a&b/<app>/mbrowser");
-        assert!(tricky.contains("<string>/Users/a&amp;b/&lt;app&gt;/mbrowser</string>"));
+        let tricky = format_macos_launch_agent_plist("/Users/a&b/<app>/gunwale");
+        assert!(tricky.contains("<string>/Users/a&amp;b/&lt;app&gt;/gunwale</string>"));
     }
 }

@@ -151,7 +151,7 @@ pub fn normalize_url(text: &str) -> Option<String> {
 }
 
 fn normalize_internal(text: &str) -> Option<String> {
-    // Accept `mbrowser://settings`, `mbrowser:settings`, `MBROWSER://About/`.
+    // Accept `gunwale://settings`, `gunwale:settings`, `GUNWALE://About/`.
     let after = &text[PROTOCOL_SCHEME.len() + 1..];
     let after = after.trim_start_matches('/');
     let host: String = after.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();

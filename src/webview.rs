@@ -44,12 +44,12 @@ use crate::storage::{Job, StorageHandle};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
 
 const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/mbrowser-32.png");
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/gunwale-48.png");
 
 /// The overlay is dropped after being hidden for this long.
 const OVERLAY_IDLE: Duration = Duration::from_secs(60);
 
-/// Decode the embedded 32x32 PNG window icon once (490 bytes compressed).
+/// Decode the embedded 48x48 rounded-square PNG window icon once (< 1 KB compressed).
 fn window_icon() -> Option<Icon> {
     static DECODED: OnceLock<Option<(Vec<u8>, u32, u32)>> = OnceLock::new();
     let cached = DECODED.get_or_init(|| {

@@ -1142,6 +1142,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "gunwale"
+version = "1.0.0-beta.2"
+dependencies = [
+ "adblock",
+ "aes-gcm",
+ "base64 0.22.1",
+ "block2",
+ "directories",
+ "gtk",
+ "image",
+ "muda",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "percent-encoding",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tao",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "url",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "windows-sys 0.60.2",
+ "wry",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1529,40 +1563,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
-]
-
-[[package]]
-name = "mbrowser"
-version = "1.0.0-beta.2"
-dependencies = [
- "adblock",
- "aes-gcm",
- "base64 0.22.1",
- "block2",
- "directories",
- "gtk",
- "image",
- "muda",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-web-kit",
- "percent-encoding",
- "rusqlite",
- "serde",
- "serde_json",
- "tao",
- "tempfile",
- "tracing",
- "tracing-subscriber",
- "ureq",
- "url",
- "webkit2gtk",
- "webview2-com",
- "windows",
- "windows-core",
- "windows-sys 0.60.2",
- "wry",
 ]
 
 [[package]]

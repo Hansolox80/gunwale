@@ -2,7 +2,7 @@
 //!
 //! * Zero RAM / zero I/O cost when unused: [`UserScriptStore::load_lazy`] returns
 //!   an empty store immediately if `userscripts.json` does not exist on disk.
-//! * Never runs on internal (`mbrowser://`), `about:`, `file:`, `data:`, or
+//! * Never runs on internal (`gunwale://`), `about:`, `file:`, `data:`, or
 //!   `javascript:` pages — only `http://` and `https://` websites.
 //! * Generated injection scripts run strictly in page context with zero
 //!   references to any browser IPC bridge or secret token.
