@@ -127,6 +127,7 @@ pub fn format_windows_run_command(exe_path: &str) -> String {
 
 /// Whether a Windows `StartupApproved\Run` binary value marks an entry as disabled.
 /// Windows stores an odd first byte (e.g. `0x03`) when disabled and even (e.g. `0x02`) when enabled.
+#[cfg(any(windows, test))]
 fn is_startup_approved_disabled_bytes(data: &[u8]) -> bool {
     data.first().is_some_and(|&b| (b & 0x01) != 0)
 }

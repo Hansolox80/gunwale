@@ -534,17 +534,17 @@ pub fn current_process_ram_bytes() -> u64 {
 pub fn current_process_ram_bytes() -> u64 {
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("VmRSS:") {
-                if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
-                    return kb.saturating_mul(1024);
-                }
+            if let Some(rest) = line.strip_prefix("VmRSS:")
+                && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
+            {
+                return kb.saturating_mul(1024);
             }
         }
     }
-    if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-        if let Some(pages) = statm.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()) {
-            return pages.saturating_mul(4096);
-        }
+    if let Ok(statm) = std::fs::read_to_string("/proc/self/statm")
+        && let Some(pages) = statm.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok())
+    {
+        return pages.saturating_mul(4096);
     }
     0
 }
