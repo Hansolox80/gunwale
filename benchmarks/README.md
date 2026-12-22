@@ -48,6 +48,8 @@ python3 benchmarks/compare.py benchmarks/results/phase1-linux-hwaccel-on.json \
 
 Useful switches of `bench.py`: `--hwaccel on|off`, `--adblock on|off`,
 `--skip startup,tabs,pageload`, `--runs N`, `--settle SECONDS`.
+`MB_PROFILE_DIR=<folder>` moves all browser data into one folder, for a clean profile per run.
+`compare_browsers.py` (Linux) measures Chromium-based browsers with the same PSS method.
 `MB_CACHE_MODEL=viewer|browser|document` selects the WebKitGTK cache model
 (see CLAUDE.md, "Memory").
 
