@@ -124,7 +124,10 @@
     if (!c) return;
     if (!c.appearance) c.appearance = {};
     if (!c.privacy) c.privacy = {};
-    if (!c.adblock) c.adblock = { enabled: c.privacy.adBlocker !== false };
+    if (!c.adblock) c.adblock = { enabled: c.privacy.adBlocker !== false, tier: "standard" };
+    if (!c.adblock.tier) c.adblock.tier = "standard";
+    if (!c.downloads) c.downloads = { accelerated: true, accelConnections: "auto" };
+    if (typeof c.downloads.accelerated !== "boolean") c.downloads.accelerated = true;
     if (!c.performance) c.performance = { memorySaver: true, sleepAfter: "15m" };
     if (!c.performance.energySaver) c.performance.energySaver = { mode: "off", showToolbarIndicator: true };
   }
@@ -170,6 +173,83 @@
     ];
   }
 
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgEl(tag, attrs) {
+    var el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        el.setAttribute(k, String(attrs[k]));
+      });
+    }
+    return el;
+  }
+
+  function createFlagSvg(code) {
+    var svg = svgEl("svg", {
+      class: "welcome-flag",
+      viewBox: "0 0 20 14",
+      width: 20,
+      height: 14,
+      "aria-hidden": "true",
+    });
+
+    if (code === "en") {
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 20, height: 14, rx: 2, fill: "#f4f6fa" }));
+      for (var s = 0; s < 7; s++) {
+        svg.appendChild(svgEl("rect", { x: 0, y: s * 2, width: 20, height: 1.05, fill: "#d63b47" }));
+      }
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 9, height: 7.5, fill: "#1f3c88" }));
+      var stars = [
+        [2, 2], [4.5, 2], [7, 2],
+        [3.2, 3.8], [5.8, 3.8],
+        [2, 5.6], [4.5, 5.6], [7, 5.6],
+      ];
+      stars.forEach(function (pt) {
+        svg.appendChild(svgEl("circle", { cx: pt[0], cy: pt[1], r: 0.52, fill: "#ffffff" }));
+      });
+      return svg;
+    }
+
+    if (code === "pt-BR") {
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 20, height: 14, rx: 2, fill: "#1b9e4b" }));
+      svg.appendChild(svgEl("polygon", { points: "10,2 18,7 10,12 2,7", fill: "#facc15" }));
+      svg.appendChild(svgEl("circle", { cx: 10, cy: 7, r: 2.9, fill: "#1d4ed8" }));
+      svg.appendChild(svgEl("path", {
+        d: "M7.4 6.5c1.7-.7 3.7-.5 5.2.6",
+        fill: "none",
+        stroke: "#ffffff",
+        "stroke-width": "0.85",
+        "stroke-linecap": "round",
+      }));
+      return svg;
+    }
+
+    svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 20, height: 14, rx: 2, fill: "#242b38" }));
+    svg.appendChild(svgEl("circle", { cx: 10, cy: 7, r: 4.2, fill: "none", stroke: "#8b94a5", "stroke-width": "1.1" }));
+    svg.appendChild(svgEl("path", { d: "M6 7h8M10 2.8v8.4", fill: "none", stroke: "#8b94a5", "stroke-width": "1" }));
+    return svg;
+  }
+
+  function createCheckSvg() {
+    var svg = svgEl("svg", {
+      class: "welcome-lang-check",
+      viewBox: "0 0 16 16",
+      width: 15,
+      height: 15,
+      "aria-hidden": "true",
+    });
+    svg.appendChild(svgEl("path", {
+      d: "M3.2 8.4 6.4 11.6 12.8 4.8",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    }));
+    return svg;
+  }
+
   function renderLanguages() {
     var grid = $("w-lang-grid");
     grid.textContent = "";
@@ -178,14 +258,21 @@
       var btn = document.createElement("button");
       btn.type = "button";
       var on = item.code === current;
-      btn.className = "welcome-choice" + (on ? " selected" : "");
+      btn.className = "welcome-choice welcome-lang-card" + (on ? " selected" : "");
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", on ? "true" : "false");
+
+      var main = document.createElement("span");
+      main.className = "welcome-lang-main";
+      main.appendChild(createFlagSvg(item.code));
 
       var title = document.createElement("span");
       title.className = "welcome-choice-title";
       title.textContent = item.name;
-      btn.appendChild(title);
+      main.appendChild(title);
+
+      btn.appendChild(main);
+      btn.appendChild(createCheckSvg());
 
       btn.addEventListener("click", function () {
         if (!config) return;
@@ -201,6 +288,65 @@
   // Step 2: Themes, Accents & Layout
   // ------------------------------------------------------------------
 
+  function createMiniThemePreview(id) {
+    var preview = document.createElement("span");
+    preview.className = "theme-preview";
+    preview.setAttribute("data-theme-preview", id);
+    preview.setAttribute("aria-hidden", "true");
+
+    var tabs = document.createElement("span");
+    tabs.className = "tp-tabs";
+
+    var dots = document.createElement("span");
+    dots.className = "tp-dots";
+    dots.appendChild(document.createElement("i"));
+    dots.appendChild(document.createElement("i"));
+    dots.appendChild(document.createElement("i"));
+
+    var tab = document.createElement("span");
+    tab.className = "tp-tab";
+    var tabIcon = document.createElement("span");
+    tabIcon.className = "tp-tab-icon";
+    var tabBar = document.createElement("span");
+    tabBar.className = "tp-tab-bar";
+    var tabX = document.createElement("span");
+    tabX.className = "tp-tab-x";
+    tab.appendChild(tabIcon);
+    tab.appendChild(tabBar);
+    tab.appendChild(tabX);
+
+    var plus = document.createElement("span");
+    plus.className = "tp-plus";
+
+    tabs.appendChild(dots);
+    tabs.appendChild(tab);
+    tabs.appendChild(plus);
+
+    var nav = document.createElement("span");
+    nav.className = "tp-nav";
+
+    var arrows = document.createElement("span");
+    arrows.className = "tp-arrows";
+    arrows.appendChild(document.createElement("i"));
+    arrows.appendChild(document.createElement("i"));
+
+    var omni = document.createElement("span");
+    omni.className = "tp-omni";
+
+    var tools = document.createElement("span");
+    tools.className = "tp-tools";
+    tools.appendChild(document.createElement("i"));
+    tools.appendChild(document.createElement("i"));
+
+    nav.appendChild(arrows);
+    nav.appendChild(omni);
+    nav.appendChild(tools);
+
+    preview.appendChild(tabs);
+    preview.appendChild(nav);
+    return preview;
+  }
+
   function buildThemeGrid() {
     var grid = $("w-theme-grid");
     grid.textContent = "";
@@ -212,17 +358,7 @@
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", "false");
 
-      var preview = document.createElement("span");
-      preview.className = "theme-preview";
-      preview.setAttribute("data-theme-preview", id);
-      preview.setAttribute("aria-hidden", "true");
-      var bar = document.createElement("span");
-      bar.className = "theme-preview-bar";
-      var body = document.createElement("span");
-      body.className = "theme-preview-body";
-      body.appendChild(document.createElement("span"));
-      preview.appendChild(bar);
-      preview.appendChild(body);
+      var preview = createMiniThemePreview(id);
 
       var name = document.createElement("span");
       name.className = "theme-name";
@@ -315,6 +451,22 @@
     var on = !!e.target.checked;
     config.adblock.enabled = on;
     config.privacy.adBlocker = on;
+    renderPrivacyAndPerf();
+    saveConfig();
+  });
+  document.querySelectorAll("#w-adblock-tier .welcome-tier-card").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!config || config.adblock.enabled === false) return;
+      var tier = btn.dataset.tier;
+      if (tier !== "compact" && tier !== "standard" && tier !== "full") return;
+      config.adblock.tier = tier;
+      renderPrivacyAndPerf();
+      saveConfig();
+    });
+  });
+  $("w-dl-accel").addEventListener("change", function (e) {
+    if (!config) return;
+    config.downloads.accelerated = !!e.target.checked;
     saveConfig();
   });
   $("w-sleep-after").addEventListener("change", function (e) {
@@ -356,7 +508,19 @@
     $("w-priv-standard").setAttribute("aria-checked", !isStrict ? "true" : "false");
     $("w-priv-strict").classList.toggle("selected", isStrict);
     $("w-priv-strict").setAttribute("aria-checked", isStrict ? "true" : "false");
-    $("w-adblock").checked = config.adblock.enabled !== false;
+    var adblockOn = config.adblock.enabled !== false;
+    $("w-adblock").checked = adblockOn;
+    var tier = config.adblock.tier || "standard";
+    var tierWrap = $("w-adblock-tier-wrap");
+    if (tierWrap) tierWrap.classList.toggle("disabled", !adblockOn);
+    document.querySelectorAll("#w-adblock-tier .welcome-tier-card").forEach(function (btn) {
+      var on = btn.dataset.tier === tier;
+      btn.classList.toggle("selected", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+      btn.disabled = !adblockOn;
+    });
+    var dlAccel = $("w-dl-accel");
+    if (dlAccel) dlAccel.checked = !config.downloads || config.downloads.accelerated !== false;
     var sa = config.performance.memorySaver === false ? "never" : (config.performance.sleepAfter || "15m");
     $("w-sleep-after").value = sa === "10m" ? "15m" : sa;
   }

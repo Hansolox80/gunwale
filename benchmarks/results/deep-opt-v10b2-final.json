@@ -1,0 +1,718 @@
+{
+    "label":  "deep-opt-v10b2-final",
+    "date":  "2026-12-22 15:50:54",
+    "binary_bytes":  8067584,
+    "binary_mb":  7.69,
+    "assets":  {
+                   "ui\\chrome":  {
+                                      "bytes":  179834,
+                                      "kb":  175.62
+                                  },
+                   "ui\\pages":  {
+                                     "bytes":  547109,
+                                     "kb":  534.29
+                                 },
+                   "ui\\shared":  {
+                                      "bytes":  45258,
+                                      "kb":  44.2
+                                  },
+                   "ui\\overlay":  {
+                                       "bytes":  129792,
+                                       "kb":  126.75
+                                   },
+                   "ui\\locales":  {
+                                       "bytes":  111940,
+                                       "kb":  109.32
+                                   },
+                   "assets\\icons":  {
+                                         "bytes":  34824,
+                                         "kb":  34.01
+                                     },
+                   "filters":  {
+                                   "bytes":  11127,
+                                   "kb":  10.87
+                               },
+                   "ui_total":  {
+                                    "bytes":  1013933,
+                                    "kb":  990.17
+                                }
+               },
+    "cold_start":  {
+                       "window_ms":  246,
+                       "top_bar_ms":  1385,
+                       "runs":  [
+                                    {
+                                        "window_ms":  231,
+                                        "top_bar_ms":  1385
+                                    },
+                                    {
+                                        "window_ms":  246,
+                                        "top_bar_ms":  1307
+                                    },
+                                    {
+                                        "window_ms":  261,
+                                        "top_bar_ms":  1416
+                                    }
+                                ]
+                   },
+    "navigation":  {
+                       "simple.html":  {
+                                           "dcl_ms":  127.8,
+                                           "load_ms":  129.3,
+                                           "resources":  10,
+                                           "runs_dcl":  [
+                                                            140.6,
+                                                            127.8,
+                                                            123
+                                                        ],
+                                           "runs_load":  [
+                                                             142.7,
+                                                             129.3,
+                                                             124.5
+                                                         ]
+                                       },
+                       "heavy.html":  {
+                                          "dcl_ms":  161.6,
+                                          "load_ms":  583.5,
+                                          "resources":  39,
+                                          "runs_dcl":  [
+                                                           152.3,
+                                                           179.1,
+                                                           161.6
+                                                       ],
+                                          "runs_load":  [
+                                                            556.6,
+                                                            583.5,
+                                                            608.6
+                                                        ]
+                                      }
+                   },
+    "idle_0_tabs":  {
+                        "memory":  {
+                                       "processes":  7,
+                                       "browser_private_mb":  4.05,
+                                       "engine_private_mb":  98.93,
+                                       "private_mb":  102.98,
+                                       "working_set_mb":  361.66,
+                                       "private_bytes_mb":  160.71,
+                                       "commit_size_mb":  160.56,
+                                       "breakdown":  [
+                                                         {
+                                                             "pid":  36848,
+                                                             "name":  "gunwale.exe",
+                                                             "role":  "browser-rust",
+                                                             "working_set_private_mb":  4.05,
+                                                             "working_set_mb":  27.66,
+                                                             "private_bytes_mb":  5.21,
+                                                             "commit_size_mb":  5.21
+                                                         },
+                                                         {
+                                                             "pid":  9896,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "webview2-manager",
+                                                             "working_set_private_mb":  21.96,
+                                                             "working_set_mb":  106.74,
+                                                             "private_bytes_mb":  29.71,
+                                                             "commit_size_mb":  29.71
+                                                         },
+                                                         {
+                                                             "pid":  25776,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "crashpad",
+                                                             "working_set_private_mb":  2.11,
+                                                             "working_set_mb":  12.77,
+                                                             "private_bytes_mb":  3.26,
+                                                             "commit_size_mb":  3.26
+                                                         },
+                                                         {
+                                                             "pid":  33168,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "gpu-process",
+                                                             "working_set_private_mb":  49.69,
+                                                             "working_set_mb":  96.29,
+                                                             "private_bytes_mb":  77.52,
+                                                             "commit_size_mb":  77.52
+                                                         },
+                                                         {
+                                                             "pid":  28012,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "utility-network",
+                                                             "working_set_private_mb":  5.82,
+                                                             "working_set_mb":  35.46,
+                                                             "private_bytes_mb":  10.81,
+                                                             "commit_size_mb":  10.66
+                                                         },
+                                                         {
+                                                             "pid":  38476,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "utility-storage",
+                                                             "working_set_private_mb":  2.75,
+                                                             "working_set_mb":  19.41,
+                                                             "private_bytes_mb":  7.16,
+                                                             "commit_size_mb":  7.16
+                                                         },
+                                                         {
+                                                             "pid":  32240,
+                                                             "name":  "msedgewebview2.exe",
+                                                             "role":  "renderer",
+                                                             "working_set_private_mb":  16.59,
+                                                             "working_set_mb":  63.32,
+                                                             "private_bytes_mb":  27.04,
+                                                             "commit_size_mb":  27.04
+                                                         }
+                                                     ]
+                                   },
+                        "cpu_gpu":  {
+                                        "seconds":  19.75,
+                                        "total_cpu_pct":  0.13,
+                                        "browser_cpu_pct":  0.08,
+                                        "gpu_util_pct":  0,
+                                        "gpu_dedicated_mb":  0
+                                    }
+                    },
+    "active_5_tabs":  {
+                          "loaded":  "5/5",
+                          "memory":  {
+                                         "processes":  12,
+                                         "browser_private_mb":  5.3,
+                                         "engine_private_mb":  235.29,
+                                         "private_mb":  240.59,
+                                         "working_set_mb":  545.03,
+                                         "private_bytes_mb":  381.83,
+                                         "commit_size_mb":  381.35,
+                                         "breakdown":  [
+                                                           {
+                                                               "pid":  38428,
+                                                               "name":  "gunwale.exe",
+                                                               "role":  "browser-rust",
+                                                               "working_set_private_mb":  5.3,
+                                                               "working_set_mb":  30.04,
+                                                               "private_bytes_mb":  6.48,
+                                                               "commit_size_mb":  6.48
+                                                           },
+                                                           {
+                                                               "pid":  14592,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "webview2-manager",
+                                                               "working_set_private_mb":  31.01,
+                                                               "working_set_mb":  115.33,
+                                                               "private_bytes_mb":  39.7,
+                                                               "commit_size_mb":  39.7
+                                                           },
+                                                           {
+                                                               "pid":  36136,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "crashpad",
+                                                               "working_set_private_mb":  2.12,
+                                                               "working_set_mb":  12.78,
+                                                               "private_bytes_mb":  3.28,
+                                                               "commit_size_mb":  3.28
+                                                           },
+                                                           {
+                                                               "pid":  25916,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "gpu-process",
+                                                               "working_set_private_mb":  93.96,
+                                                               "working_set_mb":  140.98,
+                                                               "private_bytes_mb":  121.82,
+                                                               "commit_size_mb":  121.82
+                                                           },
+                                                           {
+                                                               "pid":  36012,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "utility-network",
+                                                               "working_set_private_mb":  8.12,
+                                                               "working_set_mb":  40.86,
+                                                               "private_bytes_mb":  13.29,
+                                                               "commit_size_mb":  13.29
+                                                           },
+                                                           {
+                                                               "pid":  33284,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "utility-storage",
+                                                               "working_set_private_mb":  2.84,
+                                                               "working_set_mb":  19.54,
+                                                               "private_bytes_mb":  7.25,
+                                                               "commit_size_mb":  7.25
+                                                           },
+                                                           {
+                                                               "pid":  26316,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  24.52,
+                                                               "working_set_mb":  72.72,
+                                                               "private_bytes_mb":  34.64,
+                                                               "commit_size_mb":  34.64
+                                                           },
+                                                           {
+                                                               "pid":  37996,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  17.66,
+                                                               "working_set_mb":  32.08,
+                                                               "private_bytes_mb":  32.61,
+                                                               "commit_size_mb":  32.61
+                                                           },
+                                                           {
+                                                               "pid":  7308,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  13.95,
+                                                               "working_set_mb":  19.95,
+                                                               "private_bytes_mb":  30.79,
+                                                               "commit_size_mb":  30.31
+                                                           },
+                                                           {
+                                                               "pid":  37496,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  13.93,
+                                                               "working_set_mb":  20.25,
+                                                               "private_bytes_mb":  30.99,
+                                                               "commit_size_mb":  30.99
+                                                           },
+                                                           {
+                                                               "pid":  19988,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  13.82,
+                                                               "working_set_mb":  21.03,
+                                                               "private_bytes_mb":  30.64,
+                                                               "commit_size_mb":  30.64
+                                                           },
+                                                           {
+                                                               "pid":  10608,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  13.34,
+                                                               "working_set_mb":  19.47,
+                                                               "private_bytes_mb":  30.34,
+                                                               "commit_size_mb":  30.34
+                                                           }
+                                                       ]
+                                     },
+                          "idle_cg":  {
+                                          "seconds":  24.36,
+                                          "total_cpu_pct":  0.18,
+                                          "browser_cpu_pct":  0.05,
+                                          "gpu_util_pct":  0,
+                                          "gpu_dedicated_mb":  0
+                                      },
+                          "switch_cg":  {
+                                            "seconds":  22.53,
+                                            "total_cpu_pct":  0.15,
+                                            "browser_cpu_pct":  0.01,
+                                            "gpu_util_pct":  0,
+                                            "gpu_dedicated_mb":  0
+                                        },
+                          "avg_switch_ms":  56.83,
+                          "scroll_cg":  {
+                                            "seconds":  18.47,
+                                            "total_cpu_pct":  0.05,
+                                            "browser_cpu_pct":  0,
+                                            "gpu_util_pct":  0,
+                                            "gpu_dedicated_mb":  0
+                                        }
+                      },
+    "active_10_tabs":  {
+                           "loaded":  "10/10",
+                           "memory":  {
+                                          "processes":  17,
+                                          "browser_private_mb":  6.02,
+                                          "engine_private_mb":  347.93,
+                                          "private_mb":  353.95,
+                                          "working_set_mb":  696.18,
+                                          "private_bytes_mb":  583.64,
+                                          "commit_size_mb":  583.65,
+                                          "breakdown":  [
+                                                            {
+                                                                "pid":  27088,
+                                                                "name":  "gunwale.exe",
+                                                                "role":  "browser-rust",
+                                                                "working_set_private_mb":  6.02,
+                                                                "working_set_mb":  30.88,
+                                                                "private_bytes_mb":  7.23,
+                                                                "commit_size_mb":  7.23
+                                                            },
+                                                            {
+                                                                "pid":  38172,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "webview2-manager",
+                                                                "working_set_private_mb":  38.78,
+                                                                "working_set_mb":  124.13,
+                                                                "private_bytes_mb":  47.64,
+                                                                "commit_size_mb":  47.65
+                                                            },
+                                                            {
+                                                                "pid":  18548,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "crashpad",
+                                                                "working_set_private_mb":  2.14,
+                                                                "working_set_mb":  12.79,
+                                                                "private_bytes_mb":  3.29,
+                                                                "commit_size_mb":  3.29
+                                                            },
+                                                            {
+                                                                "pid":  4668,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "gpu-process",
+                                                                "working_set_private_mb":  125.62,
+                                                                "working_set_mb":  173.09,
+                                                                "private_bytes_mb":  153.9,
+                                                                "commit_size_mb":  153.91
+                                                            },
+                                                            {
+                                                                "pid":  17496,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "utility-network",
+                                                                "working_set_private_mb":  8.66,
+                                                                "working_set_mb":  41.49,
+                                                                "private_bytes_mb":  13.89,
+                                                                "commit_size_mb":  13.89
+                                                            },
+                                                            {
+                                                                "pid":  36836,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "utility-storage",
+                                                                "working_set_private_mb":  2.96,
+                                                                "working_set_mb":  19.7,
+                                                                "private_bytes_mb":  7.37,
+                                                                "commit_size_mb":  7.37
+                                                            },
+                                                            {
+                                                                "pid":  12748,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  28.48,
+                                                                "working_set_mb":  77.91,
+                                                                "private_bytes_mb":  38.62,
+                                                                "commit_size_mb":  38.62
+                                                            },
+                                                            {
+                                                                "pid":  24756,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  18.17,
+                                                                "working_set_mb":  32.81,
+                                                                "private_bytes_mb":  33.39,
+                                                                "commit_size_mb":  33.39
+                                                            },
+                                                            {
+                                                                "pid":  25280,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.53,
+                                                                "working_set_mb":  20.27,
+                                                                "private_bytes_mb":  30.22,
+                                                                "commit_size_mb":  30.22
+                                                            },
+                                                            {
+                                                                "pid":  37288,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.46,
+                                                                "working_set_mb":  20.02,
+                                                                "private_bytes_mb":  30.03,
+                                                                "commit_size_mb":  30.03
+                                                            },
+                                                            {
+                                                                "pid":  35936,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.38,
+                                                                "working_set_mb":  19.96,
+                                                                "private_bytes_mb":  29.99,
+                                                                "commit_size_mb":  29.99
+                                                            },
+                                                            {
+                                                                "pid":  28948,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  14.23,
+                                                                "working_set_mb":  21.81,
+                                                                "private_bytes_mb":  30.75,
+                                                                "commit_size_mb":  30.75
+                                                            },
+                                                            {
+                                                                "pid":  33944,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.77,
+                                                                "working_set_mb":  20.38,
+                                                                "private_bytes_mb":  33.06,
+                                                                "commit_size_mb":  33.06
+                                                            },
+                                                            {
+                                                                "pid":  22120,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.68,
+                                                                "working_set_mb":  20.28,
+                                                                "private_bytes_mb":  30.33,
+                                                                "commit_size_mb":  30.33
+                                                            },
+                                                            {
+                                                                "pid":  32488,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.61,
+                                                                "working_set_mb":  20.2,
+                                                                "private_bytes_mb":  30.48,
+                                                                "commit_size_mb":  30.48
+                                                            },
+                                                            {
+                                                                "pid":  35760,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.7,
+                                                                "working_set_mb":  20.16,
+                                                                "private_bytes_mb":  30.55,
+                                                                "commit_size_mb":  30.55
+                                                            },
+                                                            {
+                                                                "pid":  38384,
+                                                                "name":  "msedgewebview2.exe",
+                                                                "role":  "renderer",
+                                                                "working_set_private_mb":  13.78,
+                                                                "working_set_mb":  20.29,
+                                                                "private_bytes_mb":  32.9,
+                                                                "commit_size_mb":  32.9
+                                                            }
+                                                        ]
+                                      },
+                           "after_sleep_now":  {
+                                                   "processes":  8,
+                                                   "browser_private_mb":  7.88,
+                                                   "engine_private_mb":  218.77,
+                                                   "private_mb":  226.64,
+                                                   "working_set_mb":  512.8,
+                                                   "private_bytes_mb":  301.47,
+                                                   "commit_size_mb":  301.47,
+                                                   "breakdown":  [
+                                                                     {
+                                                                         "pid":  27088,
+                                                                         "name":  "gunwale.exe",
+                                                                         "role":  "browser-rust",
+                                                                         "working_set_private_mb":  7.88,
+                                                                         "working_set_mb":  35.59,
+                                                                         "private_bytes_mb":  9.58,
+                                                                         "commit_size_mb":  9.58
+                                                                     },
+                                                                     {
+                                                                         "pid":  38172,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "webview2-manager",
+                                                                         "working_set_private_mb":  35.24,
+                                                                         "working_set_mb":  121.79,
+                                                                         "private_bytes_mb":  43.97,
+                                                                         "commit_size_mb":  43.97
+                                                                     },
+                                                                     {
+                                                                         "pid":  18548,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "crashpad",
+                                                                         "working_set_private_mb":  2.14,
+                                                                         "working_set_mb":  12.8,
+                                                                         "private_bytes_mb":  3.32,
+                                                                         "commit_size_mb":  3.32
+                                                                     },
+                                                                     {
+                                                                         "pid":  4668,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "gpu-process",
+                                                                         "working_set_private_mb":  123.3,
+                                                                         "working_set_mb":  170.59,
+                                                                         "private_bytes_mb":  151.55,
+                                                                         "commit_size_mb":  151.55
+                                                                     },
+                                                                     {
+                                                                         "pid":  17496,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "utility-network",
+                                                                         "working_set_private_mb":  8.43,
+                                                                         "working_set_mb":  41.24,
+                                                                         "private_bytes_mb":  13.54,
+                                                                         "commit_size_mb":  13.54
+                                                                     },
+                                                                     {
+                                                                         "pid":  36836,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "utility-storage",
+                                                                         "working_set_private_mb":  2.96,
+                                                                         "working_set_mb":  19.85,
+                                                                         "private_bytes_mb":  7.36,
+                                                                         "commit_size_mb":  7.36
+                                                                     },
+                                                                     {
+                                                                         "pid":  12748,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "renderer",
+                                                                         "working_set_private_mb":  28.52,
+                                                                         "working_set_mb":  78.12,
+                                                                         "private_bytes_mb":  38.76,
+                                                                         "commit_size_mb":  38.76
+                                                                     },
+                                                                     {
+                                                                         "pid":  24756,
+                                                                         "name":  "msedgewebview2.exe",
+                                                                         "role":  "renderer",
+                                                                         "working_set_private_mb":  18.17,
+                                                                         "working_set_mb":  32.81,
+                                                                         "private_bytes_mb":  33.39,
+                                                                         "commit_size_mb":  33.39
+                                                                     }
+                                                                 ]
+                                               }
+                       },
+    "churn_50_tabs":  {
+                          "before":  {
+                                         "processes":  7,
+                                         "browser_private_mb":  4,
+                                         "engine_private_mb":  112.59,
+                                         "private_mb":  116.59,
+                                         "working_set_mb":  372.8,
+                                         "private_bytes_mb":  174.95,
+                                         "commit_size_mb":  174.95,
+                                         "breakdown":  [
+                                                           {
+                                                               "pid":  12572,
+                                                               "name":  "gunwale.exe",
+                                                               "role":  "browser-rust",
+                                                               "working_set_private_mb":  4,
+                                                               "working_set_mb":  27.62,
+                                                               "private_bytes_mb":  5.2,
+                                                               "commit_size_mb":  5.2
+                                                           },
+                                                           {
+                                                               "pid":  8100,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "webview2-manager",
+                                                               "working_set_private_mb":  21.62,
+                                                               "working_set_mb":  103.52,
+                                                               "private_bytes_mb":  29.22,
+                                                               "commit_size_mb":  29.22
+                                                           },
+                                                           {
+                                                               "pid":  27460,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "crashpad",
+                                                               "working_set_private_mb":  2.12,
+                                                               "working_set_mb":  12.78,
+                                                               "private_bytes_mb":  3.28,
+                                                               "commit_size_mb":  3.28
+                                                           },
+                                                           {
+                                                               "pid":  16036,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "gpu-process",
+                                                               "working_set_private_mb":  63.75,
+                                                               "working_set_mb":  110.41,
+                                                               "private_bytes_mb":  92.43,
+                                                               "commit_size_mb":  92.43
+                                                           },
+                                                           {
+                                                               "pid":  30168,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "utility-network",
+                                                               "working_set_private_mb":  5.57,
+                                                               "working_set_mb":  35.3,
+                                                               "private_bytes_mb":  10.54,
+                                                               "commit_size_mb":  10.54
+                                                           },
+                                                           {
+                                                               "pid":  37716,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "utility-storage",
+                                                               "working_set_private_mb":  2.75,
+                                                               "working_set_mb":  19.41,
+                                                               "private_bytes_mb":  7.15,
+                                                               "commit_size_mb":  7.15
+                                                           },
+                                                           {
+                                                               "pid":  25672,
+                                                               "name":  "msedgewebview2.exe",
+                                                               "role":  "renderer",
+                                                               "working_set_private_mb":  16.78,
+                                                               "working_set_mb":  63.77,
+                                                               "private_bytes_mb":  27.14,
+                                                               "commit_size_mb":  27.14
+                                                           }
+                                                       ]
+                                     },
+                          "after":  {
+                                        "processes":  7,
+                                        "browser_private_mb":  4.48,
+                                        "engine_private_mb":  154.03,
+                                        "private_mb":  158.5,
+                                        "working_set_mb":  428.19,
+                                        "private_bytes_mb":  216.14,
+                                        "commit_size_mb":  216.1,
+                                        "breakdown":  [
+                                                          {
+                                                              "pid":  12572,
+                                                              "name":  "gunwale.exe",
+                                                              "role":  "browser-rust",
+                                                              "working_set_private_mb":  4.48,
+                                                              "working_set_mb":  28.16,
+                                                              "private_bytes_mb":  5.61,
+                                                              "commit_size_mb":  5.61
+                                                          },
+                                                          {
+                                                              "pid":  8100,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "webview2-manager",
+                                                              "working_set_private_mb":  22.24,
+                                                              "working_set_mb":  104.84,
+                                                              "private_bytes_mb":  29.86,
+                                                              "commit_size_mb":  29.87
+                                                          },
+                                                          {
+                                                              "pid":  27460,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "crashpad",
+                                                              "working_set_private_mb":  2.12,
+                                                              "working_set_mb":  12.78,
+                                                              "private_bytes_mb":  3.28,
+                                                              "commit_size_mb":  3.28
+                                                          },
+                                                          {
+                                                              "pid":  16036,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "gpu-process",
+                                                              "working_set_private_mb":  70.25,
+                                                              "working_set_mb":  124.86,
+                                                              "private_bytes_mb":  98.02,
+                                                              "commit_size_mb":  97.96
+                                                          },
+                                                          {
+                                                              "pid":  30168,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "utility-network",
+                                                              "working_set_private_mb":  5.6,
+                                                              "working_set_mb":  35.41,
+                                                              "private_bytes_mb":  10.56,
+                                                              "commit_size_mb":  10.56
+                                                          },
+                                                          {
+                                                              "pid":  37716,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "utility-storage",
+                                                              "working_set_private_mb":  2.75,
+                                                              "working_set_mb":  19.41,
+                                                              "private_bytes_mb":  7.15,
+                                                              "commit_size_mb":  7.15
+                                                          },
+                                                          {
+                                                              "pid":  25672,
+                                                              "name":  "msedgewebview2.exe",
+                                                              "role":  "renderer",
+                                                              "working_set_private_mb":  51.06,
+                                                              "working_set_mb":  102.72,
+                                                              "private_bytes_mb":  61.67,
+                                                              "commit_size_mb":  61.67
+                                                          }
+                                                      ]
+                                    },
+                          "rust_delta_mb":  0.48
+                      }
+}

@@ -98,13 +98,31 @@ pub struct PrivacyRequestPolicy {
     pub block_beacon_ping: bool,
 }
 
+/// Context captured when the user right-clicks inside a website web view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WebContextMenuInfo {
+    /// Logical X relative to the web view client area.
+    pub x: f64,
+    /// Logical Y relative to the web view client area.
+    pub y: f64,
+    pub link_url: Option<String>,
+    pub image_url: Option<String>,
+    pub selection_text: Option<String>,
+    pub is_editable: bool,
+}
+
 /// Something the engine reported about a tab.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabSignal {
     /// The page started or stopped playing sound.
     PlayingAudio(bool),
     /// The content blocker stopped a request on this page.
-    Blocked,
+    Blocked {
+        domain: Option<String>,
+        is_tracker: bool,
+    },
+    /// User right-clicked inside a website tab (rendered in the Gunwale overlay).
+    ContextMenu(WebContextMenuInfo),
     /// Ctrl+Scroll: +1 zoom in, -1 zoom out.
     ZoomStep(i8),
     /// A link asked for a new window but should open as a tab.
@@ -115,12 +133,33 @@ pub enum TabSignal {
     ZoomChanged(f64),
     /// An HTTPS-Only upgrade failed (TLS/connection error); offer HTTP fallback warning.
     HttpsUpgradeFailed(String),
+    /// A top-level HTTP(S) navigation failed (non-canceled); show `gunwale://error`.
+    NavigationFailed {
+        url: String,
+        code: String,
+    },
+    /// An HTTP(S) download was intercepted natively and handed off to the Rust downloader.
+    DownloadRequested {
+        url: String,
+        suggested_name: String,
+        referer: Option<String>,
+        user_agent: Option<String>,
+        cookies: Option<String>,
+        total_bytes: Option<u64>,
+    },
+    /// A non-HTTP(S) download (`blob:`, `data:`) needs an off-thread Save As path.
+    BlobDownloadAskPath {
+        token: u64,
+        suggested_name: String,
+    },
 }
 
 /// `(url, page_url, type) -> block?` (also counts blocked requests).
 pub type BlockFn = Rc<dyn Fn(&str, &str, ResourceType) -> bool>;
 /// `(url, suggested file name)` -> session id and destination, or `None` to cancel.
 pub type DownloadStartFn = Rc<dyn Fn(&str, &str) -> Option<(u64, PathBuf)>>;
+/// `(url, explicit destination path)` -> session id.
+pub type DownloadStartAtFn = Rc<dyn Fn(&str, PathBuf) -> u64>;
 /// URL -> session id of the running download.
 pub type DownloadLookupFn = Rc<dyn Fn(&str) -> Option<u64>>;
 
@@ -141,6 +180,8 @@ pub struct TabHooks {
 pub struct DownloadHooks {
     /// `(url, suggested file name)` -> session id and destination, or `None` to cancel.
     pub start: DownloadStartFn,
+    /// `(url, explicit destination path)` -> session id (used after Save As dialog).
+    pub start_at: DownloadStartAtFn,
     /// `(id, received bytes, total bytes)`.
     pub progress: Rc<dyn Fn(u64, u64, Option<u64>)>,
     /// `(id, success, final path)`.
@@ -148,6 +189,8 @@ pub struct DownloadHooks {
     /// Session id of the running download for a URL (portable handlers only
     /// report the URL when a download completes).
     pub by_url: DownloadLookupFn,
+    /// Live preference: whether to ask where to save each file.
+    pub ask_before_download: Rc<dyn Fn() -> bool>,
 }
 
 /// Signals emitted by the native window frame, mouse back/forward buttons,

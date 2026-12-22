@@ -1,0 +1,1739 @@
+//! High-speed pure-Rust HTTP/HTTPS multi-part download engine.
+//!
+//! Features:
+//! * Probes the server (`HEAD` with `GET Range: bytes=0-0` fallback) to discover
+//!   `Content-Length` and byte-range support (`Accept-Ranges: bytes` / `206`).
+//! * When enabled and the server supports byte ranges for files at or above
+//!   `min_multipart_bytes` (default 2 MiB), splits the transfer into parallel
+//!   segments (up to 16 workers, resolved via [`DownloadAccelConnections`])
+//!   writing directly to `<dest>.gwpart` at exact offsets with a fixed 64 KiB
+//!   buffer per worker (< 1 MiB RAM regardless of file size).
+//! * Dynamic work-stealing: idle workers split the tail of the largest
+//!   remaining active segment (when >= 256 KiB remains) so slow connections
+//!   never stall the final 10%.
+//! * Automatic single-stream fallback when a server rejects parallel ranges
+//!   (`403` / `429`) or ignores `Range` headers.
+//! * True zero-CPU pause/resume via `Condvar`, clean cancellation with `.gwpart`
+//!   removal, retry with backoff for transient chunk errors, and throttled
+//!   (~120 ms) progress notifications with smoothed speed & ETA.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::config::DownloadAccelConnections;
+
+/// Default minimum file size before enabling parallel multi-part segments (2 MiB).
+pub const MIN_MULTIPART_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Fixed per-worker read buffer (64 KiB) so memory stays well under 1 MiB even
+/// with 16 parallel workers on multi-gigabyte downloads.
+pub const WORKER_BUF_BYTES: usize = 64 * 1024;
+
+/// Minimum remaining bytes in an active slice before an idle worker steals half.
+const MIN_STEAL_REMAINING_BYTES: u64 = 256 * 1024;
+
+/// Minimum slice size when deciding how many parallel workers to spawn.
+const MIN_SLICE_BYTES: u64 = 64 * 1024;
+
+/// Maximum parallel segment workers.
+const MAX_WORKERS: usize = 16;
+
+/// Progress notification throttle interval (~8 Hz, never floods the UI loop).
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
+
+/// Retry backoff delays for transient chunk errors.
+const RETRY_BACKOFF_MS: [u64; 3] = [250, 600, 1200];
+
+/// Retry backoff delays for transient network / HTTP 5xx errors in single-stream mode.
+const SINGLE_RETRY_BACKOFF_MS: [u64; 2] = [300, 800];
+
+/// Maximum manual redirect hops followed for probes and transfers.
+const MAX_REDIRECTS: usize = 10;
+
+/// Configuration and metadata for a single download job.
+#[derive(Debug, Clone)]
+pub struct DownloadRequest {
+    pub id: u64,
+    pub url: String,
+    pub dest_path: PathBuf,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
+    pub cookies: Option<String>,
+    pub accelerated: bool,
+    pub connections: DownloadAccelConnections,
+    pub min_multipart_bytes: u64,
+}
+
+impl DownloadRequest {
+    /// Construct a request with the standard 2 MiB multi-part threshold.
+    pub fn new(
+        id: u64,
+        url: String,
+        dest_path: PathBuf,
+        accelerated: bool,
+        connections: DownloadAccelConnections,
+    ) -> Self {
+        Self {
+            id,
+            url,
+            dest_path,
+            user_agent: None,
+            referer: None,
+            cookies: None,
+            accelerated,
+            connections,
+            min_multipart_bytes: MIN_MULTIPART_BYTES,
+        }
+    }
+}
+
+/// Progress and completion notifications emitted by the downloader.
+#[derive(Debug, Clone)]
+pub enum DownloaderEvent {
+    Progress {
+        id: u64,
+        received: u64,
+        total: Option<u64>,
+        speed_bps: u64,
+        eta_secs: Option<u64>,
+        segments: u8,
+    },
+    Finished {
+        id: u64,
+        success: bool,
+        cancelled: bool,
+        final_path: Option<PathBuf>,
+        total: Option<u64>,
+        error: Option<String>,
+    },
+}
+
+/// Shared pause / resume / cancel handle for a running download.
+///
+/// While paused, worker threads sleep on a `Condvar` with 0% CPU until
+/// [`resume`](Self::resume) or [`cancel`](Self::cancel) is called.
+#[derive(Clone, Debug)]
+pub struct DownloadControl {
+    paused: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    gate: Arc<(Mutex<()>, Condvar)>,
+}
+
+impl Default for DownloadControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DownloadControl {
+    pub fn new() -> Self {
+        Self {
+            paused: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            gate: Arc::new((Mutex::new(()), Condvar::new())),
+        }
+    }
+
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+        let _guard = self.gate.0.lock();
+        self.gate.1.notify_all();
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.paused.store(false, Ordering::SeqCst);
+        let _guard = self.gate.0.lock();
+        self.gate.1.notify_all();
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Block with 0% CPU while paused. Returns `false` if cancelled.
+    fn wait_if_paused(&self) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
+        if !self.is_paused() {
+            return true;
+        }
+        let Ok(mut guard) = self.gate.0.lock() else {
+            return !self.is_cancelled();
+        };
+        while self.is_paused() && !self.is_cancelled() {
+            match self.gate.1.wait(guard) {
+                Ok(g) => guard = g,
+                Err(poisoned) => guard = poisoned.into_inner(),
+            }
+        }
+        !self.is_cancelled()
+    }
+
+    /// Sleep for `dur` unless cancelled early. Returns `false` if cancelled.
+    fn sleep_interruptible(&self, dur: Duration) -> bool {
+        if self.is_cancelled() {
+            return false;
+        }
+        let Ok(guard) = self.gate.0.lock() else {
+            return !self.is_cancelled();
+        };
+        let _ = self.gate.1.wait_timeout_while(guard, dur, |_| !self.is_cancelled());
+        !self.is_cancelled()
+    }
+}
+
+/// Spawn a background coordinator thread for `request`, streaming
+/// [`DownloaderEvent`]s into `on_event`. Returns the [`DownloadControl`] handle.
+pub fn spawn<F>(request: DownloadRequest, on_event: F) -> DownloadControl
+where
+    F: Fn(DownloaderEvent) + Send + Sync + 'static,
+{
+    let control = DownloadControl::new();
+    let ctrl_thread = control.clone();
+    let id = request.id;
+    let on_event = Arc::new(on_event);
+    let spawned = std::thread::Builder::new()
+        .name(format!("gw-dl-{id}"))
+        .spawn(move || run_download(request, ctrl_thread, on_event));
+    if let Err(e) = spawned {
+        tracing::error!("could not spawn download thread for {id}: {e}");
+    }
+    control
+}
+
+/// Run a download synchronously on the calling thread (used by `spawn` and unit tests).
+pub fn run_blocking<F>(request: DownloadRequest, control: DownloadControl, on_event: F)
+where
+    F: Fn(DownloaderEvent) + Send + Sync + 'static,
+{
+    run_download(request, control, Arc::new(on_event));
+}
+
+#[derive(Debug, Clone)]
+struct ProbeInfo {
+    final_url: String,
+    total: Option<u64>,
+    supports_range: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HttpMethod {
+    Head,
+    Get,
+}
+
+fn short_error_reason(raw: &str) -> String {
+    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.chars().count() <= 140 {
+        compact
+    } else {
+        let mut out: String = compact.chars().take(139).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn same_origin(a: &str, b: &str) -> bool {
+    let (Ok(ua), Ok(ub)) = (url::Url::parse(a), url::Url::parse(b)) else {
+        return false;
+    };
+    ua.scheme().eq_ignore_ascii_case(ub.scheme())
+        && ua.host_str().zip(ub.host_str()).is_some_and(|(ha, hb)| ha.eq_ignore_ascii_case(hb))
+        && ua.port_or_known_default() == ub.port_or_known_default()
+}
+
+fn part_path_for(dest: &Path) -> PathBuf {
+    let mut os = dest.as_os_str().to_os_string();
+    os.push(".gwpart");
+    PathBuf::from(os)
+}
+
+fn build_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .timeout_global(None)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(60)))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+fn default_user_agent() -> String {
+    format!("{}/{}", crate::branding::APP_NAME, crate::branding::APP_VERSION)
+}
+
+fn apply_common_headers<B>(
+    mut req: ureq::RequestBuilder<B>,
+    info: &DownloadRequest,
+    target_url: &str,
+) -> ureq::RequestBuilder<B> {
+    let ua = info.user_agent.as_deref().filter(|s| !s.is_empty());
+    req = req.header("Accept-Encoding", "identity");
+    req = match ua {
+        Some(v) => req.header("User-Agent", v),
+        None => req.header("User-Agent", &default_user_agent()),
+    };
+    if let Some(ref referer) = info.referer
+        && !referer.is_empty()
+    {
+        req = req.header("Referer", referer);
+    }
+    if let Some(ref cookies) = info.cookies
+        && !cookies.is_empty()
+        && same_origin(&info.url, target_url)
+    {
+        req = req.header("Cookie", cookies);
+    }
+    req
+}
+
+fn call_following_redirects(
+    agent: &ureq::Agent,
+    method: HttpMethod,
+    start_url: &str,
+    info: &DownloadRequest,
+    range_header: Option<&str>,
+) -> Result<(String, ureq::http::Response<ureq::Body>), String> {
+    let mut current_url = start_url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let mut builder = match method {
+            HttpMethod::Head => apply_common_headers(agent.head(&current_url), info, &current_url),
+            HttpMethod::Get => apply_common_headers(agent.get(&current_url), info, &current_url),
+        };
+        if method == HttpMethod::Get
+            && let Some(range) = range_header
+        {
+            builder = builder.header("Range", range);
+        }
+        let res = builder.call().map_err(|e| e.to_string())?;
+        let status = res.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if status == 303 && method == HttpMethod::Head {
+                return Ok((current_url, res));
+            }
+            let Some(loc) = res
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return Ok((current_url, res));
+            };
+            let next = url::Url::parse(&current_url)
+                .and_then(|base| base.join(loc))
+                .map_err(|e| format!("invalid redirect URL: {e}"))?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(format!("unsupported redirect scheme: {}", next.scheme()));
+            }
+            current_url = next.into();
+            continue;
+        }
+        return Ok((current_url, res));
+    }
+    Err("too many redirects".to_string())
+}
+
+fn parse_content_length(res: &ureq::http::Response<ureq::Body>) -> Option<u64> {
+    res.headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+}
+
+fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    // e.g. "bytes 0-0/1048576" or "bytes */0"
+    let (_, total_part) = header_val.split_once('/')?;
+    let trimmed = total_part.trim();
+    if trimmed == "*" {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+fn probe_server(agent: &ureq::Agent, req: &DownloadRequest) -> ProbeInfo {
+    let mut info = ProbeInfo { final_url: req.url.clone(), total: None, supports_range: false };
+    let mut head_ok = false;
+
+    if let Ok((final_url, res)) = call_following_redirects(agent, HttpMethod::Head, &req.url, req, None) {
+        let status = res.status().as_u16();
+        if (200..=299).contains(&status) {
+            head_ok = true;
+            info.final_url = final_url;
+            info.total = parse_content_length(&res);
+            info.supports_range = res
+                .headers()
+                .get("accept-ranges")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"));
+            if info.supports_range && info.total.is_some() {
+                return info;
+            }
+        }
+    }
+
+    // Fallback probe: `GET` with `Range: bytes=0-0` (handles servers that return
+    // 403/405/501 on HEAD, reset connections, or omit `Accept-Ranges` from HEAD).
+    if !head_ok || !info.supports_range || info.total.is_none() {
+        let probe_url = if head_ok { info.final_url.as_str() } else { req.url.as_str() };
+        if let Ok((final_url, mut res)) =
+            call_following_redirects(agent, HttpMethod::Get, probe_url, req, Some("bytes=0-0"))
+        {
+            let status = res.status().as_u16();
+            if status == 206 {
+                info.final_url = final_url;
+                info.supports_range = true;
+                if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok())
+                    && let Some(total) = parse_content_range_total(cr)
+                {
+                    info.total = Some(total);
+                }
+                let mut discard = [0u8; 64];
+                let _ = res.body_mut().as_reader().read(&mut discard);
+            } else if status == 200 {
+                info.final_url = final_url;
+                info.supports_range = false;
+                if info.total.is_none() {
+                    info.total = parse_content_length(&res);
+                }
+            } else if status == 416 {
+                info.final_url = final_url;
+                info.supports_range = false;
+                if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok())
+                    && let Some(total) = parse_content_range_total(cr)
+                {
+                    info.total = Some(total);
+                }
+            }
+        }
+    }
+
+    info
+}
+
+/// Write all of `buf` at exact file `offset` without moving a shared cursor.
+#[cfg(windows)]
+fn write_all_at(file: &File, mut offset: u64, mut buf: &[u8]) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        let n = file.seek_write(buf, offset)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "failed to write chunk to disk"));
+        }
+        buf = &buf[n..];
+        offset += n as u64;
+    }
+    Ok(())
+}
+
+/// Write all of `buf` at exact file `offset` without moving a shared cursor.
+#[cfg(unix)]
+fn write_all_at(file: &File, mut offset: u64, mut buf: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    while !buf.is_empty() {
+        let n = file.write_at(buf, offset)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "failed to write chunk to disk"));
+        }
+        buf = &buf[n..];
+        offset += n as u64;
+    }
+    Ok(())
+}
+
+/// Atomically finalize `<dest>.gwpart` -> `<dest>` (handling Windows overwrite semantics).
+fn finalize_part_file(part: &Path, dest: &Path) -> io::Result<()> {
+    match fs::rename(part, dest) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            #[cfg(windows)]
+            {
+                if dest.exists() {
+                    let _ = fs::remove_file(dest);
+                    if fs::rename(part, dest).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            Err(first_err)
+        }
+    }
+}
+
+struct SpeedTracker {
+    last_at: Instant,
+    last_bytes: u64,
+    smoothed_bps: f64,
+}
+
+impl SpeedTracker {
+    fn new() -> Self {
+        Self { last_at: Instant::now(), last_bytes: 0, smoothed_bps: 0.0 }
+    }
+
+    fn sample(&mut self, bytes: u64, total: Option<u64>, paused: bool) -> (u64, Option<u64>) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_at).as_secs_f64();
+        if paused {
+            self.last_at = now;
+            self.last_bytes = bytes;
+            self.smoothed_bps = 0.0;
+            return (0, None);
+        }
+        if dt > 0.01 {
+            let delta = bytes.saturating_sub(self.last_bytes) as f64;
+            let inst = delta / dt;
+            self.smoothed_bps = if self.smoothed_bps == 0.0 {
+                inst
+            } else {
+                0.35 * inst + 0.65 * self.smoothed_bps
+            };
+            self.last_at = now;
+            self.last_bytes = bytes;
+        }
+        let speed = self.smoothed_bps.round().max(0.0) as u64;
+        let eta = total.and_then(|t| {
+            if t > bytes && speed > 0 { Some((t - bytes).div_ceil(speed)) } else { None }
+        });
+        (speed, eta)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveSlice {
+    cursor: u64,
+    end: u64,
+    active: bool,
+}
+
+struct WorkPool {
+    queue: Vec<(u64, u64)>,
+    active: Vec<ActiveSlice>,
+    fallback_to_single: bool,
+    fatal_error: Option<String>,
+}
+
+impl WorkPool {
+    fn new(total: u64, num_workers: usize) -> Self {
+        let mut queue = Vec::with_capacity(num_workers);
+        let chunk = total / (num_workers as u64);
+        let mut start = 0u64;
+        for i in 0..num_workers {
+            let end = if i + 1 == num_workers {
+                total - 1
+            } else {
+                (start + chunk).saturating_sub(1)
+            };
+            if start <= end {
+                queue.push((start, end));
+            }
+            start = end + 1;
+        }
+        // Pop from the back so worker 0 starts at offset 0.
+        queue.reverse();
+        let active = vec![ActiveSlice { cursor: 0, end: 0, active: false }; num_workers];
+        Self { queue, active, fallback_to_single: false, fatal_error: None }
+    }
+
+    /// Pop the next slice or dynamically steal the upper half of the largest
+    /// remaining active slice (if >= 256 KiB remains).
+    fn acquire(&mut self, worker_id: usize) -> Option<(u64, u64)> {
+        if self.fallback_to_single || self.fatal_error.is_some() {
+            self.active[worker_id].active = false;
+            return None;
+        }
+        if let Some((start, end)) = self.queue.pop() {
+            self.active[worker_id] = ActiveSlice { cursor: start, end, active: true };
+            return Some((start, end));
+        }
+
+        // Dynamic work-stealing: find the active slice with the most remaining bytes.
+        let mut best_idx = None;
+        let mut best_rem = 0u64;
+        for (idx, slice) in self.active.iter().enumerate() {
+            if idx == worker_id || !slice.active || slice.cursor > slice.end {
+                continue;
+            }
+            let rem = slice.end - slice.cursor + 1;
+            if rem >= MIN_STEAL_REMAINING_BYTES && rem > best_rem {
+                best_rem = rem;
+                best_idx = Some(idx);
+            }
+        }
+        if let Some(victim_idx) = best_idx {
+            let victim = &mut self.active[victim_idx];
+            let half = (victim.end - victim.cursor) / 2;
+            let mid = victim.cursor + half;
+            if mid < victim.end {
+                let stolen_start = mid + 1;
+                let stolen_end = victim.end;
+                victim.end = mid;
+                self.active[worker_id] = ActiveSlice { cursor: stolen_start, end: stolen_end, active: true };
+                return Some((stolen_start, stolen_end));
+            }
+        }
+
+        self.active[worker_id].active = false;
+        None
+    }
+}
+
+enum MultipartOutcome {
+    Done,
+    FallbackToSingle,
+    Cancelled,
+    Failed(String),
+}
+
+fn run_download(
+    request: DownloadRequest,
+    control: DownloadControl,
+    on_event: Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
+) {
+    let part_path = part_path_for(&request.dest_path);
+    if let Some(parent) = request.dest_path.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        tracing::warn!("could not create download dir {}: {e}", parent.display());
+        on_event(DownloaderEvent::Finished {
+            id: request.id,
+            success: false,
+            cancelled: false,
+            final_path: None,
+            total: None,
+            error: Some(short_error_reason(&format!("could not create download folder: {e}"))),
+        });
+        return;
+    }
+
+    if control.is_cancelled() {
+        let _ = fs::remove_file(&part_path);
+        on_event(DownloaderEvent::Finished {
+            id: request.id,
+            success: false,
+            cancelled: true,
+            final_path: None,
+            total: None,
+            error: None,
+        });
+        return;
+    }
+
+    let agent = build_agent();
+    let mut probe = probe_server(&agent, &request);
+
+    if control.is_cancelled() {
+        let _ = fs::remove_file(&part_path);
+        on_event(DownloaderEvent::Finished {
+            id: request.id,
+            success: false,
+            cancelled: true,
+            final_path: None,
+            total: probe.total,
+            error: None,
+        });
+        return;
+    }
+
+    let want_multipart = request.accelerated
+        && probe.supports_range
+        && probe.total.is_some_and(|t| t >= request.min_multipart_bytes && t >= MIN_SLICE_BYTES * 2);
+
+    if want_multipart
+        && let Some(total) = probe.total
+    {
+        let desired = request.connections.resolve(total).clamp(1, MAX_WORKERS);
+        let max_by_size = (total / MIN_SLICE_BYTES).max(1) as usize;
+        let num_workers = desired.min(max_by_size).clamp(1, MAX_WORKERS);
+        if num_workers > 1 {
+            match run_multipart(&request, &probe.final_url, &part_path, total, num_workers, &control, &on_event) {
+                MultipartOutcome::Done => {
+                    match finalize_part_file(&part_path, &request.dest_path) {
+                        Ok(()) => {
+                            on_event(DownloaderEvent::Finished {
+                                id: request.id,
+                                success: true,
+                                cancelled: false,
+                                final_path: Some(request.dest_path.clone()),
+                                total: Some(total),
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            tracing::warn!("failed to finalize {}: {e}", request.dest_path.display());
+                            let _ = fs::remove_file(&part_path);
+                            on_event(DownloaderEvent::Finished {
+                                id: request.id,
+                                success: false,
+                                cancelled: false,
+                                final_path: None,
+                                total: Some(total),
+                                error: Some(short_error_reason(&format!("could not save file: {e}"))),
+                            });
+                        }
+                    }
+                    return;
+                }
+                MultipartOutcome::Cancelled => {
+                    let _ = fs::remove_file(&part_path);
+                    on_event(DownloaderEvent::Finished {
+                        id: request.id,
+                        success: false,
+                        cancelled: true,
+                        final_path: None,
+                        total: Some(total),
+                        error: None,
+                    });
+                    return;
+                }
+                MultipartOutcome::Failed(err) => {
+                    tracing::warn!("multi-part download {} failed: {err}", request.id);
+                    let _ = fs::remove_file(&part_path);
+                    on_event(DownloaderEvent::Finished {
+                        id: request.id,
+                        success: false,
+                        cancelled: false,
+                        final_path: None,
+                        total: Some(total),
+                        error: Some(short_error_reason(&err)),
+                    });
+                    return;
+                }
+                MultipartOutcome::FallbackToSingle => {
+                    tracing::debug!(
+                        "download {}: server rejected parallel ranges, falling back to single-stream",
+                        request.id
+                    );
+                    let _ = fs::remove_file(&part_path);
+                    // Re-resolve from the original URL so expiring signed CDN redirects stay fresh.
+                    probe.final_url = request.url.clone();
+                }
+            }
+        }
+    }
+
+    // Single-stream path (either small file, non-range server, accelerated=false, or 403/429 fallback).
+    match run_single_stream(&agent, &request, &part_path, probe, &control, &on_event) {
+        SingleOutcome::Done(final_total) => match finalize_part_file(&part_path, &request.dest_path) {
+            Ok(()) => {
+                on_event(DownloaderEvent::Finished {
+                    id: request.id,
+                    success: true,
+                    cancelled: false,
+                    final_path: Some(request.dest_path.clone()),
+                    total: final_total,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                tracing::warn!("failed to finalize {}: {e}", request.dest_path.display());
+                let _ = fs::remove_file(&part_path);
+                on_event(DownloaderEvent::Finished {
+                    id: request.id,
+                    success: false,
+                    cancelled: false,
+                    final_path: None,
+                    total: final_total,
+                    error: Some(short_error_reason(&format!("could not save file: {e}"))),
+                });
+            }
+        },
+        SingleOutcome::Cancelled(total) => {
+            let _ = fs::remove_file(&part_path);
+            on_event(DownloaderEvent::Finished {
+                id: request.id,
+                success: false,
+                cancelled: true,
+                final_path: None,
+                total,
+                error: None,
+            });
+        }
+        SingleOutcome::Failed(err, total) => {
+            tracing::warn!("download {} failed: {err}", request.id);
+            let _ = fs::remove_file(&part_path);
+            on_event(DownloaderEvent::Finished {
+                id: request.id,
+                success: false,
+                cancelled: false,
+                final_path: None,
+                total,
+                error: Some(short_error_reason(&err)),
+            });
+        }
+    }
+}
+
+fn run_multipart(
+    request: &DownloadRequest,
+    target_url: &str,
+    part_path: &Path,
+    total: u64,
+    num_workers: usize,
+    control: &DownloadControl,
+    on_event: &Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
+) -> MultipartOutcome {
+    // Pre-allocate exact target size once so every worker can write to its offset
+    // through an independent OS file handle with zero lock contention.
+    {
+        let file = match File::create(part_path) {
+            Ok(f) => f,
+            Err(e) => return MultipartOutcome::Failed(format!("create part file: {e}")),
+        };
+        if let Err(e) = file.set_len(total) {
+            return MultipartOutcome::Failed(format!("preallocate part file: {e}"));
+        }
+    }
+
+    let pool = Arc::new(Mutex::new(WorkPool::new(total, num_workers)));
+    let received = Arc::new(AtomicU64::new(0));
+    let remaining_workers = Arc::new(AtomicUsize::new(num_workers));
+    let done_signal = Arc::new((Mutex::new(()), Condvar::new()));
+
+    let mut handles = Vec::with_capacity(num_workers);
+    for worker_id in 0..num_workers {
+        let req_clone = request.clone();
+        let target_clone = target_url.to_string();
+        let part_clone = part_path.to_path_buf();
+        let pool_clone = Arc::clone(&pool);
+        let recv_clone = Arc::clone(&received);
+        let ctrl_clone = control.clone();
+        let rem_clone = Arc::clone(&remaining_workers);
+        let done_clone = Arc::clone(&done_signal);
+
+        let spawned = std::thread::Builder::new()
+            .name(format!("gw-dl-{}-w{worker_id}", request.id))
+            .spawn(move || {
+                multipart_worker(
+                    worker_id,
+                    &req_clone,
+                    &target_clone,
+                    &part_clone,
+                    &pool_clone,
+                    &recv_clone,
+                    &ctrl_clone,
+                );
+                if rem_clone.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    let _g = done_clone.0.lock();
+                    done_clone.1.notify_all();
+                }
+            });
+        match spawned {
+            Ok(h) => handles.push(h),
+            Err(e) => {
+                if let Ok(mut p) = pool.lock() {
+                    p.fatal_error = Some(format!("spawn worker {worker_id}: {e}"));
+                }
+                if remaining_workers.fetch_sub(1, Ordering::SeqCst) == 1 {
+                    let _g = done_signal.0.lock();
+                    done_signal.1.notify_all();
+                }
+            }
+        }
+    }
+
+    // Coordinator progress loop: wakes every 120 ms (or immediately when all
+    // workers finish) and emits smoothed speed & ETA without flooding the UI.
+    let mut tracker = SpeedTracker::new();
+    let segments = u8::try_from(num_workers).unwrap_or(MAX_WORKERS as u8);
+    loop {
+        if remaining_workers.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        let guard = match done_signal.0.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if remaining_workers.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        let _ = done_signal.1.wait_timeout(guard, PROGRESS_INTERVAL);
+        if remaining_workers.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        let bytes = received.load(Ordering::Relaxed);
+        let (speed_bps, eta_secs) = tracker.sample(bytes, Some(total), control.is_paused());
+        on_event(DownloaderEvent::Progress {
+            id: request.id,
+            received: bytes,
+            total: Some(total),
+            speed_bps,
+            eta_secs,
+            segments,
+        });
+    }
+
+    // Join all workers so every OS file handle on `part_path` is closed before rename/delete.
+    for h in handles {
+        let _ = h.join();
+    }
+
+    if control.is_cancelled() {
+        return MultipartOutcome::Cancelled;
+    }
+
+    let (fallback, fatal) = match pool.lock() {
+        Ok(p) => (p.fallback_to_single, p.fatal_error.clone()),
+        Err(p) => {
+            let guard = p.into_inner();
+            (guard.fallback_to_single, guard.fatal_error.clone())
+        }
+    };
+
+    if fallback {
+        return MultipartOutcome::FallbackToSingle;
+    }
+    if let Some(err) = fatal {
+        return MultipartOutcome::Failed(err);
+    }
+
+    let got = received.load(Ordering::Relaxed);
+    if got != total {
+        return MultipartOutcome::Failed(format!("incomplete multi-part transfer: {got}/{total} bytes"));
+    }
+
+    // Emit final 100% progress snapshot before rename.
+    let (speed_bps, _) = tracker.sample(total, Some(total), false);
+    on_event(DownloaderEvent::Progress {
+        id: request.id,
+        received: total,
+        total: Some(total),
+        speed_bps,
+        eta_secs: Some(0),
+        segments,
+    });
+    MultipartOutcome::Done
+}
+
+fn multipart_worker(
+    worker_id: usize,
+    request: &DownloadRequest,
+    target_url: &str,
+    part_path: &Path,
+    pool: &Arc<Mutex<WorkPool>>,
+    received: &Arc<AtomicU64>,
+    control: &DownloadControl,
+) {
+    let file = match OpenOptions::new().write(true).open(part_path) {
+        Ok(f) => f,
+        Err(e) => {
+            if let Ok(mut p) = pool.lock() {
+                p.fatal_error.get_or_insert_with(|| format!("open part file: {e}"));
+            }
+            return;
+        }
+    };
+    let agent = build_agent();
+    let mut buf = vec![0u8; WORKER_BUF_BYTES];
+
+    loop {
+        if !control.wait_if_paused() {
+            return;
+        }
+        let next_slice = match pool.lock() {
+            Ok(mut p) => p.acquire(worker_id),
+            Err(_) => return,
+        };
+        let Some((mut cursor, initial_end)) = next_slice else {
+            return;
+        };
+        let mut current_end = initial_end;
+        let mut attempt = 0usize;
+
+        while cursor <= current_end {
+            if !control.wait_if_paused() {
+                return;
+            }
+            // Refresh end boundary in case another worker stole our tail while we paused/retried.
+            if let Ok(p) = pool.lock() {
+                if p.fallback_to_single || p.fatal_error.is_some() {
+                    return;
+                }
+                current_end = p.active[worker_id].end;
+            }
+            if cursor > current_end {
+                break;
+            }
+
+            let range_hdr = format!("bytes={cursor}-{current_end}");
+            let call_res = call_following_redirects(&agent, HttpMethod::Get, target_url, request, Some(&range_hdr));
+
+            let mut res = match call_res {
+                Ok((_, r)) => r,
+                Err(e) => {
+                    if attempt < RETRY_BACKOFF_MS.len() {
+                        let delay = Duration::from_millis(RETRY_BACKOFF_MS[attempt]);
+                        attempt += 1;
+                        if !control.sleep_interruptible(delay) {
+                            return;
+                        }
+                        continue;
+                    }
+                    if let Ok(mut p) = pool.lock() {
+                        p.fatal_error.get_or_insert_with(|| format!("range request failed: {e}"));
+                    }
+                    return;
+                }
+            };
+
+            let status = res.status().as_u16();
+            if matches!(status, 403 | 429 | 200 | 416 | 405 | 501) {
+                // Server rate-limited, rejected parallel range requests, or mismatched probe: fall back cleanly.
+                if let Ok(mut p) = pool.lock() {
+                    p.fallback_to_single = true;
+                }
+                return;
+            }
+            if status != 206 {
+                if attempt < RETRY_BACKOFF_MS.len() {
+                    let delay = Duration::from_millis(RETRY_BACKOFF_MS[attempt]);
+                    attempt += 1;
+                    if !control.sleep_interruptible(delay) {
+                        return;
+                    }
+                    continue;
+                }
+                if let Ok(mut p) = pool.lock() {
+                    p.fatal_error.get_or_insert_with(|| format!("unexpected range HTTP status {status}"));
+                }
+                return;
+            }
+
+            let mut reader = res.body_mut().as_reader();
+            let mut paused_mid_stream = false;
+            let mut io_failed = false;
+
+            loop {
+                if control.is_cancelled() {
+                    return;
+                }
+                if control.is_paused() {
+                    // Close stream cleanly while paused; on resume we issue a fresh Range from `cursor`.
+                    paused_mid_stream = true;
+                    break;
+                }
+                // Check latest end boundary (may have been shrunk by a work-stealing thief).
+                if let Ok(p) = pool.lock() {
+                    if p.fallback_to_single || p.fatal_error.is_some() {
+                        return;
+                    }
+                    current_end = p.active[worker_id].end;
+                }
+                if cursor > current_end {
+                    break;
+                }
+                let remaining = (current_end - cursor + 1) as usize;
+                let max_read = buf.len().min(remaining);
+
+                match reader.read(&mut buf[..max_read]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        // Re-check end after blocking read in case a thief stole the tail mid-read.
+                        let write_len = if let Ok(mut p) = pool.lock() {
+                            if p.fallback_to_single || p.fatal_error.is_some() {
+                                return;
+                            }
+                            current_end = p.active[worker_id].end;
+                            if cursor > current_end {
+                                0
+                            } else {
+                                let rem_now = (current_end - cursor + 1) as usize;
+                                let take = n.min(rem_now);
+                                p.active[worker_id].cursor = cursor + take as u64;
+                                take
+                            }
+                        } else {
+                            return;
+                        };
+                        if write_len == 0 {
+                            break;
+                        }
+                        if let Err(e) = write_all_at(&file, cursor, &buf[..write_len]) {
+                            if let Ok(mut p) = pool.lock() {
+                                p.fatal_error.get_or_insert_with(|| format!("disk write failed: {e}"));
+                            }
+                            return;
+                        }
+                        cursor += write_len as u64;
+                        received.fetch_add(write_len as u64, Ordering::Relaxed);
+                        attempt = 0; // progress made: reset transient retry counter
+                        if write_len < n || cursor > current_end {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        io_failed = true;
+                        break;
+                    }
+                }
+            }
+
+            if paused_mid_stream {
+                continue;
+            }
+            if cursor > current_end {
+                break;
+            }
+            if io_failed || cursor <= current_end {
+                if attempt < RETRY_BACKOFF_MS.len() {
+                    let delay = Duration::from_millis(RETRY_BACKOFF_MS[attempt]);
+                    attempt += 1;
+                    if !control.sleep_interruptible(delay) {
+                        return;
+                    }
+                    continue;
+                }
+                if let Ok(mut p) = pool.lock() {
+                    p.fatal_error.get_or_insert_with(|| "stream truncated before range end".to_string());
+                }
+                return;
+            }
+        }
+    }
+}
+
+enum SingleOutcome {
+    Done(Option<u64>),
+    Cancelled(Option<u64>),
+    Failed(String, Option<u64>),
+}
+
+fn run_single_stream(
+    agent: &ureq::Agent,
+    request: &DownloadRequest,
+    part_path: &Path,
+    probe: ProbeInfo,
+    control: &DownloadControl,
+    on_event: &Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
+) -> SingleOutcome {
+    let file = match File::create(part_path) {
+        Ok(f) => f,
+        Err(e) => return SingleOutcome::Failed(format!("create part file: {e}"), probe.total),
+    };
+    let mut buf = vec![0u8; WORKER_BUF_BYTES];
+    let mut received = 0u64;
+    let mut total = probe.total;
+    let mut supports_range = probe.supports_range;
+    let mut current_url = probe.final_url;
+    let mut tracker = SpeedTracker::new();
+    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+    let mut attempt = 0usize;
+
+    loop {
+        if !control.wait_if_paused() {
+            return SingleOutcome::Cancelled(total);
+        }
+
+        let resuming = received > 0 && supports_range;
+        let range_hdr = resuming.then(|| format!("bytes={received}-"));
+
+        let mut res = match call_following_redirects(
+            agent,
+            HttpMethod::Get,
+            &current_url,
+            request,
+            range_hdr.as_deref(),
+        ) {
+            Ok((resolved_url, r)) => {
+                current_url = resolved_url;
+                r
+            }
+            Err(e) => {
+                if attempt < SINGLE_RETRY_BACKOFF_MS.len() && (received == 0 || supports_range) {
+                    let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
+                    attempt += 1;
+                    if !control.sleep_interruptible(delay) {
+                        return SingleOutcome::Cancelled(total);
+                    }
+                    continue;
+                }
+                return SingleOutcome::Failed(format!("network error: {e}"), total);
+            }
+        };
+
+        let status = res.status().as_u16();
+        if (500..=599).contains(&status) {
+            if attempt < SINGLE_RETRY_BACKOFF_MS.len() && (received == 0 || supports_range) {
+                let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
+                attempt += 1;
+                if !control.sleep_interruptible(delay) {
+                    return SingleOutcome::Cancelled(total);
+                }
+                continue;
+            }
+            return SingleOutcome::Failed(format!("HTTP status {status}"), total);
+        }
+        if resuming && status == 200 {
+            // Server ignored Range on resume: restart cleanly from byte 0.
+            supports_range = false;
+            received = 0;
+            if let Err(e) = file.set_len(0) {
+                return SingleOutcome::Failed(format!("truncate part file: {e}"), total);
+            }
+            if let Some(cl) = parse_content_length(&res) {
+                total = Some(cl);
+            }
+        } else if resuming && status == 206 {
+            if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok())
+                && let Some(t) = parse_content_range_total(cr)
+            {
+                total = Some(t);
+            }
+        } else if (200..=299).contains(&status) {
+            if let Some(cl) = parse_content_length(&res) {
+                total = Some(cl);
+            }
+            if res
+                .headers()
+                .get("accept-ranges")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.to_ascii_lowercase().contains("bytes"))
+            {
+                supports_range = true;
+            }
+        } else {
+            return SingleOutcome::Failed(format!("HTTP status {status}"), total);
+        }
+
+        let mut reader = res.body_mut().as_reader();
+        let mut paused_reconnect = false;
+        let mut stream_err: Option<String> = None;
+
+        loop {
+            if control.is_cancelled() {
+                return SingleOutcome::Cancelled(total);
+            }
+            if control.is_paused() {
+                let (_, _) = tracker.sample(received, total, true);
+                on_event(DownloaderEvent::Progress {
+                    id: request.id,
+                    received,
+                    total,
+                    speed_bps: 0,
+                    eta_secs: None,
+                    segments: 1,
+                });
+                if supports_range {
+                    // Close socket while paused; resume seamlessly with Range header.
+                    paused_reconnect = true;
+                    break;
+                }
+                if !control.wait_if_paused() {
+                    return SingleOutcome::Cancelled(total);
+                }
+            }
+
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = write_all_at(&file, received, &buf[..n]) {
+                        return SingleOutcome::Failed(format!("disk write failed: {e}"), total);
+                    }
+                    received += n as u64;
+                    attempt = 0;
+                    if last_emit.elapsed() >= PROGRESS_INTERVAL {
+                        last_emit = Instant::now();
+                        let (speed_bps, eta_secs) = tracker.sample(received, total, false);
+                        on_event(DownloaderEvent::Progress {
+                            id: request.id,
+                            received,
+                            total,
+                            speed_bps,
+                            eta_secs,
+                            segments: 1,
+                        });
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    stream_err = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+
+        if paused_reconnect {
+            continue;
+        }
+        if let Some(err) = stream_err {
+            if supports_range && attempt < SINGLE_RETRY_BACKOFF_MS.len() {
+                let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
+                attempt += 1;
+                if !control.sleep_interruptible(delay) {
+                    return SingleOutcome::Cancelled(total);
+                }
+                continue;
+            }
+            return SingleOutcome::Failed(format!("stream error: {err}"), total);
+        }
+        if let Some(expected) = total
+            && received < expected
+        {
+            if supports_range && attempt < SINGLE_RETRY_BACKOFF_MS.len() {
+                let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
+                attempt += 1;
+                if !control.sleep_interruptible(delay) {
+                    return SingleOutcome::Cancelled(total);
+                }
+                continue;
+            }
+            return SingleOutcome::Failed(format!("short read: {received}/{expected}"), total);
+        }
+
+        let _ = file.sync_data();
+        drop(file);
+        let final_total = Some(total.unwrap_or(received));
+        let (speed_bps, _) = tracker.sample(received, final_total, false);
+        on_event(DownloaderEvent::Progress {
+            id: request.id,
+            received,
+            total: final_total,
+            speed_bps,
+            eta_secs: Some(0),
+            segments: 1,
+        });
+        return SingleOutcome::Done(final_total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+
+    fn deterministic_payload(len: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..len {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            out.push((x >> 32) as u8);
+        }
+        out
+    }
+
+    fn hash_bytes(bytes: &[u8]) -> u64 {
+        let mut h = DefaultHasher::new();
+        bytes.hash(&mut h);
+        h.finish()
+    }
+
+    /// Lightweight local HTTP test server supporting optional `Range` requests
+    /// and per-connection bandwidth throttling.
+    struct TestServer {
+        addr: SocketAddr,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(self.addr);
+        }
+    }
+
+    fn start_test_server(payload: Arc<Vec<u8>>, support_range: bool, rate_bps_per_conn: Option<u64>) -> TestServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(stream) = stream else { continue };
+                let data = Arc::clone(&payload);
+                std::thread::spawn(move || {
+                    handle_test_conn(stream, &data, support_range, rate_bps_per_conn);
+                });
+            }
+        });
+
+        TestServer { addr, stop }
+    }
+
+    fn handle_test_conn(mut stream: TcpStream, payload: &[u8], support_range: bool, rate_bps: Option<u64>) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        let Ok(cloned) = stream.try_clone() else { return };
+        let mut reader = BufReader::new(cloned);
+
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            return;
+        }
+        let method = request_line.split_whitespace().next().unwrap_or("GET").to_string();
+        let mut range_hdr: Option<String> = None;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((k, v)) = line.split_once(':')
+                && k.trim().eq_ignore_ascii_case("range")
+            {
+                range_hdr = Some(v.trim().to_string());
+            }
+        }
+
+        let total = payload.len();
+        if method == "HEAD" {
+            let accept = if support_range { "Accept-Ranges: bytes\r\n" } else { "Accept-Ranges: none\r\n" };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n{accept}Connection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            return;
+        }
+
+        if support_range
+            && let Some(r) = range_hdr
+            && let Some(spec) = r.strip_prefix("bytes=")
+            && let Some((s, e)) = spec.split_once('-')
+        {
+            let start = s.parse::<usize>().unwrap_or(0);
+            let end = if e.is_empty() {
+                total.saturating_sub(1)
+            } else {
+                e.parse::<usize>().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1))
+            };
+            if start <= end && end < total {
+                let slice = &payload[start..=end];
+                let hdr = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    slice.len(),
+                    start,
+                    end,
+                    total
+                );
+                if stream.write_all(hdr.as_bytes()).is_ok() {
+                    write_throttled(&mut stream, slice, rate_bps);
+                }
+                return;
+            }
+        }
+
+        let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+        if stream.write_all(hdr.as_bytes()).is_ok() {
+            write_throttled(&mut stream, payload, rate_bps);
+        }
+    }
+
+    fn write_throttled(stream: &mut TcpStream, data: &[u8], rate_bps: Option<u64>) {
+        let Some(bps) = rate_bps else {
+            let _ = stream.write_all(data);
+            return;
+        };
+        let chunk_size = 16 * 1024;
+        let started = Instant::now();
+        let mut sent = 0usize;
+        for chunk in data.chunks(chunk_size) {
+            if stream.write_all(chunk).is_err() {
+                return;
+            }
+            sent += chunk.len();
+            let target_elapsed = Duration::from_secs_f64(sent as f64 / bps as f64);
+            let actual = started.elapsed();
+            if target_elapsed > actual {
+                std::thread::sleep(target_elapsed - actual);
+            }
+        }
+    }
+
+    #[test]
+    fn multipart_is_faster_and_byte_exact_under_per_conn_throttle() {
+        let payload = Arc::new(deterministic_payload(512 * 1024));
+        let expected_hash = hash_bytes(&payload);
+        // Throttle each connection to 256 KiB/s (~2.0s single-stream vs ~0.5s with 4 connections).
+        let server = start_test_server(Arc::clone(&payload), true, Some(256 * 1024));
+        let url = format!("http://{}/archive.bin", server.addr);
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Single-stream baseline
+        let single_dest = dir.path().join("single.bin");
+        let mut req_single =
+            DownloadRequest::new(1, url.clone(), single_dest.clone(), false, DownloadAccelConnections::Four);
+        req_single.min_multipart_bytes = 64 * 1024;
+        let t0 = Instant::now();
+        run_blocking(req_single, DownloadControl::new(), |_| {});
+        let single_dur = t0.elapsed();
+
+        let single_bytes = fs::read(&single_dest).expect("single output exists");
+        assert_eq!(single_bytes.len(), payload.len());
+        assert_eq!(hash_bytes(&single_bytes), expected_hash);
+
+        // 2. Multi-part accelerated (4 connections)
+        let multi_dest = dir.path().join("multi.bin");
+        let mut req_multi =
+            DownloadRequest::new(2, url, multi_dest.clone(), true, DownloadAccelConnections::Four);
+        req_multi.min_multipart_bytes = 64 * 1024;
+        let max_segments = Arc::new(AtomicUsize::new(0));
+        let max_seg_cb = Arc::clone(&max_segments);
+        let t1 = Instant::now();
+        run_blocking(req_multi, DownloadControl::new(), move |ev| {
+            if let DownloaderEvent::Progress { segments, .. } = ev {
+                max_seg_cb.fetch_max(segments as usize, Ordering::Relaxed);
+            }
+        });
+        let multi_dur = t1.elapsed();
+
+        let multi_bytes = fs::read(&multi_dest).expect("multi output exists");
+        assert_eq!(multi_bytes.len(), payload.len());
+        assert_eq!(hash_bytes(&multi_bytes), expected_hash);
+        assert_eq!(multi_bytes, *payload);
+        assert!(!part_path_for(&multi_dest).exists(), ".gwpart must be renamed away");
+        assert!(max_segments.load(Ordering::Relaxed) >= 4, "expected 4 parallel segments");
+
+        let speedup = single_dur.as_secs_f64() / multi_dur.as_secs_f64().max(0.001);
+        assert!(
+            speedup >= 2.2,
+            "expected >= 2.2x speedup from 4-part download, got {speedup:.2}x (single={single_dur:?}, multi={multi_dur:?})"
+        );
+    }
+
+    #[test]
+    fn non_range_server_falls_back_transparently_to_single_stream() {
+        let payload = Arc::new(deterministic_payload(192 * 1024));
+        let server = start_test_server(Arc::clone(&payload), false, None);
+        let url = format!("http://{}/plain.bin", server.addr);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("plain.bin");
+
+        let mut req = DownloadRequest::new(10, url, dest.clone(), true, DownloadAccelConnections::Four);
+        req.min_multipart_bytes = 64 * 1024;
+        let finished = Arc::new(AtomicBool::new(false));
+        let fin_cb = Arc::clone(&finished);
+        run_blocking(req, DownloadControl::new(), move |ev| {
+            if let DownloaderEvent::Finished { success, .. } = ev {
+                fin_cb.store(success, Ordering::SeqCst);
+            }
+        });
+
+        assert!(finished.load(Ordering::SeqCst));
+        assert_eq!(fs::read(&dest).unwrap(), *payload);
+        assert!(!part_path_for(&dest).exists());
+    }
+
+    #[test]
+    fn cancel_removes_part_file_cleanly() {
+        let payload = Arc::new(deterministic_payload(512 * 1024));
+        // Slow throttle so cancel lands mid-flight.
+        let server = start_test_server(Arc::clone(&payload), true, Some(64 * 1024));
+        let url = format!("http://{}/slow.bin", server.addr);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("slow.bin");
+        let part = part_path_for(&dest);
+
+        let mut req = DownloadRequest::new(20, url, dest.clone(), true, DownloadAccelConnections::Four);
+        req.min_multipart_bytes = 64 * 1024;
+        let control = DownloadControl::new();
+        let ctrl_cancel = control.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            ctrl_cancel.cancel();
+        });
+
+        let was_cancelled = Arc::new(AtomicBool::new(false));
+        let was_success = Arc::new(AtomicBool::new(false));
+        let c_cb = Arc::clone(&was_cancelled);
+        let s_cb = Arc::clone(&was_success);
+        run_blocking(req, control, move |ev| {
+            if let DownloaderEvent::Finished { success, cancelled, .. } = ev {
+                s_cb.store(success, Ordering::SeqCst);
+                c_cb.store(cancelled, Ordering::SeqCst);
+            }
+        });
+
+        assert!(!was_success.load(Ordering::SeqCst));
+        assert!(was_cancelled.load(Ordering::SeqCst));
+        assert!(!dest.exists(), "cancelled download must not leave final file");
+        assert!(!part.exists(), "cancelled download must delete .gwpart");
+    }
+
+    #[test]
+    fn same_origin_blocks_cross_origin_cookie_leak_on_redirect() {
+        assert!(same_origin("https://example.com/a", "https://example.com/b/c"));
+        assert!(same_origin("https://EXAMPLE.com:443/a", "https://example.com/b"));
+        assert!(!same_origin("https://example.com/a", "https://cdn.example.net/b"));
+        assert!(!same_origin("https://example.com/a", "http://example.com/b"));
+        assert!(!same_origin("http://127.0.0.1:8080/a", "http://127.0.0.1:8081/b"));
+
+        let mut req = DownloadRequest::new(
+            1,
+            "http://127.0.0.1:8080/start".into(),
+            PathBuf::from("out.bin"),
+            false,
+            DownloadAccelConnections::Four,
+        );
+        req.cookies = Some("session=secret".into());
+        let agent = build_agent();
+        let same = apply_common_headers(agent.get("http://127.0.0.1:8080/next"), &req, "http://127.0.0.1:8080/next")
+            .headers_ref()
+            .and_then(|h| h.get("cookie"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        assert_eq!(same.as_deref(), Some("session=secret"));
+
+        let cross = apply_common_headers(agent.get("http://127.0.0.1:9090/next"), &req, "http://127.0.0.1:9090/next")
+            .headers_ref()
+            .and_then(|h| h.get("cookie"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        assert_eq!(cross, None);
+    }
+
+    #[test]
+    fn redirect_and_head_405_fallback_completes_byte_exact_with_percent_name() {
+        let payload = Arc::new(deterministic_payload(192 * 1024));
+        let expected_hash = hash_bytes(&payload);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind redirect test server");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let received_cookie_on_target = Arc::new(Mutex::new(None::<String>));
+        let cookie_slot = Arc::clone(&received_cookie_on_target);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let data = Arc::clone(&payload);
+                let cookie_out = Arc::clone(&cookie_slot);
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Ok(cloned) = stream.try_clone() else { return };
+                    let mut reader = BufReader::new(cloned);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut parts = line.split_whitespace();
+                    let method = parts.next().unwrap_or("GET").to_string();
+                    let path = parts.next().unwrap_or("/").to_string();
+                    let mut range_hdr: Option<String> = None;
+                    let mut cookie_hdr: Option<String> = None;
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).unwrap_or(0) == 0 || hdr == "\r\n" || hdr == "\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = hdr.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("range") {
+                                range_hdr = Some(v.trim().to_string());
+                            } else if k.trim().eq_ignore_ascii_case("cookie") {
+                                cookie_hdr = Some(v.trim().to_string());
+                            }
+                        }
+                    }
+
+                    if path == "/start" {
+                        let resp = "HTTP/1.1 302 Found\r\nLocation: /files/Firefox%20Installer.exe\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes());
+                        return;
+                    }
+                    if path == "/files/Firefox%20Installer.exe" {
+                        if let Some(c) = cookie_hdr {
+                            *cookie_out.lock().unwrap() = Some(c);
+                        }
+                        if method == "HEAD" {
+                            let resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                            let _ = stream.write_all(resp.as_bytes());
+                            return;
+                        }
+                        let total = data.len();
+                        if let Some(r) = range_hdr
+                            && let Some(spec) = r.strip_prefix("bytes=")
+                            && let Some((s, e)) = spec.split_once('-')
+                        {
+                            let start = s.parse::<usize>().unwrap_or(0);
+                            let end = if e.is_empty() {
+                                total.saturating_sub(1)
+                            } else {
+                                e.parse::<usize>().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1))
+                            };
+                            if start <= end && end < total {
+                                let slice = &data[start..=end];
+                                let hdr = format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                                    slice.len()
+                                );
+                                if stream.write_all(hdr.as_bytes()).is_ok() {
+                                    let _ = stream.write_all(slice);
+                                }
+                                return;
+                            }
+                        }
+                        let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+                        if stream.write_all(hdr.as_bytes()).is_ok() {
+                            let _ = stream.write_all(&data);
+                        }
+                    }
+                });
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_name = percent_encoding::percent_decode_str("Firefox%20Installer.exe").decode_utf8_lossy();
+        let dest = dir.path().join(crate::downloads::sanitize_file_name(&file_name));
+        assert_eq!(dest.file_name().and_then(|n| n.to_str()), Some("Firefox Installer.exe"));
+
+        let mut req = DownloadRequest::new(
+            42,
+            format!("http://{addr}/start"),
+            dest.clone(),
+            true,
+            DownloadAccelConnections::Four,
+        );
+        req.min_multipart_bytes = 64 * 1024;
+        req.cookies = Some("sid=ok".into());
+
+        let result_err: Arc<Mutex<Option<String>>> = Arc::default();
+        let err_cb = Arc::clone(&result_err);
+        let ok = Arc::new(AtomicBool::new(false));
+        let ok_cb = Arc::clone(&ok);
+        run_blocking(req, DownloadControl::new(), move |ev| {
+            if let DownloaderEvent::Finished { success, error, .. } = ev {
+                ok_cb.store(success, Ordering::SeqCst);
+                *err_cb.lock().unwrap() = error;
+            }
+        });
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+
+        assert!(ok.load(Ordering::SeqCst), "download should succeed: {:?}", result_err.lock().unwrap());
+        assert_eq!(*result_err.lock().unwrap(), None);
+        assert_eq!(received_cookie_on_target.lock().unwrap().as_deref(), Some("sid=ok"));
+        let bytes = fs::read(&dest).unwrap();
+        assert_eq!(hash_bytes(&bytes), expected_hash);
+    }
+}

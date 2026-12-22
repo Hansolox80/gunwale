@@ -25,9 +25,13 @@ const SUGGESTIONS: usize = 6;
 const FIND_WIDTH: f64 = 380.0;
 const TAB_SEARCH_WIDTH: f64 = 380.0;
 const HOVER_CARD_WIDTH: f64 = 280.0;
+const CONTEXT_MENU_WIDTH: f64 = 280.0;
+const PASSWORD_POPUP_WIDTH: f64 = 330.0;
 const MARGIN: f64 = 8.0;
 /// A popover closed this recently by losing focus counts as "toggled off".
-const REOPEN_GUARD: Duration = Duration::from_millis(350);
+const REOPEN_GUARD: Duration = Duration::from_millis(300);
+/// Ignore unsolicited blur closes right after a popover opens (WebView2 focus handoff race).
+const OPEN_GRACE: Duration = Duration::from_millis(320);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PanelKind {
@@ -38,6 +42,9 @@ pub(super) enum PanelKind {
     Downloads,
     TabSearch,
     HoverCard,
+    ContextMenu,
+    PasswordPrompt,
+    PasswordAutofill,
 }
 
 #[derive(Debug, Default)]
@@ -47,6 +54,8 @@ pub(super) struct OverlayState {
     pub panel: Option<PanelKind>,
     /// Where the panel goes (height comes from the page).
     anchor: Option<LogicalRect>,
+    /// Horizontal offset (px from right edge) of the caret pointer for anchored popovers.
+    caret_right: f64,
     last_height: f64,
     /// Script to run once the page is ready.
     pending: Option<String>,
@@ -61,6 +70,14 @@ pub(super) struct OverlayState {
     /// Which popover closed last, and when: a click on its button that
     /// blurred (and so closed) the popover must not open it again.
     closed: Option<(PanelKind, Instant)>,
+    /// When the current overlay panel was opened or first became visible.
+    opened_at: Option<Instant>,
+}
+
+impl OverlayState {
+    fn should_ignore_close(&self, focus: bool, now: Instant) -> bool {
+        !focus && self.opened_at.is_some_and(|t| now.saturating_duration_since(t) < OPEN_GRACE)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -75,9 +92,10 @@ fn panel_width(panel: Panel) -> f64 {
     match panel {
         Panel::Bookmark => 320.0,
         Panel::Shield => 340.0,
-        Panel::Downloads => 360.0,
+        Panel::Downloads => 368.0,
         Panel::TabSearch => TAB_SEARCH_WIDTH,
         Panel::HoverCard => HOVER_CARD_WIDTH,
+        Panel::PasswordAutofill => PASSWORD_POPUP_WIDTH,
     }
 }
 
@@ -91,12 +109,19 @@ impl Browser {
                 return;
             }
         }
-        if self.overlay.panel != Some(kind) {
+        let prev_kind = self.overlay.panel;
+        if prev_kind != Some(kind) {
             // Hide the previous panel until the new one reports its size.
             self.views.hide_overlay();
         }
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
+        self.overlay.opened_at = Some(Instant::now());
+        if matches!(prev_kind, Some(PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark))
+            || matches!(kind, PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark)
+        {
+            self.chrome_dirty = true;
+        }
         // The page lays the panel out at this width before the view is
         // placed, so the height it reports is the final one.
         content["width"] = json!(anchor.width);
@@ -122,11 +147,128 @@ impl Browser {
             return;
         }
         self.overlay.last_height = height.min(900.0);
-        let rect = LogicalRect { height: self.overlay.last_height, ..anchor };
+        let mut rect = LogicalRect { height: self.overlay.last_height, ..anchor };
+        if kind == PanelKind::ContextMenu {
+            let (w, h) = self.views.window_size();
+            let max_h = (h - 2.0 * MARGIN).max(40.0);
+            rect.height = rect.height.min(max_h);
+            if rect.x + rect.width > w - MARGIN {
+                rect.x = (w - rect.width - MARGIN).max(MARGIN);
+            }
+            if rect.y + rect.height > h - MARGIN {
+                if anchor.y - rect.height >= MARGIN {
+                    rect.y = anchor.y - rect.height;
+                } else {
+                    rect.y = (h - rect.height - MARGIN).max(MARGIN);
+                }
+            }
+        }
         // Suggestions and hover cards never steal keyboard focus.
         let focus = !matches!(kind, PanelKind::Suggestions | PanelKind::HoverCard);
         let was_visible = self.views.overlay_visible();
+        if !was_visible {
+            self.overlay.opened_at = Some(Instant::now());
+        }
         self.views.show_overlay(rect, focus && !was_visible);
+    }
+
+    pub(super) fn show_context_menu(&mut self, x: f64, y: f64, items: serde_json::Value) {
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        let (w, h) = self.views.window_size();
+        let width = CONTEXT_MENU_WIDTH.min((w - 2.0 * MARGIN).max(160.0));
+        let anchor = LogicalRect {
+            x: x.clamp(MARGIN, (w - width - MARGIN).max(MARGIN)),
+            y: y.clamp(MARGIN, (h - MARGIN).max(MARGIN)),
+            width,
+            height: 0.0,
+        };
+        self.show_panel(
+            PanelKind::ContextMenu,
+            anchor,
+            json!({
+                "panel": "contextMenu",
+                "items": items,
+            }),
+        );
+    }
+
+    fn top_right_anchor(&self, target_width: f64) -> LogicalRect {
+        let (w, _) = self.views.window_size();
+        let width = target_width.min((w - 2.0 * MARGIN).max(220.0));
+        let layout = self.layout();
+        let top = f64::from(layout.content_top());
+        let right_side = if layout.sidebar_side == crate::webview::SidebarSide::Right {
+            f64::from(layout.sidebar_px())
+        } else {
+            0.0
+        };
+        LogicalRect { x: (w - right_side - width - MARGIN - 8.0).max(MARGIN), y: top + MARGIN, width, height: 0.0 }
+    }
+
+    pub(super) fn show_password_prompt(
+        &mut self,
+        is_update: bool,
+        host: &str,
+        origin: &str,
+        username: &str,
+        password: &str,
+    ) {
+        let anchor = self.top_right_anchor(PASSWORD_POPUP_WIDTH);
+        self.show_panel(
+            PanelKind::PasswordPrompt,
+            anchor,
+            json!({
+                "panel": "passwordPrompt",
+                "isUpdate": is_update,
+                "host": host,
+                "origin": origin,
+                "username": username,
+                "password": password,
+            }),
+        );
+    }
+
+    pub(super) fn show_password_autofill(
+        &mut self,
+        anchor: Option<(f64, f64)>,
+        host: &str,
+        origin: &str,
+        entries: Vec<serde_json::Value>,
+    ) {
+        let rect = if let Some((x, y)) = anchor.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            let (w, _) = self.views.window_size();
+            let width = PASSWORD_POPUP_WIDTH.min((w - 2.0 * MARGIN).max(220.0));
+            LogicalRect {
+                x: (x - width).clamp(MARGIN, (w - width - MARGIN).max(MARGIN)),
+                y: y + 6.0,
+                width,
+                height: 0.0,
+            }
+        } else {
+            self.top_right_anchor(PASSWORD_POPUP_WIDTH)
+        };
+        self.show_panel(
+            PanelKind::PasswordAutofill,
+            rect,
+            json!({
+                "panel": "passwordAutofill",
+                "host": host,
+                "origin": origin,
+                "entries": entries,
+            }),
+        );
+    }
+
+    pub(super) fn close_overlay_from_ipc(&mut self, focus: bool) {
+        if self.overlay.should_ignore_close(focus, Instant::now()) {
+            return;
+        }
+        self.hide_overlay();
+        if focus {
+            self.focus_active();
+        }
     }
 
     /// Window resized or layout changed: move the find bar, close the rest.
@@ -148,6 +290,7 @@ impl Browser {
     pub(super) fn hide_overlay(&mut self) {
         let Some(kind) = self.overlay.panel.take() else { return };
         self.overlay.closed = Some((kind, Instant::now()));
+        self.overlay.opened_at = None;
         self.overlay.anchor = None;
         self.overlay.pending = None;
         self.views.hide_overlay();
@@ -160,6 +303,10 @@ impl Browser {
             }
             PanelKind::TabSearch => {
                 self.overlay.tab_search_query.clear();
+                self.chrome_dirty = true;
+            }
+            PanelKind::Downloads | PanelKind::Shield | PanelKind::Bookmark => {
+                self.chrome_dirty = true;
             }
             _ => {}
         }
@@ -230,7 +377,7 @@ impl Browser {
         if !(x.is_finite() && y.is_finite()) {
             return;
         }
-        if panel == Panel::Bookmark && self.is_private() {
+        if (panel == Panel::Bookmark || panel == Panel::PasswordAutofill) && self.is_private() {
             return;
         }
         let kind = match panel {
@@ -239,6 +386,7 @@ impl Browser {
             Panel::Downloads => PanelKind::Downloads,
             Panel::TabSearch => PanelKind::TabSearch,
             Panel::HoverCard => PanelKind::HoverCard,
+            Panel::PasswordAutofill => PanelKind::PasswordAutofill,
         };
         // A second click on the same button closes it.
         if self.overlay.panel == Some(kind) && self.views.overlay_visible() {
@@ -246,6 +394,10 @@ impl Browser {
             return;
         }
         if self.overlay.closed.is_some_and(|(k, at)| k == kind && at.elapsed() < REOPEN_GUARD) {
+            return;
+        }
+        if kind == PanelKind::PasswordAutofill {
+            self.open_password_autofill_panel(Some((x, y)));
             return;
         }
         if kind == PanelKind::TabSearch {
@@ -259,6 +411,13 @@ impl Browser {
             width,
             height: 0.0,
         };
+        if kind == PanelKind::Downloads {
+            let max_caret = (anchor.width - 14.0).max(14.0);
+            self.overlay.caret_right = (anchor.x + anchor.width - (x - 15.0)).clamp(14.0, max_caret);
+            if !self.is_private() && self.downloads.borrow().items().len() < 6 && self.stored_downloads.is_empty() {
+                self.query(QueryTarget::DownloadsPopover, Query::Downloads { limit: super::pages::DOWNLOADS_PAGE });
+            }
+        }
         let mut is_new = false;
         if kind == PanelKind::Bookmark {
             // The star adds the bookmark right away; the popover edits it.
@@ -290,8 +449,30 @@ impl Browser {
         if kind == PanelKind::TabSearch {
             return Some(self.tab_search_content(&self.overlay.tab_search_query));
         }
-        let active = self.tabs.active()?;
         let appearance = self.appearance_payload();
+        if kind == PanelKind::Downloads {
+            let model = self.downloads.borrow();
+            let mut items: Vec<serde_json::Value> =
+                model.items().iter().take(12).map(super::pages::download_json).collect();
+            if items.len() < 6 && !self.is_private() {
+                let in_session: Vec<i64> = model.items().iter().filter_map(|d| d.db_id).collect();
+                let remaining = 12usize.saturating_sub(items.len());
+                let stored = self
+                    .stored_downloads
+                    .iter()
+                    .filter(|r| !in_session.contains(&r.id))
+                    .take(remaining)
+                    .map(super::pages::record_json);
+                items.extend(stored);
+            }
+            return Some(json!({
+                "panel": "downloads",
+                "appearance": appearance,
+                "caretRight": self.overlay.caret_right,
+                "items": items,
+            }));
+        }
+        let active = self.tabs.active()?;
         Some(match kind {
             PanelKind::Bookmark => {
                 let bookmark = self.bookmarks.iter().find(|b| b.url == active.url);
@@ -337,12 +518,14 @@ impl Browser {
                     },
                 })
             }
-            PanelKind::Downloads => {
-                let items: Vec<serde_json::Value> =
-                    self.downloads.borrow().items().iter().take(6).map(super::pages::download_json).collect();
-                json!({ "panel": "downloads", "appearance": appearance, "items": items })
-            }
-            PanelKind::TabSearch | PanelKind::Suggestions | PanelKind::Find | PanelKind::HoverCard => return None,
+            PanelKind::Downloads
+            | PanelKind::TabSearch
+            | PanelKind::Suggestions
+            | PanelKind::Find
+            | PanelKind::HoverCard
+            | PanelKind::ContextMenu
+            | PanelKind::PasswordPrompt
+            | PanelKind::PasswordAutofill => return None,
         })
     }
 
@@ -465,7 +648,7 @@ impl Browser {
     // Bookmarks (star)
     // ------------------------------------------------------------------
 
-    fn add_bookmark(&mut self, url: &str, title: &str) {
+    pub(super) fn add_bookmark(&mut self, url: &str, title: &str) {
         if self.is_private() {
             return;
         }
@@ -667,5 +850,31 @@ impl Browser {
         } else {
             self.close_find_highlights();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_grace_ignores_immediate_blur_close_but_allows_explicit_close() {
+        let t0 = Instant::now();
+        let state = OverlayState { opened_at: Some(t0), ..OverlayState::default() };
+
+        // Unsolicited blur within OPEN_GRACE is ignored.
+        assert!(state.should_ignore_close(false, t0 + Duration::from_millis(50)));
+        assert!(state.should_ignore_close(false, t0 + OPEN_GRACE - Duration::from_millis(1)));
+
+        // Explicit close (Escape / close button) is always honored immediately.
+        assert!(!state.should_ignore_close(true, t0 + Duration::from_millis(10)));
+
+        // Blur after OPEN_GRACE closes normally.
+        assert!(!state.should_ignore_close(false, t0 + OPEN_GRACE));
+        assert!(!state.should_ignore_close(false, t0 + Duration::from_secs(1)));
+
+        // Without an open timestamp, never ignore close.
+        let empty = OverlayState::default();
+        assert!(!empty.should_ignore_close(false, t0));
     }
 }

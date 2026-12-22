@@ -14,7 +14,11 @@
   var energySaverActive = false;
   var availableEnergyModes = ["off", "always"];
   var autostartEnabled = false;
+  var autostartBlocked = false;
+  var autostartMessage = "";
   var startupPagesDraftMode = false;
+  var activeSectionId = null;
+  var renderedEnergyModesKey = "";
 
   var saveTimer = null;
   var toastTimer = null;
@@ -39,6 +43,8 @@
   var undoArmTimer = null;
 
   var adblockUpdateState = "idle"; // idle | updating | updated | upToDate | error
+  var adblockSources = [];
+  var adblockRuleCount = 0;
   var wallpaperUrl = null;
 
   // Userscripts state
@@ -209,8 +215,28 @@
     return theme === "clean-light" ? "default-dark" : theme;
   }
 
+  function clearEnterAnim(el, cls) {
+    if (!el) return;
+    if (el._mbEnterTimer) {
+      clearTimeout(el._mbEnterTimer);
+      el._mbEnterTimer = null;
+    }
+    if (el._mbEnterHandler) {
+      el.removeEventListener("animationend", el._mbEnterHandler);
+      el._mbEnterHandler = null;
+    }
+    el.classList.remove(cls);
+  }
+
+  function clearSectionEnterAnims() {
+    document.querySelectorAll(".section.mb-section-enter").forEach(function (s) {
+      clearEnterAnim(s, "mb-section-enter");
+    });
+  }
+
   function applyLocalAppearance() {
     if (!config || !config.appearance) return;
+    clearSectionEnterAnims();
     var preview = Object.assign({}, config.appearance, {
       resolvedTheme: resolveThemeLocal(config.appearance),
       energySaverActive: energySaverActive,
@@ -307,7 +333,10 @@
         sleepIndicator: c.appearance.showMemoryIndicator !== false,
         energyIndicator: true,
         sidePanel: false,
+        stats: true,
       };
+    } else if (typeof c.appearance.toolbarButtons.stats !== "boolean") {
+      c.appearance.toolbarButtons.stats = true;
     }
     if (!c.newTab) {
       c.newTab = {
@@ -330,6 +359,7 @@
     if (!c.adblock) {
       c.adblock = {
         enabled: c.privacy.adBlocker !== false,
+        tier: "standard",
         blockAds: true,
         blockTrackers: true,
         blockAnnoyances: false,
@@ -338,6 +368,7 @@
         autoUpdateLists: true,
       };
     }
+    if (!c.adblock.tier) c.adblock.tier = "standard";
     if (!c.tabs) {
       c.tabs = {
         closeWindowWithLastTab: false,
@@ -363,18 +394,36 @@
       };
     }
     if (!c.updates) c.updates = { autoCheck: true, channel: "stable" };
-    if (!c.downloads) c.downloads = { folder: "", askBeforeDownload: false, showPanelOnComplete: true };
+    if (!c.downloads) {
+      c.downloads = {
+        folder: "",
+        askBeforeDownload: false,
+        showPanelOnComplete: true,
+        accelerated: true,
+        accelConnections: "auto",
+      };
+    }
+    if (typeof c.downloads.accelerated !== "boolean") c.downloads.accelerated = true;
+    if (!c.downloads.accelConnections) c.downloads.accelConnections = "auto";
     if (!c.search) c.search = { engine: "duckDuckGo", customUrl: "" };
     if (!Array.isArray(c.startupPages)) c.startupPages = [];
     if (!c.startupBehavior) c.startupBehavior = c.performance.restoreTabs === false ? "newTab" : "restore";
     if (typeof c.defaultZoom !== "number") c.defaultZoom = 100;
   }
 
-  function triggerEnterAnim(el, cls) {
+  function triggerEnterAnim(el, cls, cleanupMs) {
     if (!el) return;
-    el.classList.remove(cls);
+    clearEnterAnim(el, cls);
     void el.offsetWidth;
     el.classList.add(cls);
+    if (cleanupMs) {
+      var finish = function () {
+        clearEnterAnim(el, cls);
+      };
+      el._mbEnterHandler = finish;
+      el.addEventListener("animationend", finish, { once: true });
+      el._mbEnterTimer = setTimeout(finish, cleanupMs);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -457,8 +506,8 @@
 
     updateModalConfirmState();
     modalBackdrop.hidden = false;
-    triggerEnterAnim(modalBackdrop, "mb-fade-enter");
-    triggerEnterAnim(modalEl, "mb-modal-enter");
+    triggerEnterAnim(modalBackdrop, "mb-fade-enter", 250);
+    triggerEnterAnim(modalEl, "mb-modal-enter", 250);
 
     setTimeout(function () {
       if (opts.mode === "type") modalTypeInput.focus();
@@ -501,32 +550,50 @@
   // ------------------------------------------------------------------
 
   function showSection() {
-    var id = (location.hash || "#appearance").slice(1);
-    if (id === "scripts") id = "userscripts";
-    if (!$(id) || !$(id).classList.contains("section")) id = "appearance";
+    var nextId = (location.hash || "#appearance").slice(1);
+    if (nextId === "scripts") nextId = "userscripts";
+    if (!$(nextId) || !$(nextId).classList.contains("section")) nextId = "appearance";
+
+    var rootData = document.documentElement.dataset;
+    var shouldAnimate =
+      activeSectionId !== null &&
+      activeSectionId !== nextId &&
+      rootData.energySaver !== "true" &&
+      rootData.motion !== "reduced";
+
+    activeSectionId = nextId;
 
     document.querySelectorAll(".section").forEach(function (s) {
-      var match = s.id === id;
+      var match = s.id === nextId;
       s.hidden = !match;
-      if (match) triggerEnterAnim(s, "mb-section-enter");
+      if (match && shouldAnimate) {
+        triggerEnterAnim(s, "mb-section-enter", 250);
+      } else {
+        clearEnterAnim(s, "mb-section-enter");
+      }
     });
     document.querySelectorAll(".sidebar a").forEach(function (a) {
-      a.classList.toggle("active", a.dataset.section === id);
+      a.classList.toggle("active", a.dataset.section === nextId);
     });
 
-    if (id === "performance") {
+    if (nextId === "performance") {
       MB.send({ cmd: "getPowerStatus" });
     }
-    if (id === "autofill" && !vaultLoaded) {
+    if (nextId === "autofill" && !vaultLoaded) {
       vaultLoaded = true;
       MB.send({ cmd: "vaultList" });
     }
-    if (id === "migration") {
+    if (nextId === "migration") {
       MB.send({ cmd: "getLatestImportBatch" });
       if (!browsersScanned) scanInstalledBrowsers();
     }
-    if (id === "userscripts") {
+    if (nextId === "userscripts") {
       MB.send({ cmd: "getUserscripts" });
+    }
+    if (nextId === "newtab") {
+      updateNewTabPreview();
+    } else {
+      syncNewTabPreviewClock();
     }
   }
 
@@ -839,6 +906,130 @@
   var ntImageDim = $("nt-image-dim");
   var ntImageDimVal = $("nt-image-dim-val");
   var ntGreetingText = $("nt-greeting-text");
+  var ntPreviewStage = $("nt-preview-stage");
+  var ntPvBg = $("nt-pv-bg");
+  var ntPvDim = $("nt-pv-dim");
+  var ntPvWordmark = $("nt-pv-wordmark");
+  var ntPvVer = $("nt-pv-ver");
+  var ntPvClock = $("nt-pv-clock");
+  var ntPvGreeting = $("nt-pv-greeting");
+  var ntPvSearch = $("nt-pv-search");
+  var ntPvLinks = $("nt-pv-links");
+  var ntPvNotes = $("nt-pv-notes");
+  var ntOpenNewTabBtn = $("nt-open-newtab");
+  var ntPreviewClockTimer = null;
+
+  function formatPreviewTime(date, use24h) {
+    try {
+      return new Intl.DateTimeFormat(MB.meta.language || undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: !use24h,
+      }).format(date);
+    } catch (_) {
+      var h = date.getHours();
+      var m = String(date.getMinutes()).padStart(2, "0");
+      if (use24h) return String(h).padStart(2, "0") + ":" + m;
+      var suffix = h >= 12 ? "PM" : "AM";
+      var h12 = h % 12 || 12;
+      return h12 + ":" + m + " " + suffix;
+    }
+  }
+
+  function updateNewTabPreviewClockAndGreeting() {
+    if (!config || !config.newTab) return;
+    var nt = config.newTab;
+    var now = new Date();
+    var showClock = !!nt.showClock;
+    if (ntPvClock) {
+      ntPvClock.hidden = !showClock;
+      if (showClock) {
+        var nextClock = formatPreviewTime(now, nt.clock24h !== false);
+        if (ntPvClock.textContent !== nextClock) ntPvClock.textContent = nextClock;
+      }
+    }
+    var showGreeting = !!nt.showGreeting;
+    if (ntPvGreeting) {
+      ntPvGreeting.hidden = !showGreeting;
+      if (showGreeting) {
+        var h = now.getHours();
+        var key = h < 12 ? "newtab.greetingMorning" : h < 18 ? "newtab.greetingAfternoon" : "newtab.greetingEvening";
+        var base = MB.t(key);
+        var custom = (nt.greetingText || "").trim();
+        var nextGreeting = custom ? base + ", " + custom : base;
+        if (ntPvGreeting.textContent !== nextGreeting) ntPvGreeting.textContent = nextGreeting;
+      }
+    }
+  }
+
+  function syncNewTabPreviewClock() {
+    var shouldTick = activeSectionId === "newtab" && !document.hidden && !!(config && config.newTab && config.newTab.showClock);
+    if (shouldTick) {
+      if (ntPreviewClockTimer === null) {
+        ntPreviewClockTimer = setInterval(function () {
+          if (activeSectionId !== "newtab" || document.hidden || !config || !config.newTab || !config.newTab.showClock) {
+            syncNewTabPreviewClock();
+            return;
+          }
+          updateNewTabPreviewClockAndGreeting();
+        }, 30000);
+      }
+    } else if (ntPreviewClockTimer !== null) {
+      clearInterval(ntPreviewClockTimer);
+      ntPreviewClockTimer = null;
+    }
+  }
+
+  function updateNewTabPreview() {
+    if (!ntPreviewStage || !config || !config.newTab) return;
+    var nt = config.newTab;
+    var mode = nt.backgroundMode || "solid";
+    var grad = Math.max(0, Math.min(3, Number(nt.gradientPreset) || 0));
+    var dim = typeof nt.imageDim === "number" ? Math.max(0, Math.min(85, nt.imageDim)) : 45;
+    var hasImg = !!nt.hasWallpaper && !!wallpaperUrl;
+
+    var visualBg = mode === "image" ? (hasImg ? "image" : "solid") : (mode === "gradient" ? "gradient" : "solid");
+    ntPreviewStage.dataset.bg = visualBg;
+    ntPreviewStage.dataset.grad = String(grad);
+
+    if (ntPvBg) {
+      ntPvBg.style.backgroundImage = visualBg === "image" ? 'url("' + wallpaperUrl.replace(/"/g, "") + '")' : "";
+    }
+    if (ntPvDim) {
+      ntPvDim.style.opacity = visualBg === "image" ? String(dim / 100) : "0";
+    }
+
+    if (ntPvWordmark) {
+      var appName = (MB.meta && MB.meta.appName) ? String(MB.meta.appName).toUpperCase() : "";
+      if (ntPvWordmark.textContent !== appName) ntPvWordmark.textContent = appName;
+    }
+    if (ntPvVer) {
+      var displayVer = (MB.meta && MB.meta.displayVersion) ? String(MB.meta.displayVersion) : "";
+      if (ntPvVer.textContent !== displayVer) ntPvVer.textContent = displayVer;
+      ntPvVer.hidden = !displayVer;
+    }
+
+    updateNewTabPreviewClockAndGreeting();
+
+    if (ntPvSearch) ntPvSearch.hidden = !nt.showSearch;
+    if (ntPvNotes) ntPvNotes.hidden = !nt.showNotes;
+
+    if (ntPvLinks) {
+      var cols = Number(nt.linksColumns);
+      if (cols !== 4 && cols !== 6 && cols !== 8) cols = 4;
+      ntPvLinks.dataset.cols = String(cols);
+      var shape = nt.linksShape === "square" || nt.linksShape === "circle" ? nt.linksShape : "rounded";
+      ntPvLinks.dataset.shape = shape;
+    }
+
+    syncNewTabPreviewClock();
+  }
+
+  if (ntOpenNewTabBtn) {
+    ntOpenNewTabBtn.addEventListener("click", function () {
+      MB.send({ cmd: "newTab" });
+    });
+  }
 
   function applyNewTabPreset(patch) {
     if (!config) return;
@@ -912,6 +1103,7 @@
     if (document.activeElement !== ntGreetingText) {
       ntGreetingText.value = nt.greetingText || "";
     }
+    updateNewTabPreview();
   }
 
   ntGradientGrid.querySelectorAll(".gradient-swatch").forEach(function (btn) {
@@ -955,12 +1147,14 @@
     ntWallpaperDimOverlay.style.opacity = String(v / 100);
     if (!config) return;
     config.newTab.imageDim = v;
+    updateNewTabPreview();
     save(200);
   });
 
   ntGreetingText.addEventListener("input", function () {
     if (!config) return;
     config.newTab.greetingText = ntGreetingText.value.slice(0, 60);
+    updateNewTabPreview();
     clearTimeout(greetingTimer);
     greetingTimer = setTimeout(function () { save(0); }, 350);
   });
@@ -973,6 +1167,7 @@
   var startupPagesList = $("startup-pages-list");
   var startupPageInput = $("startup-page-input");
   var startWithOsToggle = $("start-with-os");
+  var startWithOsHint = $("start-with-os-hint");
 
   function renderStartup() {
     if (!config) return;
@@ -1018,7 +1213,23 @@
       });
     }
 
-    startWithOsToggle.checked = !!autostartEnabled;
+    startWithOsToggle.checked = !!autostartEnabled && !autostartBlocked;
+    if (startWithOsHint) {
+      startWithOsHint.classList.toggle("warn", !!autostartBlocked);
+      if (autostartBlocked) {
+        var blockedKey = "settings.startup.startWithOsBlocked";
+        var blockedText = MB.t(blockedKey);
+        if (blockedText !== blockedKey) {
+          startWithOsHint.textContent = blockedText;
+        } else if (autostartMessage) {
+          startWithOsHint.textContent = autostartMessage;
+        } else {
+          startWithOsHint.textContent = MB.t("settings.startup.startWithOsHint");
+        }
+      } else {
+        startWithOsHint.textContent = MB.t("settings.startup.startWithOsHint");
+      }
+    }
   }
 
   document.querySelectorAll('#startup-mode-list input[name="startupBehavior"]').forEach(function (el) {
@@ -1110,36 +1321,54 @@
       currentMode = "off";
     }
 
-    energyModeList.textContent = "";
-    modes.forEach(function (mode) {
-      var label = document.createElement("label");
-      label.className = "radio-card" + (mode === currentMode ? " selected" : "");
-
-      var input = document.createElement("input");
-      input.type = "radio";
-      input.name = "performance.energySaver.mode";
-      input.value = mode;
-      input.checked = mode === currentMode;
-      input.addEventListener("change", function () {
-        if (!config || !input.checked) return;
-        config.performance.energySaver.mode = mode;
-        renderEnergySaver();
-        save(0);
+    var modesKey = modes.join("|");
+    var existingCards = energyModeList.querySelectorAll(".radio-card");
+    if (renderedEnergyModesKey === modesKey && existingCards.length === modes.length) {
+      existingCards.forEach(function (card, idx) {
+        var mode = modes[idx];
+        var on = mode === currentMode;
+        card.classList.toggle("selected", on);
+        var input = card.querySelector('input[type="radio"]');
+        if (input && input.checked !== on) input.checked = on;
+        var title = card.querySelector(".radio-card-title");
+        var labelText = MB.t(ENERGY_MODE_KEYS[mode] || "settings.performance.energyOff");
+        if (title && title.textContent !== labelText) title.textContent = labelText;
       });
+    } else {
+      renderedEnergyModesKey = modesKey;
+      energyModeList.textContent = "";
+      modes.forEach(function (mode) {
+        var label = document.createElement("label");
+        label.className = "radio-card" + (mode === currentMode ? " selected" : "");
+        label.dataset.mode = mode;
 
-      var meta = document.createElement("span");
-      meta.className = "radio-card-meta";
-      var title = document.createElement("span");
-      title.className = "radio-card-title";
-      title.textContent = MB.t(ENERGY_MODE_KEYS[mode] || "settings.performance.energyOff");
-      meta.appendChild(title);
+        var input = document.createElement("input");
+        input.type = "radio";
+        input.name = "performance.energySaver.mode";
+        input.value = mode;
+        input.checked = mode === currentMode;
+        input.addEventListener("change", function () {
+          if (!config || !input.checked) return;
+          config.performance.energySaver.mode = mode;
+          renderEnergySaver();
+          save(0);
+        });
 
-      label.appendChild(input);
-      label.appendChild(meta);
-      energyModeList.appendChild(label);
-    });
+        var meta = document.createElement("span");
+        meta.className = "radio-card-meta";
+        var title = document.createElement("span");
+        title.className = "radio-card-title";
+        title.textContent = MB.t(ENERGY_MODE_KEYS[mode] || "settings.performance.energyOff");
+        meta.appendChild(title);
 
-    energyStatusPill.className = "status-pill " + (energySaverActive ? "active" : "idle");
+        label.appendChild(input);
+        label.appendChild(meta);
+        energyModeList.appendChild(label);
+      });
+    }
+
+    energyStatusPill.classList.toggle("active", !!energySaverActive);
+    energyStatusPill.classList.toggle("idle", !energySaverActive);
     var stateWord = MB.t(energySaverActive ? "settings.performance.energyStatusActive" : "settings.performance.energyStatusIdle");
     var powerWord = "";
     if (!powerStatus || !powerStatus.hasBattery) {
@@ -1154,14 +1383,17 @@
     } else {
       powerWord = MB.t("settings.performance.energyDesktop");
     }
-    energyStatusText.textContent = stateWord + " · " + powerWord;
+    var statusLabel = stateWord + " · " + powerWord;
+    if (energyStatusText.textContent !== statusLabel) {
+      energyStatusText.textContent = statusLabel;
+    }
   }
 
   function renderPreload() {
     var mode = (config && config.performance && config.performance.preload && config.performance.preload.mode) || "off";
     document.querySelectorAll('#preload-mode-list input[name="performance.preload.mode"]').forEach(function (el) {
       var on = el.value === mode;
-      el.checked = on;
+      if (el.checked !== on) el.checked = on;
       var card = el.closest(".radio-card");
       if (card) card.classList.toggle("selected", on);
     });
@@ -1217,6 +1449,9 @@
 
       if (path.indexOf("appearance.") === 0) {
         applyLocalAppearance();
+        updateNewTabPreview();
+      } else if (path.indexOf("newTab.") === 0) {
+        updateNewTabPreview();
       }
       renderDependencies();
       save();
@@ -1250,7 +1485,7 @@
       } else if (el.name === "appearance.borderIntensity" && config.appearance.theme === "custom") {
         config.appearance.customTheme.borderIntensity = val;
         renderCustomTheme();
-      } else if (el.name === "newTab.backgroundMode") {
+      } else if (el.name === "newTab.backgroundMode" || el.name.indexOf("newTab.") === 0) {
         renderNewTabPrefs();
       }
       if (el.name.indexOf("appearance.") === 0) {
@@ -1258,6 +1493,7 @@
         if (el.name === "appearance.borderIntensity" || el.name === "appearance.customTheme.borderIntensity") {
           renderCustomTheme();
         }
+        updateNewTabPreview();
       }
       save();
     });
@@ -1295,6 +1531,59 @@
   var adblockRulesInput = $("adblock-custom-rules");
   var adblockUpdateBtn = $("update-adblock-lists");
   var adblockUpdateStatus = $("adblock-update-status");
+  var adblockRuleCountEl = $("adblock-rule-count");
+  var adblockSourcesWrap = $("adblock-sources-wrap");
+  var adblockSourcesList = $("adblock-sources-list");
+
+  function renderAdblockTier() {
+    var tier = (config && config.adblock && config.adblock.tier) || "standard";
+    document.querySelectorAll('#adblock-tier-grid input[name="adblock.tier"]').forEach(function (el) {
+      var on = el.value === tier;
+      if (el.checked !== on) el.checked = on;
+      var card = el.closest(".tier-card");
+      if (card) card.classList.toggle("selected", on);
+    });
+
+    if (adblockRuleCountEl) {
+      if (adblockRuleCount > 0) {
+        var countStr = typeof adblockRuleCount.toLocaleString === "function"
+          ? adblockRuleCount.toLocaleString((MB.meta && MB.meta.language) || undefined)
+          : String(adblockRuleCount);
+        var nextText = MB.t("settings.adblock.ruleCount", { count: countStr });
+        if (adblockRuleCountEl.textContent !== nextText) adblockRuleCountEl.textContent = nextText;
+        adblockRuleCountEl.hidden = false;
+      } else {
+        adblockRuleCountEl.hidden = true;
+      }
+    }
+
+    if (adblockSourcesWrap && adblockSourcesList) {
+      adblockSourcesList.textContent = "";
+      if (Array.isArray(adblockSources) && adblockSources.length) {
+        adblockSources.forEach(function (src) {
+          var label = typeof src === "string" ? src : (src && (src.name || src.label || src.id)) || "";
+          if (!label) return;
+          var pill = document.createElement("span");
+          pill.className = "adblock-source-pill";
+          pill.textContent = label;
+          adblockSourcesList.appendChild(pill);
+        });
+        adblockSourcesWrap.hidden = adblockSourcesList.childNodes.length === 0;
+      } else {
+        adblockSourcesWrap.hidden = true;
+      }
+    }
+  }
+
+  document.querySelectorAll('#adblock-tier-grid input[name="adblock.tier"]').forEach(function (el) {
+    el.addEventListener("change", function () {
+      if (!config || !el.checked) return;
+      clearSectionEnterAnims();
+      config.adblock.tier = el.value;
+      renderAdblockTier();
+      save(0);
+    });
+  });
 
   adblockRulesInput.addEventListener("input", function () {
     if (!config) return;
@@ -2987,7 +3276,7 @@
   });
 
   function renderUpdateStatus() {
-    var ver = updateState.currentVersion || MB.meta.version || "";
+    var ver = updateState.currentVersion || MB.meta.displayVersion || MB.meta.version || "";
     updateStatusEl.className = "label";
     checkUpdatesBtn.disabled = updateState.status === "checking";
 
@@ -3046,7 +3335,116 @@
     });
   });
 
-  $("about-version").textContent = MB.meta.version || "";
+  // ------------------------------------------------------------------
+  // In-App Uninstaller Modal
+  // ------------------------------------------------------------------
+
+  var uninstallModal = $("uninstall-modal");
+  var uninstallDialog = $("uninstall-dialog");
+  var uninstallOptionCard = $("uninstall-option-card");
+  var uninstallDeleteCb = $("uninstall-delete-data");
+  var uninstallDangerBox = $("uninstall-danger-box");
+  var uninstallConfirmWipeCb = $("uninstall-confirm-wipe");
+  var uninstallStatusEl = $("uninstall-status");
+  var uninstallCancelBtn = $("btn-uninstall-cancel");
+  var uninstallConfirmBtn = $("btn-uninstall-confirm");
+  var uninstallBusy = false;
+  var uninstallLastFocused = null;
+
+  function setUninstallStatus(text, isError) {
+    uninstallStatusEl.textContent = text || "";
+    uninstallStatusEl.className = isError ? "uninstall-status error" : "uninstall-status";
+    uninstallStatusEl.hidden = !text;
+  }
+
+  function updateUninstallUi() {
+    var wipe = Boolean(uninstallDeleteCb.checked);
+    var wasHidden = uninstallDangerBox.hidden;
+    uninstallOptionCard.classList.toggle("is-danger", wipe);
+    uninstallDangerBox.hidden = !wipe;
+    if (!wipe) {
+      uninstallConfirmWipeCb.checked = false;
+    } else if (wasHidden) {
+      triggerEnterAnim(uninstallDangerBox, "mb-section-enter", 250);
+    }
+    uninstallConfirmBtn.className = wipe ? "btn danger confirm" : "btn primary";
+    uninstallConfirmBtn.disabled = uninstallBusy || (wipe && !uninstallConfirmWipeCb.checked);
+    uninstallCancelBtn.disabled = uninstallBusy;
+    uninstallDeleteCb.disabled = uninstallBusy;
+    uninstallConfirmWipeCb.disabled = uninstallBusy;
+  }
+
+  function openUninstallModal() {
+    uninstallLastFocused = document.activeElement;
+    uninstallBusy = false;
+    uninstallDeleteCb.checked = false;
+    uninstallConfirmWipeCb.checked = false;
+    setUninstallStatus("", false);
+    updateUninstallUi();
+    uninstallModal.hidden = false;
+    triggerEnterAnim(uninstallModal, "mb-fade-enter", 250);
+    triggerEnterAnim(uninstallDialog, "mb-modal-enter", 250);
+    setTimeout(function () {
+      uninstallCancelBtn.focus();
+    }, 0);
+  }
+
+  function closeUninstallModal() {
+    if (uninstallBusy) return;
+    uninstallModal.hidden = true;
+    uninstallDeleteCb.checked = false;
+    uninstallConfirmWipeCb.checked = false;
+    setUninstallStatus("", false);
+    updateUninstallUi();
+    if (
+      uninstallLastFocused &&
+      typeof uninstallLastFocused.focus === "function" &&
+      document.contains(uninstallLastFocused)
+    ) {
+      uninstallLastFocused.focus();
+    }
+    uninstallLastFocused = null;
+  }
+
+  $("btn-open-uninstall").addEventListener("click", openUninstallModal);
+  $("btn-open-uninstall-data").addEventListener("click", openUninstallModal);
+
+  uninstallDeleteCb.addEventListener("change", function () {
+    setUninstallStatus("", false);
+    updateUninstallUi();
+  });
+
+  uninstallConfirmWipeCb.addEventListener("change", function () {
+    setUninstallStatus("", false);
+    updateUninstallUi();
+  });
+
+  uninstallCancelBtn.addEventListener("click", closeUninstallModal);
+  uninstallModal.addEventListener("click", function (e) {
+    if (e.target === uninstallModal) closeUninstallModal();
+  });
+
+  uninstallConfirmBtn.addEventListener("click", function () {
+    if (uninstallBusy || uninstallConfirmBtn.disabled) return;
+    uninstallBusy = true;
+    updateUninstallUi();
+    setUninstallStatus(MB.t("uninstall.starting"), false);
+    MB.send({ cmd: "uninstallApp", deleteData: Boolean(uninstallDeleteCb.checked) });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !uninstallModal.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeUninstallModal();
+    }
+  });
+
+  var aboutVersionEl = $("about-version");
+  aboutVersionEl.textContent = MB.meta.displayVersion || MB.meta.version || "";
+  if (MB.meta.version) {
+    aboutVersionEl.title = MB.meta.version;
+  }
   $("about-repo").textContent = (MB.meta.repository || "").replace(/^https?:\/\//, "");
   $("about-repo").href = MB.meta.repository || "#";
   $("about-page").href = (MB.meta.pages && MB.meta.pages.about) || "#";
@@ -3079,6 +3477,7 @@
     renderEnergySaver();
     renderPreload();
     renderPausedSites();
+    renderAdblockTier();
     renderAdblockUpdateStatus();
     if (vaultLoaded) renderAllVault();
     renderBrowsers();
@@ -3087,6 +3486,7 @@
     renderRules();
     renderUpdateStatus();
     renderStats();
+    updateNewTabPreview();
     setCustomError(customUrlError);
     setFolderError(folderError);
     setClearError(clearError);
@@ -3176,6 +3576,15 @@
       return;
     }
 
+    if (msg.type === "uninstallResult") {
+      if (!msg.ok) {
+        uninstallBusy = false;
+        updateUninstallUi();
+        setUninstallStatus(MB.t("uninstall.error", { error: msg.error || "" }), true);
+      }
+      return;
+    }
+
     if (msg.type === "cleared") {
       toast(MB.t(msg.ok ? "settings.privacy.cleared" : "settings.privacy.clearFailed"));
       return;
@@ -3188,7 +3597,16 @@
 
     if (msg.type === "autostartResult") {
       autostartEnabled = !!msg.enabled;
-      startWithOsToggle.checked = autostartEnabled;
+      if (typeof msg.autostartBlocked === "boolean") {
+        autostartBlocked = msg.autostartBlocked;
+      } else if (typeof msg.blocked === "boolean") {
+        autostartBlocked = msg.blocked;
+      } else if (msg.ok) {
+        autostartBlocked = false;
+      }
+      if (autostartBlocked) autostartEnabled = false;
+      autostartMessage = (!msg.ok && msg.error) ? String(msg.error) : "";
+      renderStartup();
       if (msg.ok) {
         toast(MB.t("settings.saved"));
       } else if (msg.error) {
@@ -3198,6 +3616,7 @@
     }
 
     if (msg.type === "powerStatus") {
+      clearSectionEnterAnims();
       if (msg.status) powerStatus = msg.status;
       energySaverActive = !!msg.active;
       if (Array.isArray(msg.availableModes)) availableEnergyModes = msg.availableModes;
@@ -3310,6 +3729,10 @@
     }
 
     if (msg.type === "adblockUpdateStatus") {
+      if (Array.isArray(msg.adblockSources)) adblockSources = msg.adblockSources;
+      else if (Array.isArray(msg.sources)) adblockSources = msg.sources;
+      if (typeof msg.adblockRuleCount === "number") adblockRuleCount = msg.adblockRuleCount;
+      else if (typeof msg.ruleCount === "number") adblockRuleCount = msg.ruleCount;
       if (msg.status === "updated") {
         adblockUpdateState = "updated";
         toast(MB.t("settings.adblock.updated"));
@@ -3320,6 +3743,7 @@
         adblockUpdateState = "error";
         toast(MB.t("settings.adblock.updateError"));
       }
+      renderAdblockTier();
       renderAdblockUpdateStatus();
       return;
     }
@@ -3432,12 +3856,24 @@
     if (typeof msg.energySaverActive === "boolean") energySaverActive = msg.energySaverActive;
     if (Array.isArray(msg.availableEnergyModes)) availableEnergyModes = msg.availableEnergyModes;
     if (typeof msg.autostartEnabled === "boolean") autostartEnabled = msg.autostartEnabled;
+    if (typeof msg.autostartBlocked === "boolean") autostartBlocked = msg.autostartBlocked;
+    if (autostartBlocked) autostartEnabled = false;
     if ("wallpaperUrl" in msg) wallpaperUrl = msg.wallpaperUrl || null;
     if ("latestImportBatch" in msg) {
       latestBatch = msg.latestImportBatch || null;
       renderUndoBar();
     }
 
+    if (Array.isArray(msg.adblockSources)) adblockSources = msg.adblockSources;
+    if (typeof msg.adblockRuleCount === "number") {
+      adblockRuleCount = msg.adblockRuleCount;
+    } else if (msg.stats && typeof msg.stats.adblockRuleCount === "number") {
+      adblockRuleCount = msg.stats.adblockRuleCount;
+    } else if (msg.stats && typeof msg.stats.ruleCount === "number") {
+      adblockRuleCount = msg.stats.ruleCount;
+    }
+
+    clearSectionEnterAnims();
     MB.applyAppearance(msg.appearance || config.appearance);
     renderTheme();
     renderCustomTheme();
@@ -3450,6 +3886,7 @@
     renderStartup();
     renderEnergySaver();
     renderPreload();
+    renderAdblockTier();
     renderAdblockCustomRules();
     renderSearch();
     renderPausedSites();
@@ -3478,8 +3915,15 @@
     }
   };
 
+  window.mbPage = window.mbReceive;
+
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) MB.send({ cmd: "getState" });
+    if (!document.hidden) {
+      MB.send({ cmd: "getState" });
+      if (activeSectionId === "newtab") updateNewTabPreview();
+    } else {
+      syncNewTabPreviewClock();
+    }
   });
 
   showSection();

@@ -159,7 +159,7 @@ impl Theme {
             };
         }
         match self {
-            Self::DefaultDark => ((0x0d, 0x0f, 0x12), (0xee, 0xf1, 0xf6), true),
+            Self::DefaultDark => ((0x0e, 0x11, 0x16), (0xee, 0xf1, 0xf6), true),
             Self::OledBlack => ((0x00, 0x00, 0x00), (0xf2, 0xf4, 0xf8), true),
             Self::Graphite => ((0x16, 0x17, 0x19), (0xf0, 0xf1, 0xf3), true),
             Self::Midnight => ((0x0a, 0x0f, 0x1a), (0xed, 0xf2, 0xfc), true),
@@ -347,6 +347,7 @@ pub struct ToolbarButtons {
     pub sleep_indicator: bool,
     pub energy_indicator: bool,
     pub side_panel: bool,
+    pub stats: bool,
     pub order: Vec<String>,
 }
 
@@ -364,6 +365,7 @@ impl Default for ToolbarButtons {
             sleep_indicator: true,
             energy_indicator: true,
             side_panel: false,
+            stats: true,
             order: default_toolbar_order(),
         }
     }
@@ -378,6 +380,7 @@ pub fn default_toolbar_order() -> Vec<String> {
         "downloads",
         "privateWindow",
         "sidePanel",
+        "stats",
     ]
     .into_iter()
     .map(str::to_string)
@@ -580,7 +583,7 @@ impl Default for NewTabPrefs {
             links_columns: 4,
             links_shape: NtpLinkShape::Rounded,
             show_notes: false,
-            hide_customize_trigger: false,
+            hide_customize_trigger: true,
         }
     }
 }
@@ -656,6 +659,34 @@ pub struct Search {
 /// Privacy preferences (expanded in Phase 3, fully backward-compatible with Phase 2 JSON).
 pub type Privacy = PrivacySettings;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadAccelConnections {
+    #[default]
+    Auto,
+    Four,
+    Eight,
+    Sixteen,
+}
+
+impl DownloadAccelConnections {
+    /// Resolve the number of parallel connections for a file of `total_bytes`.
+    pub fn resolve(self, total_bytes: u64) -> usize {
+        match self {
+            Self::Auto => {
+                if total_bytes >= 25 * 1024 * 1024 {
+                    8
+                } else {
+                    4
+                }
+            }
+            Self::Four => 4,
+            Self::Eight => 8,
+            Self::Sixteen => 16,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Downloads {
@@ -665,11 +696,21 @@ pub struct Downloads {
     pub ask_before_download: bool,
     /// Open the downloads panel briefly when a download completes.
     pub show_panel_on_complete: bool,
+    /// Enable multi-part parallel HTTP Range downloads for large files (on by default).
+    pub accelerated: bool,
+    /// Parallel segment count policy for accelerated downloads.
+    pub accel_connections: DownloadAccelConnections,
 }
 
 impl Default for Downloads {
     fn default() -> Self {
-        Self { folder: String::new(), ask_before_download: false, show_panel_on_complete: true }
+        Self {
+            folder: String::new(),
+            ask_before_download: false,
+            show_panel_on_complete: true,
+            accelerated: true,
+            accel_connections: DownloadAccelConnections::Auto,
+        }
     }
 }
 
@@ -1233,5 +1274,40 @@ mod tests {
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_json_or_default::<Session>(&path), s);
+    }
+
+    #[test]
+    fn toolbar_buttons_serde_and_legacy_stats_default() {
+        let defaults = ToolbarButtons::default();
+        assert!(defaults.stats);
+        assert!(defaults.order.iter().any(|k| k == "stats"));
+
+        let custom = ToolbarButtons {
+            stats: false,
+            downloads: false,
+            side_panel: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: ToolbarButtons = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, custom);
+
+        // Legacy config JSON omitting `stats` must default it to `true`.
+        let legacy = r#"{
+            "backForward": true,
+            "reload": true,
+            "home": false,
+            "tabSearch": true,
+            "privateWindow": false,
+            "shield": true,
+            "star": true,
+            "downloads": true,
+            "sleepIndicator": true,
+            "energyIndicator": true,
+            "sidePanel": false
+        }"#;
+        let parsed: ToolbarButtons = serde_json::from_str(legacy).unwrap();
+        assert!(parsed.stats);
+        assert!(!parsed.private_window);
     }
 }

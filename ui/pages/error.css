@@ -1,0 +1,361 @@
+/* Open-canvas native navigation error page (standalone with tokens.css + motion.css). */
+
+html,
+body {
+  min-height: 100%;
+  background-color: var(--bg-page);
+  background-image: var(--bg-ambient-glow);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+body.error-page {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+.error-open {
+  max-width: 520px;
+  width: 100%;
+  margin: min(17vh, 148px) auto 48px;
+  padding: 0 24px;
+  text-align: left;
+}
+
+.error-icon {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 24px;
+  color: var(--text-secondary, #b5bcc7);
+}
+
+.error-icon .err-svg {
+  width: 64px;
+  height: 64px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.error-icon .err-svg[hidden] {
+  display: none;
+}
+
+.error-icon .err-badge-bg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.error-icon .err-badge-dot {
+  fill: currentColor;
+  stroke: none;
+}
+
+.error-open[data-category="cert"] .error-icon {
+  color: var(--warning);
+}
+
+.error-open[data-category="ad_redirect"] .error-icon {
+  color: var(--accent);
+}
+
+.error-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.error-subtitle {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.error-subtitle strong {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.error-tips {
+  margin-top: 20px;
+}
+
+.error-try {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.error-tips-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.error-tips-list li + li {
+  margin-top: 2px;
+}
+
+.error-tips-list li strong {
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.error-link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.error-link-btn:hover {
+  text-decoration: underline;
+}
+
+.error-link-btn:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.error-tips-panel {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.error-tips-panel-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.error-tips-panel-body {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.error-clean-block {
+  margin-top: 22px;
+  padding-left: 14px;
+  border-left: 2px solid var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.error-clean-host {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-clean-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.error-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.error-actions-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-contrast, #ffffff);
+  border: 1px solid transparent;
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn.outline {
+  background: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn.outline:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  padding: 0 10px;
+}
+
+.btn.ghost:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error-panel-btn {
+  margin-top: 10px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.error-code-plain {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  opacity: 0.78;
+}
+
+.error-diag-box {
+  margin-top: 20px;
+  padding: 14px 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.error-diag-title {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.error-diag-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.error-diag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.error-diag-row.is-ok .error-diag-icon {
+  color: var(--success);
+}
+
+.error-diag-row.is-fail .error-diag-icon {
+  color: var(--danger);
+}
+
+.error-diag-row.is-ok .error-diag-text {
+  color: var(--text-primary);
+}
+
+.error-diag-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-diag-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.error-diag-text {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .error-open {
+    margin-top: 64px;
+    padding: 0 20px;
+  }
+
+  .error-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .error-actions-left {
+    width: 100%;
+  }
+
+  .error-actions-left .btn,
+  .error-actions > .btn {
+    width: 100%;
+  }
+}

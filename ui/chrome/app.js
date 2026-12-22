@@ -23,11 +23,13 @@
     forward: $("forward"),
     reload: $("reload"),
     home: $("home"),
+    statsBtn: $("stats-btn"),
     settings: $("settings"),
     omnibox: $("omnibox"),
     address: $("address"),
     security: $("security"),
     zoom: $("zoom"),
+    pwKey: $("pw-key"),
     shield: $("shield"),
     shieldCount: $("shield-count"),
     star: $("star"),
@@ -68,6 +70,7 @@
   var hoverTabId = null;
   var lastLoading = { id: null, loading: false };
   var lastActiveId = null;
+  var lastActivePanel = null;
   var lastChromeH = null;
   var lastFullscreen = null;
   var lastMaximized = null;
@@ -94,7 +97,7 @@
   var typed = "";
   var blurTimer = null;
 
-  var ICON_INTERNAL_LOGO = '<img class="internal-logo" src="/assets/logo-32.png" width="16" height="16" decoding="async" alt="">';
+  var ICON_INTERNAL_LOGO = '<span class="internal-logo ship-mark" aria-hidden="true"></span>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
@@ -192,12 +195,10 @@
     el.setAttribute("role", "button");
     el.dataset.groupId = String(id);
     el.innerHTML =
-      '<span class="tab-group-dot" aria-hidden="true"></span>' +
       '<span class="tab-group-label"></span>' +
       '<span class="tab-group-count" hidden></span>';
-    el._dot = el.children[0];
-    el._label = el.children[1];
-    el._count = el.children[2];
+    el._label = el.children[0];
+    el._count = el.children[1];
     return el;
   }
 
@@ -277,7 +278,7 @@
       state.appearance.layout || "",
       state.appearance.density || "",
     ];
-    state.tabs.forEach(function (tab) {
+    state.tabs.forEach(function (tab, idx) {
       var group = (tab.groupId != null && groupsById.has(tab.groupId)) ? groupsById.get(tab.groupId) : null;
       if (group && !seenGroups.has(group.id)) {
         seenGroups.add(group.id);
@@ -313,15 +314,22 @@
       var title = displayTitle(tab);
       var active = tab.id === state.activeId;
       var inSplit = !!(split && (tab.id === split.primary || tab.id === split.secondary));
+      var prevTab = idx > 0 ? state.tabs[idx - 1] : null;
+      var nextTab = idx + 1 < state.tabs.length ? state.tabs[idx + 1] : null;
+      var isGroupFirst = !!(group && (!prevTab || prevTab.groupId !== group.id));
+      var isGroupLast = !!(group && (!nextTab || nextTab.groupId !== group.id));
       el.classList.toggle("active", active);
       el.classList.toggle("pinned", !!tab.pinned);
       el.classList.toggle("sleeping", tab.state === "sleeping");
       el.classList.toggle("in-group", !!group);
+      el.classList.toggle("group-first", isGroupFirst);
+      el.classList.toggle("group-last", isGroupLast);
       el.classList.toggle("in-split", inSplit);
       if (group) el.dataset.groupColor = group.color || "blue";
       else delete el.dataset.groupColor;
       el.hidden = !!(group && group.collapsed);
-      el.setAttribute("aria-selected", active ? "true" : "false");
+      var ariaSel = active ? "true" : "false";
+      if (el.getAttribute("aria-selected") !== ariaSel) el.setAttribute("aria-selected", ariaSel);
       var tooltip = title;
       if (tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
       if (el.title !== tooltip) el.title = tooltip;
@@ -491,6 +499,7 @@
     var showHome = tb.home !== undefined ? !!tb.home : !!a.showHomeButton;
     var showTabSearch = tb.tabSearch !== false;
     var showPrivate = tb.privateWindow !== false;
+    var showStatsBtn = tb.stats !== false;
     var showShieldBtn = tb.shield !== false;
     var showStarBtn = tb.star !== false;
     var showDlBtn = tb.downloads !== false;
@@ -505,30 +514,46 @@
     els.reload.hidden = !showReload;
     els.reload.classList.toggle("loading", !!state.loading);
     var reloadLabel = MB.t(state.loading ? "chrome.stop" : "chrome.reload");
-    els.reload.title = reloadLabel;
-    els.reload.setAttribute("aria-label", reloadLabel);
+    if (els.reload.title !== reloadLabel) {
+      els.reload.title = reloadLabel;
+      els.reload.setAttribute("aria-label", reloadLabel);
+    }
     els.reload.disabled = !!state.newTab;
     els.home.hidden = !showHome;
     els.navGroup.hidden = !showBackFwd && !showReload && !showHome;
     els.tabSearch.hidden = !showTabSearch;
     els.newPrivate.hidden = !showPrivate;
+    if (els.statsBtn) els.statsBtn.hidden = !showStatsBtn;
     els.sidePanelBtn.hidden = !showSidePanelBtn;
     els.sidePanelBtn.classList.toggle("active", !!state.sidePanelOpen);
-    els.sidePanelBtn.setAttribute("aria-pressed", state.sidePanelOpen ? "true" : "false");
+    var sidePressed = state.sidePanelOpen ? "true" : "false";
+    if (els.sidePanelBtn.getAttribute("aria-pressed") !== sidePressed) {
+      els.sidePanelBtn.setAttribute("aria-pressed", sidePressed);
+    }
 
     if (document.activeElement !== els.address) {
-      els.address.value = addressText(state.url, false);
+      var addrVal = addressText(state.url, false);
+      if (els.address.value !== addrVal) els.address.value = addrVal;
     }
-    els.security.dataset.state = state.security;
-    var secKey = { secure: "chrome.secure", insecure: "chrome.insecure", internal: "chrome.internal", none: "chrome.search" }[state.security];
-    els.security.title = MB.t(secKey || "chrome.search");
+    var secState = state.newTab ? "none" : state.security;
+    if (els.security.dataset.state !== secState) {
+      els.security.dataset.state = secState;
+    }
+    var secKey = { secure: "chrome.secure", insecure: "chrome.insecure", internal: "chrome.internal", none: "chrome.search" }[secState];
+    var secTitle = MB.t(secKey || "chrome.search");
+    if (els.security.title !== secTitle) els.security.title = secTitle;
 
     // Zoom badge.
     els.zoom.hidden = state.zoom == null;
     if (state.zoom != null) {
-      els.zoom.textContent = state.zoom + "%";
-      els.zoom.title = MB.t("chrome.zoom", { percent: state.zoom });
+      var zoomText = state.zoom + "%";
+      if (els.zoom.textContent !== zoomText) els.zoom.textContent = zoomText;
+      var zoomTitle = MB.t("chrome.zoom", { percent: state.zoom });
+      if (els.zoom.title !== zoomTitle) els.zoom.title = zoomTitle;
     }
+
+    // Saved passwords key icon (visible only when site has saved logins).
+    els.pwKey.hidden = !state.hasSavedPasswords;
 
     // Blocker shield.
     var sh = state.shield;
@@ -537,33 +562,50 @@
       els.shield.classList.toggle("active", sh.active);
       els.shield.classList.toggle("paused", !sh.active);
       els.shield.classList.toggle("blocking", sh.active && sh.blocked > 0);
-      els.shieldCount.textContent = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
+      var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
+      if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
-      els.shield.title = label;
-      els.shield.setAttribute("aria-label", label);
+      if (els.shield.title !== label) {
+        els.shield.title = label;
+        els.shield.setAttribute("aria-label", label);
+      }
     }
 
-    // Star.
-    els.star.hidden = !state.bookmarkable || !showStarBtn;
-    els.star.classList.toggle("on", !!state.bookmarked);
-    var starLabel = MB.t(state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
-    els.star.title = starLabel;
-    els.star.setAttribute("aria-label", starLabel);
+    // Star (always visible unless hidden by toolbar customization; subtle/disabled on non-bookmarkable pages).
+    els.star.hidden = !showStarBtn;
+    var canBookmark = !!state.bookmarkable;
+    els.star.disabled = !canBookmark;
+    els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
+    els.star.classList.toggle("muted", !canBookmark);
+    var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
+    if (els.star.title !== starLabel) {
+      els.star.title = starLabel;
+      els.star.setAttribute("aria-label", starLabel);
+    }
 
     // Downloads.
-    var dl = state.downloads;
-    els.downloads.hidden = !dl.visible || !showDlBtn;
+    var dl = state.downloads || { visible: false, active: 0, progress: null };
+    els.downloads.hidden = !(showDlBtn || dl.active > 0);
     els.downloads.classList.toggle("active", dl.active > 0);
-    els.ring.style.strokeDashoffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
+    els.downloads.classList.toggle("panel-open", state.activePanel === "downloads");
+    lastActivePanel = state.activePanel || null;
+    var ringOffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
+    if (els.ring.style.strokeDashoffset !== ringOffset) {
+      els.ring.style.strokeDashoffset = ringOffset;
+    }
     var dlLabel = dl.active > 0 ? MB.plural("chrome.downloadsActive", dl.active) : MB.t("chrome.downloads");
-    els.downloads.title = dlLabel;
-    els.downloads.setAttribute("aria-label", dlLabel);
+    if (els.downloads.title !== dlLabel) {
+      els.downloads.title = dlLabel;
+      els.downloads.setAttribute("aria-label", dlLabel);
+    }
 
     var showIndicator = showSleepBtn && !!state.memorySaver;
     els.sleep.hidden = !showIndicator;
     els.sleep.classList.toggle("empty", state.sleepingCount === 0);
-    els.sleepCount.textContent = String(state.sleepingCount);
-    els.sleep.title = MB.plural("chrome.sleepingTabs", state.sleepingCount);
+    var sleepText = String(state.sleepingCount);
+    if (els.sleepCount.textContent !== sleepText) els.sleepCount.textContent = sleepText;
+    var sleepTitle = MB.plural("chrome.sleepingTabs", state.sleepingCount);
+    if (els.sleep.title !== sleepTitle) els.sleep.title = sleepTitle;
 
     // Private badge, split view controls & energy saver indicator.
     els.privateBadge.hidden = !state.isPrivate;
@@ -878,6 +920,191 @@
   }
 
   var drag = null;
+  var dropLineEl = null;
+
+  function ensureDropLine() {
+    if (!dropLineEl) {
+      dropLineEl = document.createElement("div");
+      dropLineEl.id = "tab-drop-line";
+      dropLineEl.className = "tab-drop-line";
+      dropLineEl.setAttribute("aria-hidden", "true");
+      dropLineEl.hidden = true;
+    }
+    if (dropLineEl.parentNode !== els.tabs) els.tabs.appendChild(dropLineEl);
+    return dropLineEl;
+  }
+
+  function clearDragIndicators() {
+    groupChipEls.forEach(function (chip) {
+      chip.classList.remove("drop-target");
+    });
+    if (dropLineEl) {
+      dropLineEl.hidden = true;
+      delete dropLineEl.dataset.groupColor;
+    }
+  }
+
+  function groupColorOf(gid) {
+    if (gid == null) return "";
+    var chip = groupChipEls.get(gid);
+    if (chip && chip.dataset.groupColor) return chip.dataset.groupColor;
+    if (state && Array.isArray(state.groups)) {
+      for (var i = 0; i < state.groups.length; i++) {
+        if (state.groups[i].id === gid) return state.groups[i].color || "blue";
+      }
+    }
+    return "";
+  }
+
+  function updateDragDropTarget(d, clientX, clientY) {
+    if (!state || !Array.isArray(state.tabs)) return { index: 0, dropChipGroupId: null, dropGroupId: null };
+
+    var pointer = d.vertical ? clientY : clientX;
+    var hitChipId = null;
+
+    // 1. For unpinned tabs, hit-test every visible tab-group chip (±6px along main axis).
+    if (!d.pinned) {
+      groupChipEls.forEach(function (chip, gid) {
+        if (hitChipId !== null || chip.hidden || !chip.isConnected) return;
+        var r = chip.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return;
+        var hit = d.vertical
+          ? (clientY >= r.top - 6 && clientY <= r.bottom + 6 && clientX >= r.left - 10 && clientX <= r.right + 10)
+          : (clientX >= r.left - 6 && clientX <= r.right + 6 && clientY >= r.top - 10 && clientY <= r.bottom + 10);
+        if (hit) hitChipId = gid;
+      });
+    }
+
+    if (hitChipId !== null) {
+      groupChipEls.forEach(function (chip, gid) {
+        chip.classList.toggle("drop-target", gid === hitChipId);
+      });
+      if (dropLineEl) dropLineEl.hidden = true;
+      d.dropChipGroupId = hitChipId;
+      d.dropGroupId = hitChipId;
+      return { index: null, dropChipGroupId: hitChipId, dropGroupId: hitChipId };
+    }
+
+    groupChipEls.forEach(function (chip) {
+      chip.classList.remove("drop-target");
+    });
+
+    // 2. Compute insertion index among tabs and collect visible peers for slot & group detection.
+    var targetIndex = 0;
+    var visiblePeers = [];
+    var lastPinnedItem = null;
+    for (var i = 0; i < state.tabs.length; i++) {
+      var t = state.tabs[i];
+      if (t.id === d.id) continue;
+      var tPinned = !!t.pinned;
+      if (!d.pinned && tPinned) {
+        targetIndex++;
+        var pel = tabEls.get(t.id);
+        if (pel && !pel.hidden) {
+          var pr = pel.getBoundingClientRect();
+          lastPinnedItem = {
+            tab: t,
+            start: d.vertical ? pr.top : pr.left,
+            end: d.vertical ? pr.bottom : pr.right,
+          };
+        }
+        continue;
+      }
+      if (d.pinned && !tPinned) continue;
+
+      var el = tabEls.get(t.id);
+      if (el && !el.hidden) {
+        var r = el.getBoundingClientRect();
+        var start = d.vertical ? r.top : r.left;
+        var end = d.vertical ? r.bottom : r.right;
+        var center = (start + end) / 2;
+        if (center < pointer) targetIndex++;
+        visiblePeers.push({ tab: t, start: start, end: end, center: center });
+      } else if (t.groupId != null) {
+        var cChip = groupChipEls.get(t.groupId);
+        if (cChip && !cChip.hidden) {
+          var cr = cChip.getBoundingClientRect();
+          var cCenter = d.vertical ? (cr.top + cr.height / 2) : (cr.left + cr.width / 2);
+          if (cCenter < pointer) targetIndex++;
+        }
+      }
+    }
+
+    // Determine adjacent visible tabs around the insertion slot.
+    var slotPos = 0;
+    while (slotPos < visiblePeers.length && visiblePeers[slotPos].center < pointer) {
+      slotPos++;
+    }
+    var beforeItem = slotPos > 0 ? visiblePeers[slotPos - 1] : null;
+    var afterItem = slotPos < visiblePeers.length ? visiblePeers[slotPos] : null;
+
+    var dropGroupId = null;
+    var beforeG = (!d.pinned && beforeItem && beforeItem.tab.groupId != null) ? beforeItem.tab.groupId : null;
+    var afterG = (!d.pinned && afterItem && afterItem.tab.groupId != null) ? afterItem.tab.groupId : null;
+    var afterChipRect = null;
+    if (afterG !== null) {
+      var afterChip = groupChipEls.get(afterG);
+      if (afterChip && !afterChip.hidden) afterChipRect = afterChip.getBoundingClientRect();
+    }
+
+    if (!d.pinned) {
+      if (beforeG !== null && beforeG === afterG) {
+        dropGroupId = beforeG;
+      } else {
+        if (afterG !== null) {
+          var afterChipEnd = afterChipRect ? (d.vertical ? afterChipRect.bottom : afterChipRect.right) : -Infinity;
+          if (pointer >= afterChipEnd && pointer >= afterItem.start - 2) {
+            dropGroupId = afterG;
+          }
+        }
+        if (dropGroupId === null && beforeG !== null) {
+          var trailingMargin = afterItem ? 2 : 12;
+          if (pointer <= beforeItem.end + trailingMargin) {
+            dropGroupId = beforeG;
+          }
+        }
+      }
+    }
+
+    // Position the crisp 2px drop-indicator line inside #tabs.
+    var lineCoord = null;
+    if (afterItem) {
+      if (dropGroupId === null && afterG !== null && beforeG !== afterG && afterChipRect) {
+        lineCoord = (d.vertical ? afterChipRect.top : afterChipRect.left) - 2;
+      } else {
+        lineCoord = afterItem.start - 1;
+      }
+    } else if (beforeItem) {
+      lineCoord = beforeItem.end + 1;
+    } else if (lastPinnedItem) {
+      lineCoord = lastPinnedItem.end + 1;
+    }
+
+    var line = ensureDropLine();
+    if (lineCoord !== null) {
+      var tabsRect = els.tabs.getBoundingClientRect();
+      if (d.vertical) {
+        var localY = Math.max(0, Math.round(lineCoord - tabsRect.top + els.tabs.scrollTop));
+        line.style.top = localY + "px";
+        line.style.left = "";
+      } else {
+        var localX = Math.max(0, Math.round(lineCoord - tabsRect.left + els.tabs.scrollLeft));
+        line.style.left = localX + "px";
+        line.style.top = "";
+      }
+      var gColor = groupColorOf(dropGroupId);
+      if (gColor) line.dataset.groupColor = gColor;
+      else delete line.dataset.groupColor;
+      line.hidden = false;
+    } else {
+      line.hidden = true;
+    }
+
+    d.dropChipGroupId = null;
+    d.dropGroupId = dropGroupId;
+    d.targetIndex = targetIndex;
+    return { index: targetIndex, dropChipGroupId: null, dropGroupId: dropGroupId };
+  }
 
   els.tabs.addEventListener("mousedown", function (e) {
     cancelTabHover(true);
@@ -898,6 +1125,9 @@
       pinned: el.classList.contains("pinned"),
       prevActiveId: prevActiveId,
       splitEdge: null,
+      dropChipGroupId: null,
+      dropGroupId: null,
+      targetIndex: null,
     };
   });
 
@@ -929,6 +1159,13 @@
     var nearRight = canSplit && e.clientX >= window.innerWidth - 72;
     drag.splitEdge = nearRight ? "right" : null;
     if (els.splitDropCue) els.splitDropCue.hidden = !nearRight;
+    if (nearRight) {
+      clearDragIndicators();
+      drag.dropChipGroupId = null;
+      drag.dropGroupId = null;
+    } else {
+      updateDragDropTarget(drag, e.clientX, e.clientY);
+    }
   });
 
   window.addEventListener("mouseup", function (e) {
@@ -958,7 +1195,12 @@
     var d = drag;
     drag = null;
     if (els.splitDropCue) els.splitDropCue.hidden = true;
-    if (!d.moved) return;
+    if (!d.moved) {
+      clearDragIndicators();
+      return;
+    }
+    var drop = d.splitEdge ? null : updateDragDropTarget(d, e.clientX, e.clientY);
+    clearDragIndicators();
     d.el.classList.remove("dragging");
     els.tabs.classList.remove("reordering");
     d.el.style.transform = "";
@@ -979,22 +1221,27 @@
         return;
       }
     }
-    // Final index: count tabs whose center sits before the pointer.
-    var order = state.tabs.map(function (t) { return t.id; });
-    var index = 0;
-    state.tabs.forEach(function (t) {
-      if (t.id === d.id) return;
-      var el = tabEls.get(t.id);
-      if (!el || el.hidden) return;
-      var r = el.getBoundingClientRect();
-      if (d.vertical ? (r.top + r.height / 2 < e.clientY) : (r.left + r.width / 2 < e.clientX)) index++;
-    });
-    if (order.indexOf(d.id) !== index) MB.send({ cmd: "moveTab", id: d.id, index: index });
+    if (!state || !Array.isArray(state.tabs) || !drop) return;
+    var draggedTab = null;
+    var order = [];
+    for (var ti = 0; ti < state.tabs.length; ti++) {
+      order.push(state.tabs[ti].id);
+      if (state.tabs[ti].id === d.id) draggedTab = state.tabs[ti];
+    }
+    var oldGroupId = (draggedTab && draggedTab.groupId != null) ? draggedTab.groupId : null;
+    if (!d.pinned && drop.dropChipGroupId != null) {
+      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropChipGroupId, index: null });
+    } else if (!d.pinned && drop.dropGroupId !== oldGroupId) {
+      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropGroupId, index: drop.index });
+    } else if (drop.index != null && order.indexOf(d.id) !== drop.index) {
+      MB.send({ cmd: "moveTab", id: d.id, index: drop.index });
+    }
   });
 
   window.addEventListener("blur", function () {
     winDrag = null;
     cancelTabHover(true);
+    clearDragIndicators();
     if (els.splitDropCue) els.splitDropCue.hidden = true;
     if (drag) {
       drag.el.classList.remove("dragging");
@@ -1046,6 +1293,16 @@
 
   els.tabs.addEventListener("contextmenu", function (e) {
     cancelTabHover(true);
+    var chip = e.target.closest && e.target.closest(".tab-group-chip");
+    if (chip) {
+      e.preventDefault();
+      e.stopPropagation();
+      var gid = Number(chip.dataset.groupId);
+      if (Number.isFinite(gid)) {
+        MB.send({ cmd: "tabGroupContextMenu", groupId: gid, x: e.clientX, y: e.clientY });
+      }
+      return;
+    }
     var id = tabIdFrom(e.target);
     if (id === null) return;
     e.preventDefault();
@@ -1107,6 +1364,7 @@
   els.sidePanelBtn.addEventListener("click", function () { MB.send({ cmd: "toggleSidePanel" }); });
   els.splitSwap.addEventListener("click", function () { MB.send({ cmd: "swapSplitView" }); });
   els.splitClose.addEventListener("click", function () { MB.send({ cmd: "exitSplitView" }); });
+  els.statsBtn.addEventListener("click", function () { MB.send({ cmd: "openPage", page: "stats" }); });
   els.settings.addEventListener("click", function () { MB.send({ cmd: "openSettings" }); });
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
   els.zoom.addEventListener("click", function () { MB.send({ cmd: "zoomReset" }); });
@@ -1119,14 +1377,31 @@
 
   // Popovers open under their button (right edge, bottom).
   function openPanel(name, el) {
-    if (!el || el.hidden) return;
+    if (!el || el.hidden || el.disabled) return;
+    clearTimeout(suggestTimer);
+    clearTimeout(blurTimer);
+    suggestions = [];
+    selected = -1;
     var r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;
     MB.send({ cmd: "openPanel", panel: name, x: r.right, y: r.bottom });
   }
-  els.star.addEventListener("click", function () { openPanel("bookmark", els.star); });
-  els.shield.addEventListener("click", function () { openPanel("shield", els.shield); });
-  els.downloads.addEventListener("click", function () { openPanel("downloads", els.downloads); });
-  els.tabSearch.addEventListener("click", function () { openPanel("tabSearch", els.tabSearch); });
+  function bindPopoverButton(btn, panelName) {
+    btn.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      openPanel(panelName, btn);
+    });
+  }
+  bindPopoverButton(els.pwKey, "passwordAutofill");
+  bindPopoverButton(els.star, "bookmark");
+  bindPopoverButton(els.shield, "shield");
+  bindPopoverButton(els.downloads, "downloads");
+  bindPopoverButton(els.tabSearch, "tabSearch");
 
   // ------------------------------------------------------------------
   // Address bar + suggestions
@@ -1235,6 +1510,41 @@
     MB.send({ cmd: "shortcut", action: action });
   }, true);
 
+  // Toolbar & status-pills right-click context menu (address input keeps native text menu).
+  var TOOLBAR_CTX_MAP = {
+    "downloads": "downloads",
+    "new-private": "privateWindow",
+    "stats-btn": "stats",
+    "tab-search": "tabSearch",
+    "home": "home",
+    "shield": "shield",
+    "star": "star",
+    "sleep-indicator": "sleepIndicator",
+    "energy-indicator": "energyIndicator",
+    "side-panel-btn": "sidePanel",
+  };
+  var TOOLBAR_CTX_SELECTOR =
+    "#downloads, #new-private, #stats-btn, #tab-search, #home, #shield, #star, #sleep-indicator, #energy-indicator, #side-panel-btn";
+
+  function onToolbarContextMenu(e) {
+    var target = e.target;
+    if (
+      target &&
+      ((target.closest && target.closest("#address")) ||
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA")
+    ) {
+      return;
+    }
+    var btn = target && target.closest ? target.closest(TOOLBAR_CTX_SELECTOR) : null;
+    var key = btn ? TOOLBAR_CTX_MAP[btn.id] || null : null;
+    e.preventDefault();
+    e.stopPropagation();
+    MB.send({ cmd: "toolbarContextMenu", button: key, x: e.clientX, y: e.clientY });
+  }
+  if (els.toolRow) els.toolRow.addEventListener("contextmenu", onToolbarContextMenu);
+  if (els.statusPills) els.statusPills.addEventListener("contextmenu", onToolbarContextMenu);
+
   // No browser context menu on the bar itself (text fields keep theirs).
   document.addEventListener("contextmenu", function (e) {
     if (e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") e.preventDefault();
@@ -1262,8 +1572,60 @@
   // API used by Rust
   // ------------------------------------------------------------------
 
+  function copyToClipboard(text) {
+    if (typeof text !== "string") return;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).catch(function () {
+        fallbackCopyText(text);
+      });
+    } else {
+      fallbackCopyText(text);
+    }
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      ta.style.pointerEvents = "none";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    } catch (_) {
+      // Ignore clipboard failures in restricted environments.
+    }
+  }
+
+  function handleChromeMessage(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "openNtpCustomize") {
+      if (window.mbNtp && typeof window.mbNtp.openCustomize === "function") {
+        window.mbNtp.openCustomize();
+      }
+    } else if (msg.type === "copyText" && typeof msg.text === "string") {
+      copyToClipboard(msg.text);
+    } else if (msg.type === "renameTabGroup" && Number.isFinite(Number(msg.groupId))) {
+      startGroupRename(Number(msg.groupId));
+    }
+  }
+
+  window.addEventListener("message", function (e) {
+    handleChromeMessage(e.data);
+  });
+
   window.mb = {
     update: update,
+    message: handleChromeMessage,
+    onMessage: handleChromeMessage,
+    openNtpCustomize: function () {
+      handleChromeMessage({ type: "openNtpCustomize" });
+    },
+    copyText: copyToClipboard,
+    startGroupRename: startGroupRename,
     setLocale: function (strings, meta) {
       MB.setLocale(strings, meta);
       if (state) update(state);
@@ -1290,7 +1652,15 @@
     },
     openPanel: function (name) {
       if (name === "bookmark") openPanel("bookmark", els.star);
+      else if (name === "shield") openPanel("shield", els.shield);
+      else if (name === "downloads") openPanel("downloads", els.downloads);
       else if (name === "tabSearch") openPanel("tabSearch", els.tabSearch);
+      else if (name === "passwordAutofill") openPanel("passwordAutofill", els.pwKey);
+    },
+    onDownloadStarted: function () {
+      if (!els.downloads.hidden && !lastActivePanel && !suggestions.length) {
+        openPanel("downloads", els.downloads);
+      }
     },
   };
 

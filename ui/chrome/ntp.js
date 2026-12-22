@@ -1,15 +1,17 @@
 // Clean New Tab page, drawn inside the chrome web view while the active tab
 // is New Tab. Supports solid/ambient-gradient/custom-image backgrounds, optional
 // minute-aligned clock, greeting, search box, drag-reorderable Quick Links,
-// debounced local Quick Notes, and a discreet solid customization drawer.
+// debounced local Quick Notes, and a lazily-mounted solid customization drawer.
 (function () {
   "use strict";
 
   var MB = window.MB;
   var $ = function (id) { return document.getElementById(id); };
 
-  var ICON_PLUS = '<svg class="icon" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>';
-  var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+  var ICON_PLUS = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
+  var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+  var ICON_SLIDERS = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h6.8M11.7 5h1.8M2.5 11h1.8M6.7 11h6.8"/><circle cx="10.5" cy="5" r="1.4"/><circle cx="5.5" cy="11" r="1.4"/></svg>';
+  var ICON_PRIVATE = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>';
   var MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
 
   var DEFAULT_PREFS = {
@@ -41,6 +43,13 @@
   var lastInfo = null;
   var lastPrivate = null;
   var lastWallpaperUrl = null;
+  var lastNotes = "";
+  var lastBgMode = null;
+  var lastGradPreset = null;
+  var lastDimVal = null;
+  var lastGridCols = null;
+  var lastGridMax = null;
+  var lastShape = null;
   var clockTimer = null;
   var notesTimer = null;
   var notesDirty = false;
@@ -48,48 +57,63 @@
   var dimTimer = null;
   var dragIndex = -1;
 
+  // Always-present lightweight skeleton elements.
   var ntpEl = $("ntp");
+  var innerEl = $("ntp-inner");
   var bgEl = $("ntp-bg");
   var clockEl = $("ntp-clock");
   var greetingEl = $("ntp-greeting");
   var wordmarkEl = $("wordmark");
   var wordmarkTextEl = $("wordmark-text");
+  var wordmarkVersionEl = $("wordmark-version");
   var searchEl = $("ntp-search");
   var queryEl = $("ntp-query");
+  var clearEl = $("ntp-clear");
+  var kbdEl = $("ntp-kbd");
   var linksHeaderEl = $("links-header");
   var linksEl = $("links");
   var editLinksBtn = $("edit-links");
-  var linkFormEl = $("link-form");
-  var linkTitleEl = $("link-title");
-  var linkUrlEl = $("link-url");
-  var notesCardEl = $("ntp-notes-card");
-  var notesEl = $("ntp-notes");
-  var privateEl = $("ntp-private");
   var cornerZoneEl = $("ntp-corner-zone");
   var customizeBtn = $("ntp-customize-btn");
-  var contextMenuEl = $("ntp-context-menu");
-  var ctxCustomizeBtn = $("ntp-ctx-customize");
-  var drawerEl = $("ntp-drawer");
-  var drawerCloseBtn = $("ntp-drawer-close");
-  var presetsEl = $("ntp-presets");
-  var gradientsBox = $("ntp-gradients");
-  var imageControls = $("ntp-image-controls");
-  var wallpaperFileEl = $("ntp-wallpaper-file");
-  var chooseImageBtn = $("ntp-choose-image");
-  var clearImageBtn = $("ntp-clear-image");
-  var imageDimEl = $("ntp-image-dim");
-  var dimValEl = $("ntp-dim-val");
-  var optClockEl = $("ntp-opt-clock");
-  var clock24RowEl = $("ntp-clock24-row");
-  var optClock24hEl = $("ntp-opt-clock24h");
-  var optGreetingEl = $("ntp-opt-greeting");
-  var greetingInputEl = $("ntp-greeting-input");
-  var optSearchEl = $("ntp-opt-search");
-  var optNotesEl = $("ntp-opt-notes");
-  var optHideTriggerEl = $("ntp-opt-hide-trigger");
-  var openSettingsBtn = $("ntp-open-settings");
 
-  wordmarkTextEl.textContent = MB.meta.appName || "";
+  // Lazily-mounted subtrees (zero initial DOM cost on startup).
+  var linkFormEl = null;
+  var linkTitleEl = null;
+  var linkUrlEl = null;
+  var notesCardEl = null;
+  var notesEl = null;
+  var privateEl = null;
+  var contextMenuEl = null;
+  var drawerEl = null;
+  var presetsEl = null;
+  var gradientsBox = null;
+  var imageControls = null;
+  var wallpaperFileEl = null;
+  var clearImageBtn = null;
+  var imageDimEl = null;
+  var dimValEl = null;
+  var optClockEl = null;
+  var clock24RowEl = null;
+  var optClock24hEl = null;
+  var optGreetingEl = null;
+  var greetingInputEl = null;
+  var optSearchEl = null;
+  var optNotesEl = null;
+  var optHideTriggerEl = null;
+
+  function syncBrand() {
+    wordmarkTextEl.textContent = MB.meta.appName || "";
+    var ver = (MB.meta && (MB.meta.displayVersion || MB.meta.version)) || "";
+    wordmarkVersionEl.textContent = ver;
+    wordmarkVersionEl.hidden = !ver;
+    if (kbdEl) kbdEl.textContent = MB.isMac ? "\u2318K" : "Ctrl+K";
+  }
+
+  syncBrand();
+
+  function syncSearchClear() {
+    if (clearEl) clearEl.hidden = queryEl.value.length === 0;
+  }
 
   function normalizePrefs(raw) {
     var p = Object.assign({}, DEFAULT_PREFS, raw && typeof raw === "object" ? raw : {});
@@ -142,6 +166,336 @@
   }
 
   // ------------------------------------------------------------------
+  // Lazy DOM builders (mounted strictly on first demand)
+  // ------------------------------------------------------------------
+
+  function ensureLinkForm() {
+    if (linkFormEl) return linkFormEl;
+    var form = document.createElement("form");
+    form.className = "link-form";
+    form.id = "link-form";
+    form.autocomplete = "off";
+    form.hidden = true;
+    form.innerHTML =
+      '<input class="field" id="link-title" type="text" maxlength="40" data-i18n-placeholder="newtab.linkTitle">' +
+      '<input class="field" id="link-url" type="text" spellcheck="false" data-i18n-placeholder="newtab.linkUrlPlaceholder">' +
+      '<button class="ghost-btn" type="button" id="link-cancel" data-i18n="newtab.cancel"></button>' +
+      '<button class="primary-btn" type="submit" data-i18n="newtab.save"></button>';
+    linksEl.insertAdjacentElement("afterend", form);
+    MB.applyI18n(form);
+
+    linkFormEl = form;
+    linkTitleEl = form.querySelector("#link-title");
+    linkUrlEl = form.querySelector("#link-url");
+    var cancelBtn = form.querySelector("#link-cancel");
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var url = linkUrlEl.value.trim();
+      if (!looksLikeUrl(url)) {
+        linkUrlEl.classList.add("invalid");
+        linkUrlEl.title = MB.t("newtab.invalidUrl");
+        linkUrlEl.focus();
+        return;
+      }
+      links.push({ title: linkTitleEl.value.trim(), url: url });
+      saveLinks();
+      closeForm();
+      renderLinks();
+    });
+    cancelBtn.addEventListener("click", closeForm);
+    linkUrlEl.addEventListener("input", function () { linkUrlEl.classList.remove("invalid"); });
+    return linkFormEl;
+  }
+
+  function ensureNotesCard() {
+    if (notesCardEl) return notesCardEl;
+    var card = document.createElement("section");
+    card.className = "ntp-notes";
+    card.id = "ntp-notes-card";
+    card.hidden = true;
+    card.innerHTML =
+      '<div class="ntp-notes-head"><span data-i18n="newtab.notesTitle"></span></div>' +
+      '<textarea id="ntp-notes" class="ntp-notes-input" rows="4" maxlength="16384" data-i18n-placeholder="newtab.notesPlaceholder"></textarea>';
+    innerEl.appendChild(card);
+    MB.applyI18n(card);
+
+    notesCardEl = card;
+    notesEl = card.querySelector("#ntp-notes");
+    notesEl.value = lastNotes;
+
+    notesEl.addEventListener("input", function () {
+      if (lastPrivate) return;
+      notesDirty = true;
+      lastNotes = notesEl.value;
+      if (notesTimer !== null) clearTimeout(notesTimer);
+      notesTimer = setTimeout(function () {
+        notesTimer = null;
+        notesDirty = false;
+        MB.send({ cmd: "saveNotes", text: notesEl.value });
+      }, 400);
+    });
+    notesEl.addEventListener("blur", flushNotesSave);
+    return notesCardEl;
+  }
+
+  function ensurePrivateCard() {
+    if (privateEl) return privateEl;
+    var sec = document.createElement("section");
+    sec.className = "ntp-private";
+    sec.id = "ntp-private";
+    sec.hidden = true;
+    sec.innerHTML =
+      '<div class="ntp-private-head">' +
+        '<span class="ntp-private-icon" aria-hidden="true">' + ICON_PRIVATE + "</span>" +
+        '<div><h2 class="ntp-private-title" data-i18n="newtab.privateTitle"></h2>' +
+        '<p class="ntp-private-sub" data-i18n="newtab.privateSubtitle"></p></div>' +
+      "</div>" +
+      '<div class="ntp-private-grid">' +
+        '<div class="ntp-private-col"><h3 data-i18n="newtab.privateProtectsTitle"></h3><p data-i18n="newtab.privateProtectsList"></p></div>' +
+        '<div class="ntp-private-col"><h3 data-i18n="newtab.privateLimitsTitle"></h3><p data-i18n="newtab.privateLimitsList"></p></div>' +
+      "</div>" +
+      '<p class="ntp-private-strip" data-i18n="newtab.privateProtectionsActive"></p>';
+    innerEl.appendChild(sec);
+    MB.applyI18n(sec);
+    privateEl = sec;
+    return privateEl;
+  }
+
+  function ensureContextMenu() {
+    if (contextMenuEl) return contextMenuEl;
+    var menu = document.createElement("div");
+    menu.id = "ntp-context-menu";
+    menu.className = "ntp-context-menu";
+    menu.setAttribute("role", "menu");
+    menu.hidden = true;
+    menu.innerHTML =
+      '<button id="ntp-ctx-customize" class="ntp-context-item" type="button" role="menuitem">' +
+        ICON_SLIDERS +
+        '<span data-i18n="newtab.contextCustomize"></span>' +
+      "</button>";
+    ntpEl.appendChild(menu);
+    MB.applyI18n(menu);
+    contextMenuEl = menu;
+    menu.querySelector("#ntp-ctx-customize").addEventListener("click", function () {
+      closeContextMenu();
+      openDrawer();
+    });
+    return contextMenuEl;
+  }
+
+  function ensureDrawer() {
+    if (drawerEl) return drawerEl;
+    var aside = document.createElement("aside");
+    aside.id = "ntp-drawer";
+    aside.className = "ntp-drawer";
+    aside.hidden = true;
+    aside.innerHTML =
+      '<div class="ntp-drawer-head">' +
+        '<h2 class="ntp-drawer-title" data-i18n="newtab.customize"></h2>' +
+        '<button id="ntp-drawer-close" class="icon-btn" type="button" data-i18n-title="chrome.close">' + ICON_CLOSE + "</button>" +
+      "</div>" +
+      '<div class="ntp-drawer-body">' +
+        '<section class="ntp-drawer-sec">' +
+          '<div class="ntp-drawer-label" data-i18n="newtab.presetsLabel"></div>' +
+          '<div id="ntp-presets" class="ntp-presets" role="group">' +
+            '<button type="button" class="ntp-preset-btn" data-preset="minimal" data-i18n="newtab.presetMinimal"></button>' +
+            '<button type="button" class="ntp-preset-btn" data-preset="focus" data-i18n="newtab.presetFocus"></button>' +
+            '<button type="button" class="ntp-preset-btn" data-preset="dashboard" data-i18n="newtab.presetDashboard"></button>' +
+          "</div>" +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<div class="ntp-drawer-label" data-i18n="newtab.background"></div>' +
+          '<div class="ntp-seg" role="radiogroup">' +
+            '<label><input type="radio" name="ntp-bg-mode" value="solid"><span data-i18n="newtab.bgSolid"></span></label>' +
+            '<label><input type="radio" name="ntp-bg-mode" value="gradient"><span data-i18n="newtab.bgGradient"></span></label>' +
+            '<label><input type="radio" name="ntp-bg-mode" value="image"><span data-i18n="newtab.bgImage"></span></label>' +
+          "</div>" +
+          '<div id="ntp-gradients" class="ntp-gradients" hidden>' +
+            '<button type="button" class="ntp-grad-swatch" data-preset="0" aria-label="1"></button>' +
+            '<button type="button" class="ntp-grad-swatch" data-preset="1" aria-label="2"></button>' +
+            '<button type="button" class="ntp-grad-swatch" data-preset="2" aria-label="3"></button>' +
+            '<button type="button" class="ntp-grad-swatch" data-preset="3" aria-label="4"></button>' +
+          "</div>" +
+          '<div id="ntp-image-controls" class="ntp-image-controls" hidden>' +
+            '<input id="ntp-wallpaper-file" type="file" accept="image/*" hidden>' +
+            '<div class="ntp-image-actions">' +
+              '<button id="ntp-choose-image" class="drawer-btn" type="button" data-i18n="newtab.chooseImage"></button>' +
+              '<button id="ntp-clear-image" class="drawer-btn ghost" type="button" data-i18n="newtab.clearImage" hidden></button>' +
+            "</div>" +
+            '<label class="ntp-range-row" id="ntp-dim-row">' +
+              '<div class="ntp-range-head"><span data-i18n="newtab.imageDim"></span><span id="ntp-dim-val" class="ntp-range-val">45%</span></div>' +
+              '<input id="ntp-image-dim" type="range" min="0" max="85" step="5" value="45">' +
+            "</label>" +
+          "</div>" +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<label class="ntp-toggle-row"><span data-i18n="newtab.showClock"></span><input id="ntp-opt-clock" class="switch" type="checkbox"></label>' +
+          '<label class="ntp-toggle-row" id="ntp-clock24-row"><span data-i18n="newtab.clock24h"></span><input id="ntp-opt-clock24h" class="switch" type="checkbox"></label>' +
+          '<label class="ntp-toggle-row"><span data-i18n="newtab.showGreeting"></span><input id="ntp-opt-greeting" class="switch" type="checkbox"></label>' +
+          '<input id="ntp-greeting-input" class="drawer-field" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder" hidden>' +
+          '<label class="ntp-toggle-row"><span data-i18n="newtab.showSearch"></span><input id="ntp-opt-search" class="switch" type="checkbox"></label>' +
+          '<label class="ntp-toggle-row"><span data-i18n="newtab.showNotes"></span><input id="ntp-opt-notes" class="switch" type="checkbox"></label>' +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<div class="ntp-drawer-label" data-i18n="newtab.linksColumns"></div>' +
+          '<div class="ntp-seg" role="radiogroup">' +
+            '<label><input type="radio" name="ntp-cols" value="4"><span>4</span></label>' +
+            '<label><input type="radio" name="ntp-cols" value="6"><span>6</span></label>' +
+            '<label><input type="radio" name="ntp-cols" value="8"><span>8</span></label>' +
+          "</div>" +
+          '<div class="ntp-drawer-label" data-i18n="newtab.linksShape"></div>' +
+          '<div class="ntp-seg" role="radiogroup">' +
+            '<label><input type="radio" name="ntp-shape" value="rounded"><span data-i18n="newtab.shapeRounded"></span></label>' +
+            '<label><input type="radio" name="ntp-shape" value="square"><span data-i18n="newtab.shapeSquare"></span></label>' +
+            '<label><input type="radio" name="ntp-shape" value="circle"><span data-i18n="newtab.shapeCircle"></span></label>' +
+          "</div>" +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<label class="ntp-toggle-row">' +
+            '<span class="ntp-toggle-copy">' +
+              '<span data-i18n="newtab.customizeTriggerHide"></span>' +
+              '<span class="ntp-toggle-hint" data-i18n="newtab.customizeTriggerHideHint"></span>' +
+            "</span>" +
+            '<input id="ntp-opt-hide-trigger" class="switch" type="checkbox">' +
+          "</label>" +
+        "</section>" +
+      "</div>" +
+      '<div class="ntp-drawer-foot">' +
+        '<button id="ntp-open-settings" class="drawer-btn full" type="button" data-i18n="newtab.openAppearance"></button>' +
+      "</div>";
+
+    ntpEl.appendChild(aside);
+    MB.applyI18n(aside);
+    if (MB.initRanges) MB.initRanges(aside);
+
+    drawerEl = aside;
+    presetsEl = aside.querySelector("#ntp-presets");
+    gradientsBox = aside.querySelector("#ntp-gradients");
+    imageControls = aside.querySelector("#ntp-image-controls");
+    wallpaperFileEl = aside.querySelector("#ntp-wallpaper-file");
+    clearImageBtn = aside.querySelector("#ntp-clear-image");
+    imageDimEl = aside.querySelector("#ntp-image-dim");
+    dimValEl = aside.querySelector("#ntp-dim-val");
+    optClockEl = aside.querySelector("#ntp-opt-clock");
+    clock24RowEl = aside.querySelector("#ntp-clock24-row");
+    optClock24hEl = aside.querySelector("#ntp-opt-clock24h");
+    optGreetingEl = aside.querySelector("#ntp-opt-greeting");
+    greetingInputEl = aside.querySelector("#ntp-greeting-input");
+    optSearchEl = aside.querySelector("#ntp-opt-search");
+    optNotesEl = aside.querySelector("#ntp-opt-notes");
+    optHideTriggerEl = aside.querySelector("#ntp-opt-hide-trigger");
+
+    aside.querySelector("#ntp-drawer-close").addEventListener("click", closeDrawer);
+
+    presetsEl.addEventListener("click", function (e) {
+      var btn = e.target.closest(".ntp-preset-btn");
+      if (!btn) return;
+      var spec = PRESETS[btn.dataset.preset];
+      if (spec) savePrefs(spec);
+    });
+
+    aside.querySelectorAll('input[name="ntp-bg-mode"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        if (radio.checked) savePrefs({ backgroundMode: radio.value });
+      });
+    });
+
+    gradientsBox.addEventListener("click", function (e) {
+      var btn = e.target.closest(".ntp-grad-swatch");
+      if (!btn) return;
+      savePrefs({ backgroundMode: "gradient", gradientPreset: Number(btn.dataset.preset) || 0 });
+    });
+
+    aside.querySelector("#ntp-choose-image").addEventListener("click", function () {
+      wallpaperFileEl.click();
+    });
+
+    wallpaperFileEl.addEventListener("change", function () {
+      var file = wallpaperFileEl.files && wallpaperFileEl.files[0];
+      wallpaperFileEl.value = "";
+      if (!file || !/^image\//.test(file.type) || file.size > MAX_WALLPAPER_BYTES) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        if (typeof reader.result === "string") {
+          MB.send({ cmd: "setNewTabWallpaper", dataUrl: reader.result });
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    clearImageBtn.addEventListener("click", function () {
+      MB.send({ cmd: "clearNewTabWallpaper" });
+    });
+
+    imageDimEl.addEventListener("input", function () {
+      var v = Math.max(0, Math.min(85, Math.round(Number(imageDimEl.value) || 0)));
+      prefs.imageDim = v;
+      if (MB.syncRange) MB.syncRange(imageDimEl);
+      dimValEl.textContent = v + "%";
+      if (!lastPrivate && prefs.backgroundMode === "image" && lastInfo && lastInfo.wallpaperUrl) {
+        var dimStr = String(v / 100);
+        if (lastDimVal !== dimStr) {
+          lastDimVal = dimStr;
+          ntpEl.style.setProperty("--ntp-dim", dimStr);
+        }
+      }
+      clearTimeout(dimTimer);
+      dimTimer = setTimeout(function () {
+        MB.send({ cmd: "saveNewTabPrefs", prefs: cleanPrefs(prefs) });
+      }, 180);
+    });
+
+    optClockEl.addEventListener("change", function () {
+      savePrefs({ showClock: optClockEl.checked });
+    });
+    optClock24hEl.addEventListener("change", function () {
+      savePrefs({ clock24h: optClock24hEl.checked });
+    });
+    optGreetingEl.addEventListener("change", function () {
+      savePrefs({ showGreeting: optGreetingEl.checked });
+    });
+
+    greetingInputEl.addEventListener("input", function () {
+      prefs.greetingText = greetingInputEl.value.slice(0, 60);
+      renderGreeting(prefs, false);
+      clearTimeout(greetingTimer);
+      greetingTimer = setTimeout(function () {
+        MB.send({ cmd: "saveNewTabPrefs", prefs: cleanPrefs(prefs) });
+      }, 220);
+    });
+
+    optSearchEl.addEventListener("change", function () {
+      savePrefs({ showSearch: optSearchEl.checked });
+    });
+    optNotesEl.addEventListener("change", function () {
+      savePrefs({ showNotes: optNotesEl.checked });
+    });
+    optHideTriggerEl.addEventListener("change", function () {
+      savePrefs({ hideCustomizeTrigger: optHideTriggerEl.checked });
+    });
+
+    aside.querySelectorAll('input[name="ntp-cols"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        if (radio.checked) savePrefs({ linksColumns: Number(radio.value) });
+      });
+    });
+
+    aside.querySelectorAll('input[name="ntp-shape"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        if (radio.checked) savePrefs({ linksShape: radio.value });
+      });
+    });
+
+    aside.querySelector("#ntp-open-settings").addEventListener("click", function () {
+      closeDrawer();
+      MB.send({ cmd: "openSettings" });
+    });
+
+    return drawerEl;
+  }
+
+  // ------------------------------------------------------------------
   // Clock & greeting (runs strictly while visible && enabled, aligned to minute)
   // ------------------------------------------------------------------
 
@@ -177,12 +531,14 @@
     var key = h < 12 ? "newtab.greetingMorning" : h < 18 ? "newtab.greetingAfternoon" : "newtab.greetingEvening";
     var base = MB.t(key);
     var custom = p.greetingText.trim();
-    greetingEl.textContent = custom ? base + ", " + custom : base;
+    var nextText = custom ? base + ", " + custom : base;
+    if (greetingEl.textContent !== nextText) greetingEl.textContent = nextText;
   }
 
   function renderClockTick() {
     var now = new Date();
-    clockEl.textContent = formatTime(now, prefs.clock24h);
+    var timeText = formatTime(now, prefs.clock24h);
+    if (clockEl.textContent !== timeText) clockEl.textContent = timeText;
     if (prefs.showGreeting) renderGreeting(prefs, false, now);
   }
 
@@ -205,28 +561,57 @@
   }
 
   // ------------------------------------------------------------------
-  // Background & appearance prefs
+  // Background, grid layout & appearance prefs
   // ------------------------------------------------------------------
+
+  function syncGridLayout() {
+    var totalTiles = links.length + (links.length < 12 ? 1 : 0);
+    var gridCols = (prefs.linksColumns === 4 && totalTiles === 5) ? 5 : prefs.linksColumns;
+    var gridMax = gridCols === 5 ? "608px" : gridCols === 6 ? "732px" : gridCols === 8 ? "880px" : "580px";
+    if (lastGridCols !== gridCols) {
+      lastGridCols = gridCols;
+      ntpEl.style.setProperty("--ntp-grid-cols", String(gridCols));
+      ntpEl.dataset.cols = String(gridCols);
+    }
+    if (lastGridMax !== gridMax) {
+      lastGridMax = gridMax;
+      ntpEl.style.setProperty("--ntp-grid-max", gridMax);
+    }
+  }
 
   function applyBackground(p, wallpaperUrl, isPrivate) {
     var mode = isPrivate ? "solid" : p.backgroundMode;
     var hasImg = !isPrivate && mode === "image" && !!wallpaperUrl;
     var effectiveMode = (mode === "image" && !hasImg) ? "solid" : mode;
-    ntpEl.dataset.bg = effectiveMode;
-    ntpEl.dataset.grad = String(p.gradientPreset);
+    if (lastBgMode !== effectiveMode) {
+      lastBgMode = effectiveMode;
+      ntpEl.dataset.bg = effectiveMode;
+    }
+    var gradStr = String(p.gradientPreset);
+    if (lastGradPreset !== gradStr) {
+      lastGradPreset = gradStr;
+      ntpEl.dataset.grad = gradStr;
+    }
 
     if (hasImg) {
       if (lastWallpaperUrl !== wallpaperUrl) {
         lastWallpaperUrl = wallpaperUrl;
         bgEl.style.backgroundImage = 'url("' + String(wallpaperUrl).replace(/["\\]/g, "\\$&") + '")';
       }
-      ntpEl.style.setProperty("--ntp-dim", String(p.imageDim / 100));
+      var dimStr = String(p.imageDim / 100);
+      if (lastDimVal !== dimStr) {
+        lastDimVal = dimStr;
+        ntpEl.style.setProperty("--ntp-dim", dimStr);
+      }
     } else {
       if (lastWallpaperUrl !== null) {
         lastWallpaperUrl = null;
         bgEl.style.backgroundImage = "";
       }
-      ntpEl.style.setProperty("--ntp-dim", "0");
+      if (lastDimVal !== "0") {
+        lastDimVal = "0";
+        ntpEl.style.setProperty("--ntp-dim", "0");
+      }
     }
   }
 
@@ -236,9 +621,18 @@
     renderGreeting(p, isPrivate);
     wordmarkEl.hidden = !isPrivate && (p.showClock || p.showGreeting);
     searchEl.hidden = !isPrivate && !p.showSearch;
-    ntpEl.style.setProperty("--ntp-cols", String(p.linksColumns));
-    ntpEl.dataset.shape = p.linksShape;
-    notesCardEl.hidden = isPrivate || !p.showNotes;
+    syncGridLayout();
+    if (lastShape !== p.linksShape) {
+      lastShape = p.linksShape;
+      ntpEl.dataset.shape = p.linksShape;
+    }
+    var showNotes = !isPrivate && !!p.showNotes;
+    if (showNotes) {
+      ensureNotesCard();
+      notesCardEl.hidden = false;
+    } else if (notesCardEl) {
+      notesCardEl.hidden = true;
+    }
     cornerZoneEl.hidden = isPrivate || !!p.hideCustomizeTrigger;
   }
 
@@ -257,7 +651,10 @@
     if (link.favicon) {
       var img = document.createElement("img");
       img.alt = "";
+      img.width = 36;
+      img.height = 36;
       img.decoding = "async";
+      img.loading = "lazy";
       img.addEventListener("load", function () { mono.classList.add("img-ok"); });
       img.addEventListener("error", function () { img.remove(); });
       img.src = link.favicon;
@@ -267,7 +664,8 @@
   }
 
   function renderLinks() {
-    linksEl.textContent = "";
+    syncGridLayout();
+    var frag = document.createDocumentFragment();
     links.forEach(function (link, index) {
       var a = document.createElement("a");
       a.className = "link";
@@ -340,7 +738,7 @@
         e.preventDefault();
         MB.send({ cmd: "newTab", url: link.url });
       });
-      linksEl.appendChild(a);
+      frag.appendChild(a);
     });
     if (links.length < 12) {
       var add = document.createElement("button");
@@ -349,9 +747,12 @@
       add.innerHTML = '<span class="mono">' + ICON_PLUS + '</span><span class="name"></span>';
       add.querySelector(".name").textContent = MB.t("newtab.addLink");
       add.addEventListener("click", openForm);
-      linksEl.appendChild(add);
+      frag.appendChild(add);
     }
-    editLinksBtn.textContent = MB.t(editing ? "newtab.done" : "newtab.edit");
+    linksEl.textContent = "";
+    linksEl.appendChild(frag);
+    var editLabel = MB.t(editing ? "newtab.done" : "newtab.edit");
+    if (editLinksBtn.textContent !== editLabel) editLinksBtn.textContent = editLabel;
     editLinksBtn.hidden = links.length === 0 && !editing;
   }
 
@@ -363,6 +764,7 @@
   }
 
   function openForm() {
+    ensureLinkForm();
     linkFormEl.hidden = false;
     linkTitleEl.value = "";
     linkUrlEl.value = "";
@@ -371,41 +773,42 @@
   }
 
   function closeForm() {
-    linkFormEl.hidden = true;
+    if (linkFormEl) linkFormEl.hidden = true;
   }
 
   function looksLikeUrl(text) {
     return /^(https?:\/\/)?[^\s/?#]+\.[^\s/?#]{2,}([/?#]\S*)?$/i.test(text) || /^(https?:\/\/)?localhost(:\d+)?/i.test(text);
   }
 
-  linkFormEl.addEventListener("submit", function (e) {
-    e.preventDefault();
-    var url = linkUrlEl.value.trim();
-    if (!looksLikeUrl(url)) {
-      linkUrlEl.classList.add("invalid");
-      linkUrlEl.title = MB.t("newtab.invalidUrl");
-      linkUrlEl.focus();
-      return;
-    }
-    links.push({ title: linkTitleEl.value.trim(), url: url });
-    saveLinks();
-    closeForm();
-    renderLinks();
-  });
-
-  $("link-cancel").addEventListener("click", closeForm);
-  linkUrlEl.addEventListener("input", function () { linkUrlEl.classList.remove("invalid"); });
-
   editLinksBtn.addEventListener("click", function () {
     editing = !editing;
     renderLinks();
   });
+
+  // Search box interactions (submit, live clear button, interactive Ctrl+K/Cmd+K keycap).
+  queryEl.addEventListener("input", syncSearchClear);
+
+  if (clearEl) {
+    clearEl.addEventListener("click", function () {
+      queryEl.value = "";
+      syncSearchClear();
+      queryEl.focus();
+    });
+  }
+
+  if (kbdEl) {
+    kbdEl.addEventListener("click", function () {
+      queryEl.focus();
+      queryEl.select();
+    });
+  }
 
   searchEl.addEventListener("submit", function (e) {
     e.preventDefault();
     var q = queryEl.value.trim();
     if (!q) return;
     queryEl.value = "";
+    syncSearchClear();
     MB.send({ cmd: "navigate", input: q });
   });
 
@@ -418,35 +821,24 @@
       clearTimeout(notesTimer);
       notesTimer = null;
     }
-    if (!notesDirty) return;
+    if (!notesDirty || !notesEl) return;
     notesDirty = false;
     MB.send({ cmd: "saveNotes", text: notesEl.value });
   }
 
-  notesEl.addEventListener("input", function () {
-    if (lastPrivate) return;
-    notesDirty = true;
-    if (notesTimer !== null) clearTimeout(notesTimer);
-    notesTimer = setTimeout(function () {
-      notesTimer = null;
-      notesDirty = false;
-      MB.send({ cmd: "saveNotes", text: notesEl.value });
-    }, 400);
-  });
-
-  notesEl.addEventListener("blur", flushNotesSave);
-
   // ------------------------------------------------------------------
-  // Live customization drawer & New Tab context menu
+  // Live customization drawer & New Tab context menu (lazy-mounted)
   // ------------------------------------------------------------------
 
   function closeContextMenu() {
+    if (!contextMenuEl) return;
     contextMenuEl.hidden = true;
     contextMenuEl.classList.remove("mb-pop-enter");
   }
 
   function openContextMenu(x, y) {
     if (lastPrivate) return;
+    ensureContextMenu();
     contextMenuEl.classList.remove("mb-pop-enter");
     contextMenuEl.hidden = false;
     var rect = contextMenuEl.getBoundingClientRect();
@@ -463,6 +855,7 @@
   function openDrawer() {
     if (lastPrivate) return;
     closeContextMenu();
+    ensureDrawer();
     syncDrawer();
     drawerEl.classList.remove("mb-pop-enter");
     drawerEl.hidden = false;
@@ -472,6 +865,7 @@
   }
 
   function closeDrawer() {
+    if (!drawerEl) return;
     drawerEl.hidden = true;
     drawerEl.classList.remove("mb-pop-enter");
     cornerZoneEl.classList.remove("drawer-open");
@@ -488,11 +882,12 @@
   }
 
   function syncDrawer() {
+    if (!drawerEl) return;
     presetsEl.querySelectorAll(".ntp-preset-btn").forEach(function (btn) {
       var spec = PRESETS[btn.dataset.preset];
       btn.classList.toggle("active", !!(spec && matchesPreset(prefs, spec)));
     });
-    document.querySelectorAll('input[name="ntp-bg-mode"]').forEach(function (r) {
+    drawerEl.querySelectorAll('input[name="ntp-bg-mode"]').forEach(function (r) {
       r.checked = r.value === prefs.backgroundMode;
     });
     gradientsBox.hidden = prefs.backgroundMode !== "gradient";
@@ -514,44 +909,43 @@
     optSearchEl.checked = prefs.showSearch;
     optNotesEl.checked = prefs.showNotes;
     optHideTriggerEl.checked = !!prefs.hideCustomizeTrigger;
-    document.querySelectorAll('input[name="ntp-cols"]').forEach(function (r) {
+    drawerEl.querySelectorAll('input[name="ntp-cols"]').forEach(function (r) {
       r.checked = Number(r.value) === prefs.linksColumns;
     });
-    document.querySelectorAll('input[name="ntp-shape"]').forEach(function (r) {
+    drawerEl.querySelectorAll('input[name="ntp-shape"]').forEach(function (r) {
       r.checked = r.value === prefs.linksShape;
     });
   }
 
   customizeBtn.addEventListener("click", function () {
     if (lastPrivate) return;
-    if (drawerEl.hidden) openDrawer();
+    if (!drawerEl || drawerEl.hidden) openDrawer();
     else closeDrawer();
   });
 
-  drawerCloseBtn.addEventListener("click", closeDrawer);
-
   ntpEl.addEventListener("contextmenu", function (e) {
-    if (lastPrivate) return;
-    if (e.target.closest("input, textarea, a, .link, #ntp-drawer, #ntp-context-menu, #link-form, #ntp-corner-zone")) {
+    if (e.target.closest("input, textarea, a, .link, .ql-card, #ntp-drawer, #ntp-context-menu, #link-form, #ntp-corner-zone")) {
       closeContextMenu();
       return;
     }
     e.preventDefault();
     e.stopPropagation();
-    openContextMenu(e.clientX, e.clientY);
-  });
-
-  ctxCustomizeBtn.addEventListener("click", function () {
     closeContextMenu();
-    openDrawer();
+    MB.send({ cmd: "newTabContextMenu", x: e.clientX, y: e.clientY });
   });
 
   document.addEventListener("mousedown", function (e) {
-    if (!contextMenuEl.hidden && !contextMenuEl.contains(e.target)) {
+    if (contextMenuEl && !contextMenuEl.hidden && !contextMenuEl.contains(e.target)) {
       closeContextMenu();
     }
-    if (drawerEl.hidden) return;
-    if (drawerEl.contains(e.target) || customizeBtn.contains(e.target) || contextMenuEl.contains(e.target)) return;
+    if (!drawerEl || drawerEl.hidden) return;
+    if (
+      drawerEl.contains(e.target) ||
+      customizeBtn.contains(e.target) ||
+      (contextMenuEl && contextMenuEl.contains(e.target))
+    ) {
+      return;
+    }
     closeDrawer();
   });
 
@@ -560,117 +954,31 @@
   });
 
   window.addEventListener("keydown", function (e) {
+    if (shown) {
+      var mod = MB.isMac ? e.metaKey : e.ctrlKey;
+      if (mod && !e.altKey && !e.shiftKey && ((e.key && e.key.toLowerCase() === "k") || e.code === "KeyK")) {
+        if (!searchEl.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          queryEl.focus();
+          queryEl.select();
+          return;
+        }
+      }
+    }
     if (e.key === "Escape") {
-      if (!contextMenuEl.hidden) {
+      if (contextMenuEl && !contextMenuEl.hidden) {
         e.preventDefault();
         e.stopPropagation();
         closeContextMenu();
         return;
       }
-      if (!drawerEl.hidden) {
+      if (drawerEl && !drawerEl.hidden) {
         e.preventDefault();
         e.stopPropagation();
         closeDrawer();
       }
     }
-  });
-
-  presetsEl.addEventListener("click", function (e) {
-    var btn = e.target.closest(".ntp-preset-btn");
-    if (!btn) return;
-    var spec = PRESETS[btn.dataset.preset];
-    if (spec) savePrefs(spec);
-  });
-
-  document.querySelectorAll('input[name="ntp-bg-mode"]').forEach(function (radio) {
-    radio.addEventListener("change", function () {
-      if (radio.checked) savePrefs({ backgroundMode: radio.value });
-    });
-  });
-
-  gradientsBox.addEventListener("click", function (e) {
-    var btn = e.target.closest(".ntp-grad-swatch");
-    if (!btn) return;
-    savePrefs({ backgroundMode: "gradient", gradientPreset: Number(btn.dataset.preset) || 0 });
-  });
-
-  chooseImageBtn.addEventListener("click", function () { wallpaperFileEl.click(); });
-
-  wallpaperFileEl.addEventListener("change", function () {
-    var file = wallpaperFileEl.files && wallpaperFileEl.files[0];
-    wallpaperFileEl.value = "";
-    if (!file || !/^image\//.test(file.type) || file.size > MAX_WALLPAPER_BYTES) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      if (typeof reader.result === "string") {
-        MB.send({ cmd: "setNewTabWallpaper", dataUrl: reader.result });
-      }
-    };
-    reader.readAsDataURL(file);
-  });
-
-  clearImageBtn.addEventListener("click", function () {
-    MB.send({ cmd: "clearNewTabWallpaper" });
-  });
-
-  imageDimEl.addEventListener("input", function () {
-    var v = Math.max(0, Math.min(85, Math.round(Number(imageDimEl.value) || 0)));
-    prefs.imageDim = v;
-    if (MB.syncRange) MB.syncRange(imageDimEl);
-    dimValEl.textContent = v + "%";
-    if (!lastPrivate && prefs.backgroundMode === "image" && lastInfo && lastInfo.wallpaperUrl) {
-      ntpEl.style.setProperty("--ntp-dim", String(v / 100));
-    }
-    clearTimeout(dimTimer);
-    dimTimer = setTimeout(function () {
-      MB.send({ cmd: "saveNewTabPrefs", prefs: cleanPrefs(prefs) });
-    }, 180);
-  });
-
-  optClockEl.addEventListener("change", function () {
-    savePrefs({ showClock: optClockEl.checked });
-  });
-  optClock24hEl.addEventListener("change", function () {
-    savePrefs({ clock24h: optClock24hEl.checked });
-  });
-  optGreetingEl.addEventListener("change", function () {
-    savePrefs({ showGreeting: optGreetingEl.checked });
-  });
-
-  greetingInputEl.addEventListener("input", function () {
-    prefs.greetingText = greetingInputEl.value.slice(0, 60);
-    renderGreeting(prefs, false);
-    clearTimeout(greetingTimer);
-    greetingTimer = setTimeout(function () {
-      MB.send({ cmd: "saveNewTabPrefs", prefs: cleanPrefs(prefs) });
-    }, 220);
-  });
-
-  optSearchEl.addEventListener("change", function () {
-    savePrefs({ showSearch: optSearchEl.checked });
-  });
-  optNotesEl.addEventListener("change", function () {
-    savePrefs({ showNotes: optNotesEl.checked });
-  });
-  optHideTriggerEl.addEventListener("change", function () {
-    savePrefs({ hideCustomizeTrigger: optHideTriggerEl.checked });
-  });
-
-  document.querySelectorAll('input[name="ntp-cols"]').forEach(function (radio) {
-    radio.addEventListener("change", function () {
-      if (radio.checked) savePrefs({ linksColumns: Number(radio.value) });
-    });
-  });
-
-  document.querySelectorAll('input[name="ntp-shape"]').forEach(function (radio) {
-    radio.addEventListener("change", function () {
-      if (radio.checked) savePrefs({ linksShape: radio.value });
-    });
-  });
-
-  openSettingsBtn.addEventListener("click", function () {
-    closeDrawer();
-    MB.send({ cmd: "openSettings" });
   });
 
   function sameLinks(a, b) {
@@ -711,19 +1019,23 @@
         ntpEl.hidden = false;
         shown = true;
         queryEl.value = "";
+        syncSearchClear();
       }
 
       if (modeChanged) {
         linksHeaderEl.hidden = isPrivate;
         linksEl.hidden = isPrivate;
-        privateEl.hidden = !isPrivate;
-        cornerZoneEl.hidden = isPrivate || !!prefs.hideCustomizeTrigger;
         if (isPrivate) {
+          ensurePrivateCard();
+          privateEl.hidden = false;
           editing = false;
           closeForm();
           closeContextMenu();
           closeDrawer();
+        } else if (privateEl) {
+          privateEl.hidden = true;
         }
+        cornerZoneEl.hidden = isPrivate || !!prefs.hideCustomizeTrigger;
       }
 
       applyPrefs(prefs, info.wallpaperUrl || null, isPrivate);
@@ -735,14 +1047,19 @@
           renderLinks();
         }
         var incomingNotes = typeof info.notes === "string" ? info.notes : "";
-        if (!notesDirty && document.activeElement !== notesEl && notesEl.value !== incomingNotes) {
+        lastNotes = incomingNotes;
+        if (notesEl && !notesDirty && document.activeElement !== notesEl && notesEl.value !== incomingNotes) {
           notesEl.value = incomingNotes;
         }
-        if (!drawerEl.hidden) syncDrawer();
+        if (drawerEl && !drawerEl.hidden) syncDrawer();
       }
     },
+    openCustomize: function () {
+      if (!shown || lastPrivate) return;
+      openDrawer();
+    },
     refreshLocale: function () {
-      wordmarkTextEl.textContent = MB.meta.appName || "";
+      syncBrand();
       if (!shown || !lastInfo) return;
       if (!lastInfo.isPrivate) {
         renderLinks();

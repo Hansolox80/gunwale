@@ -6,10 +6,283 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icons/gunwale.ico");
+    println!("cargo:rerun-if-changed=assets/icons/ship-mark.svg");
     println!("cargo:rerun-if-changed=build.rs");
+
+    asset_minify::build_all();
 
     #[cfg(windows)]
     windows_rc::embed_resources();
+}
+
+mod asset_minify {
+    use std::env;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    const CSS_FILES: &[&str] = &[
+        "ui/shared/tokens.css",
+        "ui/shared/motion.css",
+        "ui/chrome/styles.css",
+        "ui/pages/pages.css",
+        "ui/pages/error.css",
+        "ui/overlay/overlay.css",
+    ];
+
+    const HTML_FILES: &[&str] = &[
+        "ui/chrome/index.html",
+        "ui/overlay/index.html",
+        "ui/pages/history.html",
+        "ui/pages/bookmarks.html",
+        "ui/pages/downloads.html",
+        "ui/pages/settings.html",
+        "ui/pages/about.html",
+        "ui/pages/notfound.html",
+        "ui/pages/https_warning.html",
+        "ui/pages/welcome.html",
+        "ui/pages/passwords.html",
+        "ui/pages/error.html",
+        "ui/pages/stats.html",
+    ];
+
+    const JSON_FILES: &[&str] = &[
+        "ui/locales/en.json",
+        "ui/locales/pt-BR.json",
+    ];
+
+    pub fn build_all() {
+        let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else { return };
+        let Ok(out_dir) = env::var("OUT_DIR") else { return };
+        let manifest = PathBuf::from(manifest_dir);
+        let min_root = PathBuf::from(out_dir).join("min");
+
+        for rel in CSS_FILES {
+            process(&manifest, &min_root, rel, minify_css);
+        }
+        for rel in HTML_FILES {
+            process(&manifest, &min_root, rel, minify_html);
+        }
+        for rel in JSON_FILES {
+            process(&manifest, &min_root, rel, minify_json);
+        }
+    }
+
+    fn process(manifest: &Path, min_root: &Path, rel: &str, minifier: fn(&str) -> String) {
+        println!("cargo:rerun-if-changed={rel}");
+        let src_path = manifest.join(rel);
+        let raw = fs::read_to_string(&src_path)
+            .unwrap_or_else(|e| panic!("failed to read asset {}: {e}", src_path.display()));
+        let minified = minifier(&raw);
+        let dst_path = min_root.join(rel);
+        if let Some(parent) = dst_path.parent() {
+            fs::create_dir_all(parent)
+                .unwrap_or_else(|e| panic!("failed to create {}: {e}", parent.display()));
+        }
+        if fs::read(&dst_path).ok().as_deref() != Some(minified.as_bytes()) {
+            fs::write(&dst_path, minified.as_bytes())
+                .unwrap_or_else(|e| panic!("failed to write {}: {e}", dst_path.display()));
+        }
+    }
+
+    /// Strip `/* ... */` comments outside string literals, trim each line, and
+    /// drop empty lines. Never alters spaces inside `calc(...)`, selectors, or values.
+    fn minify_css(src: &str) -> String {
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+        let bytes = src.as_bytes();
+        let mut stripped = String::with_capacity(src.len());
+        let mut i = 0;
+        let mut seg_start = 0;
+        let mut quote: Option<u8> = None;
+        let mut escaped = false;
+
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'"' || b == b'\'' {
+                quote = Some(b);
+                i += 1;
+                continue;
+            }
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                stripped.push_str(&src[seg_start..i]);
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = if i + 1 < bytes.len() { i + 2 } else { bytes.len() };
+                seg_start = i;
+                continue;
+            }
+            i += 1;
+        }
+        stripped.push_str(&src[seg_start..]);
+
+        let mut out = String::with_capacity(stripped.len());
+        for line in stripped.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(trimmed);
+        }
+        out
+    }
+
+    fn starts_with_ignore_ascii_case(haystack: &[u8], pos: usize, needle: &[u8]) -> bool {
+        haystack
+            .get(pos..pos + needle.len())
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(needle))
+    }
+
+    /// Strip `<!-- ... -->` comments outside tags and `<textarea>`/`<pre>`, trim
+    /// line leading/trailing whitespace outside `<textarea>`/`<pre>`, and drop empty lines.
+    fn minify_html(src: &str) -> String {
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+        let bytes = src.as_bytes();
+        let mut stripped = String::with_capacity(src.len());
+        let mut i = 0;
+        let mut seg_start = 0;
+        let mut in_tag = false;
+        let mut attr_quote: Option<u8> = None;
+        let mut raw_end: Option<&[u8]> = None;
+
+        while i < bytes.len() {
+            if let Some(end_tag) = raw_end {
+                if starts_with_ignore_ascii_case(bytes, i, end_tag) {
+                    raw_end = None;
+                    i += end_tag.len();
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+
+            let b = bytes[i];
+            if in_tag {
+                if let Some(q) = attr_quote {
+                    if b == q {
+                        attr_quote = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    attr_quote = Some(b);
+                } else if b == b'>' {
+                    in_tag = false;
+                }
+                i += 1;
+                continue;
+            }
+
+            if b == b'<' {
+                if starts_with_ignore_ascii_case(bytes, i, b"<!--") {
+                    stripped.push_str(&src[seg_start..i]);
+                    i += 4;
+                    while i + 2 < bytes.len()
+                        && !(bytes[i] == b'-' && bytes[i + 1] == b'-' && bytes[i + 2] == b'>')
+                    {
+                        i += 1;
+                    }
+                    i = if i + 2 < bytes.len() { i + 3 } else { bytes.len() };
+                    seg_start = i;
+                    continue;
+                }
+                if starts_with_ignore_ascii_case(bytes, i, b"<textarea")
+                    && bytes
+                        .get(i + 9)
+                        .is_some_and(|&c| c == b'>' || c.is_ascii_whitespace())
+                {
+                    raw_end = Some(b"</textarea>");
+                    i += 9;
+                    continue;
+                }
+                if starts_with_ignore_ascii_case(bytes, i, b"<pre")
+                    && bytes
+                        .get(i + 4)
+                        .is_some_and(|&c| c == b'>' || c.is_ascii_whitespace())
+                {
+                    raw_end = Some(b"</pre>");
+                    i += 4;
+                    continue;
+                }
+                in_tag = true;
+            }
+            i += 1;
+        }
+        stripped.push_str(&src[seg_start..]);
+
+        let mut out = String::with_capacity(stripped.len());
+        let mut preserve_tag: Option<&str> = None;
+        for line in stripped.split('\n') {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let lower = line.to_ascii_lowercase();
+            if let Some(end_marker) = preserve_tag {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(line);
+                if lower.contains(end_marker) {
+                    preserve_tag = None;
+                }
+                continue;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(trimmed);
+            if lower.contains("<textarea") && !lower.contains("</textarea>") {
+                preserve_tag = Some("</textarea>");
+            } else if (lower.contains("<pre>") || lower.contains("<pre ")) && !lower.contains("</pre>") {
+                preserve_tag = Some("</pre>");
+            }
+        }
+        out
+    }
+
+    /// Strip all ASCII whitespace outside JSON string literals, respecting `\"` escapes.
+    fn minify_json(src: &str) -> String {
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+        let bytes = src.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut in_string = false;
+        let mut escaped = false;
+
+        for &b in bytes {
+            if in_string {
+                out.push(b);
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
+                }
+            } else if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                continue;
+            } else {
+                if b == b'"' {
+                    in_string = true;
+                }
+                out.push(b);
+            }
+        }
+        String::from_utf8(out).unwrap_or_else(|_| src.to_string())
+    }
 }
 
 #[cfg(windows)]

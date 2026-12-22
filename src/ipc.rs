@@ -44,7 +44,7 @@ pub enum Capability {
     Bookmarks,
     /// `scheme://downloads`: list, open and remove downloads.
     Downloads,
-    /// `scheme://about`: read-only stats.
+    /// `scheme://about`: stats, memory saver toggle, and update checks.
     About,
     /// `scheme://https-warning`: HTTPS-Only interstitial actions.
     HttpsWarning,
@@ -52,7 +52,11 @@ pub enum Capability {
     Welcome,
     /// `scheme://passwords`: dedicated local encrypted password manager.
     Passwords,
-    /// Any website: keyboard shortcuts only.
+    /// `scheme://error`: native navigation error & ad-redirect interstitial.
+    ErrorPage,
+    /// `scheme://stats`: local privacy, browsing, memory and download statistics.
+    Stats,
+    /// Any website: keyboard shortcuts and token-verified login events only.
     Web,
 }
 
@@ -79,6 +83,8 @@ impl Capability {
                 Some(InternalPage::HttpsWarning) => Capability::HttpsWarning,
                 Some(InternalPage::Welcome) => Capability::Welcome,
                 Some(InternalPage::Passwords) => Capability::Passwords,
+                Some(InternalPage::Error) => Capability::ErrorPage,
+                Some(InternalPage::Stats) => Capability::Stats,
                 // A tab can never hold chrome or overlay privileges, even if
                 // it somehow managed to load those pages. The New Tab page is
                 // drawn by the top bar, never inside a tab.
@@ -236,6 +242,65 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
     },
+    TabGroupContextMenu {
+        group_id: TabGroupId,
+        x: f64,
+        y: f64,
+    },
+    NewTabContextMenu {
+        x: f64,
+        y: f64,
+    },
+    ToolbarContextMenu {
+        #[serde(default)]
+        button: Option<String>,
+        x: f64,
+        y: f64,
+    },
+    ContextMenuAction {
+        action: String,
+        #[serde(default)]
+        tab_id: Option<TabId>,
+        #[serde(default)]
+        group_id: Option<TabGroupId>,
+        #[serde(default)]
+        value: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+    },
+    /// Token-authenticated login form signal from a website tab's init script.
+    LoginEvent {
+        token: String,
+        kind: String,
+        origin: String,
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
+    /// User action in the smart login save/autofill popup (Overlay only).
+    PasswordPromptAction {
+        action: String,
+        origin: String,
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+        #[serde(default)]
+        entry_id: Option<i64>,
+    },
+    /// Launch the native uninstaller (Settings only).
+    UninstallApp {
+        delete_data: bool,
+    },
+    /// Query local statistics for a time range (`today`, `7d`, `30d`, `all`).
+    GetStats {
+        range: String,
+    },
+    /// Reset all locally stored statistics (requires `confirm: true`).
+    ResetStats {
+        confirm: bool,
+    },
     TabAction {
         id: TabId,
         action: TabAction,
@@ -342,6 +407,16 @@ pub enum IpcMessage {
         tab_id: TabId,
         #[serde(default)]
         group_id: Option<TabGroupId>,
+    },
+    MoveTabToGroup {
+        id: TabId,
+        #[serde(default)]
+        group_id: Option<TabGroupId>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    NewTabInGroup {
+        group_id: TabGroupId,
     },
     UngroupTabs {
         id: TabGroupId,
@@ -570,6 +645,10 @@ pub enum IpcMessage {
     },
     /// Trigger an on-demand lightweight GitHub Releases update check.
     CheckForUpdates,
+    /// Toggle Memory Saver directly from the About page.
+    SetMemorySaver {
+        enabled: bool,
+    },
     /// Skip notification for a specific version.
     SkipUpdateVersion {
         version: String,
@@ -578,6 +657,10 @@ pub enum IpcMessage {
     HttpsWarningAction {
         action: HttpsWarningAction,
         url: String,
+    },
+    /// Native error page button click (`retry`, `back`, `openCleanTarget`, `allowOnce`).
+    ErrorPageAction {
+        action: String,
     },
     // --- history / bookmarks / downloads pages -----------------------------
     GetHistory {
@@ -632,6 +715,23 @@ pub enum IpcMessage {
     RemoveDownload {
         id: String,
     },
+    PauseDownload {
+        id: String,
+    },
+    ResumeDownload {
+        id: String,
+    },
+    CancelDownload {
+        id: String,
+    },
+    ToggleOpenWhenDone {
+        id: String,
+    },
+    RetryDownload {
+        id: String,
+    },
+    OpenDownloadsFolder,
+    PauseAllDownloads,
     ClearDownloads,
 }
 
@@ -682,6 +782,7 @@ pub enum Panel {
     Downloads,
     TabSearch,
     HoverCard,
+    PasswordAutofill,
 }
 
 /// Internal pages that can be opened from the UI.
@@ -694,6 +795,7 @@ pub enum PageName {
     Downloads,
     About,
     Passwords,
+    Stats,
 }
 
 impl PageName {
@@ -705,6 +807,7 @@ impl PageName {
             Self::Downloads => InternalPage::Downloads,
             Self::About => InternalPage::About,
             Self::Passwords => InternalPage::Passwords,
+            Self::Stats => InternalPage::Stats,
         }
     }
 }
@@ -735,8 +838,12 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
         return Err(Denied::NotAllowed);
     }
     if cap == Capability::Web {
-        let IpcMessage::Shortcut { token, .. } = &msg else { return Err(Denied::NotAllowed) };
-        match (token.as_deref(), tab_token) {
+        let given = match &msg {
+            IpcMessage::Shortcut { token, .. } => token.as_deref(),
+            IpcMessage::LoginEvent { token, .. } => Some(token.as_str()),
+            _ => return Err(Denied::NotAllowed),
+        };
+        match (given, tab_token) {
             (Some(given), Some(expected)) if constant_time_eq(given.as_bytes(), expected.as_bytes()) => {}
             _ => return Err(Denied::BadToken),
         }
@@ -759,6 +866,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::CloseTab { .. }
                 | M::ReopenClosedTab
                 | M::TabContextMenu { .. }
+                | M::TabGroupContextMenu { .. }
+                | M::NewTabContextMenu { .. }
+                | M::ToolbarContextMenu { .. }
                 | M::TabAction { .. }
                 | M::Back
                 | M::Forward
@@ -794,6 +904,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ToggleTabGroup { .. }
                 | M::SetTabGroupPinned { .. }
                 | M::SetTabGroup { .. }
+                | M::MoveTabToGroup { .. }
+                | M::NewTabInGroup { .. }
                 | M::UngroupTabs { .. }
                 | M::CloseTabGroup { .. }
                 | M::EnterSplitView { .. }
@@ -820,16 +932,28 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ReloadWithoutProtections
                 | M::OpenDownload { .. }
                 | M::ShowDownload { .. }
+                | M::RemoveDownload { .. }
+                | M::PauseDownload { .. }
+                | M::ResumeDownload { .. }
+                | M::CancelDownload { .. }
+                | M::ToggleOpenWhenDone { .. }
+                | M::RetryDownload { .. }
+                | M::OpenDownloadsFolder
+                | M::PauseAllDownloads
+                | M::ClearDownloads
                 | M::OpenPage { .. }
                 | M::SearchTabs { .. }
                 | M::ActivateTab { .. }
                 | M::CloseTab { .. }
                 | M::ReopenClosedAt { .. }
+                | M::ContextMenuAction { .. }
+                | M::PasswordPromptAction { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Settings => matches!(
             msg,
             M::GetState
+                | M::NewTab { .. }
                 | M::SaveConfig { .. }
                 | M::ResetConfig
                 | M::SaveNewTabPrefs { .. }
@@ -877,6 +1001,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::VaultDeleteDocument { .. }
                 | M::VaultWipeAll { .. }
                 | M::CopySecret { .. }
+                | M::UninstallApp { .. }
                 | M::Shortcut { .. }
         ),
         Capability::History => {
@@ -903,10 +1028,25 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenDownload { .. }
                 | M::ShowDownload { .. }
                 | M::RemoveDownload { .. }
+                | M::PauseDownload { .. }
+                | M::ResumeDownload { .. }
+                | M::CancelDownload { .. }
+                | M::ToggleOpenWhenDone { .. }
+                | M::RetryDownload { .. }
+                | M::OpenDownloadsFolder
+                | M::PauseAllDownloads
                 | M::ClearDownloads
                 | M::Shortcut { .. }
         ),
-        Capability::About => matches!(msg, M::GetState | M::Shortcut { .. }),
+        Capability::About => matches!(
+            msg,
+            M::GetState
+                | M::SetMemorySaver { .. }
+                | M::CheckForUpdates
+                | M::OpenUpdateRelease
+                | M::OpenPage { .. }
+                | M::Shortcut { .. }
+        ),
         Capability::HttpsWarning => {
             matches!(msg, M::GetState | M::HttpsWarningAction { .. } | M::Shortcut { .. })
         }
@@ -938,7 +1078,16 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenPage { .. }
                 | M::Shortcut { .. }
         ),
-        Capability::Web => matches!(msg, M::Shortcut { .. }),
+        Capability::ErrorPage => {
+            matches!(msg, M::Ready | M::GetState | M::ErrorPageAction { .. } | M::Shortcut { .. })
+        }
+        Capability::Stats => {
+            matches!(
+                msg,
+                M::Ready | M::GetState | M::GetStats { .. } | M::ResetStats { .. } | M::OpenPage { .. } | M::Shortcut { .. }
+            )
+        }
+        Capability::Web => matches!(msg, M::Shortcut { .. } | M::LoginEvent { .. }),
     }
 }
 
@@ -1191,6 +1340,8 @@ mod tests {
         let close = r#"{"cmd":"closeTab","id":3}"#;
         assert_eq!(authorize(Capability::Settings, close, None), Err(Denied::NotAllowed));
         assert!(authorize(Capability::Chrome, close, None).is_ok());
+        assert!(authorize(Capability::Settings, r#"{"cmd":"newTab"}"#, None).is_ok());
+        assert_eq!(authorize(Capability::Web, r#"{"cmd":"newTab"}"#, Some("t")), Err(Denied::NotAllowed));
     }
 
     #[test]
@@ -1252,5 +1403,238 @@ mod tests {
         assert!(authorize(Capability::Passwords, r#"{"cmd":"vaultList"}"#, None).is_ok());
         assert_eq!(authorize(Capability::Passwords, r#"{"cmd":"setAutostart","enabled":true}"#, None), Err(Denied::NotAllowed));
         assert_eq!(authorize(Capability::Passwords, r#"{"cmd":"factoryReset","confirm":"RESET"}"#, None), Err(Denied::NotAllowed));
+    }
+
+    #[test]
+    fn about_capability_is_narrow_and_web_cannot_toggle_memory_saver() {
+        assert_eq!(
+            authorize(Capability::About, r#"{"cmd":"setMemorySaver","enabled":false}"#, None),
+            Ok(IpcMessage::SetMemorySaver { enabled: false })
+        );
+        assert_eq!(
+            authorize(Capability::About, r#"{"cmd":"checkForUpdates"}"#, None),
+            Ok(IpcMessage::CheckForUpdates)
+        );
+        assert_eq!(
+            authorize(Capability::About, r#"{"cmd":"openUpdateRelease"}"#, None),
+            Ok(IpcMessage::OpenUpdateRelease)
+        );
+        for denied in [
+            r#"{"cmd":"saveConfig","config":{}}"#,
+            r#"{"cmd":"resetConfig"}"#,
+            r#"{"cmd":"clearBrowsingData"}"#,
+            r#"{"cmd":"vaultList"}"#,
+            r#"{"cmd":"getHistory","query":""}"#,
+            r#"{"cmd":"getBookmarks"}"#,
+            r#"{"cmd":"factoryReset","confirm":"RESET"}"#,
+        ] {
+            assert_eq!(authorize(Capability::About, denied, None), Err(Denied::NotAllowed), "{denied}");
+        }
+        assert_eq!(
+            authorize(Capability::Web, r#"{"cmd":"setMemorySaver","enabled":false}"#, Some("t")),
+            Err(Denied::NotAllowed)
+        );
+        assert!(
+            authorize(Capability::Web, r#"{"cmd":"setMemorySaver","enabled":false,"token":"t"}"#, Some("t")).is_err()
+        );
+    }
+
+    #[test]
+    fn tab_group_dnd_and_new_tab_commands_are_chrome_only() {
+        let move_in = r#"{"cmd":"moveTabToGroup","id":3,"groupId":1,"index":2}"#;
+        let move_out = r#"{"cmd":"moveTabToGroup","id":3}"#;
+        let new_in = r#"{"cmd":"newTabInGroup","groupId":1}"#;
+
+        assert_eq!(
+            authorize(Capability::Chrome, move_in, None),
+            Ok(IpcMessage::MoveTabToGroup { id: 3, group_id: Some(1), index: Some(2) })
+        );
+        assert_eq!(
+            authorize(Capability::Chrome, move_out, None),
+            Ok(IpcMessage::MoveTabToGroup { id: 3, group_id: None, index: None })
+        );
+        assert_eq!(
+            authorize(Capability::Chrome, new_in, None),
+            Ok(IpcMessage::NewTabInGroup { group_id: 1 })
+        );
+
+        for body in [move_in, move_out, new_in] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+            assert_eq!(authorize(Capability::Settings, body, None), Err(Denied::NotAllowed), "{body}");
+            assert_eq!(authorize(Capability::Overlay, body, None), Err(Denied::NotAllowed), "{body}");
+            let with_token = body.replacen('}', r#","token":"t"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
+        }
+    }
+
+    #[test]
+    fn error_page_and_download_control_capabilities_are_strictly_scoped() {
+        assert_eq!(Capability::of(Source::Tab(1), &internal("error")), Capability::ErrorPage);
+
+        let err_action = r#"{"cmd":"errorPageAction","action":"retry"}"#;
+        assert_eq!(
+            authorize(Capability::ErrorPage, err_action, None),
+            Ok(IpcMessage::ErrorPageAction { action: "retry".to_string() })
+        );
+        assert!(authorize(Capability::ErrorPage, r#"{"cmd":"ready"}"#, None).is_ok());
+        assert!(authorize(Capability::ErrorPage, r#"{"cmd":"getState"}"#, None).is_ok());
+        for denied_cap in [
+            Capability::Web,
+            Capability::Chrome,
+            Capability::Overlay,
+            Capability::Settings,
+            Capability::Downloads,
+            Capability::HttpsWarning,
+            Capability::About,
+        ] {
+            assert_eq!(authorize(denied_cap, err_action, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}");
+        }
+        // ErrorPage cannot touch settings, vault, or downloads.
+        for denied_msg in [
+            r#"{"cmd":"saveConfig","config":{}}"#,
+            r#"{"cmd":"vaultList"}"#,
+            r#"{"cmd":"pauseDownload","id":"s1"}"#,
+            r#"{"cmd":"newTab"}"#,
+        ] {
+            assert_eq!(authorize(Capability::ErrorPage, denied_msg, None), Err(Denied::NotAllowed), "{denied_msg}");
+        }
+
+        // Download management commands are allowed ONLY for Overlay and Downloads (never Web).
+        for dl_msg in [
+            r#"{"cmd":"pauseDownload","id":"s1"}"#,
+            r#"{"cmd":"resumeDownload","id":"s1"}"#,
+            r#"{"cmd":"cancelDownload","id":"s1"}"#,
+            r#"{"cmd":"toggleOpenWhenDone","id":"s1"}"#,
+            r#"{"cmd":"retryDownload","id":"s1"}"#,
+            r#"{"cmd":"openDownloadsFolder"}"#,
+            r#"{"cmd":"pauseAllDownloads"}"#,
+            r#"{"cmd":"removeDownload","id":"s1"}"#,
+            r#"{"cmd":"clearDownloads"}"#,
+        ] {
+            assert!(authorize(Capability::Overlay, dl_msg, None).is_ok(), "Overlay: {dl_msg}");
+            assert!(authorize(Capability::Downloads, dl_msg, None).is_ok(), "Downloads: {dl_msg}");
+            for denied_cap in [
+                Capability::Web,
+                Capability::Chrome,
+                Capability::History,
+                Capability::Bookmarks,
+                Capability::About,
+                Capability::ErrorPage,
+            ] {
+                assert_eq!(authorize(denied_cap, dl_msg, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}: {dl_msg}");
+            }
+            if dl_msg != r#"{"cmd":"clearDownloads"}"# {
+                assert_eq!(authorize(Capability::Settings, dl_msg, None), Err(Denied::NotAllowed), "Settings: {dl_msg}");
+            }
+            let with_token = dl_msg.replacen('}', r#","token":"t"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
+        }
+    }
+
+    #[test]
+    fn wave3_context_menu_login_uninstall_and_stats_capabilities_are_strictly_scoped() {
+        assert_eq!(Capability::of(Source::Tab(1), &internal("stats")), Capability::Stats);
+
+        // Websites cannot invoke UninstallApp, GetStats, ResetStats, ContextMenuAction,
+        // PasswordPromptAction, TabGroupContextMenu, or NewTabContextMenu (with or without token).
+        for body in [
+            r#"{"cmd":"uninstallApp","deleteData":false}"#,
+            r#"{"cmd":"uninstallApp","deleteData":true}"#,
+            r#"{"cmd":"getStats","range":"7d"}"#,
+            r#"{"cmd":"resetStats","confirm":true}"#,
+            r#"{"cmd":"contextMenuAction","action":"inspect"}"#,
+            r#"{"cmd":"passwordPromptAction","action":"fill","origin":"https://example.com","entryId":1}"#,
+            r#"{"cmd":"tabGroupContextMenu","groupId":1,"x":10,"y":20}"#,
+            r#"{"cmd":"newTabContextMenu","x":10,"y":20}"#,
+        ] {
+            assert_eq!(authorize(Capability::Web, body, Some("tok")), Err(Denied::NotAllowed), "{body}");
+            let with_token = body.replacen('}', r#","token":"tok"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("tok")).is_err(), "{with_token}");
+        }
+
+        // LoginEvent on Capability::Web requires the exact per-tab secret token.
+        let login = r#"{"cmd":"loginEvent","token":"secret","kind":"formDetected","origin":"https://example.com"}"#;
+        assert!(matches!(
+            authorize(Capability::Web, login, Some("secret")),
+            Ok(IpcMessage::LoginEvent { kind, .. }) if kind == "formDetected"
+        ));
+        assert_eq!(authorize(Capability::Web, login, Some("wrong")), Err(Denied::BadToken));
+        assert_eq!(authorize(Capability::Web, login, None), Err(Denied::BadToken));
+
+        // UninstallApp is Settings ONLY.
+        let uninstall = r#"{"cmd":"uninstallApp","deleteData":false}"#;
+        assert!(authorize(Capability::Settings, uninstall, None).is_ok());
+        for denied_cap in [
+            Capability::Web,
+            Capability::Chrome,
+            Capability::Overlay,
+            Capability::About,
+            Capability::Stats,
+            Capability::Passwords,
+            Capability::History,
+        ] {
+            assert_eq!(authorize(denied_cap, uninstall, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}");
+        }
+
+        // GetStats & ResetStats are Stats ONLY; Stats cannot touch settings or vault.
+        assert!(authorize(Capability::Stats, r#"{"cmd":"ready"}"#, None).is_ok());
+        for stats_cmd in [r#"{"cmd":"getStats","range":"today"}"#, r#"{"cmd":"resetStats","confirm":true}"#] {
+            assert!(authorize(Capability::Stats, stats_cmd, None).is_ok(), "{stats_cmd}");
+            for denied_cap in [
+                Capability::Web,
+                Capability::Chrome,
+                Capability::Overlay,
+                Capability::Settings,
+                Capability::About,
+                Capability::Passwords,
+            ] {
+                assert_eq!(authorize(denied_cap, stats_cmd, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}");
+            }
+        }
+        for denied_for_stats in [
+            r#"{"cmd":"saveConfig","config":{}}"#,
+            r#"{"cmd":"vaultList"}"#,
+            r#"{"cmd":"uninstallApp","deleteData":false}"#,
+            r#"{"cmd":"contextMenuAction","action":"closeTab"}"#,
+            r#"{"cmd":"passwordPromptAction","action":"save","origin":"https://a.com"}"#,
+        ] {
+            assert_eq!(authorize(Capability::Stats, denied_for_stats, None), Err(Denied::NotAllowed));
+        }
+
+        // ContextMenuAction and PasswordPromptAction are Overlay ONLY.
+        for ov_cmd in [
+            r#"{"cmd":"contextMenuAction","action":"reload"}"#,
+            r#"{"cmd":"passwordPromptAction","action":"notNow","origin":"https://a.com"}"#,
+        ] {
+            assert!(authorize(Capability::Overlay, ov_cmd, None).is_ok(), "{ov_cmd}");
+            for denied_cap in [Capability::Web, Capability::Chrome, Capability::Settings, Capability::Stats] {
+                assert_eq!(authorize(denied_cap, ov_cmd, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}");
+            }
+        }
+
+        // TabGroupContextMenu, NewTabContextMenu, and ToolbarContextMenu are Chrome ONLY.
+        for ch_cmd in [
+            r#"{"cmd":"tabGroupContextMenu","groupId":1,"x":5,"y":5}"#,
+            r#"{"cmd":"newTabContextMenu","x":5,"y":5}"#,
+            r#"{"cmd":"toolbarContextMenu","button":"stats","x":5,"y":5}"#,
+            r#"{"cmd":"toolbarContextMenu","button":null,"x":5,"y":5}"#,
+            r#"{"cmd":"toolbarContextMenu","x":5,"y":5}"#,
+        ] {
+            assert!(authorize(Capability::Chrome, ch_cmd, None).is_ok(), "{ch_cmd}");
+            assert_eq!(authorize(Capability::Overlay, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");
+            assert_eq!(authorize(Capability::Settings, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");
+            assert_eq!(authorize(Capability::Stats, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");
+            assert_eq!(authorize(Capability::Web, ch_cmd, Some("tok")), Err(Denied::NotAllowed), "{ch_cmd}");
+            let with_token = ch_cmd.replacen('}', r#","token":"tok"}"#, 1);
+            assert!(authorize(Capability::Web, &with_token, Some("tok")).is_err(), "{with_token}");
+        }
+        assert_eq!(
+            authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","button":"stats","x":12,"y":34}"#, None),
+            Ok(IpcMessage::ToolbarContextMenu { button: Some("stats".to_string()), x: 12.0, y: 34.0 })
+        );
+        assert_eq!(
+            authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","x":12,"y":34}"#, None),
+            Ok(IpcMessage::ToolbarContextMenu { button: None, x: 12.0, y: 34.0 })
+        );
     }
 }

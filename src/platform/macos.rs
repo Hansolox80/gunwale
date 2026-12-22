@@ -137,6 +137,8 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
+pub fn open_devtools(_view: &WebView) {}
+
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;
     // SAFETY: `ns_view` is the live content view of our tao window.
@@ -183,6 +185,20 @@ pub fn pick_folder(_window: &Window, _initial: Option<&Path>) -> Option<PathBuf>
 pub fn pick_save_file(_window: &Window, _default_dir: Option<&Path>, _suggested_name: &str) -> Option<PathBuf> {
     None
 }
+
+pub fn window_hwnd_raw(_window: &Window) -> isize {
+    0
+}
+
+pub fn pick_save_file_off_thread(
+    _hwnd_raw: isize,
+    _default_dir: Option<PathBuf>,
+    _suggested_name: String,
+) -> Option<PathBuf> {
+    None
+}
+
+pub fn complete_blob_download(_token: u64, _chosen_path: Option<PathBuf>) {}
 
 /// On-demand per-tab renderer memory estimate in MiB (not exposed by WKWebView).
 pub fn tab_memory_mb(_view: &WebView) -> Option<f32> {

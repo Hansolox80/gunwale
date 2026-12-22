@@ -113,9 +113,33 @@ pub fn format_macos_launch_agent_plist(exe_path: &str) -> String {
     )
 }
 
+/// Format a Windows `HKCU\...\Run` command line for `exe_path`.
+///
+/// Strips any leading `\\?\` extended-length UNC prefix, removes embedded
+/// quotes/control characters, quotes the path so spaces always work, and
+/// appends `--autostart`.
+pub fn format_windows_run_command(exe_path: &str) -> String {
+    let stripped: String = exe_path.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\0')).collect();
+    let trimmed = stripped.trim();
+    let clean = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed).trim();
+    format!("\"{clean}\" --autostart")
+}
+
+/// Whether a Windows `StartupApproved\Run` binary value marks an entry as disabled.
+/// Windows stores an odd first byte (e.g. `0x03`) when disabled and even (e.g. `0x02`) when enabled.
+fn is_startup_approved_disabled_bytes(data: &[u8]) -> bool {
+    data.first().is_some_and(|&b| (b & 0x01) != 0)
+}
+
 /// Whether the browser is currently registered to launch at OS login.
 pub fn is_autostart_enabled() -> bool {
     os::is_autostart_enabled()
+}
+
+/// Whether the OS startup manager (e.g. Windows Task Manager / Startup Apps)
+/// has disabled the registered autostart entry.
+pub fn is_autostart_blocked_by_os() -> bool {
+    os::is_autostart_blocked_by_os()
 }
 
 /// Register (`enabled = true`) or unregister (`enabled = false`) launch at OS login.
@@ -125,18 +149,20 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 mod os {
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ,
+        REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+        RegSetValueExW,
     };
     use windows::core::{HSTRING, PCWSTR};
 
     use crate::branding;
 
     const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const STARTUP_APPROVED_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-    pub fn is_autostart_enabled() -> bool {
+    fn has_run_entry() -> bool {
         let subkey = HSTRING::from(RUN_SUBKEY);
         let value_name = HSTRING::from(branding::APP_NAME);
         let mut hkey = HKEY::default();
@@ -163,13 +189,73 @@ mod os {
         query_err == ERROR_SUCCESS && value_type == REG_SZ && size_bytes > 2
     }
 
+    fn is_startup_approved_disabled() -> bool {
+        let subkey = HSTRING::from(STARTUP_APPROVED_SUBKEY);
+        let value_name = HSTRING::from(branding::APP_NAME);
+        let mut hkey = HKEY::default();
+        // SAFETY: valid UTF-16 HSTRING and writable HKEY output pointer.
+        let open_err = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ, &mut hkey) };
+        if open_err != ERROR_SUCCESS {
+            return false;
+        }
+        let mut value_type = REG_VALUE_TYPE::default();
+        let mut buf = [0u8; 32];
+        let mut size_bytes = buf.len() as u32;
+        // SAFETY: `hkey` is open and `buf` is valid writable storage of length `size_bytes`.
+        let query_err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR::from_raw(value_name.as_ptr()),
+                None,
+                Some(&mut value_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut size_bytes),
+            )
+        };
+        // SAFETY: `hkey` was opened by `RegOpenKeyExW`.
+        let _ = unsafe { RegCloseKey(hkey) };
+        if (query_err == ERROR_SUCCESS || query_err == ERROR_MORE_DATA)
+            && value_type == REG_BINARY
+            && size_bytes >= 1
+        {
+            let len = (size_bytes as usize).min(buf.len());
+            super::is_startup_approved_disabled_bytes(&buf[..len])
+        } else {
+            false
+        }
+    }
+
+    fn clear_startup_approved_entry() {
+        let subkey = HSTRING::from(STARTUP_APPROVED_SUBKEY);
+        let value_name = HSTRING::from(branding::APP_NAME);
+        let mut hkey = HKEY::default();
+        // SAFETY: valid UTF-16 HSTRING and writable HKEY output pointer.
+        let open_err = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_SET_VALUE, &mut hkey) };
+        if open_err != ERROR_SUCCESS {
+            return;
+        }
+        // SAFETY: `hkey` is open for `KEY_SET_VALUE`; best-effort cleanup ignoring `ERROR_FILE_NOT_FOUND`.
+        let _ = unsafe { RegDeleteValueW(hkey, PCWSTR::from_raw(value_name.as_ptr())) };
+        // SAFETY: `hkey` was opened by `RegOpenKeyExW`.
+        let _ = unsafe { RegCloseKey(hkey) };
+    }
+
+    pub fn is_autostart_enabled() -> bool {
+        has_run_entry() && !is_startup_approved_disabled()
+    }
+
+    pub fn is_autostart_blocked_by_os() -> bool {
+        has_run_entry() && is_startup_approved_disabled()
+    }
+
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
         let subkey = HSTRING::from(RUN_SUBKEY);
         let value_name = HSTRING::from(branding::APP_NAME);
 
         if enabled {
             let exe = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
-            let command = format!("\"{}\"", exe.display());
+            let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+            let command = super::format_windows_run_command(&exe.to_string_lossy());
             let utf16: Vec<u16> = command.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
 
@@ -200,6 +286,8 @@ mod os {
             if set_err != ERROR_SUCCESS {
                 return Err(format!("RegSetValueExW failed with code {}", set_err.0));
             }
+            // Remove any stale Windows StartupApproved disabled override so login launch works.
+            clear_startup_approved_entry();
             Ok(())
         } else {
             let mut hkey = HKEY::default();
@@ -240,6 +328,10 @@ mod os {
         desktop_file_path().is_some_and(|p| p.is_file())
     }
 
+    pub fn is_autostart_blocked_by_os() -> bool {
+        false
+    }
+
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
         let path = desktop_file_path().ok_or_else(|| "could not resolve Linux autostart directory".to_string())?;
         if enabled {
@@ -276,6 +368,10 @@ mod os {
         plist_file_path().is_some_and(|p| p.is_file())
     }
 
+    pub fn is_autostart_blocked_by_os() -> bool {
+        false
+    }
+
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
         let path = plist_file_path().ok_or_else(|| "could not resolve macOS LaunchAgents directory".to_string())?;
         if enabled {
@@ -298,6 +394,10 @@ mod os {
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod os {
     pub fn is_autostart_enabled() -> bool {
+        false
+    }
+
+    pub fn is_autostart_blocked_by_os() -> bool {
         false
     }
 
@@ -374,5 +474,29 @@ mod tests {
         // Escapes XML metacharacters.
         let tricky = format_macos_launch_agent_plist("/Users/a&b/<app>/gunwale");
         assert!(tricky.contains("<string>/Users/a&amp;b/&lt;app&gt;/gunwale</string>"));
+    }
+
+    #[test]
+    fn windows_run_command_formats_unc_spaces_and_quotes() {
+        assert_eq!(
+            format_windows_run_command(r"D:\Antigravity Projetos\Software\gunwale.exe"),
+            r#""D:\Antigravity Projetos\Software\gunwale.exe" --autostart"#
+        );
+        assert_eq!(
+            format_windows_run_command(r"\\?\C:\Program Files\Gunwale\gunwale.exe"),
+            r#""C:\Program Files\Gunwale\gunwale.exe" --autostart"#
+        );
+        assert_eq!(
+            format_windows_run_command("  \"\\\\?\\D:\\My Apps\\gunwale.exe\"\r\n\0 "),
+            r#""D:\My Apps\gunwale.exe" --autostart"#
+        );
+    }
+
+    #[test]
+    fn startup_approved_bytes_detect_disabled_bit() {
+        assert!(!is_startup_approved_disabled_bytes(&[]));
+        assert!(!is_startup_approved_disabled_bytes(&[0x02, 0x00, 0x00, 0x00]));
+        assert!(is_startup_approved_disabled_bytes(&[0x03, 0x00, 0x00, 0x00]));
+        assert!(is_startup_approved_disabled_bytes(&[0x01]));
     }
 }

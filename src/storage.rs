@@ -17,6 +17,9 @@
 //! zoom             (host PRIMARY KEY, level)
 //! favicons         (origin PRIMARY KEY, key UNIQUE, mime, data BLOB, fetched_at)
 //! downloads        (id, url, path, file_name, state, received, total, started_at, finished_at)
+//! stats_daily      (day PRIMARY KEY, ads_blocked, trackers_blocked, ..., tod_0..tod_3)
+//! stats_domains    (day, kind, domain, count) PRIMARY KEY (day, kind, domain)
+//! stats_counters   (key PRIMARY KEY, value)
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -29,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::favicons::{self, FaviconCache, SharedFavicons};
 
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 /// History rows kept (oldest visits are dropped first).
 pub const MAX_HISTORY: usize = 50_000;
 /// Download records kept on the Downloads page.
@@ -135,6 +138,7 @@ pub struct Suggestion {
 #[serde(rename_all = "camelCase")]
 pub enum DownloadState {
     InProgress,
+    Paused,
     Completed,
     Failed,
     Cancelled,
@@ -144,6 +148,7 @@ impl DownloadState {
     fn as_str(self) -> &'static str {
         match self {
             Self::InProgress => "inProgress",
+            Self::Paused => "paused",
             Self::Completed => "completed",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -153,6 +158,7 @@ impl DownloadState {
     fn parse(s: &str) -> Self {
         match s {
             "inProgress" => Self::InProgress,
+            "paused" => Self::Paused,
             "completed" => Self::Completed,
             "cancelled" => Self::Cancelled,
             _ => Self::Failed,
@@ -228,9 +234,9 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        // Keep SQLite memory lean: file-backed temp tables, ~512 KB cache, no mmap.
+        // Keep SQLite memory lean: file-backed temp tables, ~256 KB cache, no mmap.
         conn.pragma_update(None, "temp_store", "FILE")?;
-        conn.pragma_update(None, "cache_size", -512)?;
+        conn.pragma_update(None, "cache_size", -256)?;
         conn.pragma_update(None, "mmap_size", 0)?;
         let store = Self { conn };
         store.migrate()?;
@@ -353,6 +359,51 @@ impl Store {
                     return Err(e);
                 }
             }
+        }
+        if version < 4 {
+            self.conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE IF NOT EXISTS stats_daily (
+                     day TEXT PRIMARY KEY,
+                     ads_blocked INTEGER NOT NULL DEFAULT 0,
+                     trackers_blocked INTEGER NOT NULL DEFAULT 0,
+                     cosmetic_hidden INTEGER NOT NULL DEFAULT 0,
+                     params_stripped INTEGER NOT NULL DEFAULT 0,
+                     https_upgrades INTEGER NOT NULL DEFAULT 0,
+                     page_visits INTEGER NOT NULL DEFAULT 0,
+                     searches INTEGER NOT NULL DEFAULT 0,
+                     tabs_opened INTEGER NOT NULL DEFAULT 0,
+                     tabs_slept INTEGER NOT NULL DEFAULT 0,
+                     memory_saved_kb INTEGER NOT NULL DEFAULT 0,
+                     peak_tabs INTEGER NOT NULL DEFAULT 0,
+                     energy_saver_secs INTEGER NOT NULL DEFAULT 0,
+                     preload_hits INTEGER NOT NULL DEFAULT 0,
+                     downloads_completed INTEGER NOT NULL DEFAULT 0,
+                     downloads_bytes INTEGER NOT NULL DEFAULT 0,
+                     downloads_accelerated INTEGER NOT NULL DEFAULT 0,
+                     download_speed_sum_bps INTEGER NOT NULL DEFAULT 0,
+                     download_speed_samples INTEGER NOT NULL DEFAULT 0,
+                     download_peak_speed_bps INTEGER NOT NULL DEFAULT 0,
+                     tod_0 INTEGER NOT NULL DEFAULT 0,
+                     tod_1 INTEGER NOT NULL DEFAULT 0,
+                     tod_2 INTEGER NOT NULL DEFAULT 0,
+                     tod_3 INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE IF NOT EXISTS stats_domains (
+                     day TEXT NOT NULL,
+                     kind TEXT NOT NULL,
+                     domain TEXT NOT NULL,
+                     count INTEGER NOT NULL DEFAULT 0,
+                     PRIMARY KEY (day, kind, domain)
+                 );
+                 CREATE INDEX IF NOT EXISTS stats_domains_kind_day ON stats_domains(kind, day);
+                 CREATE TABLE IF NOT EXISTS stats_counters (
+                     key TEXT PRIMARY KEY,
+                     value INTEGER NOT NULL DEFAULT 0
+                 );
+                 PRAGMA user_version = 4;
+                 COMMIT;",
+            )?;
         }
         Ok(())
     }
@@ -1279,6 +1330,324 @@ impl Store {
         Ok(())
     }
 
+    // ------------------------------------------------------------------ stats
+
+    /// Persist a batched local statistics delta inside a single transaction.
+    pub fn record_stats_delta(&mut self, delta: &crate::stats::StatsDelta) -> rusqlite::Result<()> {
+        let day = delta.day_key.trim();
+        if day.is_empty() {
+            return Ok(());
+        }
+        let to_i64 = |v: u64| v.min(i64::MAX as u64) as i64;
+        let tod_activity = to_i64(delta.page_visits.saturating_add(delta.searches));
+        let mut tod = [0i64; 4];
+        tod[usize::from(delta.hour_bucket.min(3))] = tod_activity;
+
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO stats_daily (
+                 day, ads_blocked, trackers_blocked, cosmetic_hidden, params_stripped, https_upgrades,
+                 page_visits, searches, tabs_opened, tabs_slept, memory_saved_kb, peak_tabs,
+                 energy_saver_secs, preload_hits, downloads_completed, downloads_bytes,
+                 downloads_accelerated, download_speed_sum_bps, download_speed_samples,
+                 download_peak_speed_bps, tod_0, tod_1, tod_2, tod_3
+             ) VALUES (
+                 ?1, ?2, ?3, ?4, ?5, ?6,
+                 ?7, ?8, ?9, ?10, ?11, ?12,
+                 ?13, ?14, ?15, ?16,
+                 ?17, ?18, ?19,
+                 ?20, ?21, ?22, ?23, ?24
+             )
+             ON CONFLICT(day) DO UPDATE SET
+                 ads_blocked = ads_blocked + excluded.ads_blocked,
+                 trackers_blocked = trackers_blocked + excluded.trackers_blocked,
+                 cosmetic_hidden = cosmetic_hidden + excluded.cosmetic_hidden,
+                 params_stripped = params_stripped + excluded.params_stripped,
+                 https_upgrades = https_upgrades + excluded.https_upgrades,
+                 page_visits = page_visits + excluded.page_visits,
+                 searches = searches + excluded.searches,
+                 tabs_opened = tabs_opened + excluded.tabs_opened,
+                 tabs_slept = tabs_slept + excluded.tabs_slept,
+                 memory_saved_kb = memory_saved_kb + excluded.memory_saved_kb,
+                 peak_tabs = MAX(peak_tabs, excluded.peak_tabs),
+                 energy_saver_secs = energy_saver_secs + excluded.energy_saver_secs,
+                 preload_hits = preload_hits + excluded.preload_hits,
+                 downloads_completed = downloads_completed + excluded.downloads_completed,
+                 downloads_bytes = downloads_bytes + excluded.downloads_bytes,
+                 downloads_accelerated = downloads_accelerated + excluded.downloads_accelerated,
+                 download_speed_sum_bps = download_speed_sum_bps + excluded.download_speed_sum_bps,
+                 download_speed_samples = download_speed_samples + excluded.download_speed_samples,
+                 download_peak_speed_bps = MAX(download_peak_speed_bps, excluded.download_peak_speed_bps),
+                 tod_0 = tod_0 + excluded.tod_0,
+                 tod_1 = tod_1 + excluded.tod_1,
+                 tod_2 = tod_2 + excluded.tod_2,
+                 tod_3 = tod_3 + excluded.tod_3",
+            params![
+                day,
+                to_i64(delta.ads_blocked),
+                to_i64(delta.trackers_blocked),
+                to_i64(delta.cosmetic_hidden),
+                to_i64(delta.params_stripped),
+                to_i64(delta.https_upgrades),
+                to_i64(delta.page_visits),
+                to_i64(delta.searches),
+                to_i64(delta.tabs_opened),
+                to_i64(delta.tabs_slept),
+                to_i64(delta.memory_saved_kb),
+                to_i64(delta.peak_tabs),
+                to_i64(delta.energy_saver_secs),
+                to_i64(delta.preload_hits),
+                to_i64(delta.downloads_completed),
+                to_i64(delta.downloads_bytes),
+                to_i64(delta.downloads_accelerated),
+                to_i64(delta.download_speed_sum_bps),
+                to_i64(delta.download_speed_samples),
+                to_i64(delta.download_peak_speed_bps),
+                tod[0],
+                tod[1],
+                tod[2],
+                tod[3],
+            ],
+        )?;
+
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO stats_domains (day, kind, domain, count)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(day, kind, domain) DO UPDATE SET
+                     count = count + excluded.count",
+            )?;
+            for (kind, entries) in [
+                ("visited", delta.visited_domains.as_slice()),
+                ("blocked", delta.blocked_domains.as_slice()),
+                ("engine", delta.search_engines.as_slice()),
+                ("dlcat", delta.download_categories.as_slice()),
+            ] {
+                for (name, count) in entries {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() || *count == 0 {
+                        continue;
+                    }
+                    stmt.execute(params![day, kind, trimmed, to_i64(*count)])?;
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn stats_domains_for_kind(&self, kind: &str, cutoff: Option<&str>, limit: i64) -> rusqlite::Result<Vec<(String, u64)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT domain, SUM(count) AS total
+               FROM stats_domains
+              WHERE kind = ?1 AND (?2 IS NULL OR day >= ?2)
+              GROUP BY domain
+              ORDER BY total DESC, domain ASC
+              LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![kind, cutoff, limit], |r| {
+            let domain: String = r.get(0)?;
+            let total: i64 = r.get(1)?;
+            Ok((domain, total.max(0) as u64))
+        })?;
+        rows.collect()
+    }
+
+    /// Aggregate locally stored browsing, privacy, and performance stats for `range`.
+    pub fn query_stats(&self, range: crate::stats::StatsRange) -> rusqlite::Result<crate::stats::StatsSnapshot> {
+        use crate::stats::{DailyPoint, DomainStat, NamedCount, StatsRange, StatsSnapshot};
+
+        let now = unix_now();
+        let cutoff: Option<String> = match range {
+            StatsRange::Today => Some(crate::stats::day_key_offset(now, 0)),
+            StatsRange::Days7 => Some(crate::stats::day_key_offset(now, -6)),
+            StatsRange::Days30 => Some(crate::stats::day_key_offset(now, -29)),
+            StatsRange::All => None,
+        };
+        let cutoff_ref = cutoff.as_deref();
+        let to_u64 = |v: i64| v.max(0) as u64;
+
+        let mut ads_blocked = 0u64;
+        let mut trackers_blocked = 0u64;
+        let mut cosmetic_hidden = 0u64;
+        let mut params_stripped = 0u64;
+        let mut https_upgrades = 0u64;
+        let mut page_visits = 0u64;
+        let mut searches = 0u64;
+        let mut tabs_opened = 0u64;
+        let mut tabs_slept = 0u64;
+        let mut memory_saved_kb = 0u64;
+        let mut peak_tabs = 0u64;
+        let mut energy_saver_secs = 0u64;
+        let mut preload_hits = 0u64;
+        let mut downloads_completed = 0u64;
+        let mut downloads_bytes = 0u64;
+        let mut downloads_accelerated = 0u64;
+        let mut download_speed_sum_bps = 0u64;
+        let mut download_speed_samples = 0u64;
+        let mut peak_download_speed_bps = 0u64;
+        let mut time_of_day = [0u64; 4];
+        let mut daily = Vec::new();
+
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT day, ads_blocked, trackers_blocked, cosmetic_hidden, params_stripped, https_upgrades,
+                        page_visits, searches, tabs_opened, tabs_slept, memory_saved_kb, peak_tabs,
+                        energy_saver_secs, preload_hits, downloads_completed, downloads_bytes,
+                        downloads_accelerated, download_speed_sum_bps, download_speed_samples,
+                        download_peak_speed_bps, tod_0, tod_1, tod_2, tod_3
+                   FROM stats_daily
+                  WHERE (?1 IS NULL OR day >= ?1)
+                  ORDER BY day ASC",
+            )?;
+            let mut rows = stmt.query(params![cutoff_ref])?;
+            while let Some(r) = rows.next()? {
+                let day: String = r.get(0)?;
+                let row_ads = to_u64(r.get(1)?);
+                let row_trackers = to_u64(r.get(2)?);
+                let row_cosmetic = to_u64(r.get(3)?);
+                let row_params = to_u64(r.get(4)?);
+                let row_https = to_u64(r.get(5)?);
+                let row_visits = to_u64(r.get(6)?);
+                let row_searches = to_u64(r.get(7)?);
+                let row_tabs_opened = to_u64(r.get(8)?);
+                let row_tabs_slept = to_u64(r.get(9)?);
+                let row_mem_kb = to_u64(r.get(10)?);
+                let row_peak_tabs = to_u64(r.get(11)?);
+                let row_energy = to_u64(r.get(12)?);
+                let row_preload = to_u64(r.get(13)?);
+                let row_dl_done = to_u64(r.get(14)?);
+                let row_dl_bytes = to_u64(r.get(15)?);
+                let row_dl_accel = to_u64(r.get(16)?);
+                let row_dl_speed_sum = to_u64(r.get(17)?);
+                let row_dl_speed_samples = to_u64(r.get(18)?);
+                let row_dl_peak = to_u64(r.get(19)?);
+                let row_tod0 = to_u64(r.get(20)?);
+                let row_tod1 = to_u64(r.get(21)?);
+                let row_tod2 = to_u64(r.get(22)?);
+                let row_tod3 = to_u64(r.get(23)?);
+
+                ads_blocked = ads_blocked.saturating_add(row_ads);
+                trackers_blocked = trackers_blocked.saturating_add(row_trackers);
+                cosmetic_hidden = cosmetic_hidden.saturating_add(row_cosmetic);
+                params_stripped = params_stripped.saturating_add(row_params);
+                https_upgrades = https_upgrades.saturating_add(row_https);
+                page_visits = page_visits.saturating_add(row_visits);
+                searches = searches.saturating_add(row_searches);
+                tabs_opened = tabs_opened.saturating_add(row_tabs_opened);
+                tabs_slept = tabs_slept.saturating_add(row_tabs_slept);
+                memory_saved_kb = memory_saved_kb.saturating_add(row_mem_kb);
+                peak_tabs = peak_tabs.max(row_peak_tabs);
+                energy_saver_secs = energy_saver_secs.saturating_add(row_energy);
+                preload_hits = preload_hits.saturating_add(row_preload);
+                downloads_completed = downloads_completed.saturating_add(row_dl_done);
+                downloads_bytes = downloads_bytes.saturating_add(row_dl_bytes);
+                downloads_accelerated = downloads_accelerated.saturating_add(row_dl_accel);
+                download_speed_sum_bps = download_speed_sum_bps.saturating_add(row_dl_speed_sum);
+                download_speed_samples = download_speed_samples.saturating_add(row_dl_speed_samples);
+                peak_download_speed_bps = peak_download_speed_bps.max(row_dl_peak);
+                time_of_day[0] = time_of_day[0].saturating_add(row_tod0);
+                time_of_day[1] = time_of_day[1].saturating_add(row_tod1);
+                time_of_day[2] = time_of_day[2].saturating_add(row_tod2);
+                time_of_day[3] = time_of_day[3].saturating_add(row_tod3);
+
+                daily.push(DailyPoint {
+                    day,
+                    visits: row_visits,
+                    blocked: row_ads.saturating_add(row_trackers),
+                    searches: row_searches,
+                });
+            }
+        }
+
+        let total_blocked = ads_blocked.saturating_add(trackers_blocked);
+        let estimated_data_saved_bytes =
+            crate::stats::estimate_data_saved_bytes(ads_blocked, trackers_blocked, cosmetic_hidden);
+        let estimated_time_saved_ms = crate::stats::estimate_time_saved_ms(total_blocked, preload_hits);
+        let memory_saved_bytes = memory_saved_kb.saturating_mul(1024);
+        let avg_download_speed_bps = download_speed_sum_bps.checked_div(download_speed_samples).unwrap_or(0);
+        let days_in_range = range.fixed_days().unwrap_or(daily.len() as u64);
+
+        let top_blocked_domains = self
+            .stats_domains_for_kind("blocked", cutoff_ref, 10)?
+            .into_iter()
+            .map(|(domain, count)| DomainStat { domain, count, favicon: None })
+            .collect();
+
+        let visited_rows = self.stats_domains_for_kind("visited", cutoff_ref, 10)?;
+        let icons = if visited_rows.is_empty() { std::collections::HashMap::new() } else { self.all_favicon_keys()? };
+        let top_visited_domains = visited_rows
+            .into_iter()
+            .map(|(domain, count)| {
+                let favicon = icons
+                    .get(&format!("https://{domain}"))
+                    .or_else(|| icons.get(&format!("https://www.{domain}")))
+                    .or_else(|| icons.get(&format!("http://{domain}")))
+                    .or_else(|| icons.get(&format!("http://www.{domain}")))
+                    .map(|key| crate::protocol::favicon_url(key));
+                DomainStat { domain, count, favicon }
+            })
+            .collect();
+
+        let search_engines = self
+            .stats_domains_for_kind("engine", cutoff_ref, 20)?
+            .into_iter()
+            .map(|(name, count)| NamedCount { name, count })
+            .collect();
+
+        let download_categories = self
+            .stats_domains_for_kind("dlcat", cutoff_ref, 20)?
+            .into_iter()
+            .map(|(name, count)| NamedCount { name, count })
+            .collect();
+
+        Ok(StatsSnapshot {
+            range,
+            days_in_range,
+            ads_blocked,
+            trackers_blocked,
+            total_blocked,
+            cosmetic_hidden,
+            params_stripped,
+            https_upgrades,
+            estimated_data_saved_bytes,
+            estimated_time_saved_ms,
+            tabs_slept,
+            memory_saved_bytes,
+            peak_tabs,
+            tabs_opened,
+            energy_saver_secs,
+            preload_hits,
+            page_visits,
+            searches,
+            downloads_completed,
+            downloads_bytes,
+            downloads_accelerated,
+            avg_download_speed_bps,
+            peak_download_speed_bps,
+            time_of_day,
+            daily,
+            top_blocked_domains,
+            top_visited_domains,
+            search_engines,
+            download_categories,
+            live_rust_ram_bytes: 0,
+            live_awake_tabs: 0,
+            live_sleeping_tabs: 0,
+        })
+    }
+
+    /// Delete all locally stored statistics rows inside a single transaction.
+    pub fn reset_stats(&mut self) -> rusqlite::Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM stats_daily", [])?;
+        tx.execute("DELETE FROM stats_domains", [])?;
+        tx.execute("DELETE FROM stats_counters", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------------ clear
 
     pub fn clear(&self, what: ClearSelection) -> rusqlite::Result<()> {
@@ -1328,6 +1697,13 @@ impl Store {
         self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")?;
         Ok(())
     }
+
+    /// Compact the WAL and refresh query planner statistics on clean exit.
+    pub fn shutdown_maintenance(&self) {
+        if let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;") {
+            tracing::debug!("SQLite shutdown maintenance failed: {e}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,6 +1739,9 @@ pub enum Query {
     },
     BookmarkFolders,
     LatestImportBatch,
+    Stats {
+        range: crate::stats::StatsRange,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1415,6 +1794,8 @@ pub enum Answer {
     },
     ImportUndone(UndoImportResult),
     Cleared,
+    StatsLoaded(Box<crate::stats::StatsSnapshot>),
+    StatsReset,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1535,6 +1916,14 @@ pub enum Job {
         tag: Tag,
         batch_id: String,
     },
+    /// Persist a batched local statistics delta.
+    FlushStats(crate::stats::StatsDelta),
+    /// Load aggregated local statistics for the requested time range.
+    QueryStats {
+        range: crate::stats::StatsRange,
+    },
+    /// Clear all locally stored statistics tables.
+    ResetStats,
     /// Atomic file write (config.json / session.json).
     SaveFile {
         path: PathBuf,
@@ -1623,7 +2012,7 @@ pub fn spawn(
 }
 
 fn run(
-    store: Option<Store>,
+    mut store: Option<Store>,
     rx: Receiver<Job>,
     cache: &SharedFavicons,
     sink: &dyn Fn(StorageEvent),
@@ -1649,15 +2038,18 @@ fn run(
             respond(found);
             continue;
         }
-        let Some(store) = store.as_ref() else { continue };
+        let Some(store) = store.as_mut() else { continue };
         if let Err(e) = handle(store, job, cache, sink, fetch) {
             tracing::warn!("storage error: {e}");
         }
     }
+    if let Some(store) = store.as_ref() {
+        store.shutdown_maintenance();
+    }
 }
 
 fn handle(
-    store: &Store,
+    store: &mut Store,
     job: Job,
     cache: &SharedFavicons,
     sink: &dyn Fn(StorageEvent),
@@ -1696,6 +2088,7 @@ fn handle(
                 }
                 Query::BookmarkFolders => Answer::BookmarkFolders(store.list_bookmark_folders()),
                 Query::LatestImportBatch => Answer::LatestImportBatch(store.latest_import_batch()),
+                Query::Stats { range } => Answer::StatsLoaded(Box::new(store.query_stats(range)?)),
             };
             sink(StorageEvent { tag, answer });
         }
@@ -1844,6 +2237,17 @@ fn handle(
             }
             sink(StorageEvent { tag, answer: Answer::ImportUndone(undone) });
         }
+        Job::FlushStats(delta) => {
+            store.record_stats_delta(&delta)?;
+        }
+        Job::QueryStats { range } => {
+            let snapshot = store.query_stats(range)?;
+            sink(StorageEvent { tag: 0, answer: Answer::StatsLoaded(Box::new(snapshot)) });
+        }
+        Job::ResetStats => {
+            store.reset_stats()?;
+            sink(StorageEvent { tag: 0, answer: Answer::StatsReset });
+        }
         Job::LoadFavicon { .. } | Job::SaveFile { .. } | Job::Shutdown => {}
     }
     Ok(())
@@ -1867,6 +2271,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap(); // re-open: migration is idempotent
         let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
         assert_eq!(v, SCHEMA_VERSION);
         let mode: String = s.conn.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
         assert_eq!(mode.to_lowercase(), "wal");
@@ -2107,7 +2512,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, SCHEMA_VERSION);
         let h = s.history("", 10, 0).unwrap();
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].url, "https://old.example/");
@@ -2243,5 +2648,293 @@ mod tests {
         s.clear(ClearSelection { bookmarks: true, ..Default::default() }).unwrap();
         assert!(s.bookmarks("").unwrap().is_empty());
         assert!(s.list_bookmark_folders().is_empty());
+    }
+
+    #[test]
+    fn schema_v3_upgrades_to_v4_without_data_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy_v3.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE history (
+                     id INTEGER PRIMARY KEY,
+                     url TEXT NOT NULL UNIQUE,
+                     title TEXT NOT NULL DEFAULT '',
+                     visit_count INTEGER NOT NULL DEFAULT 1,
+                     last_visit INTEGER NOT NULL,
+                     import_batch_id TEXT);
+                 CREATE TABLE bookmark_folders (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     name TEXT NOT NULL,
+                     parent_id INTEGER REFERENCES bookmark_folders(id) ON DELETE CASCADE,
+                     position INTEGER NOT NULL DEFAULT 0,
+                     is_toolbar INTEGER NOT NULL DEFAULT 0,
+                     import_batch_id TEXT);
+                 CREATE TABLE bookmarks (
+                     id INTEGER PRIMARY KEY,
+                     url TEXT NOT NULL UNIQUE,
+                     title TEXT NOT NULL DEFAULT '',
+                     added_at INTEGER NOT NULL,
+                     position INTEGER NOT NULL DEFAULT 0,
+                     folder_id INTEGER REFERENCES bookmark_folders(id) ON DELETE SET NULL,
+                     import_batch_id TEXT);
+                 CREATE TABLE import_batches (
+                     id TEXT PRIMARY KEY,
+                     source_name TEXT NOT NULL,
+                     created_at INTEGER NOT NULL,
+                     bookmarks_count INTEGER NOT NULL DEFAULT 0,
+                     folders_count INTEGER NOT NULL DEFAULT 0,
+                     history_count INTEGER NOT NULL DEFAULT 0,
+                     quick_links_count INTEGER NOT NULL DEFAULT 0,
+                     search_engines_count INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE zoom (host TEXT PRIMARY KEY, level REAL NOT NULL);
+                 CREATE TABLE favicons (origin TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, mime TEXT NOT NULL, data BLOB NOT NULL, fetched_at INTEGER NOT NULL);
+                 CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, file_name TEXT NOT NULL, state TEXT NOT NULL, received INTEGER NOT NULL DEFAULT 0, total INTEGER, started_at INTEGER NOT NULL, finished_at INTEGER);
+                 INSERT INTO history (url, title, visit_count, last_visit) VALUES ('https://keep.example/', 'Keep', 3, 1234);
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 4);
+        assert_eq!(s.history_count().unwrap(), 1);
+
+        // Verify v4 tables exist and accept writes immediately after upgrade.
+        let today = crate::stats::day_key_offset(unix_now(), 0);
+        s.record_stats_delta(&crate::stats::StatsDelta {
+            day_key: today,
+            hour_bucket: 1,
+            ads_blocked: 5,
+            page_visits: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        let snap = s.query_stats(crate::stats::StatsRange::Today).unwrap();
+        assert_eq!(snap.ads_blocked, 5);
+        assert_eq!(snap.page_visits, 2);
+    }
+
+    #[test]
+    fn stats_record_query_ranges_favicons_and_reset() {
+        use crate::stats::{StatsDelta, StatsRange};
+
+        let mut s = store();
+        let now = unix_now();
+        let day_today = crate::stats::day_key_offset(now, 0);
+        let day_3_ago = crate::stats::day_key_offset(now, -3);
+        let day_15_ago = crate::stats::day_key_offset(now, -15);
+        let day_60_ago = crate::stats::day_key_offset(now, -60);
+
+        // Store favicons using both bare and www origins to verify lookup fallback.
+        let k_rust = s.put_favicon("https://rust-lang.org", "image/png", &[1, 2, 3], now).unwrap();
+        let k_mdn = s.put_favicon("https://www.mdn.dev", "image/png", &[4, 5, 6], now).unwrap();
+
+        // Today: two deltas that must merge additively and preserve MAX peaks.
+        s.record_stats_delta(&StatsDelta {
+            day_key: day_today.clone(),
+            hour_bucket: 1,
+            ads_blocked: 10,
+            trackers_blocked: 4,
+            cosmetic_hidden: 3,
+            params_stripped: 2,
+            https_upgrades: 1,
+            page_visits: 5,
+            searches: 2,
+            tabs_opened: 4,
+            tabs_slept: 1,
+            memory_saved_kb: 64 * 1024,
+            peak_tabs: 8,
+            energy_saver_secs: 90,
+            preload_hits: 2,
+            downloads_completed: 1,
+            downloads_bytes: 1_000_000,
+            downloads_accelerated: 1,
+            download_speed_sum_bps: 2_000_000,
+            download_speed_samples: 1,
+            download_peak_speed_bps: 3_000_000,
+            visited_domains: vec![("rust-lang.org".into(), 3), ("mdn.dev".into(), 2)],
+            blocked_domains: vec![("doubleclick.net".into(), 9)],
+            search_engines: vec![("DuckDuckGo".into(), 2)],
+            download_categories: vec![("archives".into(), 1)],
+        })
+        .unwrap();
+        s.record_stats_delta(&StatsDelta {
+            day_key: day_today.clone(),
+            hour_bucket: 3,
+            ads_blocked: 5,
+            trackers_blocked: 1,
+            page_visits: 3,
+            searches: 1,
+            peak_tabs: 5, // lower than 8 -> MAX must keep 8
+            downloads_completed: 1,
+            downloads_bytes: 500_000,
+            download_speed_sum_bps: 4_000_000,
+            download_speed_samples: 1,
+            download_peak_speed_bps: 5_000_000, // higher than 3M -> MAX updates to 5M
+            visited_domains: vec![("rust-lang.org".into(), 3)],
+            blocked_domains: vec![("doubleclick.net".into(), 1), ("tracker.test".into(), 5)],
+            search_engines: vec![("Kagi".into(), 1)],
+            download_categories: vec![("docs".into(), 1)],
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 3 days ago (included in 7d, 30d, All; excluded from Today).
+        s.record_stats_delta(&StatsDelta {
+            day_key: day_3_ago.clone(),
+            hour_bucket: 2,
+            ads_blocked: 20,
+            trackers_blocked: 10,
+            page_visits: 12,
+            searches: 4,
+            peak_tabs: 11,
+            visited_domains: vec![("mdn.dev".into(), 12)],
+            blocked_domains: vec![("ads.example".into(), 25)],
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 15 days ago (included in 30d, All; excluded from 7d).
+        s.record_stats_delta(&StatsDelta {
+            day_key: day_15_ago.clone(),
+            hour_bucket: 0,
+            ads_blocked: 7,
+            page_visits: 6,
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 60 days ago (included in All only).
+        s.record_stats_delta(&StatsDelta {
+            day_key: day_60_ago.clone(),
+            hour_bucket: 0,
+            ads_blocked: 100,
+            page_visits: 50,
+            ..Default::default()
+        })
+        .unwrap();
+
+        // Today range checks.
+        let today_snap = s.query_stats(StatsRange::Today).unwrap();
+        assert_eq!(today_snap.range, StatsRange::Today);
+        assert_eq!(today_snap.days_in_range, 1);
+        assert_eq!(today_snap.ads_blocked, 15);
+        assert_eq!(today_snap.trackers_blocked, 5);
+        assert_eq!(today_snap.total_blocked, 20);
+        assert_eq!(today_snap.cosmetic_hidden, 3);
+        assert_eq!(today_snap.params_stripped, 2);
+        assert_eq!(today_snap.https_upgrades, 1);
+        assert_eq!(
+            today_snap.estimated_data_saved_bytes,
+            crate::stats::estimate_data_saved_bytes(15, 5, 3)
+        );
+        assert_eq!(
+            today_snap.estimated_time_saved_ms,
+            crate::stats::estimate_time_saved_ms(20, 2)
+        );
+        assert_eq!(today_snap.memory_saved_bytes, 64 * 1024 * 1024);
+        assert_eq!(today_snap.peak_tabs, 8);
+        assert_eq!(today_snap.page_visits, 8);
+        assert_eq!(today_snap.searches, 3);
+        assert_eq!(today_snap.avg_download_speed_bps, 3_000_000);
+        assert_eq!(today_snap.peak_download_speed_bps, 5_000_000);
+        assert_eq!(today_snap.time_of_day, [0, 7, 0, 4]);
+        assert_eq!(today_snap.daily.len(), 1);
+        assert_eq!(today_snap.daily[0].day, day_today);
+        assert_eq!(today_snap.daily[0].blocked, 20);
+        assert_eq!(today_snap.top_visited_domains[0].domain, "rust-lang.org");
+        assert_eq!(today_snap.top_visited_domains[0].count, 6);
+        assert_eq!(
+            today_snap.top_visited_domains[0].favicon.as_deref(),
+            Some(crate::protocol::favicon_url(&k_rust).as_str())
+        );
+        assert_eq!(today_snap.top_visited_domains[1].domain, "mdn.dev");
+        assert_eq!(
+            today_snap.top_visited_domains[1].favicon.as_deref(),
+            Some(crate::protocol::favicon_url(&k_mdn).as_str())
+        );
+        assert_eq!(today_snap.top_blocked_domains[0].domain, "doubleclick.net");
+        assert_eq!(today_snap.top_blocked_domains[0].count, 10);
+        assert_eq!(today_snap.search_engines.len(), 2);
+        assert_eq!(today_snap.download_categories.len(), 2);
+
+        // 7-day range includes day_3_ago + day_today chronologically.
+        let d7 = s.query_stats(StatsRange::Days7).unwrap();
+        assert_eq!(d7.days_in_range, 7);
+        assert_eq!(d7.ads_blocked, 35);
+        assert_eq!(d7.trackers_blocked, 15);
+        assert_eq!(d7.total_blocked, 50);
+        assert_eq!(d7.peak_tabs, 11);
+        assert_eq!(d7.daily.len(), 2);
+        assert_eq!(d7.daily[0].day, day_3_ago);
+        assert_eq!(d7.daily[1].day, day_today);
+        assert_eq!(d7.top_visited_domains[0].domain, "mdn.dev");
+        assert_eq!(d7.top_visited_domains[0].count, 14);
+        assert_eq!(d7.top_blocked_domains[0].domain, "ads.example");
+
+        // 30-day range adds day_15_ago.
+        let d30 = s.query_stats(StatsRange::Days30).unwrap();
+        assert_eq!(d30.days_in_range, 30);
+        assert_eq!(d30.ads_blocked, 42);
+        assert_eq!(d30.daily.len(), 3);
+        assert_eq!(d30.daily[0].day, day_15_ago);
+
+        // All range includes all 4 days.
+        let all = s.query_stats(StatsRange::All).unwrap();
+        assert_eq!(all.days_in_range, 4);
+        assert_eq!(all.ads_blocked, 142);
+        assert_eq!(all.page_visits, 76);
+        assert_eq!(all.daily.len(), 4);
+        assert_eq!(all.daily[0].day, day_60_ago);
+
+        // Reset clears every stats table cleanly.
+        s.reset_stats().unwrap();
+        let after_reset = s.query_stats(StatsRange::All).unwrap();
+        assert_eq!(after_reset.total_blocked, 0);
+        assert_eq!(after_reset.page_visits, 0);
+        assert!(after_reset.daily.is_empty());
+        assert!(after_reset.top_blocked_domains.is_empty());
+        assert!(after_reset.top_visited_domains.is_empty());
+        assert!(after_reset.search_engines.is_empty());
+        assert!(after_reset.download_categories.is_empty());
+    }
+
+    #[test]
+    fn worker_handles_stats_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let cache = favicons::shared_cache();
+        let mut worker = spawn(
+            dir.path().join("stats_worker.sqlite3"),
+            cache,
+            move |e| {
+                let _ = tx.send(e);
+            },
+            |_, _| {},
+        );
+        let h = worker.handle.clone();
+        h.send(Job::FlushStats(crate::stats::StatsDelta {
+            day_key: crate::stats::day_key_offset(unix_now(), 0),
+            hour_bucket: 2,
+            ads_blocked: 12,
+            page_visits: 3,
+            ..Default::default()
+        }));
+        h.send(Job::QueryStats { range: crate::stats::StatsRange::Today });
+        let ev1 = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(matches!(ev1.answer, Answer::StatsLoaded(ref snap) if snap.ads_blocked == 12 && snap.page_visits == 3));
+
+        h.send(Job::ResetStats);
+        let ev2 = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(ev2.answer, Answer::StatsReset);
+
+        h.send(Job::Query { tag: 99, query: Query::Stats { range: crate::stats::StatsRange::All } });
+        let ev3 = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(ev3.tag, 99);
+        assert!(matches!(ev3.answer, Answer::StatsLoaded(ref snap) if snap.total_blocked == 0));
+
+        worker.shutdown();
     }
 }

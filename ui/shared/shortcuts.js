@@ -13,6 +13,7 @@ function mbResolveShortcut(e, isMac) {
 
   if (key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) return "escape";
   if (key === "F11") return "toggle-fullscreen";
+  if (key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return "focus-address-bar";
   if (key === "F5" && !e.altKey) return "reload";
   if (key === "F3" && !e.altKey) return "find";
 

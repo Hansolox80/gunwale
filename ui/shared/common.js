@@ -83,10 +83,14 @@
     "color-scheme",
     "--bg-chrome",
     "--bg-page",
+    "--bg-sidebar",
     "--bg-surface",
+    "--bg-input",
+    "--bg-card-inset",
     "--bg-elevated",
     "--bg-hover",
     "--bg-active",
+    "--bg-ambient-glow",
     "--text-primary",
     "--text-secondary",
     "--text-tertiary",
@@ -103,6 +107,7 @@
     "--private-border",
     "--scrim",
     "--shadow-panel",
+    "--shadow-card",
   ];
 
   function hexToRgb(hex) {
@@ -205,10 +210,14 @@
     root.style.setProperty("color-scheme", dark ? "dark" : "light");
     root.style.setProperty("--bg-chrome", baseHex);
     root.style.setProperty("--bg-page", baseHex);
+    root.style.setProperty("--bg-sidebar", rgbToHex(mixRgb(baseRgb, surfRgb, 0.25)));
     root.style.setProperty("--bg-surface", surfHex);
+    root.style.setProperty("--bg-input", rgbToHex(mixRgb(baseRgb, surfRgb, 0.72)));
+    root.style.setProperty("--bg-card-inset", rgbToHex(mixRgb(baseRgb, surfRgb, 0.45)));
     root.style.setProperty("--bg-elevated", elevatedHex);
     root.style.setProperty("--bg-hover", hoverHex);
     root.style.setProperty("--bg-active", activeHex);
+    root.style.setProperty("--bg-ambient-glow", "none");
     root.style.setProperty("--text-primary", textPrimary);
     root.style.setProperty("--text-secondary", textSecondary);
     root.style.setProperty("--text-tertiary", textTertiary);
@@ -227,6 +236,7 @@
       root.style.setProperty("--private-border", "rgba(157, 123, 255, 0.34)");
       root.style.setProperty("--scrim", "rgba(0, 0, 0, 0.56)");
       root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 4px 10px rgba(0, 0, 0, 0.28)");
+      root.style.setProperty("--shadow-card", "0 16px 40px rgba(0, 0, 0, 0.45)");
     } else {
       root.style.setProperty("--warning", "#b7791f");
       root.style.setProperty("--danger", "#d63b3b");
@@ -238,6 +248,7 @@
       root.style.setProperty("--private-border", "rgba(108, 71, 217, 0.3)");
       root.style.setProperty("--scrim", "rgba(15, 23, 42, 0.42)");
       root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 2px 8px rgba(15, 23, 42, 0.08)");
+      root.style.setProperty("--shadow-card", "0 12px 32px rgba(15, 23, 42, 0.08)");
     }
   }
 

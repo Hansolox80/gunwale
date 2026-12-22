@@ -35,6 +35,38 @@ pub enum TabGroupColor {
     Gray,
 }
 
+impl TabGroupColor {
+    pub const ALL: [TabGroupColor; 9] = [
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Teal,
+        Self::Gray,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Teal => "teal",
+            Self::Gray => "gray",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
 /// Visual and lifecycle metadata for a tab group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,6 +444,15 @@ impl TabManager {
                 activation = self.activate(next, now);
             }
         }
+        if self.tabs.capacity() > self.tabs.len().saturating_mul(4) + 16 {
+            self.tabs.shrink_to_fit();
+        }
+        if self.mru.capacity() > self.mru.len().saturating_mul(4) + 16 {
+            self.mru.shrink_to_fit();
+        }
+        if self.groups.capacity() > self.groups.len().saturating_mul(4) + 16 {
+            self.groups.shrink_to_fit();
+        }
         Some(CloseOutcome { closed: id, activation })
     }
 
@@ -485,6 +526,25 @@ impl TabManager {
     /// (pinned tabs are kept, like other browsers do).
     pub fn others_to_close(&self, keep: TabId) -> Vec<TabId> {
         self.tabs.iter().filter(|t| t.id != keep && !t.pinned).map(|t| t.id).collect()
+    }
+
+    /// Ids of every non-pinned tab strictly to the right of `id`.
+    pub fn tabs_to_right_to_close(&self, id: TabId) -> Vec<TabId> {
+        let Some(idx) = self.index_of(id) else {
+            return Vec::new();
+        };
+        self.tabs[idx + 1..].iter().filter(|t| !t.pinned).map(|t| t.id).collect()
+    }
+
+    /// Close all non-pinned tabs strictly to the right of `id`, returning the
+    /// closed tab ids in left-to-right order.
+    pub fn close_tabs_to_right(&mut self, id: TabId) -> Vec<TabId> {
+        let to_close = self.tabs_to_right_to_close(id);
+        let now = Instant::now();
+        for &tid in &to_close {
+            self.close(tid, now);
+        }
+        to_close
     }
 
     pub fn next_id_after(&self, id: TabId, forward: bool) -> Option<TabId> {
@@ -622,6 +682,45 @@ impl TabManager {
         };
         if let Some(old_gid) = prev_group {
             self.prune_empty_group(old_gid);
+        }
+        true
+    }
+
+    pub fn last_index_in_group(&self, group_id: TabGroupId) -> Option<usize> {
+        self.tabs.iter().rposition(|t| t.group_id == Some(group_id))
+    }
+
+    pub fn move_tab_to_group(
+        &mut self,
+        id: TabId,
+        group_id: Option<TabGroupId>,
+        index: Option<usize>,
+    ) -> bool {
+        if self.index_of(id).is_none() {
+            return false;
+        }
+        if let Some(gid) = group_id
+            && self.group(gid).is_none()
+        {
+            return false;
+        }
+        if !self.set_tab_group(id, group_id) {
+            return false;
+        }
+        if let Some(gid) = group_id
+            && let Some(g) = self.groups.iter_mut().find(|g| g.id == gid)
+            && g.collapsed
+        {
+            g.collapsed = false;
+        }
+        if let Some(to) = index {
+            self.move_tab(id, to);
+        } else if let Some(gid) = group_id
+            && let Some(from) = self.index_of(id)
+            && let Some(last_other) = self.tabs.iter().rposition(|t| t.id != id && t.group_id == Some(gid))
+        {
+            let target = if from < last_other { last_other } else { last_other + 1 };
+            self.move_tab(id, target);
         }
         true
     }
@@ -923,6 +1022,31 @@ mod tests {
     }
 
     #[test]
+    fn close_tabs_to_right_closes_only_unpinned_right_neighbours() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        let c = open(&mut m, "c", now);
+        let d = open(&mut m, "d", now);
+        let e = open(&mut m, "e", now);
+        m.set_pinned(a, true);
+        m.set_pinned(b, true);
+        m.activate(e, now);
+
+        // Order: [a(pin), b(pin), c, d, e]. Right of `a` skips pinned `b`.
+        assert_eq!(m.tabs_to_right_to_close(a), vec![c, d, e]);
+        // Right of `c` closes `d` and `e`, leaving [a, b, c] and moving active to `c`.
+        let closed = m.close_tabs_to_right(c);
+        assert_eq!(closed, vec![d, e]);
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![a, b, c]);
+        assert_eq!(m.active_id(), Some(c));
+        // Right of rightmost tab or unknown tab closes nothing.
+        assert!(m.close_tabs_to_right(c).is_empty());
+        assert!(m.close_tabs_to_right(999).is_empty());
+    }
+
+    #[test]
     fn sleeping_state_machine() {
         let now = Instant::now();
         let mut m = TabManager::new();
@@ -1153,6 +1277,52 @@ mod tests {
     }
 
     #[test]
+    fn move_tab_to_group_handles_drag_in_out_contiguous_and_expand() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "https://a.example", now);
+        let b = open(&mut m, "https://b.example", now);
+        let c = open(&mut m, "https://c.example", now);
+        let d = open(&mut m, "https://d.example", now);
+
+        let g1 = m.create_group("Work", TabGroupColor::Blue, Some(b), false);
+        assert_eq!(m.last_index_in_group(g1), Some(1));
+        assert_eq!(m.last_index_in_group(999), None);
+
+        // Collapse g1, then drag d (after group) into g1 with index=None:
+        // should expand g1 and move d right after b so group stays contiguous.
+        assert_eq!(m.toggle_group_collapsed(g1), Some(true));
+        assert!(m.move_tab_to_group(d, Some(g1), None));
+        assert!(!m.group(g1).unwrap().collapsed, "collapsed group expands on drop");
+        assert_eq!(m.get(d).unwrap().group_id, Some(g1));
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![a, b, d, c]);
+        assert_eq!(m.last_index_in_group(g1), Some(2));
+
+        // Drag a (before group) into g1 with index=None -> moves right after d.
+        assert!(m.move_tab_to_group(a, Some(g1), None));
+        assert_eq!(m.get(a).unwrap().group_id, Some(g1));
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![b, d, a, c]);
+        assert_eq!(m.last_index_in_group(g1), Some(2));
+
+        // Drag d out of group to index 3.
+        assert!(m.move_tab_to_group(d, None, Some(3)));
+        assert_eq!(m.get(d).unwrap().group_id, None);
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![b, a, c, d]);
+
+        // Drag pinned tab into group -> unpins and places contiguously.
+        assert!(m.set_pinned(c, true));
+        assert!(m.move_tab_to_group(c, Some(g1), None));
+        assert!(!m.get(c).unwrap().pinned);
+        assert_eq!(m.get(c).unwrap().group_id, Some(g1));
+        assert_eq!(m.tabs().iter().map(|t| t.id).collect::<Vec<_>>(), vec![b, a, c, d]);
+
+        // Invalid tab or invalid group returns false without mutating.
+        assert!(!m.move_tab_to_group(999, Some(g1), None));
+        assert!(!m.move_tab_to_group(d, Some(999), None));
+        assert_eq!(m.get(d).unwrap().group_id, None);
+    }
+
+    #[test]
     fn mru_ctrl_tab_toggles_between_two_most_recent() {
         let now = Instant::now();
         let mut m = TabManager::new();
@@ -1313,5 +1483,29 @@ mod tests {
         assert_eq!(m.get(reopened).unwrap().title, "Archived Page 5");
         assert_eq!(m.closed_tabs().len(), 11);
         assert!(m.reopen_closed_at(99, now).is_none());
+    }
+
+    #[test]
+    fn fifty_tab_churn_keeps_bounded_capacity_and_no_leaks() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let anchor = open(&mut m, "https://anchor.example/", now);
+        m.activate(anchor, now);
+        let mut ids = Vec::with_capacity(50);
+        for i in 0..50 {
+            let id = open(&mut m, &format!("https://churn{i}.example/"), now);
+            m.activate(id, now);
+            ids.push(id);
+        }
+        assert_eq!(m.len(), 51);
+        for id in ids {
+            assert!(m.close(id, now).is_some());
+        }
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.active_id(), Some(anchor));
+        assert!(m.closed_count() <= CLOSED_STACK_LIMIT);
+        assert!(m.tabs.capacity() <= 16, "tabs capacity not shrunk: {}", m.tabs.capacity());
+        assert!(m.mru.capacity() <= 16, "mru capacity not shrunk: {}", m.mru.capacity());
+        assert_eq!(m.mru, vec![anchor]);
     }
 }

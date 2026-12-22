@@ -10,8 +10,8 @@
 //!   [`ICON_SIZE`] px, resized (Lanczos) to a crisp HiDPI PNG. SVG icons are
 //!   kept as vectors after [`sanitize_svg`] (no scripts, handlers or external
 //!   references).
-//! * **Cache**: a strictly bounded in-memory LRU ([`FaviconCache`]: 128 icons /
-//!   2 MB) in front of the SQLite table (14-day TTL, 8 MB budget). The UI loads
+//! * **Cache**: a strictly bounded in-memory LRU ([`FaviconCache`]: 64 icons /
+//!   1 MB) in front of the SQLite table (14-day TTL, 8 MB budget). The UI loads
 //!   icons from the internal scheme (`<scheme>://favicon/<key>`) with random,
 //!   unguessable keys, so websites cannot probe which sites were visited.
 
@@ -32,8 +32,8 @@ pub const ICON_SIZE: u32 = 64;
 /// Largest icon download accepted.
 pub const MAX_DOWNLOAD: u64 = 512 * 1024;
 /// Memory cache limits.
-pub const CACHE_ENTRIES: usize = 128;
-pub const CACHE_BYTES: usize = 2 * 1024 * 1024;
+pub const CACHE_ENTRIES: usize = 64;
+pub const CACHE_BYTES: usize = 1024 * 1024;
 
 /// Random 64-bit key (hex). Keys are stored with the icon, never derived
 /// from the site, so they reveal nothing.
@@ -55,6 +55,67 @@ pub fn origin_of(url: &str) -> Option<String> {
         return None;
     }
     Some(u.origin().ascii_serialization())
+}
+
+/// Built-in crisp SVG asset path for default Quick Links (zero network, zero RAM).
+pub fn default_quicklink_icon(url: &str) -> Option<&'static str> {
+    let u = Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = u.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let bare = host.strip_prefix("www.").unwrap_or(&host);
+    match bare {
+        "wikipedia.org" => Some("/assets/ql/wikipedia.svg"),
+        "github.com" => Some("/assets/ql/github.svg"),
+        "youtube.com" => Some("/assets/ql/youtube.svg"),
+        "news.ycombinator.com" => Some("/assets/ql/hackernews.svg"),
+        _ => None,
+    }
+}
+
+/// Returns the `www.`-toggled origin for `url`, if it is an HTTP(S) URL with a domain host.
+fn toggled_www_origin(u: &Url) -> Option<String> {
+    let host = u.host_str()?;
+    let alt_host = if let Some(stripped) = host.strip_prefix("www.") {
+        if stripped.is_empty() {
+            return None;
+        }
+        stripped.to_string()
+    } else {
+        format!("www.{host}")
+    };
+    let mut alt = u.clone();
+    alt.set_host(Some(&alt_host)).ok()?;
+    Some(alt.origin().ascii_serialization())
+}
+
+/// Look up a cached favicon key for `url`, first trying its exact origin and
+/// then toggling a leading `www.` on the host (e.g. `https://reddit.com` <-> `https://www.reddit.com`).
+pub fn lookup_favicon_key<'a>(keys: &'a HashMap<String, String>, url: &str) -> Option<&'a str> {
+    let u = Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = u.origin().ascii_serialization();
+    if let Some(key) = keys.get(&origin) {
+        return Some(key.as_str());
+    }
+    let alt_origin = toggled_www_origin(&u)?;
+    keys.get(&alt_origin).map(String::as_str)
+}
+
+/// Insert `url`'s exact origin and its `www.`-toggled counterpart into `out`
+/// for zero-network SQLite cache warming.
+pub fn collect_lookup_origins(url: &str, out: &mut HashSet<String>) {
+    let Ok(u) = Url::parse(url) else { return };
+    if !matches!(u.scheme(), "http" | "https") {
+        return;
+    }
+    out.insert(u.origin().ascii_serialization());
+    if let Some(alt) = toggled_www_origin(&u) {
+        out.insert(alt);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -515,10 +576,10 @@ mod tests {
         }
         assert_eq!(c.len(), CACHE_ENTRIES);
         assert!(c.get(&format!("{:016x}", 0)).is_none(), "oldest evicted");
-        // Touching an entry protects it from eviction.
+        // Touching an entry protects it from eviction across CACHE_ENTRIES - 1 new inserts.
         let keep = format!("{:016x}", 20);
         assert!(c.get(&keep).is_some());
-        for i in 1000..1100 {
+        for i in 1000..(1000 + CACHE_ENTRIES - 1) {
             c.insert(format!("{i:016x}"), "image/png".into(), vec![0; 100]);
         }
         assert!(c.get(&keep).is_some());
@@ -529,5 +590,27 @@ mod tests {
         }
         assert!(c.bytes() <= CACHE_BYTES);
         assert!(c.len() <= CACHE_BYTES / (100 * 1024));
+    }
+
+    #[test]
+    fn quicklink_default_icons_and_www_fallback_lookup() {
+        assert_eq!(default_quicklink_icon("https://www.wikipedia.org/"), Some("/assets/ql/wikipedia.svg"));
+        assert_eq!(default_quicklink_icon("https://WIKIPEDIA.ORG/wiki/Rust"), Some("/assets/ql/wikipedia.svg"));
+        assert_eq!(default_quicklink_icon("https://github.com/"), Some("/assets/ql/github.svg"));
+        assert_eq!(default_quicklink_icon("https://www.youtube.com/watch?v=1"), Some("/assets/ql/youtube.svg"));
+        assert_eq!(default_quicklink_icon("https://news.ycombinator.com/"), Some("/assets/ql/hackernews.svg"));
+        assert_eq!(default_quicklink_icon("https://reddit.com/"), None);
+        assert_eq!(default_quicklink_icon("javascript:alert(1)"), None);
+
+        let mut keys = HashMap::new();
+        keys.insert("https://www.reddit.com".to_string(), "0123456789abcdef".to_string());
+        keys.insert("https://example.org".to_string(), "fedcba9876543210".to_string());
+
+        assert_eq!(lookup_favicon_key(&keys, "https://reddit.com/r/rust"), Some("0123456789abcdef"));
+        assert_eq!(lookup_favicon_key(&keys, "https://www.reddit.com/"), Some("0123456789abcdef"));
+        assert_eq!(lookup_favicon_key(&keys, "https://www.example.org/docs"), Some("fedcba9876543210"));
+        assert_eq!(lookup_favicon_key(&keys, "https://example.org/"), Some("fedcba9876543210"));
+        assert_eq!(lookup_favicon_key(&keys, "https://unknown.example/"), None);
+        assert_eq!(lookup_favicon_key(&keys, "about:blank"), None);
     }
 }

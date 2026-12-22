@@ -48,13 +48,11 @@ fn main() {
     init_logging();
     tracing::info!("{} {} starting", branding::APP_NAME, branding::APP_VERSION);
 
-    // Defensive cleanup of any orphaned private browsing directories from prior crashes.
-    let cleaned = private_mode::cleanup_orphaned_profiles();
-    if cleaned > 0 {
-        tracing::info!("cleaned up {cleaned} orphaned private session folder(s)");
+    let launch_args: Vec<String> = std::env::args().skip(1).collect();
+    let launch_private = launch_args.iter().any(|a| a == "--private");
+    if launch_args.iter().any(|a| a == "--autostart") {
+        tracing::info!("launched via OS autostart (--autostart)");
     }
-
-    let launch_private = std::env::args().any(|a| a == "--private");
 
     let session: Session = if !launch_private && config.performance.restore_tabs {
         config::load_json_or_default(&paths.session_file())
@@ -118,6 +116,14 @@ fn main() {
     let mut primary_window_id: Option<WindowId> = (!launch_private).then_some(first_window.window_id());
     let mut focused_window: WindowId = first_window.window_id();
     windows.insert(first_window.window_id(), first_window);
+
+    // Defensive cleanup of orphaned private browsing directories off the cold-start critical path.
+    let _ = std::thread::Builder::new().name("private-cleanup".into()).spawn(|| {
+        let cleaned = private_mode::cleanup_orphaned_profiles();
+        if cleaned > 0 {
+            tracing::info!("cleaned up {cleaned} orphaned private session folder(s)");
+        }
+    });
 
     let proxy = event_loop.create_proxy();
     let close_window = |windows: &mut HashMap<WindowId, Browser>,
@@ -239,6 +245,8 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::MigrationProgress { window, .. }
         | UserEvent::MigrationPreview { window, .. }
         | UserEvent::AdblockUpdated { window, .. }
+        | UserEvent::DiagnosticsReady { window, .. }
+        | UserEvent::DeferredNavigationAbort { window, .. }
         | UserEvent::WindowSignal { window, .. } => Some(*window),
         UserEvent::Storage(_) | UserEvent::Menu(_) | UserEvent::OpenPrivateWindow => None,
     }

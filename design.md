@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0 b2 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b2 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css`, `ui/pages/error.css` (open-canvas native error page), and `ui/pages/lists.js` (internal pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 1,074 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -20,16 +20,21 @@ All tokens live on `:root` (`default-dark` default) and are overridden per theme
 
 | Token | Value | Use |
 |-------|-------|-----|
-| `--bg-chrome` | `#0d0f12` | Top bar and sidebar background |
-| `--bg-page` | `#0d0f12` | Internal page background |
-| `--bg-surface` | `#16191f` | Active tab, inputs, cards, raised areas |
-| `--bg-hover` | `#1f242d` | Hover state |
-| `--bg-active` | `#262c37` | Pressed state, switch track |
-| `--border-subtle` | `rgba(255,255,255,.08)` | Default borders and dividers |
+| `--bg-chrome` | `#0e1116` | Top bar background |
+| `--bg-page` | `#0b0e13` | Internal page viewport background |
+| `--bg-sidebar` | `#101318` | Settings sidebar background |
+| `--bg-surface` | `#13171f` | Cards, modals, Quick Link tiles |
+| `--bg-input` | `#141820` | Omnibox, search pill, text fields |
+| `--bg-card-inset` | `#10141b` | Inner metrics sub-card (About) and segmented tracks |
+| `--bg-elevated` | `#1b2029` | Active tab, active sidebar item, badges |
+| `--bg-hover` | `#1c222d` | Hover state |
+| `--bg-active` | `#242b38` | Pressed state, switch track |
+| `--bg-ambient-glow` | static radial gradient | Subtle atmospheric viewport backdrop (`newtab`, `welcome`, `about`; 0% idle GPU) |
+| `--border-subtle` | `rgba(255,255,255,.07)` | Default hairline borders and dividers |
 | `--border-strong` | `rgba(255,255,255,.14)` | Hovered borders |
 | `--text-primary` | `#eef1f6` | Main text |
-| `--text-secondary` | `#8b93a1` | Hints, inactive labels, icons |
-| `--text-tertiary` | `#5d6472` | Placeholders, section captions |
+| `--text-secondary` | `#8b94a5` | Hints, inactive labels, icons |
+| `--text-tertiary` | `#60697a` | Placeholders, section captions |
 | `--accent` | `#5e8bff` | User-customizable highlight |
 | `--accent-rgb` | `94, 139, 255` | For translucent tints: `rgba(var(--accent-rgb), .16)` |
 | `--accent-soft` | accent at 16% | Icon backgrounds for internal pages |
@@ -38,7 +43,8 @@ All tokens live on `:root` (`default-dark` default) and are overridden per theme
 | `--sleep-opacity`, `--sleep-dot` | `.5`, secondary text | Sleeping tabs |
 
 Rules:
-- Keep internal page brand marks using `/assets/logo-32.png` (567 B) and `/assets/logo-64.png` (1.44 KB) served immutably via `protocol.rs` (zero base64 duplication, explicit `width`, `height`, `decoding="async"`, `border-radius` via tokens, no drop-shadow or blur).
+- Keep internal UI brand marks using the pure vector SVG ship mark `/assets/ship-mark.svg` (~1.6 KB, rendered via CSS `mask` on `.ship-mark` with `background-color: currentColor`) served immutably via `protocol.rs` for infinite HiDPI sharpness and automatic light/dark theme contrast (zero blue square box inside the UI; OS executable/taskbar/installers retain `gunwale.ico` / `gunwale-*.png`).
+- Default Quick Links (`Wikipedia`, `GitHub`, `YouTube`, `Hacker News`) use embedded immutable SVG icons (`/assets/ql/*.svg`, < 800 B each, 0 KB dynamic RAM, zero network). User-added Quick Links never fetch in the background; they display a monogram until the site is visited, then automatically resolve from the local SQLite favicon cache (`www.`-tolerant origin lookup).
 - Text on `--bg-surface` or darker uses `--text-primary` or `--text-secondary`. Keep body text at 4.5:1 contrast or better.
 - The accent marks **one thing at a time**: focus, the selected control, the loading bar, an internal-page icon. Do not use it for large fills.
 - For a tint of the accent use `--accent-rgb`, never a hard-coded hex, so a user's custom color flows through.
@@ -136,9 +142,20 @@ Address bar: `--bg-surface` field with a security icon on the left. On the right
 
 ### Internal pages (`ui/pages/`)
 
-- **New Tab:** one centered column, 620px wide, starting around 18vh from the top. Search box 48px tall, then Quick Links (favicon, monogram fallback). A single quiet badge at the bottom. It is **drawn by the top bar view** (`ui/chrome/ntp.js`), not by a page: a New Tab has no web view of its own, so style it with the top bar's CSS and never add heavy content to it.
-- **Settings:** fixed 232px sidebar plus a content column capped at 680px. One section visible at a time (no long scrolling page). Inside a section: a caption, then a **card** of **rows**.
-- **About:** one centered card, 520px wide.
+- **New Tab:** centered calm column (`max-width: 640px`), static `--bg-ambient-glow` backdrop, transparent white ship mark + uppercase `GUNWALE` + dynamic version pill (`MB.meta.displayVersion`), full-pill `46px` search bar with `Ctrl+K`/`⌘K` keycap + live clear button (zero fake buttons), and `QUICK LINKS` grid (4/6/8 columns, rounded/square/circle shapes + dashed `Add shortcut` card). The default configuration keeps the corners completely clean (`hideCustomizeTrigger: true`); customization lives in `Settings → New Tab page` (or New Tab right-click menu). Hidden subtrees (customize drawer, notes, shortcut form, private info, context menu) are lazily mounted on first demand in `ui/chrome/ntp.js` to minimize cold-start DOM and V8 memory.
+- **Welcome (`gunwale://welcome`):** unified `600px` elevated card with internal header (5 step pills + `Skip setup →`), 44×44 dark ship-mark tile, inline SVG language flags (`en`/`pt-BR`) with accent checkmark, and hairline footer (`Back` + `Next →`).
+- **Settings:** fixed `220px` `--bg-sidebar` with flat ship mark + `Settings`, `720px` content column, unified grouped `.card` rows, and 3-column `.theme-grid` displaying pure-CSS miniature browser bar previews (`.tp-tabs`/`.tp-nav`) for all 10 curated themes + `Custom`.
+  - **2-column sticky Live New Tab Mini-Preview (`Settings → New Tab page`):** `#newtab.section` expands to `max-width: 1080px` using `.ntp-settings-grid` (`minmax(420px, 1fr) minmax(320px, 410px)`, `24px` gap). The right `.ntp-settings-preview-col` sticks at `top: 24px` with a framed `16:10` `.ntp-preview-stage` that updates live with background mode (solid / 4 gradients / wallpaper + dim), clock, greeting, search bar, link columns & shape, and notes card, finished by a footer `Open New Tab` button.
+- **About (`gunwale://about`):** centered `496px` elevated card with standalone vector `.ship-mark`, dynamic version/codename pill (`Version 1.0-b2 · Keel`), `--bg-card-inset` metrics sub-card with `1.5px` stroke icons, numeric pills, functional interactive `Memory Saver` toggle pill (`setMemorySaver`), MIT notice, and compact action pills (`Source code ↗`, `Settings`, `Statistics`, `Check for updates`).
+- **Error (`gunwale://error`, `ui/pages/error.css`):** **open-canvas** layout directly on `--bg-page` with `--bg-ambient-glow` (no card box, zero Edge branding). Left-aligned column (`max-width: 520px`, `margin: min(17vh, 148px) auto 48px`, `padding: 0 24px`) containing:
+  1. `64×64px` `1.5px`-stroke vector icon (broken-chain warning badge by default, plus `offline`, `cert` in `--warning`, `ad_redirect` in `--accent`, and `timeout`).
+  2. `24px` semibold title (`-0.015em`) and `14px` `--text-secondary` subtitle with **bold `--text-primary` host** (`overflow-wrap: anywhere`).
+  3. Actionable tips list (`error-tips-list`) with an inline accent link button expanding a `--bg-surface` proxy/DNS hint panel (`1px --border-subtle`, `10px` radius) and system network settings action.
+  4. For ad/tracker click-redirects: an accent-left-ruled `.error-clean-block` showing the clean target host in `--font-mono` with primary *"Go straight to `{host}`"* + ghost one-time original-link bypass.
+  5. Split action row (`.error-actions`, `justify-content: space-between`): `Retry` (`primary`, plus optional `Go back`) on the left, `Run diagnostics` (`outline`) on the right.
+  6. Plain `11.5px` muted error code (`.error-code-plain`, no pill/border/box) beneath the actions, plus an on-demand `--bg-surface` `.error-diag-box` displaying real network reachability, DNS resolution, and TCP connect latency rows (`--success` / `--danger` icons).
+- **Statistics (`gunwale://stats`):** 100% local dashboard (`Today | 7d | 30d | All`) rendered with zero chart libraries (pure lightweight SVG/CSS bars and proportional breakdowns, `tabular-nums`, 0% idle GPU): 4 Hero KPI cards, Privacy & Top 10 blocked domains, Daily activity + Time-of-day + Top 10 visited sites (with cached favicons) + Search engines, Performance & live Rust RAM, and Downloads speed/categories.
+- **Native Context Menus & Login Popups (`ui/overlay/`):** Tab, Tab Group, Web Page (`ContextMenuRequested`), and New Tab right-click menus render in the shared `overlay` view (`0` extra WebViews) with `15px` `1.5px`-stroke vector icons, aligned shortcuts, cascading submenus, keyboard nav, and `120ms --ease-out-expo` entrance. Top-right Login Save/Update and 1-click Autofill cards reuse the same overlay with `180ms --ease-out-expo` entrance and explicit-click security.
 - **History, Bookmarks, Downloads:** list pages sharing the Settings tab strip. Structure: `.list-page` > `.list-header` (title, `.list-search`, a `.btn.ghost` such as "Clear browsing data...") > `.list-group` with a `.list-group-title` (day) > `.list-card` of `.list-row`s (min height 46px, favicon, title, quiet detail, time on the right). Rows have hover actions, inline editing (`.editing`) and an empty state. Build new lists with the helpers in `ui/pages/lists.js`, not from scratch.
 
 Spacing uses a 4px rhythm: 4, 6, 8, 10, 12, 14, 16, 18, 24, 26, 28, 40, 48. Prefer these values. Settings rows are `16px 18px` padded. Cards have a 1px `--border-subtle` and `--bg-surface`; do not nest cards inside cards.
@@ -170,7 +187,7 @@ Which control to use:
 - A destructive action (clear browsing data, delete bookmarks, reset settings, factory reset): a `.btn.danger` that opens a **2-step double-confirmation modal** (`.modal-backdrop` + `.modal` requiring explicit acknowledgement checkbox or typed confirmation word). Never use `alert`, `confirm` or `prompt`.
 - A mode that depends on another setting: keep it visible but dim it with `data-requires` (`.disabled`), instead of hiding it.
 
-Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, `1.5` stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the Gunwale logo (`/assets/logo-32.png`).
+Icons: inline SVG, 16x16 viewBox, `stroke: currentColor`, `1.5` stroke, round caps and joins, no fill (class `.icon`). Do not mix filled and outlined icons. Tab icons for ordinary sites are a colored monogram (first letter) with a stable hue from the host name; internal pages use the vector Gunwale ship mark (`/assets/ship-mark.svg` via `.ship-mark`).
 
 Custom range sliders (`input[type="range"]` in `tokens.css`, synced via `MB.syncRange`) and refined switches (`34x19px`) replace all raw browser form controls across Chrome, Settings, Overlay, and Welcome.
 
@@ -178,7 +195,9 @@ Custom range sliders (`input[type="range"]` in `tokens.css`, synced via `MB.sync
 
 Address-bar suggestions, find in page, the bookmark editor, the blocker shield and the downloads list are **panels of one shared overlay view**, not DOM inside the top bar or the page (a popover inside the top bar would be clipped by its height).
 
-- Panel `--bg-surface`, 1px `--border-strong`, **no shadow, no blur**. Widths are set from Rust (`panel_width` in `src/app/overlay.rs`): bookmark 320px, shield 320px, downloads 360px, find 380px, suggestions as wide as the address bar. Height is measured by the page and reported back.
+- Panel `--bg-surface`, 1px `--border-strong`. Widths are set from Rust (`src/app/overlay.rs`): bookmark `320px`, shield `340px`, downloads `368px`, find `380px`, tab search `380px`, hover card `280px`, context menu `248px`, password save/autofill popup `330px`, suggestions as wide as the address bar. Height is measured by the page and reported back.
+- **Downloads popover (`368px`):** anchored below the toolbar Downloads icon with active toolbar highlight and a `10px` rotated top caret aligned to `--caret-right` (`12px` card radius, `160ms --ease-out-expo` entrance). Header pairs a `22px` theme-aware pure-vector ship mark (`.ship-mark.dl-logo`, white on dark themes) + `16px` title with 4 `30px` icon buttons (**Open folder**, **Search** toggling inline search bar, **More** opening dropdown for See all / Clear finished / Pause all / Settings, and **Close**). Rows (`max-height: 288px` scroll list) pair a `30px` file icon + circular state badge (`completed`, `cancelled`, `failed`, `inProgress`, `paused`) with a `14px` semibold filename, optional accent accel badge, `tabular-nums` status line, `3px` `transform`-scaled progress bar, hover/row action icons, and inline action links. Double-clicking an active filename toggles **Open when done**, surfacing a `2.6s` subtle accent toast (`.dl-toast`) and an inline pill (`.dl-open-when-done`). Finished with a full-width `38px` `See all downloads` footer button.
+- **Toolbar right-click hide/restore menu:** uses the shared `248px` native `overlay` context menu (`ToolbarContextMenu`), letting users hide or restore optional toolbar icons (Downloads, Private Window, Statistics, etc.) directly from the bar without opening Settings.
 - Content padding 14px with 12px gaps for popovers (4px for the suggestion list, a single 5px/6px row for find). A popover has a head (icon + `.panel-title`), body text, then `.panel-actions` (primary action on the right, quiet action on the left).
 - Reuse `.btn`, `.field`, `.icon-btn`, `.suggestion`, `.shield-stat`, `.dl` from `overlay.css`. They mirror the `pages.css` look; keep both in step when a component changes.
 - Escape closes a panel and returns focus to the page; opening another panel replaces the current one. Never add a panel that needs a drop shadow to read as raised: the border does that job.
@@ -229,4 +248,3 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 - Additional community locales beyond `en` and `pt-BR` can be added by dropping a new `ui/locales/<lang>.json` and adding one entry to `i18n::LOCALES`.
 - `overlay.css` repeats some component styles from `pages.css` because the overlay is a separate view. A shared stylesheet would remove the duplication.
 - Settings has no designs yet for per-site permissions or a full list of paused blocker sites beyond the chips in Privacy. Reuse `.card`, `.setting` and the list rows above.
-- Tab groups / vertical tab rail are deferred to a future phase; reuse `.card`, `.setting`, and the tab states above when designing them.

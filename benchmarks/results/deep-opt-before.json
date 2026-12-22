@@ -1,0 +1,731 @@
+{
+    "label": "deep-opt-before",
+    "date": "2026-12-22 02:17:22",
+    "binary_bytes": 10320384,
+    "binary_mb": 9.84,
+    "assets": {
+        "ui\\chrome": {
+            "bytes": 152093,
+            "kb": 148.53
+        },
+        "ui\\pages": {
+            "bytes": 377212,
+            "kb": 368.37
+        },
+        "ui\\shared": {
+            "bytes": 42011,
+            "kb": 41.03
+        },
+        "ui\\overlay": {
+            "bytes": 60845,
+            "kb": 59.42
+        },
+        "ui\\locales": {
+            "bytes": 85246,
+            "kb": 83.25
+        },
+        "assets\\icons": {
+            "bytes": 27947,
+            "kb": 27.29
+        },
+        "filters": {
+            "bytes": 11127,
+            "kb": 10.87
+        },
+        "ui_total": {
+            "bytes": 717407,
+            "kb": 700.59
+        }
+    },
+    "cold_start": {
+        "window_ms": 246,
+        "top_bar_ms": 1515,
+        "runs": [
+            {
+                "window_ms": 313,
+                "top_bar_ms": 1509
+            },
+            {
+                "window_ms": 314,
+                "top_bar_ms": 1529
+            },
+            {
+                "window_ms": 229,
+                "top_bar_ms": 1515
+            },
+            {
+                "window_ms": 246,
+                "top_bar_ms": 1594
+            },
+            {
+                "window_ms": 245,
+                "top_bar_ms": 1453
+            }
+        ]
+    },
+    "navigation": {
+        "simple.html": {
+            "dcl_ms": 180.2,
+            "load_ms": 180.7,
+            "resources": 10,
+            "runs_dcl": [
+                192.4,
+                156.8,
+                180.2
+            ],
+            "runs_load": [
+                193,
+                157.2,
+                180.7
+            ]
+        },
+        "heavy.html": {
+            "dcl_ms": 197.3,
+            "load_ms": 658.1,
+            "resources": 39,
+            "runs_dcl": [
+                174.3,
+                206.8,
+                197.3
+            ],
+            "runs_load": [
+                658.1,
+                622.6,
+                664.3
+            ]
+        }
+    },
+    "idle_0_tabs": {
+        "memory": {
+            "processes": 7,
+            "browser_private_mb": 4.1,
+            "engine_private_mb": 83.49,
+            "private_mb": 87.59,
+            "working_set_mb": 342.43,
+            "private_bytes_mb": 147.01,
+            "commit_size_mb": 147.02,
+            "breakdown": [
+                {
+                    "pid": 22828,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 4.1,
+                    "working_set_mb": 28.07,
+                    "private_bytes_mb": 5.27,
+                    "commit_size_mb": 5.27
+                },
+                {
+                    "pid": 24976,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 22.49,
+                    "working_set_mb": 104.39,
+                    "private_bytes_mb": 31.26,
+                    "commit_size_mb": 31.26
+                },
+                {
+                    "pid": 11600,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.1,
+                    "working_set_mb": 12.86,
+                    "private_bytes_mb": 3.26,
+                    "commit_size_mb": 3.26
+                },
+                {
+                    "pid": 22080,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 36.26,
+                    "working_set_mb": 82.47,
+                    "private_bytes_mb": 64.65,
+                    "commit_size_mb": 64.65
+                },
+                {
+                    "pid": 21096,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 5.57,
+                    "working_set_mb": 35.43,
+                    "private_bytes_mb": 10.54,
+                    "commit_size_mb": 10.55
+                },
+                {
+                    "pid": 35112,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.73,
+                    "working_set_mb": 19.41,
+                    "private_bytes_mb": 7.13,
+                    "commit_size_mb": 7.13
+                },
+                {
+                    "pid": 16220,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.32,
+                    "working_set_mb": 59.8,
+                    "private_bytes_mb": 24.91,
+                    "commit_size_mb": 24.91
+                }
+            ]
+        },
+        "cpu_gpu": {
+            "seconds": 21.88,
+            "total_cpu_pct": 0.08,
+            "browser_cpu_pct": 0.03,
+            "gpu_util_pct": 0,
+            "gpu_dedicated_mb": 0
+        }
+    },
+    "active_5_tabs": {
+        "loaded": "5/5",
+        "memory": {
+            "processes": 12,
+            "browser_private_mb": 4.77,
+            "engine_private_mb": 235.14,
+            "private_mb": 239.9,
+            "working_set_mb": 559.18,
+            "private_bytes_mb": 385.84,
+            "commit_size_mb": 385.84,
+            "breakdown": [
+                {
+                    "pid": 12836,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 4.77,
+                    "working_set_mb": 30.14,
+                    "private_bytes_mb": 6,
+                    "commit_size_mb": 6
+                },
+                {
+                    "pid": 34256,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 31.69,
+                    "working_set_mb": 119.4,
+                    "private_bytes_mb": 40.62,
+                    "commit_size_mb": 40.62
+                },
+                {
+                    "pid": 6172,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.08,
+                    "working_set_mb": 12.84,
+                    "private_bytes_mb": 3.23,
+                    "commit_size_mb": 3.23
+                },
+                {
+                    "pid": 28212,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 93.18,
+                    "working_set_mb": 148,
+                    "private_bytes_mb": 121.41,
+                    "commit_size_mb": 121.41
+                },
+                {
+                    "pid": 29484,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 8.11,
+                    "working_set_mb": 40.88,
+                    "private_bytes_mb": 13.26,
+                    "commit_size_mb": 13.26
+                },
+                {
+                    "pid": 8588,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.84,
+                    "working_set_mb": 19.57,
+                    "private_bytes_mb": 7.24,
+                    "commit_size_mb": 7.24
+                },
+                {
+                    "pid": 34040,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 23.46,
+                    "working_set_mb": 71.23,
+                    "private_bytes_mb": 33.46,
+                    "commit_size_mb": 33.46
+                },
+                {
+                    "pid": 35304,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 17.68,
+                    "working_set_mb": 32.3,
+                    "private_bytes_mb": 35.3,
+                    "commit_size_mb": 35.3
+                },
+                {
+                    "pid": 33532,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.62,
+                    "working_set_mb": 20.14,
+                    "private_bytes_mb": 33.05,
+                    "commit_size_mb": 33.05
+                },
+                {
+                    "pid": 23404,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.52,
+                    "working_set_mb": 22.69,
+                    "private_bytes_mb": 30.82,
+                    "commit_size_mb": 30.82
+                },
+                {
+                    "pid": 6528,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.34,
+                    "working_set_mb": 21.9,
+                    "private_bytes_mb": 30.77,
+                    "commit_size_mb": 30.77
+                },
+                {
+                    "pid": 31072,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.62,
+                    "working_set_mb": 20.09,
+                    "private_bytes_mb": 30.66,
+                    "commit_size_mb": 30.66
+                }
+            ]
+        },
+        "idle_cg": {
+            "seconds": 19.87,
+            "total_cpu_pct": 0.25,
+            "browser_cpu_pct": 0.05,
+            "gpu_util_pct": 0,
+            "gpu_dedicated_mb": 0
+        },
+        "switch_cg": {
+            "seconds": 18.96,
+            "total_cpu_pct": 0.15,
+            "browser_cpu_pct": 0.02,
+            "gpu_util_pct": 0,
+            "gpu_dedicated_mb": 0
+        },
+        "avg_switch_ms": 62.92,
+        "scroll_cg": {
+            "seconds": 21.51,
+            "total_cpu_pct": 0.07,
+            "browser_cpu_pct": 0,
+            "gpu_util_pct": 0,
+            "gpu_dedicated_mb": 0
+        }
+    },
+    "active_10_tabs": {
+        "loaded": "10/10",
+        "memory": {
+            "processes": 17,
+            "browser_private_mb": 5.33,
+            "engine_private_mb": 346.55,
+            "private_mb": 351.88,
+            "working_set_mb": 698.1,
+            "private_bytes_mb": 582.42,
+            "commit_size_mb": 582.38,
+            "breakdown": [
+                {
+                    "pid": 24788,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 5.33,
+                    "working_set_mb": 30.77,
+                    "private_bytes_mb": 6.54,
+                    "commit_size_mb": 6.54
+                },
+                {
+                    "pid": 31344,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 38.47,
+                    "working_set_mb": 126.21,
+                    "private_bytes_mb": 47.42,
+                    "commit_size_mb": 47.37
+                },
+                {
+                    "pid": 11208,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.09,
+                    "working_set_mb": 12.85,
+                    "private_bytes_mb": 3.25,
+                    "commit_size_mb": 3.25
+                },
+                {
+                    "pid": 35044,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 122.93,
+                    "working_set_mb": 170.33,
+                    "private_bytes_mb": 152,
+                    "commit_size_mb": 152
+                },
+                {
+                    "pid": 33640,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 8.63,
+                    "working_set_mb": 41.46,
+                    "private_bytes_mb": 13.81,
+                    "commit_size_mb": 13.81
+                },
+                {
+                    "pid": 26896,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.98,
+                    "working_set_mb": 19.76,
+                    "private_bytes_mb": 7.38,
+                    "commit_size_mb": 7.38
+                },
+                {
+                    "pid": 34864,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 28.63,
+                    "working_set_mb": 77.58,
+                    "private_bytes_mb": 38.67,
+                    "commit_size_mb": 38.67
+                },
+                {
+                    "pid": 12656,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 18.09,
+                    "working_set_mb": 33.03,
+                    "private_bytes_mb": 32.75,
+                    "commit_size_mb": 32.75
+                },
+                {
+                    "pid": 2380,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.27,
+                    "working_set_mb": 21.92,
+                    "private_bytes_mb": 30.46,
+                    "commit_size_mb": 30.46
+                },
+                {
+                    "pid": 9728,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.71,
+                    "working_set_mb": 20.34,
+                    "private_bytes_mb": 30.45,
+                    "commit_size_mb": 30.45
+                },
+                {
+                    "pid": 24368,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.93,
+                    "working_set_mb": 20.54,
+                    "private_bytes_mb": 30.68,
+                    "commit_size_mb": 30.68
+                },
+                {
+                    "pid": 5080,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.7,
+                    "working_set_mb": 20.31,
+                    "private_bytes_mb": 33.21,
+                    "commit_size_mb": 33.21
+                },
+                {
+                    "pid": 24664,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.61,
+                    "working_set_mb": 20.23,
+                    "private_bytes_mb": 33.16,
+                    "commit_size_mb": 33.16
+                },
+                {
+                    "pid": 28300,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.66,
+                    "working_set_mb": 20.29,
+                    "private_bytes_mb": 30.45,
+                    "commit_size_mb": 30.45
+                },
+                {
+                    "pid": 34744,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 13.7,
+                    "working_set_mb": 20.3,
+                    "private_bytes_mb": 30.57,
+                    "commit_size_mb": 30.57
+                },
+                {
+                    "pid": 33960,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.12,
+                    "working_set_mb": 21.61,
+                    "private_bytes_mb": 30.78,
+                    "commit_size_mb": 30.78
+                },
+                {
+                    "pid": 9176,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.04,
+                    "working_set_mb": 20.58,
+                    "private_bytes_mb": 30.87,
+                    "commit_size_mb": 30.87
+                }
+            ]
+        },
+        "after_sleep_now": {
+            "processes": 8,
+            "browser_private_mb": 6.54,
+            "engine_private_mb": 186.26,
+            "private_mb": 192.79,
+            "working_set_mb": 488.79,
+            "private_bytes_mb": 266.23,
+            "commit_size_mb": 266.23,
+            "breakdown": [
+                {
+                    "pid": 24788,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 6.54,
+                    "working_set_mb": 34.74,
+                    "private_bytes_mb": 7.96,
+                    "commit_size_mb": 7.96
+                },
+                {
+                    "pid": 31344,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 34.71,
+                    "working_set_mb": 123.67,
+                    "private_bytes_mb": 43.6,
+                    "commit_size_mb": 43.6
+                },
+                {
+                    "pid": 11208,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.11,
+                    "working_set_mb": 12.87,
+                    "private_bytes_mb": 3.29,
+                    "commit_size_mb": 3.29
+                },
+                {
+                    "pid": 35044,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 91.31,
+                    "working_set_mb": 145.59,
+                    "private_bytes_mb": 119.09,
+                    "commit_size_mb": 119.09
+                },
+                {
+                    "pid": 33640,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 8.4,
+                    "working_set_mb": 41.21,
+                    "private_bytes_mb": 13.47,
+                    "commit_size_mb": 13.47
+                },
+                {
+                    "pid": 26896,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.98,
+                    "working_set_mb": 19.88,
+                    "private_bytes_mb": 7.38,
+                    "commit_size_mb": 7.38
+                },
+                {
+                    "pid": 34864,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 28.64,
+                    "working_set_mb": 77.78,
+                    "private_bytes_mb": 38.68,
+                    "commit_size_mb": 38.68
+                },
+                {
+                    "pid": 12656,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 18.09,
+                    "working_set_mb": 33.04,
+                    "private_bytes_mb": 32.75,
+                    "commit_size_mb": 32.75
+                }
+            ]
+        }
+    },
+    "churn_50_tabs": {
+        "before": {
+            "processes": 7,
+            "browser_private_mb": 3.82,
+            "engine_private_mb": 96.02,
+            "private_mb": 99.84,
+            "working_set_mb": 357.62,
+            "private_bytes_mb": 156.66,
+            "commit_size_mb": 156.66,
+            "breakdown": [
+                {
+                    "pid": 35292,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 3.82,
+                    "working_set_mb": 27.77,
+                    "private_bytes_mb": 4.94,
+                    "commit_size_mb": 4.94
+                },
+                {
+                    "pid": 12212,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 22.04,
+                    "working_set_mb": 107.05,
+                    "private_bytes_mb": 29.8,
+                    "commit_size_mb": 29.8
+                },
+                {
+                    "pid": 33920,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.11,
+                    "working_set_mb": 12.86,
+                    "private_bytes_mb": 3.27,
+                    "commit_size_mb": 3.27
+                },
+                {
+                    "pid": 17496,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 49.2,
+                    "working_set_mb": 95.36,
+                    "private_bytes_mb": 77.02,
+                    "commit_size_mb": 77.02
+                },
+                {
+                    "pid": 4944,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 5.62,
+                    "working_set_mb": 35.34,
+                    "private_bytes_mb": 10.58,
+                    "commit_size_mb": 10.58
+                },
+                {
+                    "pid": 16192,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.75,
+                    "working_set_mb": 19.44,
+                    "private_bytes_mb": 7.16,
+                    "commit_size_mb": 7.16
+                },
+                {
+                    "pid": 32116,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 14.31,
+                    "working_set_mb": 59.8,
+                    "private_bytes_mb": 23.89,
+                    "commit_size_mb": 23.89
+                }
+            ]
+        },
+        "after": {
+            "processes": 7,
+            "browser_private_mb": 4.17,
+            "engine_private_mb": 139.15,
+            "private_mb": 143.32,
+            "working_set_mb": 407.76,
+            "private_bytes_mb": 202.1,
+            "commit_size_mb": 202.1,
+            "breakdown": [
+                {
+                    "pid": 35292,
+                    "name": "gunwale.exe",
+                    "role": "browser-rust",
+                    "working_set_private_mb": 4.17,
+                    "working_set_mb": 28.15,
+                    "private_bytes_mb": 5.35,
+                    "commit_size_mb": 5.35
+                },
+                {
+                    "pid": 12212,
+                    "name": "msedgewebview2.exe",
+                    "role": "webview2-manager",
+                    "working_set_private_mb": 22.66,
+                    "working_set_mb": 108.54,
+                    "private_bytes_mb": 30.43,
+                    "commit_size_mb": 30.43
+                },
+                {
+                    "pid": 33920,
+                    "name": "msedgewebview2.exe",
+                    "role": "crashpad",
+                    "working_set_private_mb": 2.11,
+                    "working_set_mb": 12.86,
+                    "private_bytes_mb": 3.27,
+                    "commit_size_mb": 3.27
+                },
+                {
+                    "pid": 17496,
+                    "name": "msedgewebview2.exe",
+                    "role": "gpu-process",
+                    "working_set_private_mb": 57.22,
+                    "working_set_mb": 103.67,
+                    "private_bytes_mb": 84.73,
+                    "commit_size_mb": 84.73
+                },
+                {
+                    "pid": 4944,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-network",
+                    "working_set_private_mb": 5.64,
+                    "working_set_mb": 35.46,
+                    "private_bytes_mb": 10.6,
+                    "commit_size_mb": 10.6
+                },
+                {
+                    "pid": 16192,
+                    "name": "msedgewebview2.exe",
+                    "role": "utility-storage",
+                    "working_set_private_mb": 2.75,
+                    "working_set_mb": 19.44,
+                    "private_bytes_mb": 7.16,
+                    "commit_size_mb": 7.16
+                },
+                {
+                    "pid": 32116,
+                    "name": "msedgewebview2.exe",
+                    "role": "renderer",
+                    "working_set_private_mb": 48.77,
+                    "working_set_mb": 99.65,
+                    "private_bytes_mb": 60.57,
+                    "commit_size_mb": 60.57
+                }
+            ]
+        },
+        "rust_delta_mb": 0.35
+    },
+    "adblock_microbench": {
+        "calls": 100000,
+        "engine_us_per_req": 8.531,
+        "blocker_us_per_req": 8.64
+    }
+}

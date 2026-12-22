@@ -23,15 +23,16 @@
 //! Per-site pauses ("Pause blocker on this site") are host based.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -55,17 +56,68 @@ pub const EXCEPTIONS_RULES: &str = section_between(BUILTIN_RULES, SECTION_EXCEPT
 /// Optional curated annoyances list (cookie banners, GDPR overlays, popups, ad slots).
 pub const ANNOYANCES_RULES: &str = include_str!("../filters/annoyances.txt");
 
+/// Lean core tracker subset used by [`AdBlockTier::Compact`] to minimize memory
+/// while still blocking the highest-volume third-party analytics and pixels.
+const COMPACT_TRACKER_RULES: &str = "\
+||google-analytics.com^$third-party
+||ssl.google-analytics.com^$third-party
+||analytics.google.com^$third-party
+||stats.g.doubleclick.net^$third-party
+||scorecardresearch.com^$third-party
+||quantserve.com^$third-party
+||hotjar.com^$third-party
+||hotjar.io^$third-party
+||fullstory.com^$third-party
+||mixpanel.com^$third-party
+||segment.io^$third-party
+||cdn.segment.com^$third-party
+||amplitude.com^$third-party
+||nr-data.net^$third-party
+||js-agent.newrelic.com^$third-party
+||omtrdc.net^$third-party
+||demdex.net^$third-party
+||clarity.ms^$third-party
+||bat.bing.com^$third-party
+||mc.yandex.ru^$third-party
+||statcounter.com^$third-party
+||pixel.facebook.com^$third-party
+||connect.facebook.net/en_US/fbevents.js$third-party
+||facebook.com/tr$third-party
+||analytics.twitter.com^$third-party
+||px.ads.linkedin.com^$third-party
+/gtag/js$script,third-party
+/analytics.js$script,third-party
+/ga.js$script,third-party
+/fbevents.js$script,third-party
+/pixel.gif?$image,third-party
+/beacon.gif?$image,third-party
+/1x1.gif?$image,third-party
+";
+
 /// Minimum interval between automatic filter-list update checks (1 week).
 pub const RULES_UPDATE_INTERVAL_SECS: i64 = 7 * 24 * 3600;
 
 /// Maximum number of CSS selectors emitted for a single page.
 pub const MAX_COSMETIC_SELECTORS: usize = 200;
 
-/// Maximum size accepted when downloading a remote filter-list update (2 MiB).
-pub const MAX_LIST_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024;
+/// Maximum size accepted when downloading a single remote filter-list update (8 MiB).
+pub const MAX_LIST_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Maximum size accepted for a merged multi-source tier cache file on disk (24 MiB).
+const MAX_MERGED_RULES_BYTES: u64 = 24 * 1024 * 1024;
 
 /// Maximum size retained from user-supplied custom rules (256 KiB).
 pub const MAX_CUSTOM_RULES_BYTES: usize = 256 * 1024;
+
+/// Duration of a one-time temporary host bypass triggered from `gunwale://error`.
+pub const TEMP_ALLOW_DURATION: Duration = Duration::from_secs(30);
+
+/// Characters percent-encoded when packing per-source ETags into a composite string.
+const ETAG_ENCODE_SET: &AsciiSet = &CONTROLS.add(b';').add(b'=').add(b'%').add(b'|');
+
+const SOURCE_START_PREFIX: &str = "! === GUNWALE_SOURCE_START: ";
+const SOURCE_END_PREFIX: &str = "! === GUNWALE_SOURCE_END: ";
+const SOURCE_MARKER_SUFFIX: &str = " ===";
 
 /// Magic/version header for serialized [`RuleEngine`] snapshots.
 const SNAPSHOT_MAGIC: &[u8; 4] = b"MBAB";
@@ -145,11 +197,103 @@ const fn section_between(text: &'static str, start_marker: &str, end_marker: Opt
     }
 }
 
+/// Selectable filter-list size tier balancing memory footprint and blocking coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AdBlockTier {
+    Compact,
+    #[default]
+    Standard,
+    Full,
+}
+
+/// Metadata for a curated public Adblock Plus / uBlock filter list source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicFilterSource {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
+    pub license: &'static str,
+    pub min_tier: AdBlockTier,
+}
+
+/// Catalog of curated public filter lists available for tier updates.
+pub const PUBLIC_FILTER_SOURCES: &[PublicFilterSource] = &[
+    PublicFilterSource {
+        id: "peter-lowe",
+        name: "Peter Lowe's Ad and Tracking Server List",
+        url: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+        license: "Permissive (pgl.yoyo.org)",
+        min_tier: AdBlockTier::Compact,
+    },
+    PublicFilterSource {
+        id: "easylist",
+        name: "EasyList",
+        url: "https://easylist.to/easylist/easylist.txt",
+        license: "GPL-3.0 / CC BY-SA 3.0",
+        min_tier: AdBlockTier::Standard,
+    },
+    PublicFilterSource {
+        id: "easyprivacy",
+        name: "EasyPrivacy",
+        url: "https://easylist.to/easylist/easyprivacy.txt",
+        license: "GPL-3.0 / CC BY-SA 3.0",
+        min_tier: AdBlockTier::Standard,
+    },
+    PublicFilterSource {
+        id: "ublock-filters",
+        name: "uBlock Origin Filters",
+        url: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        license: "GPL-3.0",
+        min_tier: AdBlockTier::Standard,
+    },
+    PublicFilterSource {
+        id: "easylist-cookie",
+        name: "EasyList Cookie",
+        url: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+        license: "GPL-3.0 / CC BY-SA 3.0",
+        min_tier: AdBlockTier::Full,
+    },
+    PublicFilterSource {
+        id: "fanboy-annoyances",
+        name: "Fanboy's Annoyances",
+        url: "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
+        license: "GPL-3.0 / CC BY-SA 3.0",
+        min_tier: AdBlockTier::Full,
+    },
+];
+
+/// Returns the public filter list sources included in `tier`.
+pub fn sources_for_tier(tier: AdBlockTier) -> Vec<&'static PublicFilterSource> {
+    PUBLIC_FILTER_SOURCES.iter().filter(|s| s.min_tier <= tier).collect()
+}
+
+/// Binary snapshot filename for `tier`.
+pub fn tier_snapshot_filename(tier: AdBlockTier) -> &'static str {
+    match tier {
+        AdBlockTier::Compact => "adblock-compact.bin",
+        AdBlockTier::Standard => "adblock-standard.bin",
+        AdBlockTier::Full => "adblock-full.bin",
+    }
+}
+
+/// Merged downloaded rules filename for `tier`.
+pub fn tier_rules_filename(tier: AdBlockTier) -> &'static str {
+    match tier {
+        AdBlockTier::Compact => "adblock-compact.txt",
+        AdBlockTier::Standard => "adblock-standard.txt",
+        AdBlockTier::Full => "adblock-full.txt",
+    }
+}
+
 /// Persistent configuration for the built-in ad & tracker blocker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AdBlockConfig {
     pub enabled: bool,
+    #[serde(default)]
+    pub tier: AdBlockTier,
     pub block_ads: bool,
     pub block_trackers: bool,
     pub block_annoyances: bool,
@@ -164,6 +308,7 @@ impl Default for AdBlockConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            tier: AdBlockTier::Standard,
             block_ads: true,
             block_trackers: true,
             block_annoyances: false,
@@ -177,8 +322,13 @@ impl Default for AdBlockConfig {
 }
 
 impl AdBlockConfig {
+    fn effective_block_annoyances(&self) -> bool {
+        self.block_annoyances || self.tier == AdBlockTier::Full
+    }
+
     fn rule_key_differs(&self, other: &Self) -> bool {
         self.enabled != other.enabled
+            || self.tier != other.tier
             || self.block_ads != other.block_ads
             || self.block_trackers != other.block_trackers
             || self.block_annoyances != other.block_annoyances
@@ -252,13 +402,75 @@ pub enum ListUpdateResult {
     Updated { rules: String, etag: String },
 }
 
-fn parse_http_url(raw: &str) -> Option<Url> {
-    let url = Url::parse(raw).ok()?;
-    if matches!(url.scheme(), "http" | "https" | "ws" | "wss") && url.host_str().is_some_and(|h| !h.is_empty()) {
-        Some(url)
+fn strip_http_scheme(raw: &str) -> Option<&str> {
+    let b = raw.as_bytes();
+    if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
+        Some(&raw[8..])
+    } else if b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://") {
+        Some(&raw[7..])
+    } else if b.len() >= 6 && b[..6].eq_ignore_ascii_case(b"wss://") {
+        Some(&raw[6..])
+    } else if b.len() >= 5 && b[..5].eq_ignore_ascii_case(b"ws://") {
+        Some(&raw[5..])
     } else {
         None
     }
+}
+
+/// Zero-allocation host extractor for `http://`, `https://`, `ws://`, `wss://` URLs.
+/// Strips userinfo, port, path/query/fragment, and trailing dots without calling `Url::parse`.
+pub(crate) fn http_host_slice(raw: &str) -> Option<&str> {
+    let after_scheme = strip_http_scheme(raw.trim())?;
+    let authority_end = after_scheme
+        .as_bytes()
+        .iter()
+        .position(|&b| matches!(b, b'/' | b'?' | b'#' | b'\\'))
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    if authority.is_empty() {
+        return None;
+    }
+    let host_port = match authority.rfind('@') {
+        Some(at) => &authority[at + 1..],
+        None => authority,
+    };
+    if host_port.is_empty() {
+        return None;
+    }
+    let host = if host_port.starts_with('[') {
+        let close = host_port.find(']')?;
+        if close <= 1 {
+            return None;
+        }
+        let rest = &host_port[close + 1..];
+        if !rest.is_empty() {
+            let port = rest.strip_prefix(':')?;
+            if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        &host_port[..=close]
+    } else {
+        let bare = match host_port.rfind(':') {
+            Some(colon) => {
+                let port = &host_port[colon + 1..];
+                if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                &host_port[..colon]
+            }
+            None => host_port,
+        };
+        if bare.contains(':') {
+            return None;
+        }
+        bare
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+        return None;
+    }
+    Some(host)
 }
 
 fn parse_page_url(raw: &str) -> Option<Url> {
@@ -270,25 +482,60 @@ fn parse_page_url(raw: &str) -> Option<Url> {
     }
 }
 
-fn registrable_domain(url_str: &str) -> Option<String> {
-    let url = parse_http_url(url_str)?;
-    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+/// Extract the registrable domain slice from a lowercased, dot-trimmed host.
+fn registrable_slice(host: &str) -> Option<&str> {
     if host.is_empty() {
         return None;
     }
-    let ip_candidate = host.trim_start_matches('[').trim_end_matches(']');
-    if ip_candidate.parse::<IpAddr>().is_ok() {
-        return Some(ip_candidate.to_string());
+    if host.starts_with('[') && host.ends_with(']') {
+        let inner = &host[1..host.len() - 1];
+        return inner.parse::<IpAddr>().ok().map(|_| inner);
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() <= 2 {
+    if host.as_bytes().last().is_some_and(u8::is_ascii_digit) && host.parse::<IpAddr>().is_ok() {
         return Some(host);
     }
-    let tail2 = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]);
-    if MULTI_PART_SUFFIXES.binary_search(&tail2.as_str()).is_ok() {
-        Some(format!("{}.{tail2}", labels[labels.len() - 3]))
+    let Some(last_dot) = host.rfind('.') else {
+        return Some(host);
+    };
+    let Some(prev_dot) = host[..last_dot].rfind('.') else {
+        return Some(host);
+    };
+    let tail2 = &host[prev_dot + 1..];
+    if MULTI_PART_SUFFIXES.binary_search(&tail2).is_ok() {
+        match host[..prev_dot].rfind('.') {
+            Some(prev2_dot) => Some(&host[prev2_dot + 1..]),
+            None => Some(host),
+        }
     } else {
         Some(tail2)
+    }
+}
+
+fn lowercase_into_stack<'a>(raw: &str, buf: &'a mut [u8; 256]) -> Option<&'a str> {
+    let trimmed = raw.trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > buf.len() {
+        return None;
+    }
+    for (dst, &src) in buf.iter_mut().zip(trimmed.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    std::str::from_utf8(&buf[..trimmed.len()]).ok()
+}
+
+/// Zero-allocation same-site comparison for two pre-extracted hosts using
+/// stack buffers (`[u8; 256]`) for ASCII lowercasing and suffix lookup.
+pub(crate) fn same_site_hosts(host_a: &str, host_b: &str) -> bool {
+    let mut buf_a = [0u8; 256];
+    let mut buf_b = [0u8; 256];
+    match (lowercase_into_stack(host_a, &mut buf_a), lowercase_into_stack(host_b, &mut buf_b)) {
+        (Some(la), Some(lb)) => {
+            matches!((registrable_slice(la), registrable_slice(lb)), (Some(da), Some(db)) if da == db)
+        }
+        _ => {
+            let la = host_a.trim_end_matches('.').to_ascii_lowercase();
+            let lb = host_b.trim_end_matches('.').to_ascii_lowercase();
+            matches!((registrable_slice(&la), registrable_slice(&lb)), (Some(da), Some(db)) if da == db)
+        }
     }
 }
 
@@ -299,7 +546,7 @@ fn registrable_domain(url_str: &str) -> Option<String> {
 /// and common multi-part public suffixes (`co.uk`, `com.br`, `org.uk`,
 /// `com.au`, `co.jp`, `net.br`, `gov.br`, `edu.br`, etc.).
 pub fn same_site(a: &str, b: &str) -> bool {
-    matches!((registrable_domain(a), registrable_domain(b)), (Some(da), Some(db)) if da == db)
+    matches!((http_host_slice(a), http_host_slice(b)), (Some(ha), Some(hb)) if same_site_hosts(ha, hb))
 }
 
 fn clamp_custom_rules(raw: &str) -> &str {
@@ -342,10 +589,13 @@ fn build_rules_parts(cfg: &AdBlockConfig, override_rules: Option<&str>) -> Strin
         out.push('\n');
     }
     if cfg.block_trackers {
-        out.push_str(TRACKER_RULES);
+        match cfg.tier {
+            AdBlockTier::Compact => out.push_str(COMPACT_TRACKER_RULES),
+            AdBlockTier::Standard | AdBlockTier::Full => out.push_str(TRACKER_RULES),
+        }
         out.push('\n');
     }
-    if cfg.block_annoyances {
+    if cfg.effective_block_annoyances() {
         out.push_str(ANNOYANCES_RULES);
         out.push('\n');
     }
@@ -361,6 +611,42 @@ fn build_rules_parts(cfg: &AdBlockConfig, override_rules: Option<&str>) -> Strin
         out.push('\n');
     }
     out
+}
+
+fn count_rules_in_str(text: &str) -> usize {
+    text.lines()
+        .filter(|line| {
+            let l = line.trim();
+            !l.is_empty() && !l.starts_with('!') && !l.starts_with('[')
+        })
+        .count()
+}
+
+fn count_builtin_rules_for_config(cfg: &AdBlockConfig) -> usize {
+    if !cfg.enabled {
+        return 0;
+    }
+    let mut total = 0usize;
+    if cfg.block_ads {
+        total += count_rules_in_str(ADS_RULES);
+    }
+    if cfg.block_trackers {
+        total += match cfg.tier {
+            AdBlockTier::Compact => count_rules_in_str(COMPACT_TRACKER_RULES),
+            AdBlockTier::Standard | AdBlockTier::Full => count_rules_in_str(TRACKER_RULES),
+        };
+    }
+    if cfg.effective_block_annoyances() {
+        total += count_rules_in_str(ANNOYANCES_RULES);
+    }
+    let custom = clamp_custom_rules(&cfg.custom_rules).trim();
+    if total > 0 || !custom.is_empty() {
+        total += count_rules_in_str(EXCEPTIONS_RULES);
+    }
+    if !custom.is_empty() {
+        total += count_rules_in_str(custom);
+    }
+    total
 }
 
 /// Builds the combined Adblock Plus rule text for the given configuration.
@@ -478,8 +764,10 @@ impl RuleEngine {
             return Self::from_rules("");
         }
         let base = build_rules_parts(cfg, override_rules);
-        let parse_cosmetic =
-            cfg.cosmetic_hiding && (cfg.block_annoyances || has_cosmetic_rules(&cfg.custom_rules) || override_rules.is_some_and(has_cosmetic_rules));
+        let parse_cosmetic = cfg.cosmetic_hiding
+            && (cfg.effective_block_annoyances()
+                || has_cosmetic_rules(&cfg.custom_rules)
+                || override_rules.is_some_and(has_cosmetic_rules));
         Self::from_rules_with_custom(&base, &cfg.custom_rules, parse_cosmetic)
     }
 
@@ -627,27 +915,37 @@ impl RuleEngine {
 
 impl ContentFilter for RuleEngine {
     fn should_block(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
-        if kind == ResourceType::Document || parse_http_url(url).is_none() {
+        if kind == ResourceType::Document {
             return false;
         }
-        let has_valid_source = parse_http_url(source_url).is_some();
-        let is_same_site = has_valid_source && same_site(url, source_url);
-        // When `source_url` is empty, `about:blank`, or non-http(s) (common before
-        // WebView2 finishes updating `sender.Source()`), pass `url` as source so
-        // `$third-party` tracker rules never falsely fire on first-party assets.
-        let effective_source = if has_valid_source { source_url } else { url };
-
-        let Ok(req) = adblock::request::Request::new(url, effective_source, kind.as_filter_type(), "GET") else {
+        let Some(url_host) = http_host_slice(url) else {
             return false;
         };
+        let src_host = http_host_slice(source_url);
+        let is_same_site = src_host.is_some_and(|sh| same_site_hosts(url_host, sh));
 
         // Never let built-in ad/tracker lists break essential first-party assets
         // on the user's visited site. Explicit user custom rules still apply.
         if is_same_site
             && matches!(kind, ResourceType::Stylesheet | ResourceType::Font | ResourceType::Image | ResourceType::Media)
         {
-            return self.custom_engine.as_ref().is_some_and(|ce| ce.check_network_request(&req).should_block());
+            let Some(ce) = self.custom_engine.as_ref() else {
+                return false;
+            };
+            let Ok(req) = adblock::request::Request::new(url, source_url, kind.as_filter_type(), "GET") else {
+                return false;
+            };
+            return ce.check_network_request(&req).should_block();
         }
+
+        // When `source_url` is empty, `about:blank`, or non-http(s) (common before
+        // WebView2 finishes updating `sender.Source()`), pass `url` as source so
+        // `$third-party` tracker rules never falsely fire on first-party assets.
+        let effective_source = if src_host.is_some() { source_url } else { url };
+
+        let Ok(req) = adblock::request::Request::new(url, effective_source, kind.as_filter_type(), "GET") else {
+            return false;
+        };
 
         self.engine.check_network_request(&req).should_block()
     }
@@ -716,7 +1014,7 @@ fn validate_filter_list(text: &str) -> Result<(), String> {
 
 /// Fetches an updated filter list using conditional `If-None-Match` (`ETag`).
 ///
-/// Uses a 12s timeout and a 2 MiB response limit. `304 Not Modified` returns
+/// Uses a 12s timeout and an 8 MiB response limit. `304 Not Modified` returns
 /// [`ListUpdateResult::NotModified`] without rewriting `cache_path`. Validated
 /// updates are persisted atomically to `cache_path`.
 pub fn update_rules_blocking(url: &str, etag: &str, cache_path: &Path) -> Result<ListUpdateResult, String> {
@@ -773,8 +1071,455 @@ pub fn update_rules_blocking(url: &str, etag: &str, cache_path: &Path) -> Result
     Ok(ListUpdateResult::Updated { rules: text, etag: new_etag })
 }
 
+fn parse_composite_etag(raw: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let trimmed = raw.trim();
+    let body = trimmed.strip_prefix("v1|").unwrap_or(trimmed);
+    for pair in body.split(';') {
+        let Some((id, val)) = pair.split_once('=') else {
+            continue;
+        };
+        let id = id.trim();
+        let val = val.trim();
+        if id.is_empty() || val.is_empty() {
+            continue;
+        }
+        if let Ok(decoded) = percent_decode_str(val).decode_utf8() {
+            let clean = decoded.trim();
+            if !clean.is_empty() && clean.len() <= 256 {
+                map.insert(id.to_string(), clean.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn format_composite_etag(entries: &[(String, String)]) -> String {
+    let parts: Vec<String> = entries
+        .iter()
+        .filter(|(id, val)| !id.is_empty() && !val.is_empty())
+        .map(|(id, val)| format!("{id}={}", utf8_percent_encode(val, ETAG_ENCODE_SET)))
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("v1|{}", parts.join(";"))
+    }
+}
+
+fn parse_cached_tier_sections(cache_path: &Path) -> HashMap<String, String> {
+    let mut sections = HashMap::new();
+    let Ok(meta) = fs::metadata(cache_path) else {
+        return sections;
+    };
+    if meta.len() > MAX_MERGED_RULES_BYTES {
+        return sections;
+    }
+    let Ok(content) = fs::read_to_string(cache_path) else {
+        return sections;
+    };
+    let mut current_id: Option<String> = None;
+    let mut buf = String::new();
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix(SOURCE_START_PREFIX)
+            && let Some(id) = rest.strip_suffix(SOURCE_MARKER_SUFFIX)
+        {
+            current_id = Some(id.trim().to_string());
+            buf.clear();
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix(SOURCE_END_PREFIX)
+            && let Some(id) = rest.strip_suffix(SOURCE_MARKER_SUFFIX)
+        {
+            if current_id.as_deref() == Some(id.trim()) && !buf.trim().is_empty() {
+                sections.insert(id.trim().to_string(), std::mem::take(&mut buf));
+            }
+            current_id = None;
+            continue;
+        }
+        if current_id.is_some() {
+            buf.push_str(line);
+            buf.push('\n');
+        }
+    }
+    sections
+}
+
+fn sanitize_merged_list_body(raw: &str) -> String {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut out = String::with_capacity(stripped.len());
+    for line in stripped.lines() {
+        let trimmed = line.trim();
+        // Skip duplicate ABP header lines when concatenating multiple lists.
+        if trimmed.starts_with("[Adblock") && trimmed.ends_with(']') {
+            continue;
+        }
+        // Avoid accidental marker collisions from untrusted comments.
+        if trimmed.starts_with(SOURCE_START_PREFIX) || trimmed.starts_with(SOURCE_END_PREFIX) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn update_sources_blocking(
+    sources: &[(&str, &str)],
+    etag: &str,
+    cache_path: &Path,
+) -> Result<ListUpdateResult, String> {
+    if sources.is_empty() {
+        return Err("no filter list sources configured for tier".into());
+    }
+    for &(_, url) in sources {
+        validate_update_url(url)?;
+    }
+
+    let prev_etags = parse_composite_etag(etag);
+    let cached_sections = parse_cached_tier_sections(cache_path);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .timeout_global(Some(Duration::from_secs(20)))
+        .timeout_connect(Some(Duration::from_secs(6)))
+        .max_redirects(3)
+        .http_status_as_error(false)
+        .user_agent("Gunwale-AdBlock/1.0")
+        .build()
+        .into();
+
+    let mut any_updated = false;
+    let mut succeeded = 0usize;
+    let mut last_err = String::new();
+    let mut merged = String::from("! Gunwale merged public filter lists\n");
+    let mut new_etags: Vec<(String, String)> = Vec::with_capacity(sources.len());
+
+    for &(id, url) in sources {
+        let cached_body = cached_sections.get(id);
+        let prev_tag = prev_etags.get(id);
+
+        let mut req = agent.get(url);
+        // Only send If-None-Match when we have a cached section to preserve on 304.
+        if cached_body.is_some()
+            && let Some(tag) = prev_tag
+        {
+            req = req.header("If-None-Match", tag.as_str());
+        }
+
+        let fetched = (|| -> Result<Option<(String, String)>, String> {
+            let mut res = req.call().map_err(|e| format!("{id}: request failed: {e}"))?;
+            let status = res.status().as_u16();
+            if status == 304 {
+                return Ok(None);
+            }
+            if status != 200 {
+                return Err(format!("{id}: unexpected HTTP status {status}"));
+            }
+            let resp_etag = res
+                .headers()
+                .get("etag")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|v| v.len() <= 256)
+                .unwrap_or("")
+                .to_string();
+            let body = res
+                .body_mut()
+                .with_config()
+                .limit(MAX_LIST_DOWNLOAD_BYTES)
+                .read_to_vec()
+                .map_err(|e| format!("{id}: failed to read body: {e}"))?;
+            let text = String::from_utf8(body).map_err(|e| format!("{id}: invalid UTF-8: {e}"))?;
+            validate_filter_list(&text).map_err(|e| format!("{id}: {e}"))?;
+            Ok(Some((sanitize_merged_list_body(&text), resp_etag)))
+        })();
+
+        match fetched {
+            Ok(None) => {
+                // 304 Not Modified: keep cached section and prior ETag.
+                if let Some(body) = cached_body {
+                    merged.push_str(SOURCE_START_PREFIX);
+                    merged.push_str(id);
+                    merged.push_str(SOURCE_MARKER_SUFFIX);
+                    merged.push('\n');
+                    merged.push_str(body);
+                    if !body.ends_with('\n') {
+                        merged.push('\n');
+                    }
+                    merged.push_str(SOURCE_END_PREFIX);
+                    merged.push_str(id);
+                    merged.push_str(SOURCE_MARKER_SUFFIX);
+                    merged.push('\n');
+                    if let Some(tag) = prev_tag {
+                        new_etags.push((id.to_string(), tag.clone()));
+                    }
+                    succeeded += 1;
+                }
+            }
+            Ok(Some((body, resp_etag))) => {
+                any_updated = true;
+                succeeded += 1;
+                merged.push_str(SOURCE_START_PREFIX);
+                merged.push_str(id);
+                merged.push_str(SOURCE_MARKER_SUFFIX);
+                merged.push('\n');
+                merged.push_str(&body);
+                if !body.ends_with('\n') {
+                    merged.push('\n');
+                }
+                merged.push_str(SOURCE_END_PREFIX);
+                merged.push_str(id);
+                merged.push_str(SOURCE_MARKER_SUFFIX);
+                merged.push('\n');
+                if !resp_etag.is_empty() {
+                    new_etags.push((id.to_string(), resp_etag));
+                }
+            }
+            Err(err) => {
+                last_err = err;
+                if let Some(body) = cached_body {
+                    merged.push_str(SOURCE_START_PREFIX);
+                    merged.push_str(id);
+                    merged.push_str(SOURCE_MARKER_SUFFIX);
+                    merged.push('\n');
+                    merged.push_str(body);
+                    if !body.ends_with('\n') {
+                        merged.push('\n');
+                    }
+                    merged.push_str(SOURCE_END_PREFIX);
+                    merged.push_str(id);
+                    merged.push_str(SOURCE_MARKER_SUFFIX);
+                    merged.push('\n');
+                    if let Some(tag) = prev_tag {
+                        new_etags.push((id.to_string(), tag.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    if succeeded == 0 {
+        return Err(if last_err.is_empty() { "all filter list downloads failed".into() } else { last_err });
+    }
+    if !any_updated {
+        return Ok(ListUpdateResult::NotModified);
+    }
+
+    validate_filter_list(&merged)?;
+    write_bytes_atomic(cache_path, merged.as_bytes()).map_err(|e| format!("failed to save merged filter list: {e}"))?;
+    Ok(ListUpdateResult::Updated { rules: merged, etag: format_composite_etag(&new_etags) })
+}
+
+/// Fetches all public filter list sources for `tier`, merges validated rules cleanly,
+/// and writes them atomically to `cache_path`. Uses composite per-source `ETag`
+/// headers so unchanged lists return [`ListUpdateResult::NotModified`].
+pub fn update_tier_lists_blocking(
+    tier: AdBlockTier,
+    etag: &str,
+    cache_path: &Path,
+) -> Result<ListUpdateResult, String> {
+    let sources: Vec<(&str, &str)> = sources_for_tier(tier).into_iter().map(|s| (s.id, s.url)).collect();
+    update_sources_blocking(&sources, etag, cache_path)
+}
+
+/// Clean destination extracted from an ad/tracker click-redirect URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanRedirectTarget {
+    pub url: String,
+    pub host: String,
+}
+
+const AD_REDIRECT_DOMAINS: &[&str] = &[
+    "ad.doubleclick.net",
+    "adclick.g.doubleclick.net",
+    "doubleclick.net",
+    "googleadservices.com",
+    "pagead2.googlesyndication.com",
+    "clickserve.dartsearch.net",
+    "bat.bing.com",
+    "ojrq.net",
+    "click.linksynergy.com",
+    "anrdoezrs.net",
+    "tkqlhce.com",
+    "dpbolvw.net",
+    "awstrack.me",
+    "ad.atdmt.com",
+    "adsrvr.org",
+    "criteo.com",
+    "outbrain.com",
+    "taboola.com",
+];
+
+const REDIRECT_QUERY_PARAMS: &[&str] = &[
+    "adurl",
+    "ds_dest_url",
+    "murl",
+    "url",
+    "u",
+    "dest",
+    "destination",
+    "redirect",
+    "redirect_url",
+    "target",
+    "q",
+    "r",
+];
+
+fn host_matches_domain(host_lower: &str, domain: &str) -> bool {
+    host_lower == domain
+        || (host_lower.len() > domain.len()
+            && host_lower.as_bytes()[host_lower.len() - domain.len() - 1] == b'.'
+            && host_lower.ends_with(domain))
+}
+
+/// Returns `true` if `host` matches a known ad/tracker click-redirect domain
+/// (exact or subdomain match).
+pub fn is_ad_redirect_domain(host: &str) -> bool {
+    let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    AD_REDIRECT_DOMAINS.iter().any(|&domain| host_matches_domain(&normalized, domain))
+}
+
+/// Returns `true` if `raw_url` is a known ad/tracker click-redirect URL.
+pub fn is_ad_click_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if is_ad_redirect_domain(&lower) {
+        return true;
+    }
+    let path = parsed.path();
+    if matches!(lower.as_str(), "bing.com" | "www.bing.com") && path.starts_with("/aclick") {
+        return true;
+    }
+    if matches!(lower.as_str(), "google.com" | "www.google.com")
+        && (path.starts_with("/aclk") || path.starts_with("/pagead/"))
+    {
+        return true;
+    }
+    false
+}
+
+fn decode_candidate_url(raw: &str) -> Option<Url> {
+    let mut candidate = raw.trim().to_string();
+    if candidate.is_empty() {
+        return None;
+    }
+    // `Url::query_pairs()` already decodes once; only percent-decode further when
+    // the value is still percent-encoded before the scheme separator (e.g. `https%3A%2F%2F`).
+    for _ in 0..2 {
+        let lower = candidate.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            break;
+        }
+        if lower.starts_with("http%") || lower.starts_with("https%") {
+            match percent_decode_str(&candidate).decode_utf8() {
+                Ok(decoded) if decoded != candidate => candidate = decoded.trim().to_string(),
+                _ => break,
+            }
+        } else {
+            break;
+        }
+    }
+    let parsed = Url::parse(&candidate).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+        return None;
+    }
+    Some(parsed)
+}
+
+fn extract_clean_redirect_recursive(parsed: &Url, depth: u8) -> Option<CleanRedirectTarget> {
+    let pairs: Vec<(String, String)> =
+        parsed.query_pairs().map(|(k, v)| (k.to_ascii_lowercase(), v.into_owned())).collect();
+
+    for &param in REDIRECT_QUERY_PARAMS {
+        for (key, val) in &pairs {
+            if key != param {
+                continue;
+            }
+            let Some(dest) = decode_candidate_url(val) else {
+                continue;
+            };
+            let Some(dest_host) = dest.host_str() else {
+                continue;
+            };
+            let normalized_host = dest_host.trim_end_matches('.').to_ascii_lowercase();
+            if is_ad_redirect_domain(&normalized_host) || is_ad_click_url(dest.as_str()) {
+                if depth < 2
+                    && let Some(nested) = extract_clean_redirect_recursive(&dest, depth + 1)
+                {
+                    return Some(nested);
+                }
+                continue;
+            }
+            return Some(CleanRedirectTarget { url: dest.into(), host: normalized_host });
+        }
+    }
+    None
+}
+
+/// Inspects an ad/tracker click-redirect URL and extracts the clean final
+/// `http(s)` destination if present (unwrapping up to 2 nested redirect hops).
+/// Rejects non-HTTP(S) schemes (`javascript:`, `data:`, `file:`, `gunwale:`)
+/// and destinations that are themselves ad redirect domains.
+pub fn extract_clean_redirect_target(raw_url: &str) -> Option<CleanRedirectTarget> {
+    let parsed = Url::parse(raw_url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    extract_clean_redirect_recursive(&parsed, 0)
+}
+
 fn host_of(url: &str) -> Option<String> {
     Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_ascii_lowercase()))
+}
+
+fn normalize_host_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let host = http_host_slice(trimmed).unwrap_or_else(|| {
+        let without_path = trimmed.split(['/', '?', '#']).next().unwrap_or(trimmed);
+        let without_user = without_path.rsplit('@').next().unwrap_or(without_path);
+        if without_user.starts_with('[') {
+            without_user.find(']').map(|i| &without_user[..=i]).unwrap_or(without_user)
+        } else {
+            without_user.split(':').next().unwrap_or(without_user)
+        }
+    });
+    let host = host.trim_end_matches('.');
+    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+        return None;
+    }
+    let bare = if host.len() >= 4 && host.as_bytes()[..4].eq_ignore_ascii_case(b"www.") {
+        &host[4..]
+    } else {
+        host
+    };
+    if bare.is_empty() {
+        return None;
+    }
+    Some(bare.to_ascii_lowercase())
 }
 
 enum FilterBackend {
@@ -798,6 +1543,12 @@ impl FilterBackend {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CachedRuleCount {
+    count: usize,
+    override_stamp: Option<(u64, Option<SystemTime>)>,
+}
+
 /// The blocker used by the browser: matcher + config + per-site pauses +
 /// session counters. Lives on the UI thread (shared via `Rc`).
 ///
@@ -809,8 +1560,10 @@ pub struct AdBlocker {
     blocked_network: Cell<u64>,
     blocked_cosmetic: Cell<u64>,
     paused: RefCell<HashSet<String>>,
+    temp_allowed: RefCell<HashMap<String, Instant>>,
     cache_path: RefCell<Option<PathBuf>>,
     override_rules_path: RefCell<Option<PathBuf>>,
+    cached_rule_count: Cell<Option<CachedRuleCount>>,
     engine: RefCell<Option<FilterBackend>>,
     make: Option<fn() -> Box<dyn ContentFilter>>,
 }
@@ -823,8 +1576,10 @@ impl AdBlocker {
             blocked_network: Cell::new(0),
             blocked_cosmetic: Cell::new(0),
             paused: RefCell::new(HashSet::new()),
+            temp_allowed: RefCell::new(HashMap::new()),
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
+            cached_rule_count: Cell::new(None),
             engine: RefCell::new(None),
             make: None,
         };
@@ -839,8 +1594,10 @@ impl AdBlocker {
             blocked_network: Cell::new(0),
             blocked_cosmetic: Cell::new(0),
             paused: RefCell::new(HashSet::new()),
+            temp_allowed: RefCell::new(HashMap::new()),
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
+            cached_rule_count: Cell::new(None),
             engine: RefCell::new(None),
             make: Some(make),
         };
@@ -857,6 +1614,7 @@ impl AdBlocker {
         self.set_paused_sites(paused_sites);
         if changed {
             *self.engine.borrow_mut() = None;
+            self.cached_rule_count.set(None);
         }
     }
 
@@ -876,6 +1634,7 @@ impl AdBlocker {
         *self.override_rules_path.borrow_mut() = Some(path);
         if changed {
             *self.engine.borrow_mut() = None;
+            self.cached_rule_count.set(None);
         }
     }
 
@@ -886,11 +1645,50 @@ impl AdBlocker {
 
     /// True if `cfg` can produce cosmetic hide selectors without scanning empty engines.
     pub fn has_cosmetic_for(&self, cfg: &AdBlockConfig) -> bool {
-        cfg.enabled && cfg.cosmetic_hiding && (cfg.block_annoyances || has_cosmetic_rules(&cfg.custom_rules))
+        cfg.enabled
+            && cfg.cosmetic_hiding
+            && (cfg.effective_block_annoyances() || has_cosmetic_rules(&cfg.custom_rules))
+    }
+
+    /// Counts active non-comment rules in the active tier plus any on-disk
+    /// override list. Cached cheaply and NEVER initializes `adblock::Engine`.
+    pub fn active_rule_count(&self) -> usize {
+        let cfg = self.config.borrow().clone();
+        if !cfg.enabled {
+            return 0;
+        }
+        let override_path = self.override_rules_path.borrow().clone();
+        let current_stamp = override_path
+            .as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .filter(|m| m.len() <= MAX_MERGED_RULES_BYTES)
+            .map(|m| (m.len(), m.modified().ok()));
+
+        if let Some(cached) = self.cached_rule_count.get()
+            && cached.override_stamp == current_stamp
+        {
+            return cached.count;
+        }
+
+        let mut total = count_builtin_rules_for_config(&cfg);
+        if current_stamp.is_some()
+            && let Some(ref path) = override_path
+            && let Ok(text) = fs::read_to_string(path)
+            && validate_filter_list(&text).is_ok()
+        {
+            total += count_rules_in_str(&text);
+        }
+
+        self.cached_rule_count.set(Some(CachedRuleCount { count: total, override_stamp: current_stamp }));
+        total
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.config.borrow_mut().enabled = enabled;
+        let mut cfg = self.config.borrow_mut();
+        if cfg.enabled != enabled {
+            cfg.enabled = enabled;
+            self.cached_rule_count.set(None);
+        }
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -921,20 +1719,79 @@ impl AdBlocker {
         *self.paused.borrow_mut() = hosts.iter().map(|h| h.trim_start_matches("www.").to_ascii_lowercase()).collect();
     }
 
+    /// Temporarily allows `host` (and its subdomains) for [`TEMP_ALLOW_DURATION`]
+    /// (30s) so `gunwale://error`'s "Allow and open original link this time"
+    /// bypasses blocking during redirects and subresource loads.
+    pub fn allow_once_host(&self, host: &str) {
+        self.allow_once_host_for(host, TEMP_ALLOW_DURATION);
+    }
+
+    fn allow_once_host_for(&self, host: &str, duration: Duration) {
+        let Some(key) = normalize_host_key(host) else {
+            return;
+        };
+        let now = Instant::now();
+        let mut map = self.temp_allowed.borrow_mut();
+        map.retain(|_, exp| *exp > now);
+        map.insert(key, now + duration);
+    }
+
+    /// Returns `true` if `url` (or bare host) is currently within a one-time
+    /// temporary bypass window. Prunes expired entries lazily.
+    pub fn is_temporarily_allowed(&self, url: &str) -> bool {
+        if self.temp_allowed.borrow().is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        let mut map = self.temp_allowed.borrow_mut();
+        map.retain(|_, exp| *exp > now);
+        if map.is_empty() {
+            return false;
+        }
+        let Some(key) = normalize_host_key(url) else {
+            return false;
+        };
+        map.keys().any(|allowed| host_matches_domain(&key, allowed))
+    }
+
     /// Host key used for "Pause blocker on this site" (`www.` is ignored).
     pub fn site_key(page_url: &str) -> Option<String> {
         host_of(page_url)
     }
 
-    /// True when the blocker does nothing on `page_url` (off, or paused there).
+    /// True when the blocker does nothing on `page_url` (off, paused there, or
+    /// within a one-time temporary host bypass window).
     pub fn is_inactive_on(&self, page_url: &str) -> bool {
-        !self.config.borrow().enabled || host_of(page_url).is_some_and(|h| self.paused.borrow().contains(&h))
+        if !self.config.borrow().enabled {
+            return true;
+        }
+        if self.is_temporarily_allowed(page_url) {
+            return true;
+        }
+        let paused = self.paused.borrow();
+        if paused.is_empty() {
+            return false;
+        }
+        let Some(host) = http_host_slice(page_url) else {
+            return false;
+        };
+        let bare = if host.len() >= 4 && host.as_bytes()[..4].eq_ignore_ascii_case(b"www.") {
+            &host[4..]
+        } else {
+            host
+        };
+        let mut buf = [0u8; 256];
+        if let Some(key) = lowercase_into_stack(bare, &mut buf) {
+            return paused.contains(key);
+        }
+        let key = bare.to_ascii_lowercase();
+        paused.contains(&key)
     }
 
     fn read_override_rules(&self) -> Option<String> {
         let path = self.override_rules_path.borrow().clone()?;
         let meta = fs::metadata(&path).ok()?;
-        if meta.len() > MAX_LIST_DOWNLOAD_BYTES {
+        if meta.len() > MAX_MERGED_RULES_BYTES {
             return None;
         }
         let text = fs::read_to_string(&path).ok()?;
@@ -949,7 +1806,7 @@ impl AdBlocker {
         let cfg = self.config.borrow().clone();
         let override_rules = self.read_override_rules();
         let parse_cosmetic = cfg.cosmetic_hiding
-            && (cfg.block_annoyances
+            && (cfg.effective_block_annoyances()
                 || has_cosmetic_rules(&cfg.custom_rules)
                 || override_rules.as_deref().is_some_and(has_cosmetic_rules));
         let cache_path = self.cache_path.borrow().clone();
@@ -1006,7 +1863,7 @@ impl AdBlocker {
     /// Returns true (and counts it) if the request must be blocked.
     /// `source_url` is the page that made the request.
     pub fn check(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
-        if self.is_inactive_on(source_url) {
+        if kind == ResourceType::Document || self.is_inactive_on(source_url) || self.is_temporarily_allowed(url) {
             return false;
         }
         self.ensure_engine();
@@ -1352,5 +2209,294 @@ mod tests {
         assert_eq!(ResourceType::guess_from_url("https://a.com/x/app.min.js?v=2"), ResourceType::Script);
         assert_eq!(ResourceType::guess_from_url("https://a.com/p.gif#x"), ResourceType::Image);
         assert_eq!(ResourceType::guess_from_url("https://a.com/api/data"), ResourceType::Other);
+    }
+
+    #[test]
+    fn http_host_slice_extracts_hosts_without_allocations() {
+        assert_eq!(http_host_slice("https://Example.COM:443/path?q=1#h"), Some("Example.COM"));
+        assert_eq!(http_host_slice("HTTP://user:pass@sub.site.com.:8080/a"), Some("sub.site.com"));
+        assert_eq!(http_host_slice("wss://socket.example.org/ws"), Some("socket.example.org"));
+        assert_eq!(http_host_slice("https://[::1]:8443/api"), Some("[::1]"));
+        assert_eq!(http_host_slice("http://127.0.0.1:3000/"), Some("127.0.0.1"));
+        assert_eq!(http_host_slice("about:blank"), None);
+        assert_eq!(http_host_slice("data:image/png;base64,AA=="), None);
+        assert_eq!(http_host_slice("https:///no-host"), None);
+        assert_eq!(http_host_slice("not a url"), None);
+    }
+
+    #[test]
+    fn tier_serde_defaults_filenames_and_public_catalog() {
+        let def = AdBlockConfig::default();
+        assert_eq!(def.tier, AdBlockTier::Standard);
+
+        let parsed: AdBlockConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.tier, AdBlockTier::Standard);
+        assert_eq!(serde_json::to_string(&AdBlockTier::Compact).unwrap(), "\"compact\"");
+        assert_eq!(serde_json::to_string(&AdBlockTier::Standard).unwrap(), "\"standard\"");
+        assert_eq!(serde_json::to_string(&AdBlockTier::Full).unwrap(), "\"full\"");
+        assert_eq!(serde_json::from_str::<AdBlockTier>("\"compact\"").unwrap(), AdBlockTier::Compact);
+        assert_eq!(serde_json::from_str::<AdBlockTier>("\"standard\"").unwrap(), AdBlockTier::Standard);
+        assert_eq!(serde_json::from_str::<AdBlockTier>("\"full\"").unwrap(), AdBlockTier::Full);
+
+        assert_eq!(tier_snapshot_filename(AdBlockTier::Compact), "adblock-compact.bin");
+        assert_eq!(tier_snapshot_filename(AdBlockTier::Standard), "adblock-standard.bin");
+        assert_eq!(tier_snapshot_filename(AdBlockTier::Full), "adblock-full.bin");
+        assert_eq!(tier_rules_filename(AdBlockTier::Compact), "adblock-compact.txt");
+        assert_eq!(tier_rules_filename(AdBlockTier::Standard), "adblock-standard.txt");
+        assert_eq!(tier_rules_filename(AdBlockTier::Full), "adblock-full.txt");
+
+        assert_eq!(MAX_LIST_DOWNLOAD_BYTES, 8 * 1024 * 1024);
+
+        let compact = sources_for_tier(AdBlockTier::Compact);
+        let standard = sources_for_tier(AdBlockTier::Standard);
+        let full = sources_for_tier(AdBlockTier::Full);
+
+        assert_eq!(compact.len(), 1);
+        assert!(compact[0].url.contains("pgl.yoyo.org"));
+        assert_eq!(standard.len(), 4);
+        assert!(standard.iter().any(|s| s.url == "https://easylist.to/easylist/easylist.txt"));
+        assert!(standard.iter().any(|s| s.url == "https://easylist.to/easylist/easyprivacy.txt"));
+        assert!(standard.iter().any(|s| s.url == "https://ublockorigin.github.io/uAssets/filters/filters.txt"));
+        assert_eq!(full.len(), 6);
+        assert!(full.iter().any(|s| s.url == "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"));
+        assert!(full.iter().any(|s| s.url == "https://secure.fanboy.co.nz/fanboy-annoyance.txt"));
+
+        // Tier change invalidates rule key.
+        let mut other = def.clone();
+        other.tier = AdBlockTier::Full;
+        assert!(def.rule_key_differs(&other));
+    }
+
+    #[test]
+    fn tiers_select_appropriate_rules_blocking_and_cosmetic_hiding() {
+        let compact_cfg = AdBlockConfig { tier: AdBlockTier::Compact, ..AdBlockConfig::default() };
+        let standard_cfg = AdBlockConfig { tier: AdBlockTier::Standard, ..AdBlockConfig::default() };
+        let full_cfg = AdBlockConfig { tier: AdBlockTier::Full, ..AdBlockConfig::default() };
+
+        let compact_rules = rules_for_config(&compact_cfg);
+        let standard_rules = rules_for_config(&standard_cfg);
+        let full_rules = rules_for_config(&full_cfg);
+
+        assert!(count_rules_in_str(&compact_rules) < count_rules_in_str(&standard_rules));
+        assert!(count_rules_in_str(&standard_rules) < count_rules_in_str(&full_rules));
+
+        // Compact blocks core ads & core trackers, skips long-tail trackers and annoyances by default.
+        let e_compact = RuleEngine::from_config(&compact_cfg);
+        assert!(e_compact.should_block("https://ad.doubleclick.net/ddm/ad.js", PAGE, ResourceType::Script));
+        assert!(e_compact.should_block("https://googlesyndication.com/pagead/show.js", PAGE, ResourceType::Script));
+        assert!(e_compact.should_block(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            PAGE,
+            ResourceType::Script
+        ));
+        assert!(e_compact.should_block("https://www.google-analytics.com/analytics.js", PAGE, ResourceType::Script));
+        assert!(!e_compact.should_block("https://consent.cookiebot.com/uc.js", PAGE, ResourceType::Script));
+        assert!(!e_compact.should_block("https://cdn.pendo.io/agent/static/pendo.js", PAGE, ResourceType::Script));
+
+        // Standard blocks full built-in trackers.
+        let e_standard = RuleEngine::from_config(&standard_cfg);
+        assert!(e_standard.should_block("https://cdn.pendo.io/agent/static/pendo.js", PAGE, ResourceType::Script));
+        assert!(!e_standard.should_block("https://consent.cookiebot.com/uc.js", PAGE, ResourceType::Script));
+        assert!(e_standard.cosmetic_css_for("https://site.example/").is_none());
+
+        // Full automatically enables annoyances network + cosmetic hiding even when block_annoyances == false.
+        let e_full = RuleEngine::from_config(&full_cfg);
+        assert!(e_full.cosmetic_enabled());
+        assert!(e_full.should_block("https://consent.cookiebot.com/uc.js", PAGE, ResourceType::Script));
+        let css = e_full.cosmetic_css_for("https://site.example/").expect("Full tier enables cosmetic hiding");
+        assert!(css.contains("[id^=\"google_ads_\"]"));
+        let (elem_css, count) = e_full
+            .cosmetic_rules_for_elements("https://site.example/", &["adsbygoogle".into(), "cookie-banner".into()], &[])
+            .expect("Full tier hides ad & cookie containers");
+        assert!(elem_css.contains(".adsbygoogle"));
+        assert!(elem_css.contains(".cookie-banner"));
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn active_rule_count_stays_lazy_and_includes_override_file() {
+        let blocker = AdBlocker::new(true, &[]);
+        assert!(!blocker.is_initialized());
+
+        let std_count = blocker.active_rule_count();
+        assert!(std_count > 200);
+        assert!(!blocker.is_initialized(), "active_rule_count must NEVER initialize adblock::Engine");
+
+        blocker.configure(&AdBlockConfig { tier: AdBlockTier::Compact, ..AdBlockConfig::default() }, &[]);
+        let compact_count = blocker.active_rule_count();
+        assert!(compact_count < std_count);
+        assert!(!blocker.is_initialized());
+
+        blocker.configure(&AdBlockConfig { tier: AdBlockTier::Full, ..AdBlockConfig::default() }, &[]);
+        let full_count = blocker.active_rule_count();
+        assert!(full_count > std_count);
+        assert!(!blocker.is_initialized());
+
+        let dir = tempfile::tempdir().unwrap();
+        let override_path = dir.path().join(tier_rules_filename(AdBlockTier::Full));
+        fs::write(&override_path, "! extra\n||extra-one.example^\n||extra-two.example^\n").unwrap();
+        blocker.set_override_rules_path(override_path);
+        assert_eq!(blocker.active_rule_count(), full_count + 2);
+        assert!(!blocker.is_initialized(), "override file count must still stay lazy");
+
+        blocker.set_enabled(false);
+        assert_eq!(blocker.active_rule_count(), 0);
+        assert!(!blocker.is_initialized());
+    }
+
+    #[test]
+    fn multi_source_tier_update_merges_and_respects_composite_etag() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let req_lower = req.to_ascii_lowercase();
+                if req.starts_with("GET /list-a ") {
+                    if req_lower.contains("if-none-match: \"etag-a1\"") {
+                        stream
+                            .write_all(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .unwrap();
+                    } else {
+                        let body = "[Adblock Plus 2.0]\n! list A\n||tracker-a.test^$third-party\n";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nETag: \"etag-a1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        stream.write_all(resp.as_bytes()).unwrap();
+                    }
+                } else if req_lower.contains("if-none-match: \"etag-b1\"") {
+                    stream
+                        .write_all(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
+                } else {
+                    let body = "! list B\n||ad-b.test^\n";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"etag-b1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("adblock-standard.txt");
+        let url_a = format!("http://{addr}/list-a");
+        let url_b = format!("http://{addr}/list-b");
+        let sources = [("list-a", url_a.as_str()), ("list-b", url_b.as_str())];
+
+        let etag = match update_sources_blocking(&sources, "", &cache).unwrap() {
+            ListUpdateResult::Updated { rules, etag } => {
+                assert!(rules.contains("||tracker-a.test^$third-party"));
+                assert!(rules.contains("||ad-b.test^"));
+                assert!(!etag.is_empty());
+                etag
+            }
+            ListUpdateResult::NotModified => panic!("expected merged update"),
+        };
+
+        // Second call with composite etag receives 304 for both lists -> NotModified.
+        assert_eq!(update_sources_blocking(&sources, &etag, &cache).unwrap(), ListUpdateResult::NotModified);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn clean_redirect_extractor_handles_real_ad_clicks_nested_hops_and_rejects_unsafe() {
+        // Domain & click URL detection.
+        assert!(is_ad_redirect_domain("ad.doubleclick.net"));
+        assert!(is_ad_redirect_domain("ADCLICK.G.DOUBLECLICK.NET."));
+        assert!(is_ad_redirect_domain("sub.googleadservices.com"));
+        assert!(is_ad_redirect_domain("click.linksynergy.com"));
+        assert!(is_ad_redirect_domain("taboola.com"));
+        assert!(!is_ad_redirect_domain("notdoubleclick.net"));
+        assert!(!is_ad_redirect_domain("www.mozilla.org"));
+
+        assert!(is_ad_click_url("https://ad.doubleclick.net/searchads/link/click?lid=1&ds_dest_url=https%3A%2F%2Fexample.com"));
+        assert!(is_ad_click_url("https://www.google.com/aclk?sa=l&adurl=https%3A%2F%2Fexample.com"));
+        assert!(is_ad_click_url("https://google.com/pagead/aclk?adurl=https%3A%2F%2Fexample.com"));
+        assert!(is_ad_click_url("https://www.bing.com/aclick?ld=e8&u=https%3A%2F%2Fexample.com"));
+        assert!(!is_ad_click_url("https://www.google.com/search?q=rust"));
+        assert!(!is_ad_click_url("https://www.bing.com/search?q=rust"));
+
+        // Realistic DoubleClick Search Ads redirect with ds_dest_url.
+        let dc_url = "https://ad.doubleclick.net/searchads/link/click?lid=437000789&ds_s_kwgid=587000012&ds_dest_url=https%3A%2F%2Fshop.example.org%2Fitem%3Fid%3D42%26ref%3Dtop";
+        let dc_target = extract_clean_redirect_target(dc_url).expect("should extract ds_dest_url");
+        assert_eq!(dc_target.url, "https://shop.example.org/item?id=42&ref=top");
+        assert_eq!(dc_target.host, "shop.example.org");
+
+        // Realistic Google Ad Services redirect with adurl.
+        let gads_url = "https://www.googleadservices.com/pagead/aclk?sa=L&ai=DChcSEwi&ohost=www.google.com&adurl=https%3A%2F%2Fwww.mozilla.org%2Ffirefox%2F";
+        let gads_target = extract_clean_redirect_target(gads_url).expect("should extract adurl");
+        assert_eq!(gads_target.url, "https://www.mozilla.org/firefox/");
+        assert_eq!(gads_target.host, "www.mozilla.org");
+
+        // Nested 2-hop redirect: googleadservices -> ad.doubleclick.net -> clean site.
+        let inner = "https://ad.doubleclick.net/searchads/link/click?ds_dest_url=https%3A%2F%2Fwww.rust-lang.org%2Flearn";
+        let nested = format!(
+            "https://www.googleadservices.com/pagead/aclk?sa=L&adurl={}",
+            utf8_percent_encode(inner, percent_encoding::NON_ALPHANUMERIC)
+        );
+        let nested_target = extract_clean_redirect_target(&nested).expect("should unwrap nested ad redirect");
+        assert_eq!(nested_target.url, "https://www.rust-lang.org/learn");
+        assert_eq!(nested_target.host, "www.rust-lang.org");
+
+        // Double-percent-encoded destination.
+        let double_enc = "https://ad.doubleclick.net/click?ds_dest_url=https%253A%252F%252Fdocs.rs%252Furl";
+        let de_target = extract_clean_redirect_target(double_enc).expect("should decode double-encoded URL");
+        assert_eq!(de_target.url, "https://docs.rs/url");
+        assert_eq!(de_target.host, "docs.rs");
+
+        // Rejects unsafe schemes and ad-domain-only destinations.
+        for bad in [
+            "https://ad.doubleclick.net/click?adurl=javascript%3Aalert(1)",
+            "https://ad.doubleclick.net/click?adurl=data%3Atext%2Fhtml%2C%3Cscript%3E",
+            "https://ad.doubleclick.net/click?adurl=file%3A%2F%2F%2Fetc%2Fpasswd",
+            "https://ad.doubleclick.net/click?adurl=gunwale%3A%2F%2Fsettings",
+            "https://googleadservices.com/pagead/aclk?adurl=https%3A%2F%2Fad.doubleclick.net%2Fdeadend",
+            "https://ad.doubleclick.net/click?foo=bar",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(extract_clean_redirect_target(bad), None, "must reject {bad}");
+        }
+    }
+
+    #[test]
+    fn allow_once_host_temporarily_bypasses_and_expires() {
+        let blocker = AdBlocker::new(true, &[]);
+        let ad_url = "https://ad.doubleclick.net/ddm/ad.js";
+        assert!(!blocker.is_temporarily_allowed(ad_url));
+
+        // Calling allow_once_host stays lazy.
+        blocker.allow_once_host("WWW.Ad.Doubleclick.Net.");
+        assert!(!blocker.is_initialized(), "allow_once_host must stay lazy");
+        assert!(blocker.is_temporarily_allowed(ad_url));
+        assert!(blocker.is_temporarily_allowed("https://sub.ad.doubleclick.net/pixel"));
+        assert!(!blocker.is_temporarily_allowed("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"));
+
+        // Respected by is_inactive_on and check (both as source_url and target url).
+        assert!(blocker.is_inactive_on("https://ad.doubleclick.net/searchads/link/click"));
+        assert!(!blocker.check(ad_url, PAGE, ResourceType::Script), "temporarily allowed host must bypass check");
+        assert!(
+            !blocker.check("https://static.hotjar.com/c/hotjar-1.js", "https://ad.doubleclick.net/landing", ResourceType::Script),
+            "subresources on temporarily allowed page must be allowed"
+        );
+        // Unrelated ad host is still blocked.
+        assert!(blocker.check(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            PAGE,
+            ResourceType::Script
+        ));
+
+        // Short expiry prunes cleanly and resumes blocking.
+        let b2 = AdBlocker::new(true, &[]);
+        b2.allow_once_host_for("ad.doubleclick.net", Duration::from_millis(15));
+        assert!(b2.is_temporarily_allowed(ad_url));
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(!b2.is_temporarily_allowed(ad_url));
+        assert!(b2.check(ad_url, PAGE, ResourceType::Script));
     }
 }

@@ -194,6 +194,12 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> We
     builder.with_related_view(chrome.webview())
 }
 
+pub fn open_devtools(view: &WebView) {
+    if let Some(insp) = view.webview().inspector() {
+        webkit2gtk::WebInspectorExt::show(&insp);
+    }
+}
+
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;
     let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
@@ -341,6 +347,20 @@ pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
     dialog.close();
     chosen
 }
+
+pub fn window_hwnd_raw(_window: &Window) -> isize {
+    0
+}
+
+pub fn pick_save_file_off_thread(
+    _hwnd_raw: isize,
+    _default_dir: Option<PathBuf>,
+    _suggested_name: String,
+) -> Option<PathBuf> {
+    None
+}
+
+pub fn complete_blob_download(_token: u64, _chosen_path: Option<PathBuf>) {}
 
 /// Open a native GTK save-file dialog parented to `window`.
 pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
@@ -758,18 +778,47 @@ impl Engine {
             false
         });
 
-        // HTTPS-Only fallback detection on TLS or connection errors.
+        // HTTPS-Only fallback detection and native error page on TLS or load errors.
         let signal = Rc::clone(&hooks.signal);
         wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, _| {
             if failing_uri.starts_with("https://") {
                 signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+                signal(TabSignal::NavigationFailed {
+                    url: failing_uri.to_string(),
+                    code: "ERR_CERT_AUTHORITY_INVALID".to_string(),
+                });
+                return true;
             }
             false
         });
         let signal = Rc::clone(&hooks.signal);
-        wv.connect_load_failed(move |_, _, failing_uri, _| {
-            if failing_uri.starts_with("https://") {
-                signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+        wv.connect_load_failed(move |_, _, failing_uri, err| {
+            if failing_uri.starts_with("http://") || failing_uri.starts_with("https://") {
+                let msg = err.message().to_ascii_lowercase();
+                if msg.contains("cancel") {
+                    return false;
+                }
+                if failing_uri.starts_with("https://") {
+                    signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+                }
+                let code = if msg.contains("resolve") || msg.contains("dns") {
+                    "ERR_NAME_NOT_RESOLVED"
+                } else if msg.contains("timed out") || msg.contains("timeout") {
+                    "ERR_CONNECTION_TIMED_OUT"
+                } else if msg.contains("refused") || msg.contains("connect") {
+                    "ERR_CONNECTION_REFUSED"
+                } else if msg.contains("network") || msg.contains("unreachable") {
+                    "ERR_INTERNET_DISCONNECTED"
+                } else if msg.contains("tls") || msg.contains("ssl") || msg.contains("cert") {
+                    "ERR_CERT_AUTHORITY_INVALID"
+                } else {
+                    "ERR_FAILED"
+                };
+                signal(TabSignal::NavigationFailed {
+                    url: failing_uri.to_string(),
+                    code: code.to_string(),
+                });
+                return true;
             }
             false
         });

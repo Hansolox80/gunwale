@@ -334,11 +334,24 @@ Section "Uninstall"
   ; Remove Add/Remove Programs entry
   DeleteRegKey SHCTX "${UNINST_KEY}"
 
-  ; Optionally remove user data; default to No so silent/default uninstalls preserve user profiles.
+  ; Optionally remove user data; honor /REMOVE_DATA=1 or /REMOVE_DATA=0 from in-app uninstaller.
+  ; Default to interactive prompt (or keep data when silent) when /REMOVE_DATA= is not specified.
   ; Switch shell context to current user so AllUsers uninstalls never target ProgramData.
-  IfSilent skip_userdata_prompt
   SetShellVarContext current
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
+  ClearErrors
+  ${un.GetParameters} $0
+  ${un.GetOptions} "$0" "/REMOVE_DATA=" $1
+  ${If} ${Errors}
+    IfSilent restore_context
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
+  ${ElseIf} $1 == "1"
+    Goto remove_userdata
+  ${ElseIf} $1 == "0"
+    Goto restore_context
+  ${Else}
+    IfSilent restore_context
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
+  ${EndIf}
   remove_userdata:
     RMDir /r "$APPDATA\Gunwale Project"
     RMDir /r "$LOCALAPPDATA\Gunwale Project"

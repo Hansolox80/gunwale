@@ -15,10 +15,10 @@ use serde_json::Value;
 use crate::branding;
 use crate::protocol::InternalPage;
 
-/// `(language code, display name, embedded JSON)`.
+/// `(language code, display name, embedded minified JSON)`.
 pub const LOCALES: &[(&str, &str, &str)] = &[
-    ("en", "English", include_str!("../ui/locales/en.json")),
-    ("pt-BR", "Português (Brasil)", include_str!("../ui/locales/pt-BR.json")),
+    ("en", "English", include_str!(concat!(env!("OUT_DIR"), "/min/ui/locales/en.json"))),
+    ("pt-BR", "Português (Brasil)", include_str!(concat!(env!("OUT_DIR"), "/min/ui/locales/pt-BR.json"))),
 ];
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -86,6 +86,9 @@ pub fn meta_json(lang: &str) -> Value {
         "appName": branding::APP_NAME,
         "scheme": branding::PROTOCOL_SCHEME,
         "version": branding::APP_VERSION,
+        "displayVersion": branding::display_version(),
+        "codename": branding::CODENAME,
+        "channel": branding::channel_name(),
         "license": branding::LICENSE,
         "repository": branding::REPOSITORY_URL,
         "releasesUrl": branding::releases_page_url(),
@@ -101,11 +104,119 @@ pub fn meta_json(lang: &str) -> Value {
             "bookmarks": InternalPage::Bookmarks.load_url(),
             "downloads": InternalPage::Downloads.load_url(),
             "about": InternalPage::About.load_url(),
+            "error": InternalPage::Error.load_url(),
+            "stats": InternalPage::Stats.load_url(),
         },
     })
 }
 
-/// JavaScript served at `/i18n.js` to every internal page.
+/// Partition bucket for `/i18n.js` caching and live locale broadcasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum PageBucket {
+    Chrome = 0,
+    Overlay = 1,
+    About = 2,
+    Welcome = 3,
+    History = 4,
+    Bookmarks = 5,
+    Downloads = 6,
+    Passwords = 7,
+    HttpsWarning = 8,
+    NotFound = 9,
+    ErrorPage = 10,
+    Stats = 11,
+    Full = 12,
+}
+
+impl PageBucket {
+    const COUNT: usize = 13;
+
+    fn of(page: Option<InternalPage>) -> Self {
+        match page {
+            Some(InternalPage::Chrome) => Self::Chrome,
+            Some(InternalPage::Overlay) => Self::Overlay,
+            Some(InternalPage::About) => Self::About,
+            Some(InternalPage::Welcome) => Self::Welcome,
+            Some(InternalPage::History) => Self::History,
+            Some(InternalPage::Bookmarks) => Self::Bookmarks,
+            Some(InternalPage::Downloads) => Self::Downloads,
+            Some(InternalPage::Passwords) => Self::Passwords,
+            Some(InternalPage::HttpsWarning) => Self::HttpsWarning,
+            Some(InternalPage::Error) => Self::ErrorPage,
+            Some(InternalPage::Stats) => Self::Stats,
+            None => Self::NotFound,
+            Some(InternalPage::Settings | InternalPage::NewTab) => Self::Full,
+        }
+    }
+
+    fn namespaces(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Chrome => Some(&["chrome", "newtab", "tabs", "contextMenu"]),
+            Self::Overlay => Some(&["chrome", "overlay", "tabs", "contextMenu", "loginPopup", "downloads"]),
+            Self::About => Some(&["about"]),
+            Self::Welcome => Some(&["welcome", "settings"]),
+            Self::History => Some(&["history", "pages"]),
+            Self::Bookmarks => Some(&["bookmarks", "pages"]),
+            Self::Downloads => Some(&["downloads", "pages"]),
+            Self::Passwords => Some(&["modal", "pages", "passwords", "settings"]),
+            Self::HttpsWarning => Some(&["httpsWarning"]),
+            Self::NotFound => Some(&["notFound"]),
+            Self::ErrorPage => Some(&["errorPage"]),
+            Self::Stats => Some(&["stats", "pages"]),
+            Self::Full => None,
+        }
+    }
+}
+
+fn lang_index(lang: &str) -> usize {
+    let norm = normalize_language(lang);
+    LOCALES.iter().position(|(code, ..)| *code == norm).unwrap_or(0)
+}
+
+/// Partitioned locale JSON object for `page`, avoiding shipping large unused
+/// namespaces (like `settings`) to the top bar, overlay, and lightweight pages.
+pub fn locale_for_page(lang: &str, page: Option<InternalPage>) -> Value {
+    let full = locale(lang);
+    let Some(keys) = PageBucket::of(page).namespaces() else {
+        return full.clone();
+    };
+    let mut map = serde_json::Map::with_capacity(keys.len());
+    if let Some(obj) = full.as_object() {
+        for &k in keys {
+            if let Some(v) = obj.get(k) {
+                map.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    Value::Object(map)
+}
+
+/// Lazily cached `/i18n.js` payload for `(lang, page)` — zero heap allocations
+/// per request after the first load of each `(lang, page)` bucket.
+pub fn script_for_page(lang: &str, page: Option<InternalPage>) -> &'static str {
+    static CACHE: OnceLock<Box<[OnceLock<String>]>> = OnceLock::new();
+    let slots = CACHE.get_or_init(|| {
+        (0..LOCALES.len() * PageBucket::COUNT)
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    });
+    let l_idx = lang_index(lang);
+    let b_idx = PageBucket::of(page) as usize;
+    let idx = l_idx * PageBucket::COUNT + b_idx;
+    match slots.get(idx) {
+        Some(slot) => slot.get_or_init(|| {
+            let norm = LOCALES.get(l_idx).map_or(DEFAULT_LANGUAGE, |(code, ..)| *code);
+            let strings = locale_for_page(norm, page);
+            let meta = meta_json(norm);
+            format!("window.MB_I18N={strings};window.MB_META={meta};")
+        }),
+        None => "window.MB_I18N={};window.MB_META={};",
+    }
+}
+
+/// JavaScript served at `/i18n.js` with the full locale dictionary.
 pub fn script(lang: &str) -> String {
     let lang = normalize_language(lang);
     format!("window.MB_I18N = {};\nwindow.MB_META = {};\n", locale(lang), meta_json(lang))
@@ -180,5 +291,42 @@ mod tests {
             assert!(script(code).contains(branding::APP_NAME));
             assert!(!script(code).contains("{app}"));
         }
+    }
+
+    #[test]
+    fn chrome_i18n_script_is_partitioned_compact_and_cached() {
+        let chrome_obj = locale_for_page("en", Some(InternalPage::Chrome));
+        assert!(chrome_obj.get("chrome").is_some());
+        assert!(chrome_obj.get("newtab").is_some());
+        assert!(chrome_obj.get("tabs").is_some());
+        assert!(chrome_obj.get("settings").is_none(), "chrome must never load the settings dictionary");
+
+        let js = script_for_page("en", Some(InternalPage::Chrome));
+        let i18n_part = js.split(";window.MB_META=").next().unwrap();
+        assert!(i18n_part.contains("\"chrome\":{"));
+        assert!(i18n_part.contains("\"newtab\":{"));
+        assert!(i18n_part.contains("\"tabs\":{"));
+        assert!(!i18n_part.contains("\"settings\":{"), "chrome /i18n.js must never embed the settings dictionary");
+        assert!(
+            js.len() < 12 * 1024,
+            "chrome /i18n.js should stay under 12 KB, got {} bytes",
+            js.len()
+        );
+        // Repeated lookups hit the OnceLock cache (exact same static pointer).
+        let js2 = script_for_page("en", Some(InternalPage::Chrome));
+        assert_eq!(js.as_ptr(), js2.as_ptr());
+
+        // Meta carries dynamic branding fields.
+        let meta = meta_json("en");
+        assert_eq!(meta["displayVersion"], branding::display_version());
+        assert_eq!(meta["codename"], branding::CODENAME);
+        assert_eq!(meta["channel"], branding::channel_name());
+
+        // Settings still gets full dictionary; About only gets about namespace.
+        let about_obj = locale_for_page("en", Some(InternalPage::About));
+        assert!(about_obj.get("about").is_some());
+        assert!(about_obj.get("settings").is_none());
+        let settings_js = script_for_page("en", Some(InternalPage::Settings));
+        assert!(settings_js.contains("\"settings\":{"));
     }
 }

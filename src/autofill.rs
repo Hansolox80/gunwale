@@ -10,12 +10,16 @@
 //!   equality and **never** matches an `https://` credential onto an `http://`
 //!   page (preventing protocol-downgrade credential theft).
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// Allowed clipboard auto-clear timeouts in seconds (`0` disables clearing).
 pub const ALLOWED_CLIPBOARD_CLEAR_SECS: [u32; 4] = [0, 15, 30, 60];
 pub const DEFAULT_CLIPBOARD_CLEAR_SECS: u32 = 30;
+/// Maximum number of "never save passwords for this site" origins persisted.
+pub const MAX_NEVER_SAVE_ORIGINS: usize = 500;
 
 /// User autofill preferences persisted inside `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,9 @@ pub struct AutofillPrefs {
     /// Seconds before sensitive values copied from the vault are cleared from
     /// the clipboard (`0 | 15 | 30 | 60`).
     pub clipboard_clear_secs: u32,
+    /// Canonical Web Origins where the user opted to never offer saving passwords.
+    #[serde(default)]
+    pub never_save_origins: Vec<String>,
 }
 
 impl Default for AutofillPrefs {
@@ -46,6 +53,7 @@ impl Default for AutofillPrefs {
             documents_enabled: false,
             fill_only_on_click: true,
             clipboard_clear_secs: DEFAULT_CLIPBOARD_CLEAR_SECS,
+            never_save_origins: Vec::new(),
         }
     }
 }
@@ -56,6 +64,19 @@ impl AutofillPrefs {
         if !ALLOWED_CLIPBOARD_CLEAR_SECS.contains(&self.clipboard_clear_secs) {
             self.clipboard_clear_secs = DEFAULT_CLIPBOARD_CLEAR_SECS;
         }
+        let mut seen = HashSet::new();
+        let mut clean = Vec::with_capacity(self.never_save_origins.len().min(MAX_NEVER_SAVE_ORIGINS));
+        for raw in &self.never_save_origins {
+            if clean.len() >= MAX_NEVER_SAVE_ORIGINS {
+                break;
+            }
+            if let Some(origin) = normalize_origin(raw)
+                && seen.insert(origin.clone())
+            {
+                clean.push(origin);
+            }
+        }
+        self.never_save_origins = clean;
     }
 }
 
@@ -110,6 +131,368 @@ pub fn origin_matches(stored: &str, page_url: &str) -> bool {
     stored_origin == page_origin
 }
 
+/// Pure classifier that decides whether a form/input context is a real login
+/// or signup flow rather than a search bar, comment box, chat input, filter,
+/// or newsletter signup.
+///
+/// Rules:
+/// - Any search input (`is_search_input == true`) is unconditionally rejected.
+/// - A visible password field or explicit auth `autocomplete` (`current-password`,
+///   `new-password`, `username`) is accepted immediately.
+/// - Multi-step email/username login forms (no password field rendered yet)
+///   are accepted only when `form_hint` (form action + submit button text)
+///   contains no search/comment/chat/newsletter/subscribe/filter terms AND
+///   explicitly indicates authentication intent.
+pub fn is_likely_login_context(
+    has_password_field: bool,
+    has_auth_autocomplete: bool,
+    form_hint: &str,
+    is_search_input: bool,
+) -> bool {
+    if is_search_input {
+        return false;
+    }
+    if has_password_field || has_auth_autocomplete {
+        return true;
+    }
+
+    let hint = form_hint.trim().to_lowercase();
+    if hint.is_empty() {
+        return false;
+    }
+
+    const REJECT_TERMS: &[&str] = &[
+        "search",
+        "pesquis",
+        "buscar",
+        "comment",
+        "coment",
+        "chat",
+        "newsletter",
+        "subscribe",
+        "unsubscribe",
+        "filter",
+        "filtro",
+    ];
+    if REJECT_TERMS.iter().any(|term| hint.contains(term)) {
+        return false;
+    }
+
+    const AUTH_TERMS: &[&str] = &[
+        "login",
+        "log in",
+        "log-in",
+        "sign in",
+        "signin",
+        "sign-in",
+        "entrar",
+        "acessar",
+        "fazer login",
+        "iniciar sessão",
+        "iniciar sessao",
+        "/auth",
+        "authenticate",
+    ];
+    AUTH_TERMS.iter().any(|term| hint.contains(term))
+}
+
+/// Build the document-start initialization script that detects real login and
+/// signup forms on website tabs without polling or `MutationObserver` overhead.
+///
+/// Security posture mirrors `shortcut_script` in `webview.rs`:
+/// - Sealed IIFE capturing `TOKEN`, native `postMessage`, and `JSON.stringify`
+///   at document start so later page scripts cannot intercept or spoof events.
+/// - Immediately exits in popup windows (`window.opener`).
+/// - Strictly rejects search, filter, comment, chat, and newsletter inputs
+///   when no visible password field is present.
+pub fn build_login_detector_script(token: &str) -> String {
+    let token_literal = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(function () {{
+  "use strict";
+  if (window.opener) return;
+  var TOKEN = {token_literal};
+  var stringify = JSON.stringify;
+  var send = null;
+  try {{
+    var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+    if (h && typeof h.postMessage === "function") {{
+      send = h.postMessage.bind(h);
+    }} else if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {{
+      send = window.chrome.webview.postMessage.bind(window.chrome.webview);
+    }}
+  }} catch (_) {{}}
+  if (!send) return;
+
+  var AUTH_AC_RE = /\b(current-password|new-password|username)\b/i;
+  var NOISE_RE = /\b(search|pesquis\w*|buscar|busca|comment\w*|coment\w*|chat|newsletter|subscrib\w*|unsubscrib\w*|filter|filtro)\b/i;
+  var AUTH_HINT_RE = /(login|log[\s-]?in|sign[\s-]?in|signin|entrar|acessar|fazer login|iniciar sess[aã]o|\/auth\b|authenticate)/i;
+
+  var formReported = false;
+  var lastFocusAt = 0;
+  var lastSubmitSig = "";
+  var lastSubmitAt = 0;
+
+  function pageOrigin() {{
+    try {{
+      var proto = window.location && window.location.protocol;
+      if (proto !== "http:" && proto !== "https:") return null;
+      var origin = window.location.origin;
+      if (!origin || origin === "null") return null;
+      return origin;
+    }} catch (_) {{
+      return null;
+    }}
+  }}
+
+  function emit(payload) {{
+    try {{
+      send(stringify(payload));
+    }} catch (_) {{}}
+  }}
+
+  function isVisible(el) {{
+    if (!el || el.disabled) return false;
+    var type = (el.getAttribute && (el.getAttribute("type") || "text").toLowerCase()) || "";
+    if (type === "hidden") return false;
+    try {{
+      var style = window.getComputedStyle(el);
+      if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) {{
+        return false;
+      }}
+    }} catch (_) {{}}
+    return el.offsetWidth > 0 || el.offsetHeight > 0 || (el.getClientRects && el.getClientRects().length > 0);
+  }}
+
+  function hasAuthAutocomplete(el) {{
+    if (!el || !el.getAttribute) return false;
+    var ac = (el.getAttribute("autocomplete") || "").toLowerCase();
+    return AUTH_AC_RE.test(ac);
+  }}
+
+  function isSearchOrNoiseInput(el) {{
+    if (!el || !el.tagName || el.tagName.toLowerCase() !== "input") return true;
+    var type = (el.getAttribute("type") || "text").toLowerCase();
+    if (
+      type === "search" || type === "hidden" || type === "checkbox" ||
+      type === "radio" || type === "submit" || type === "button" ||
+      type === "reset" || type === "file" || type === "range" ||
+      type === "color" || type === "date" || type === "image"
+    ) {{
+      return true;
+    }}
+    var role = (el.getAttribute("role") || "").toLowerCase();
+    if (role === "search" || role === "searchbox" || role === "combobox") return true;
+    if (el.closest && el.closest('[role="search"], form[role="search"], search')) return true;
+    if (type === "password" || hasAuthAutocomplete(el)) return false;
+    var meta = [
+      el.name || "",
+      el.id || "",
+      el.placeholder || "",
+      el.getAttribute("aria-label") || ""
+    ].join(" ");
+    return NOISE_RE.test(meta);
+  }}
+
+  function isCredentialField(el) {{
+    if (!el || !el.tagName || el.tagName.toLowerCase() !== "input") return false;
+    if (!isVisible(el)) return false;
+    if (isSearchOrNoiseInput(el)) return false;
+    var type = (el.getAttribute("type") || "text").toLowerCase();
+    return type === "password" || type === "email" || type === "text" || type === "tel" || hasAuthAutocomplete(el);
+  }}
+
+  function findContainer(el) {{
+    if (!el) return null;
+    if (el.form) return el.form;
+    if (el.closest) {{
+      var form = el.closest("form");
+      if (form) return form;
+    }}
+    var node = el.parentElement;
+    for (var depth = 0; node && depth < 4; depth++, node = node.parentElement) {{
+      if (node.querySelector && node.querySelector('input[type="password"]')) {{
+        return node;
+      }}
+      if (node === document.body) break;
+    }}
+    return el.parentElement || null;
+  }}
+
+  function formHintText(container) {{
+    if (!container) return "";
+    var parts = [];
+    if (container.getAttribute) {{
+      parts.push(container.getAttribute("action") || "");
+      parts.push(container.id || "");
+      parts.push(container.getAttribute("aria-label") || "");
+    }}
+    if (container.querySelectorAll) {{
+      var btns = container.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]');
+      for (var i = 0; i < btns.length && i < 6; i++) {{
+        var b = btns[i];
+        if (!isVisible(b)) continue;
+        parts.push((b.value || b.textContent || "").trim().slice(0, 64));
+      }}
+    }}
+    return parts.join(" ").toLowerCase();
+  }}
+
+  function containerHasVisiblePassword(container) {{
+    if (!container || !container.querySelectorAll) return false;
+    var pws = container.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < pws.length; i++) {{
+      if (isVisible(pws[i])) return true;
+    }}
+    return false;
+  }}
+
+  function isRealLoginContainer(container, focusedInput) {{
+    if (!container) return false;
+    var role = container.getAttribute ? (container.getAttribute("role") || "").toLowerCase() : "";
+    if (role === "search") return false;
+    if (focusedInput && isSearchOrNoiseInput(focusedInput)) return false;
+
+    var hasPassword = containerHasVisiblePassword(container);
+    var hasAuthAc = false;
+    var hasCandidateText = false;
+    if (container.querySelectorAll) {{
+      var inputs = container.querySelectorAll("input");
+      for (var i = 0; i < inputs.length; i++) {{
+        var inp = inputs[i];
+        if (!isVisible(inp)) continue;
+        if (isSearchOrNoiseInput(inp)) continue;
+        if (hasAuthAutocomplete(inp)) hasAuthAc = true;
+        var t = (inp.getAttribute("type") || "text").toLowerCase();
+        if (t === "email" || t === "text" || t === "tel") hasCandidateText = true;
+      }}
+    }}
+
+    if (hasPassword || hasAuthAc) return true;
+    if (!hasCandidateText) return false;
+
+    var hint = formHintText(container);
+    if (!hint || NOISE_RE.test(hint)) return false;
+    return AUTH_HINT_RE.test(hint);
+  }}
+
+  function reportFormOnce() {{
+    if (formReported) return;
+    var origin = pageOrigin();
+    if (!origin) return;
+    formReported = true;
+    emit({{ cmd: "loginEvent", token: TOKEN, kind: "formDetected", origin: origin }});
+  }}
+
+  function scanForLoginForm() {{
+    if (formReported) return;
+    var pws = document.querySelectorAll('input[type="password"]');
+    for (var i = 0; i < pws.length; i++) {{
+      if (isVisible(pws[i])) {{
+        reportFormOnce();
+        return;
+      }}
+    }}
+    var authInputs = document.querySelectorAll('input[autocomplete]');
+    for (var j = 0; j < authInputs.length; j++) {{
+      var el = authInputs[j];
+      if (isVisible(el) && !isSearchOrNoiseInput(el) && hasAuthAutocomplete(el)) {{
+        reportFormOnce();
+        return;
+      }}
+    }}
+  }}
+
+  function extractAndEmitSubmission(container) {{
+    if (!container || !container.querySelectorAll) return;
+    var origin = pageOrigin();
+    if (!origin) return;
+
+    var pws = container.querySelectorAll('input[type="password"]');
+    var password = "";
+    var pwEl = null;
+    for (var i = 0; i < pws.length; i++) {{
+      if (isVisible(pws[i]) && pws[i].value && pws[i].value.length > 0) {{
+        pwEl = pws[i];
+        password = pws[i].value;
+        break;
+      }}
+    }}
+    if (!password) return;
+
+    var username = "";
+    var inputs = container.querySelectorAll("input");
+    for (var j = 0; j < inputs.length; j++) {{
+      var inp = inputs[j];
+      if (inp === pwEl) break;
+      if (!isVisible(inp) || isSearchOrNoiseInput(inp)) continue;
+      var t = (inp.getAttribute("type") || "text").toLowerCase();
+      if (t === "password") continue;
+      var val = (inp.value || "").trim();
+      if (!val) continue;
+      var ac = (inp.getAttribute("autocomplete") || "").toLowerCase();
+      if (ac.indexOf("username") !== -1 || t === "email") {{
+        username = val;
+        break;
+      }}
+      username = val;
+    }}
+
+    var now = Date.now();
+    var sig = origin + "\u0000" + username + "\u0000" + password;
+    if (sig === lastSubmitSig && now - lastSubmitAt < 1500) return;
+    lastSubmitSig = sig;
+    lastSubmitAt = now;
+
+    emit({{
+      cmd: "loginEvent",
+      token: TOKEN,
+      kind: "submitted",
+      origin: origin,
+      username: username,
+      password: password
+    }});
+  }}
+
+  if (document.readyState === "loading") {{
+    document.addEventListener("DOMContentLoaded", scanForLoginForm, {{ passive: true, once: true }});
+  }} else {{
+    scanForLoginForm();
+  }}
+
+  document.addEventListener("focusin", function (e) {{
+    if (!e.isTrusted) return;
+    var el = e.target;
+    if (!isCredentialField(el)) return;
+    var container = findContainer(el);
+    if (!isRealLoginContainer(container, el)) return;
+    reportFormOnce();
+    var now = Date.now();
+    if (now - lastFocusAt < 400) return;
+    var origin = pageOrigin();
+    if (!origin) return;
+    lastFocusAt = now;
+    emit({{ cmd: "loginEvent", token: TOKEN, kind: "fieldFocused", origin: origin }});
+  }}, {{ capture: true, passive: true }});
+
+  document.addEventListener("submit", function (e) {{
+    var form = e.target;
+    if (!isRealLoginContainer(form, null)) return;
+    extractAndEmitSubmission(form);
+  }}, {{ capture: true, passive: true }});
+
+  document.addEventListener("click", function (e) {{
+    if (!e.isTrusted || !e.target || !e.target.closest) return;
+    var btn = e.target.closest('button, input[type="submit"], input[type="button"], [role="button"]');
+    if (!btn) return;
+    var container = findContainer(btn);
+    if (!containerHasVisiblePassword(container)) return;
+    extractAndEmitSubmission(container);
+  }}, {{ capture: true, passive: true }});
+}})();"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +507,7 @@ mod tests {
         assert!(!prefs.documents_enabled, "documents must be opt-in");
         assert!(prefs.fill_only_on_click, "fill_only_on_click must default to true");
         assert_eq!(prefs.clipboard_clear_secs, 30);
+        assert!(prefs.never_save_origins.is_empty());
     }
 
     #[test]
@@ -139,6 +523,95 @@ mod tests {
         assert!(json.contains("\"documentsEnabled\":false"));
         assert!(json.contains("\"fillOnlyOnClick\":true"));
         assert!(json.contains("\"clipboardClearSecs\":30"));
+        assert!(json.contains("\"neverSaveOrigins\":[]"));
+    }
+
+    #[test]
+    fn sanitize_never_save_origins_normalizes_dedupes_and_caps() {
+        let mut p = AutofillPrefs {
+            never_save_origins: vec![
+                "HTTPS://Example.COM:443/login".into(),
+                "https://example.com/other".into(), // duplicate after normalization
+                "http://localhost:8080/signin".into(),
+                "javascript:alert(1)".into(),       // invalid scheme
+                "not-a-url".into(),                 // malformed
+                "file:///etc/passwd".into(),        // non-HTTP(S)
+                "https://sub.example.com:8443".into(),
+            ],
+            ..AutofillPrefs::default()
+        };
+        p.sanitize();
+        assert_eq!(
+            p.never_save_origins,
+            vec![
+                "https://example.com".to_string(),
+                "http://localhost:8080".to_string(),
+                "https://sub.example.com:8443".to_string(),
+            ]
+        );
+
+        // Verify 500-entry cap.
+        let mut big = AutofillPrefs {
+            never_save_origins: (0..600).map(|i| format!("https://site{i}.example.com/login")).collect(),
+            ..AutofillPrefs::default()
+        };
+        big.sanitize();
+        assert_eq!(big.never_save_origins.len(), MAX_NEVER_SAVE_ORIGINS);
+        assert_eq!(big.never_save_origins[0], "https://site0.example.com");
+        assert_eq!(big.never_save_origins[499], "https://site499.example.com");
+    }
+
+    #[test]
+    fn login_context_classifier_accepts_auth_and_rejects_noise() {
+        // Explicit password field or auth autocomplete -> accepted (unless search input).
+        assert!(is_likely_login_context(true, false, "", false));
+        assert!(is_likely_login_context(false, true, "", false));
+        assert!(is_likely_login_context(true, true, "search", false));
+
+        // Search inputs are ALWAYS rejected even if other flags are set.
+        assert!(!is_likely_login_context(true, true, "/auth/login", true));
+        assert!(!is_likely_login_context(false, false, "Sign in", true));
+
+        // Multi-step email/username forms without password field yet.
+        assert!(is_likely_login_context(false, false, "/auth/step1 Continue", false));
+        assert!(is_likely_login_context(false, false, "Sign in", false));
+        assert!(is_likely_login_context(false, false, "Log In to account", false));
+        assert!(is_likely_login_context(false, false, "Entrar", false));
+        assert!(is_likely_login_context(false, false, "Acessar conta", false));
+        assert!(is_likely_login_context(false, false, "Fazer login", false));
+        assert!(is_likely_login_context(false, false, "INICIAR SESSÃO", false));
+        assert!(is_likely_login_context(false, false, "authenticate user", false));
+
+        // Reject search, comment, chat, newsletter, subscribe, filter, and generic forms.
+        assert!(!is_likely_login_context(false, false, "Search articles", false));
+        assert!(!is_likely_login_context(false, false, "Search login help", false));
+        assert!(!is_likely_login_context(false, false, "Add a comment", false));
+        assert!(!is_likely_login_context(false, false, "Send chat message", false));
+        assert!(!is_likely_login_context(false, false, "Subscribe to our newsletter", false));
+        assert!(!is_likely_login_context(false, false, "Filter results", false));
+        assert!(!is_likely_login_context(false, false, "Continue", false));
+        assert!(!is_likely_login_context(false, false, "", false));
+    }
+
+    #[test]
+    fn login_detector_script_seals_token_and_rejects_search() {
+        let token = "deadbeef0123456789abcdef01234567";
+        let script = build_login_detector_script(token);
+
+        assert!(script.contains(token), "script must embed sealed token");
+        assert!(script.contains("if (window.opener) return;"), "must skip popup windows");
+        assert!(script.contains("loginEvent"), "must emit loginEvent IPC command");
+        assert!(script.contains("formDetected"), "must emit formDetected");
+        assert!(script.contains("fieldFocused"), "must emit fieldFocused");
+        assert!(script.contains("submitted"), "must emit submitted");
+        assert!(script.contains(r#"type === "search""#), "must reject search inputs");
+        assert!(script.contains(r#"[role="search"]"#), "must reject search landmarks");
+        assert!(script.contains("DOMContentLoaded"), "must use passive DOMContentLoaded");
+        assert!(script.contains("focusin"), "must listen to focusin");
+        assert!(script.contains("submit"), "must listen to submit");
+        assert!(script.contains("click"), "must listen to click for JS-handled forms");
+        assert!(!script.contains("setInterval"), "must not poll with setInterval");
+        assert!(!script.contains("MutationObserver"), "must not attach MutationObserver");
     }
 
     #[test]

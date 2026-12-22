@@ -2,13 +2,18 @@
 //! answers from the storage thread, downloads, migration, userscripts, updater,
 //! and granular double-confirmed data clearing.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{Browser, ClearJob, DownloadNotice, MigrationPayload, QueryTarget, UserEvent, is_new_tab};
+use super::{
+    Browser, ClearJob, DownloadNotice, MigrationPayload, PendingDownloadRequest, QueryTarget, UserEvent, is_new_tab,
+    maybe_shrink_map,
+};
 use crate::branding;
 use crate::config::{Config, StartupBehavior};
+use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
 use crate::energy;
 use crate::i18n;
@@ -37,10 +42,16 @@ pub(super) fn download_json(item: &DownloadItem) -> serde_json::Value {
         "state": item.state,
         "received": item.received,
         "total": item.total,
+        "speedBps": item.speed_bps,
+        "etaSecs": item.eta_secs,
+        "segments": item.segments,
+        "accelerated": item.accelerated,
+        "openWhenDone": item.open_when_done,
+        "error": item.error,
     })
 }
 
-fn record_json(record: &DownloadRecord) -> serde_json::Value {
+pub(super) fn record_json(record: &DownloadRecord) -> serde_json::Value {
     json!({
         "id": format!("d{}", record.id),
         "fileName": record.file_name,
@@ -49,6 +60,8 @@ fn record_json(record: &DownloadRecord) -> serde_json::Value {
         "received": record.received,
         "total": record.total,
         "startedAt": record.started_at,
+        "openWhenDone": false,
+        "error": serde_json::Value::Null,
     })
 }
 
@@ -112,6 +125,9 @@ impl Browser {
                 "energySaverActive": energy_active,
                 "availableEnergyModes": energy::available_modes(self.power_status.has_battery),
                 "autostartEnabled": startup::is_autostart_enabled(),
+                "autostartBlocked": startup::is_autostart_blocked_by_os(),
+                "adblockSources": crate::adblock::sources_for_tier(self.config.adblock.tier),
+                "adblockRuleCount": self.adblock.active_rule_count(),
             }),
             Capability::Welcome => json!({
                 "type": "state",
@@ -125,11 +141,15 @@ impl Browser {
                 "energySaverActive": energy_active,
                 "availableEnergyModes": energy::available_modes(self.power_status.has_battery),
                 "autostartEnabled": startup::is_autostart_enabled(),
+                "autostartBlocked": startup::is_autostart_blocked_by_os(),
+                "adblockSources": crate::adblock::sources_for_tier(self.config.adblock.tier),
+                "adblockRuleCount": self.adblock.active_rule_count(),
             }),
             Capability::About => json!({
                 "type": "state",
                 "appearance": appearance,
                 "stats": stats,
+                "update": self.visible_update(),
             }),
             Capability::HttpsWarning => {
                 let target = self.tabs.get(tab).map(|t| extract_warning_target(&t.url)).unwrap_or_default();
@@ -149,7 +169,41 @@ impl Browser {
                 "isPrivate": self.is_private(),
                 "autofill": self.config.autofill,
             }),
+            Capability::Stats => json!({
+                "type": "state",
+                "appearance": appearance,
+            }),
+            Capability::ErrorPage => self.error_state_payload(tab),
             Capability::Chrome | Capability::Overlay | Capability::Web => json!({ "type": "state" }),
+        }
+    }
+
+    pub(super) fn error_state_payload(&self, tab: TabId) -> serde_json::Value {
+        let appearance = self.appearance_payload();
+        if let Some(info) = self.tab_errors.get(&tab) {
+            json!({
+                "type": "errorState",
+                "appearance": appearance,
+                "url": info.url,
+                "host": info.host,
+                "code": info.code,
+                "category": info.category,
+                "cleanTargetUrl": info.clean_target_url,
+                "cleanTargetHost": info.clean_target_host,
+                "isAdRedirect": info.is_ad_redirect,
+            })
+        } else {
+            json!({
+                "type": "errorState",
+                "appearance": appearance,
+                "url": "",
+                "host": "",
+                "code": "ERR_FAILED",
+                "category": "conn",
+                "cleanTargetUrl": serde_json::Value::Null,
+                "cleanTargetHost": serde_json::Value::Null,
+                "isAdRedirect": false,
+            })
         }
     }
 
@@ -175,17 +229,25 @@ impl Browser {
     /// open internal page so language switches apply instantly without restart.
     pub(super) fn broadcast_locale(&self) {
         let lang = self.config.language.as_str();
-        let strings = i18n::locale(lang);
         let meta = i18n::meta_json(lang);
-        self.views.eval_chrome(&format!("window.mb && window.mb.setLocale && window.mb.setLocale({strings}, {meta});"));
+        let chrome_strings = i18n::locale_for_page(lang, Some(InternalPage::Chrome));
+        self.views.eval_chrome(&format!(
+            "window.mb && window.mb.setLocale && window.mb.setLocale({chrome_strings}, {meta});"
+        ));
         if self.views.overlay_exists() {
-            self.views
-                .eval_overlay(&format!("window.ov && window.ov.setLocale && window.ov.setLocale({strings}, {meta});"));
+            let overlay_strings = i18n::locale_for_page(lang, Some(InternalPage::Overlay));
+            self.views.eval_overlay(&format!(
+                "window.ov && window.ov.setLocale && window.ov.setLocale({overlay_strings}, {meta});"
+            ));
         }
-        let msg = json!({ "type": "locale", "strings": strings, "meta": meta });
         for t in self.tabs.tabs() {
-            if self.views.has_view(t.id) && protocol::loads_in_internal_view(&t.url) {
-                self.views.eval_tab(t.id, &format!("window.mbReceive && window.mbReceive({msg});"));
+            if self.views.has_view(t.id) {
+                let view_url = self.views.view(t.id).and_then(|v| v.url().ok()).unwrap_or_else(|| t.url.clone());
+                if protocol::loads_in_internal_view(&view_url) {
+                    let strings = i18n::locale_for_page(lang, protocol::page_of(&view_url));
+                    let msg = json!({ "type": "locale", "strings": strings, "meta": meta });
+                    self.views.eval_tab(t.id, &format!("window.mbReceive && window.mbReceive({msg});"));
+                }
             }
         }
     }
@@ -195,7 +257,11 @@ impl Browser {
         self.tabs
             .tabs()
             .iter()
-            .filter(|t| protocol::page_of(&t.url) == Some(page) && self.views.has_view(t.id))
+            .filter(|t| {
+                self.views.has_view(t.id)
+                    && (protocol::page_of(&t.url) == Some(page)
+                        || (page == InternalPage::Error && self.tab_errors.contains_key(&t.id)))
+            })
             .map(|t| t.id)
             .collect()
     }
@@ -307,9 +373,16 @@ impl Browser {
             Answer::Suggest { text, items } => self.show_suggestions(&text, items),
             Answer::Bookmarked { .. } => {}
             Answer::Downloads(records) => {
-                let Some(QueryTarget::Page(tab, cap)) = target else { return };
                 self.stored_downloads = records;
-                self.send_downloads_page(tab, cap);
+                match target {
+                    Some(QueryTarget::Page(tab, cap)) => self.send_downloads_page(tab, cap),
+                    Some(QueryTarget::DownloadsPopover)
+                        if self.overlay.panel == Some(super::overlay::PanelKind::Downloads) =>
+                    {
+                        self.overlay.refresh_pending = true;
+                    }
+                    _ => {}
+                }
             }
             Answer::ZoomLevels(levels) => {
                 self.zoom_levels = levels.into_iter().collect();
@@ -329,7 +402,9 @@ impl Browser {
             Answer::DownloadAdded { local, id } => {
                 let mut model = self.downloads.borrow_mut();
                 model.set_db_id(local, id);
-                if let Some(item) = model.get(local).filter(|d| d.state != DownloadState::InProgress) {
+                if let Some(item) =
+                    model.get(local).filter(|d| !matches!(d.state, DownloadState::InProgress | DownloadState::Paused))
+                {
                     self.storage.send(finish_job(id, item));
                 }
             }
@@ -365,6 +440,60 @@ impl Browser {
                 }
                 _ => {}
             },
+            Answer::StatsLoaded(snap) => self.on_stats_loaded(*snap),
+            Answer::StatsReset => self.on_stats_reset(),
+        }
+    }
+
+    pub(super) fn on_stats_loaded(&mut self, mut snap: crate::stats::StatsSnapshot) {
+        snap.live_rust_ram_bytes = crate::stats::current_process_ram_bytes();
+        snap.live_awake_tabs = self.views.awake_count();
+        snap.live_sleeping_tabs = self.tabs.sleeping_count();
+        for d in &mut snap.top_visited_domains {
+            if let Some(key) = d.favicon.take() {
+                d.favicon = Some(protocol::favicon_url(&key));
+            }
+        }
+        let mut stats_val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = stats_val.as_object_mut() {
+            if let Some(top_visited) = obj.get("topVisitedDomains").cloned() {
+                obj.entry("topSites".to_string()).or_insert(top_visited);
+            }
+            obj.entry("timeSavedMs".to_string()).or_insert_with(|| json!(snap.estimated_time_saved_ms));
+            obj.entry("days".to_string()).or_insert_with(|| json!(snap.days_in_range));
+        }
+        let payload = json!({
+            "type": "statsData",
+            "appearance": self.appearance_payload(),
+            "stats": stats_val,
+        });
+        for tab in self.tabs_showing(InternalPage::Stats) {
+            self.send_to_page(tab, Capability::Stats, &payload);
+        }
+    }
+
+    pub(super) fn on_stats_reset(&mut self) {
+        let payload = json!({ "type": "statsReset", "ok": true });
+        for tab in self.tabs_showing(InternalPage::Stats) {
+            self.send_to_page(tab, Capability::Stats, &payload);
+        }
+        self.request_stats(self.last_stats_range);
+    }
+
+    pub(super) fn uninstall_app(&mut self, reply: Option<(TabId, Capability)>, delete_data: bool) {
+        match crate::uninstaller::launch_uninstall(delete_data, &self.paths.config_dir, &self.paths.data_dir) {
+            Ok(_) => {
+                if let Some((tab, cap)) = reply {
+                    self.send_to_page(tab, cap, &json!({ "type": "uninstallResult", "ok": true }));
+                }
+                platform::close_window(&self.views.window);
+            }
+            Err(err) => {
+                tracing::warn!("uninstall launch failed: {err}");
+                if let Some((tab, cap)) = reply {
+                    self.send_to_page(tab, cap, &json!({ "type": "uninstallResult", "ok": false, "error": err }));
+                }
+            }
         }
     }
 
@@ -382,6 +511,144 @@ impl Browser {
         self.send_to_page(tab, cap, &json!({ "type": "downloads", "items": items }));
     }
 
+    pub(super) fn start_save_as_download(&mut self, req: PendingDownloadRequest) {
+        let dir = downloads::download_dir(&self.config.downloads.folder);
+        #[cfg(target_os = "windows")]
+        {
+            let hwnd = self.views.hwnd_raw();
+            let suggested = downloads::sanitize_file_name(&req.suggested_name);
+            let default_dir = dir.is_dir().then_some(dir);
+            let proxy = self.proxy.clone();
+            let window = self.views.window_id();
+            let _ = std::thread::Builder::new().name("gw-ctx-save-dialog".into()).spawn(move || {
+                let chosen_path = platform::pick_save_file_off_thread(hwnd, default_dir, suggested);
+                let _ = proxy.send_event(UserEvent::Download {
+                    window,
+                    notice: DownloadNotice::SaveChosen { request: req, chosen_path },
+                });
+            });
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let suggested = downloads::sanitize_file_name(&req.suggested_name);
+            if let Some(dest) = self.views.pick_save_file(dir.is_dir().then_some(dir.as_path()), &suggested) {
+                self.start_accelerated_download(req, dest);
+            }
+        }
+    }
+
+    pub(super) fn on_download_requested(&mut self, req: PendingDownloadRequest) {
+        let dir = downloads::download_dir(&self.config.downloads.folder);
+        if self.config.downloads.ask_before_download {
+            let hwnd = self.views.hwnd_raw();
+            let suggested = downloads::sanitize_file_name(&req.suggested_name);
+            let default_dir = dir.is_dir().then_some(dir);
+            let proxy = self.proxy.clone();
+            let window = self.views.window_id();
+            let _ = std::thread::Builder::new().name("gw-save-dialog".into()).spawn(move || {
+                let chosen_path = platform::pick_save_file_off_thread(hwnd, default_dir, suggested);
+                let _ = proxy.send_event(UserEvent::Download {
+                    window,
+                    notice: DownloadNotice::SaveChosen { request: req, chosen_path },
+                });
+            });
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!("could not create download dir {}: {e}", dir.display());
+            return;
+        }
+        let dest = self.downloads.borrow().reserve_unique_path(&dir, &req.suggested_name, &req.url, |p| p.exists());
+        self.start_accelerated_download(req, dest);
+    }
+
+    pub(super) fn on_blob_download_ask_path(&mut self, token: u64, suggested_name: String) {
+        let dir = downloads::download_dir(&self.config.downloads.folder);
+        let hwnd = self.views.hwnd_raw();
+        let suggested = downloads::sanitize_file_name(&suggested_name);
+        let default_dir = dir.is_dir().then_some(dir);
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        let _ = std::thread::Builder::new().name("gw-blob-save".into()).spawn(move || {
+            let chosen_path = platform::pick_save_file_off_thread(hwnd, default_dir, suggested);
+            let _ = proxy.send_event(UserEvent::Download {
+                window,
+                notice: DownloadNotice::BlobSaveChosen { token, chosen_path },
+            });
+        });
+    }
+
+    fn remember_download_request(&mut self, id: u64, req: PendingDownloadRequest) {
+        self.download_requests.insert(id, req);
+        if self.download_requests.len() > downloads::MAX_SESSION_ITEMS {
+            let keep: std::collections::HashSet<u64> =
+                self.downloads.borrow().items().iter().map(|d| d.id).collect();
+            self.download_requests.retain(|k, _| keep.contains(k));
+            while self.download_requests.len() > downloads::MAX_SESSION_ITEMS {
+                let Some(&oldest) = self.download_requests.keys().min() else { break };
+                self.download_requests.remove(&oldest);
+            }
+            maybe_shrink_map(&mut self.download_requests);
+        }
+    }
+
+    fn prune_download_requests(&mut self) {
+        let keep: std::collections::HashSet<u64> = self.downloads.borrow().items().iter().map(|d| d.id).collect();
+        self.download_requests.retain(|k, _| keep.contains(k));
+        maybe_shrink_map(&mut self.download_requests);
+    }
+
+    fn notify_download_started(&self) {
+        if !self.fullscreen {
+            self.views.eval_chrome("window.mb && window.mb.onDownloadStarted && window.mb.onDownloadStarted();");
+        }
+    }
+
+    fn start_accelerated_download(&mut self, req: PendingDownloadRequest, dest_path: PathBuf) {
+        let accelerated = self.config.downloads.accelerated;
+        let connections = self.config.downloads.accel_connections;
+        let id = self.downloads.borrow_mut().start_at(&req.url, dest_path.clone(), req.total_bytes, accelerated);
+        self.remember_download_request(id, req.clone());
+        if self.storage_policy.allows_download_history_write()
+            && let Some(item) = self.downloads.borrow().get(id)
+        {
+            self.storage.send(Job::AddDownload {
+                local: id,
+                url: item.url.clone(),
+                path: item.path.display().to_string(),
+                file_name: item.file_name.clone(),
+            });
+        }
+        let dl_req = DownloadRequest {
+            id,
+            url: req.url,
+            dest_path,
+            user_agent: req.user_agent,
+            referer: req.referer,
+            cookies: req.cookies,
+            accelerated,
+            connections,
+            min_multipart_bytes: downloader::MIN_MULTIPART_BYTES,
+        };
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        let ctrl = downloader::spawn(dl_req, move |ev| {
+            let notice = match ev {
+                DownloaderEvent::Progress { id, received, total, speed_bps, eta_secs, segments } => {
+                    DownloadNotice::AccelProgress { id, received, total, speed_bps, eta_secs, segments }
+                }
+                DownloaderEvent::Finished { id, success, cancelled, final_path, total, error } => {
+                    DownloadNotice::AccelFinished { id, success, cancelled, final_path, total, error }
+                }
+            };
+            let _ = proxy.send_event(UserEvent::Download { window, notice });
+        });
+        self.active_downloads.insert(id, ctrl);
+        self.notify_download_started();
+        self.downloads_dirty = true;
+        self.chrome_dirty = true;
+    }
+
     pub(super) fn on_download(&mut self, notice: DownloadNotice) {
         match notice {
             DownloadNotice::Started(id) => {
@@ -396,18 +663,107 @@ impl Browser {
                         file_name: item.file_name.clone(),
                     });
                 }
+                self.notify_download_started();
             }
             DownloadNotice::Progress(_) => {}
             DownloadNotice::Finished(id) => {
-                if self.storage_policy.allows_download_history_write() {
-                    let model = self.downloads.borrow();
-                    if let Some(item) = model.get(id)
+                let (completed_stat, open_path) = {
+                    let mut model = self.downloads.borrow_mut();
+                    if self.storage_policy.allows_download_history_write()
+                        && let Some(item) = model.get(id)
                         && let Some(db) = item.db_id
                     {
                         self.storage.send(finish_job(db, item));
                     }
+                    let stat = model.get(id).filter(|it| it.state == DownloadState::Completed).map(|it| {
+                        (it.file_name.clone(), it.total.unwrap_or(it.received), it.speed_bps, it.accelerated)
+                    });
+                    let open_when_done = model.take_open_when_done(id);
+                    let path = (stat.is_some() && open_when_done)
+                        .then(|| model.get(id).map(|it| it.path.clone()))
+                        .flatten();
+                    (stat, path)
+                };
+                if let Some((file_name, bytes, speed_bps, accelerated)) = completed_stat {
+                    let peak = self.download_peak_speed.remove(&id).unwrap_or(speed_bps).max(speed_bps);
+                    self.stats.record_download_completed(&file_name, bytes, speed_bps, peak, accelerated);
+                } else {
+                    self.download_peak_speed.remove(&id);
+                }
+                maybe_shrink_map(&mut self.download_peak_speed);
+                if let Some(path) = open_path
+                    && path.is_file()
+                {
+                    platform::open_path(&path);
                 }
                 if self.config.downloads.show_panel_on_complete && self.overlay.panel.is_none() {
+                    self.views.eval_chrome(
+                        "window.mb && window.mb.onDownloadComplete && window.mb.onDownloadComplete();",
+                    );
+                }
+            }
+            DownloadNotice::SaveChosen { request, chosen_path } => {
+                if let Some(dest) = chosen_path {
+                    self.start_accelerated_download(request, dest);
+                }
+                return;
+            }
+            DownloadNotice::BlobSaveChosen { token, chosen_path } => {
+                platform::complete_blob_download(token, chosen_path);
+                return;
+            }
+            DownloadNotice::AccelProgress { id, received, total, speed_bps, eta_secs, segments } => {
+                let peak = self.download_peak_speed.entry(id).or_insert(0);
+                *peak = (*peak).max(speed_bps);
+                self.downloads.borrow_mut().progress_detailed(id, received, total, speed_bps, eta_secs, segments);
+            }
+            DownloadNotice::AccelFinished { id, success, cancelled, final_path, total, error } => {
+                self.active_downloads.remove(&id);
+                maybe_shrink_map(&mut self.active_downloads);
+                let (completed_stat, open_path) = {
+                    let mut model = self.downloads.borrow_mut();
+                    if cancelled {
+                        model.cancel(id);
+                    } else {
+                        if let Some(t) = total {
+                            let cur = if success { t } else { model.get(id).map_or(0, |d| d.received) };
+                            model.progress(id, cur, Some(t));
+                        }
+                        model.finish(id, success, final_path);
+                        model.set_error(id, if success { None } else { error });
+                    }
+                    if self.storage_policy.allows_download_history_write()
+                        && let Some(item) = model.get(id)
+                        && let Some(db) = item.db_id
+                    {
+                        self.storage.send(finish_job(db, item));
+                    }
+                    let stat = if success && !cancelled {
+                        model.get(id).map(|it| {
+                            (it.file_name.clone(), it.total.unwrap_or(it.received), it.speed_bps, it.accelerated)
+                        })
+                    } else {
+                        None
+                    };
+                    let open_when_done = model.take_open_when_done(id);
+                    let path = (stat.is_some() && open_when_done)
+                        .then(|| model.get(id).map(|it| it.path.clone()))
+                        .flatten();
+                    (stat, path)
+                };
+                if let Some((file_name, bytes, speed_bps, accelerated)) = completed_stat {
+                    let peak = self.download_peak_speed.remove(&id).unwrap_or(speed_bps).max(speed_bps);
+                    self.stats.record_download_completed(&file_name, bytes, speed_bps, peak, accelerated);
+                } else {
+                    self.download_peak_speed.remove(&id);
+                }
+                maybe_shrink_map(&mut self.download_peak_speed);
+                if let Some(path) = open_path
+                    && path.is_file()
+                {
+                    platform::open_path(&path);
+                }
+                if success && self.config.downloads.show_panel_on_complete && self.overlay.panel.is_none() {
                     self.views.eval_chrome(
                         "window.mb && window.mb.onDownloadComplete && window.mb.onDownloadComplete();",
                     );
@@ -416,6 +772,128 @@ impl Browser {
         }
         self.downloads_dirty = true;
         self.chrome_dirty = true;
+    }
+
+    pub(super) fn pause_download(&mut self, id: &str) {
+        let Some(DownloadRef::Session(n)) = parse_download_id(id) else { return };
+        if let Some(ctrl) = self.active_downloads.get(&n) {
+            ctrl.pause();
+            if self.downloads.borrow_mut().set_paused(n, true) {
+                self.downloads_dirty = true;
+                self.chrome_dirty = true;
+            }
+        }
+    }
+
+    pub(super) fn resume_download(&mut self, id: &str) {
+        let Some(DownloadRef::Session(n)) = parse_download_id(id) else { return };
+        if let Some(ctrl) = self.active_downloads.get(&n) {
+            ctrl.resume();
+            if self.downloads.borrow_mut().set_paused(n, false) {
+                self.downloads_dirty = true;
+                self.chrome_dirty = true;
+            }
+        }
+    }
+
+    pub(super) fn cancel_download(&mut self, id: &str) {
+        let Some(DownloadRef::Session(n)) = parse_download_id(id) else { return };
+        if let Some(ctrl) = self.active_downloads.remove(&n) {
+            ctrl.cancel();
+            maybe_shrink_map(&mut self.active_downloads);
+        }
+        {
+            let mut model = self.downloads.borrow_mut();
+            if let Some(item) = model.cancel(n)
+                && self.storage_policy.allows_download_history_write()
+                && let Some(db) = item.db_id
+            {
+                self.storage.send(finish_job(db, item));
+            }
+        }
+        self.downloads_dirty = true;
+        self.chrome_dirty = true;
+    }
+
+    pub(super) fn toggle_open_when_done(&mut self, id: &str) {
+        let Some(DownloadRef::Session(n)) = parse_download_id(id) else { return };
+        if self.downloads.borrow_mut().toggle_open_when_done(n).is_some() {
+            self.downloads_dirty = true;
+            self.chrome_dirty = true;
+        }
+    }
+
+    pub(super) fn retry_download(&mut self, id: &str) {
+        let req = match parse_download_id(id) {
+            Some(DownloadRef::Session(n)) => {
+                let model = self.downloads.borrow();
+                let Some(item) = model
+                    .get(n)
+                    .filter(|d| matches!(d.state, DownloadState::Failed | DownloadState::Cancelled))
+                else {
+                    return;
+                };
+                self.download_requests.get(&n).cloned().unwrap_or_else(|| PendingDownloadRequest {
+                    url: item.url.clone(),
+                    suggested_name: item.file_name.clone(),
+                    referer: None,
+                    user_agent: None,
+                    cookies: None,
+                    total_bytes: item.total,
+                })
+            }
+            Some(DownloadRef::Stored(n)) => {
+                let Some(record) = self
+                    .stored_downloads
+                    .iter()
+                    .find(|r| r.id == n && matches!(r.state, DownloadState::Failed | DownloadState::Cancelled))
+                else {
+                    return;
+                };
+                PendingDownloadRequest {
+                    url: record.url.clone(),
+                    suggested_name: record.file_name.clone(),
+                    referer: None,
+                    user_agent: None,
+                    cookies: None,
+                    total_bytes: record.total.and_then(|t| u64::try_from(t).ok()),
+                }
+            }
+            None => return,
+        };
+        if !(req.url.starts_with("http://") || req.url.starts_with("https://")) {
+            return;
+        }
+        self.on_download_requested(req);
+    }
+
+    pub(super) fn open_downloads_folder(&mut self) {
+        let dir = downloads::download_dir(&self.config.downloads.folder);
+        if dir.is_dir() || std::fs::create_dir_all(&dir).is_ok() {
+            platform::open_path(&dir);
+        }
+    }
+
+    pub(super) fn pause_all_downloads(&mut self) {
+        let ids: Vec<u64> = self
+            .downloads
+            .borrow()
+            .items()
+            .iter()
+            .filter(|d| d.state == DownloadState::InProgress && self.active_downloads.contains_key(&d.id))
+            .map(|d| d.id)
+            .collect();
+        let mut changed = false;
+        for id in ids {
+            if let Some(ctrl) = self.active_downloads.get(&id) {
+                ctrl.pause();
+                changed |= self.downloads.borrow_mut().set_paused(id, true);
+            }
+        }
+        if changed {
+            self.downloads_dirty = true;
+            self.chrome_dirty = true;
+        }
     }
 
     /// Push download progress to open popovers and Downloads pages.
@@ -465,6 +943,7 @@ impl Browser {
             Some(DownloadRef::Session(n)) => {
                 let db = self.downloads.borrow().get(n).and_then(|d| d.db_id);
                 self.downloads.borrow_mut().remove(n);
+                self.prune_download_requests();
                 if let Some(db) = db {
                     self.storage.send(Job::RemoveDownload { id: db });
                 }
@@ -481,6 +960,7 @@ impl Browser {
 
     pub(super) fn clear_downloads(&mut self) {
         self.downloads.borrow_mut().clear_finished();
+        self.prune_download_requests();
         self.stored_downloads.retain(|r| r.state == DownloadState::InProgress);
         if self.storage_policy.allows_download_history_write() {
             let tag = self.new_tag(QueryTarget::Startup);
@@ -538,6 +1018,7 @@ impl Browser {
         }
         if downloads {
             self.downloads.borrow_mut().clear_finished();
+            self.prune_download_requests();
             self.stored_downloads.retain(|r| r.state == DownloadState::InProgress);
             self.downloads_dirty = true;
         }
@@ -608,6 +1089,7 @@ impl Browser {
         self.favicon_keys.clear();
         self.temp_http_allowed.clear();
         self.downloads.borrow_mut().clear_finished();
+        self.prune_download_requests();
         self.stored_downloads.clear();
         self.userscripts.rules.clear();
         let _ = std::fs::remove_file(self.paths.userscripts_file());
@@ -1026,18 +1508,13 @@ impl Browser {
     }
 
     pub(super) fn start_adblock_list_update(&mut self, reply: Option<(TabId, Capability)>) {
+        let tier = self.config.adblock.tier;
         let etag = self.config.adblock.lists_etag.clone();
-        let override_path = self.paths.adblock_override_file();
+        let rules_path = self.paths.filters_dir().join(crate::adblock::tier_rules_filename(tier));
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
-        // Lightweight EasyList-style hosts/filter URL if configured via repo releases or fallback check.
-        let url = format!(
-            "https://raw.githubusercontent.com/{}/{}/main/filters/builtin.txt",
-            branding::REPO_OWNER,
-            branding::REPO_NAME
-        );
         let _ = std::thread::Builder::new().name("adblock-update".into()).spawn(move || {
-            let result = crate::adblock::update_rules_blocking(&url, &etag, &override_path);
+            let result = crate::adblock::update_tier_lists_blocking(tier, &etag, &rules_path);
             let _ = proxy.send_event(UserEvent::AdblockUpdated { window, reply, result });
         });
     }
@@ -1057,7 +1534,13 @@ impl Browser {
                     next.adblock.lists_etag = etag;
                 }
                 self.apply_config(next);
-                json!({ "type": "adblockUpdateStatus", "status": "updated", "bytes": bytes })
+                let rule_count = self.adblock.active_rule_count();
+                json!({
+                    "type": "adblockUpdateStatus",
+                    "status": "updated",
+                    "bytes": bytes,
+                    "ruleCount": rule_count,
+                })
             }
             Ok(ListUpdateResult::NotModified) => {
                 self.config.adblock.last_updated = unix_now();
@@ -1488,6 +1971,9 @@ impl Browser {
         for tab in self.tabs_showing(InternalPage::Settings) {
             self.send_page_state(tab, Capability::Settings);
         }
+        for tab in self.tabs_showing(InternalPage::About) {
+            self.send_page_state(tab, Capability::About);
+        }
     }
 
     pub(super) fn open_update_release(&mut self) {
@@ -1583,12 +2069,26 @@ impl Browser {
     // Lazy Local Encrypted Vault (Settings & Passwords ONLY)
     // ------------------------------------------------------------------
 
-    fn ensure_vault(&mut self) -> Result<&Vault, String> {
+    pub(super) fn ensure_vault(&mut self) -> Result<&Vault, String> {
         if self.vault.is_none() {
             let opened = Vault::open(&self.paths.data_dir, self.is_private())?;
             self.vault = Some(opened);
         }
         self.vault.as_ref().ok_or_else(|| "vault unavailable".to_string())
+    }
+
+    /// Lazy password lookup for an origin: returns empty without opening SQLite
+    /// when no vault file exists on disk yet (preserves 0-RAM idle posture).
+    pub(super) fn vault_passwords_for_origin(&mut self, page_url: &str) -> Vec<PasswordEntry> {
+        if self.is_private() {
+            return Vec::new();
+        }
+        if self.vault.is_none() && !self.paths.data_dir.join(crate::vault::VAULT_DB_FILE).is_file() {
+            return Vec::new();
+        }
+        self.ensure_vault()
+            .and_then(|v| v.passwords_for_origin(page_url))
+            .unwrap_or_default()
     }
 
     pub(super) fn vault_list(&mut self, tab: TabId, cap: Capability) {
@@ -1844,6 +2344,97 @@ impl Browser {
             &json!({ "type": "secretCopied", "ok": true, "clearAfterSecs": clear_secs }),
         );
     }
+
+    pub(super) fn run_error_diagnostics(&self, tab: TabId, url: String, host: String) {
+        let proxy = self.proxy.clone();
+        let window = self.views.window_id();
+        let _ = std::thread::Builder::new().name("gw-net-diag".into()).spawn(move || {
+            let payload = run_network_diagnostics(&url, &host);
+            let _ = proxy.send_event(UserEvent::DiagnosticsReady { window, tab, payload });
+        });
+    }
+
+    pub(super) fn open_network_settings(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new("explorer.exe")
+                .arg("ms-settings:network-proxy")
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    }
+}
+
+/// Extract a clean host (IPv6 brackets stripped) and port for on-demand diagnostics.
+pub(crate) fn target_host_and_port(url: &str, fallback_host: &str) -> (String, u16) {
+    if let Ok(parsed) = url::Url::parse(url) {
+        let host = parsed
+            .host_str()
+            .map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())
+            .unwrap_or_default();
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        if !host.is_empty() {
+            return (host, port);
+        }
+    }
+    let clean = fallback_host.trim().trim_start_matches('[').trim_end_matches(']').to_string();
+    (clean, 443)
+}
+
+/// Run real connectivity, DNS resolution, and TCP reachability checks off the UI thread.
+pub(crate) fn run_network_diagnostics(url: &str, fallback_host: &str) -> serde_json::Value {
+    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+
+    let (host, port) = target_host_and_port(url, fallback_host);
+
+    let probe_primary: SocketAddr = "1.1.1.1:443".parse().expect("static socket addr");
+    let probe_fallback: SocketAddr = "8.8.8.8:53".parse().expect("static socket addr");
+    let network_ok = TcpStream::connect_timeout(&probe_primary, Duration::from_millis(1600)).is_ok()
+        || TcpStream::connect_timeout(&probe_fallback, Duration::from_millis(1200)).is_ok();
+
+    let mut addrs: Vec<SocketAddr> = Vec::new();
+    let mut dns_ips: Vec<String> = Vec::new();
+    if !host.is_empty()
+        && let Ok(iter) = (host.as_str(), port).to_socket_addrs()
+    {
+        for addr in iter {
+            let ip = addr.ip().to_string();
+            if !dns_ips.contains(&ip) && dns_ips.len() < 2 {
+                dns_ips.push(ip);
+            }
+            addrs.push(addr);
+        }
+    }
+    let dns_ok = !dns_ips.is_empty();
+
+    let (tcp_ok, latency_ms) = if let Some(addr) = addrs.first() {
+        let start = Instant::now();
+        if TcpStream::connect_timeout(addr, Duration::from_millis(2200)).is_ok() {
+            (true, Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)))
+        } else {
+            (false, None)
+        }
+    } else {
+        (false, None)
+    };
+
+    json!({
+        "type": "diagnosticsResult",
+        "host": host,
+        "port": port,
+        "networkOk": network_ok,
+        "dnsOk": dns_ok,
+        "dnsIps": dns_ips,
+        "tcpOk": tcp_ok,
+        "latencyMs": latency_ms,
+    })
 }
 
 fn finish_job(db_id: i64, item: &DownloadItem) -> Job {
@@ -1923,5 +2514,15 @@ mod tests {
         let u = format!("{}://https-warning?url=http%3A%2F%2Fexample.com%2Fpath", branding::PROTOCOL_SCHEME);
         assert_eq!(extract_warning_target(&u), "http://example.com/path");
         assert_eq!(extract_warning_target(&branding::internal_url("https-warning")), "");
+    }
+
+    #[test]
+    fn target_host_and_port_handles_defaults_custom_ipv6_and_fallback() {
+        assert_eq!(target_host_and_port("https://example.com/path", ""), ("example.com".to_string(), 443));
+        assert_eq!(target_host_and_port("http://example.com/path", ""), ("example.com".to_string(), 80));
+        assert_eq!(target_host_and_port("https://example.com:8443/api", ""), ("example.com".to_string(), 8443));
+        assert_eq!(target_host_and_port("http://[::1]:8080/health", ""), ("::1".to_string(), 8080));
+        assert_eq!(target_host_and_port("not a valid url", "fallback.example"), ("fallback.example".to_string(), 443));
+        assert_eq!(target_host_and_port("", "[2001:db8::1]"), ("2001:db8::1".to_string(), 443));
     }
 }

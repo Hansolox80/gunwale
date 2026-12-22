@@ -26,6 +26,56 @@ pub const QUALIFIER: &str = "dev";
 /// Application version, taken from `Cargo.toml`.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Release codename shown on the About page and metadata.
+pub const CODENAME: &str = "Keel";
+
+/// Compact human-facing version derived from a semver string:
+/// `"1.0.0-beta.2"` -> `"1.0-b2"`, `"1.0.0-rc.1"` -> `"1.0-rc1"`,
+/// `"1.0.0"` -> `"1.0"`, `"1.0.1"` -> `"1.0.1"`.
+pub fn format_display_version(version: &str) -> String {
+    let (core, pre) = match version.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (version, None),
+    };
+    let mut parts = core.split('.');
+    let base = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(major), Some(minor), Some("0"), None) => format!("{major}.{minor}"),
+        _ => core.to_string(),
+    };
+    let Some(pre) = pre.filter(|p| !p.is_empty()) else {
+        return base;
+    };
+    let tag = if let Some(n) = pre.strip_prefix("beta.") {
+        format!("b{n}")
+    } else if pre == "beta" {
+        "b".to_string()
+    } else if let Some(n) = pre.strip_prefix("alpha.") {
+        format!("a{n}")
+    } else if pre == "alpha" {
+        "a".to_string()
+    } else if let Some(n) = pre.strip_prefix("rc.") {
+        format!("rc{n}")
+    } else {
+        pre.to_string()
+    };
+    format!("{base}-{tag}")
+}
+
+/// Compact human-facing version derived dynamically from [`APP_VERSION`].
+pub fn display_version() -> String {
+    format_display_version(APP_VERSION)
+}
+
+/// Release channel name for `version` (`"Open Sea"` for pre-releases, `"Harbor"` for stable).
+pub fn channel_name_for(version: &str) -> &'static str {
+    if version.contains('-') { "Open Sea" } else { "Harbor" }
+}
+
+/// Release channel name derived dynamically from [`APP_VERSION`].
+pub fn channel_name() -> &'static str {
+    channel_name_for(APP_VERSION)
+}
+
 /// GitHub repository owner (used by the lightweight update checker and links).
 pub const REPO_OWNER: &str = "Hansolox80";
 
@@ -74,5 +124,27 @@ mod tests {
             releases_list_api_url(),
             format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases?per_page=10")
         );
+    }
+
+    #[test]
+    fn display_version_formats_semver_variants() {
+        assert_eq!(format_display_version("1.0.0-beta.2"), "1.0-b2");
+        assert_eq!(format_display_version("1.0.0-rc.1"), "1.0-rc1");
+        assert_eq!(format_display_version("1.0.0-alpha.3"), "1.0-a3");
+        assert_eq!(format_display_version("1.0.0"), "1.0");
+        assert_eq!(format_display_version("1.0.1"), "1.0.1");
+        assert_eq!(format_display_version("1.1.0-beta.1"), "1.1-b1");
+        assert_eq!(format_display_version("2.3.1-beta.4"), "2.3.1-b4");
+        assert_eq!(display_version(), format_display_version(APP_VERSION));
+    }
+
+    #[test]
+    fn channel_name_reflects_prerelease_state() {
+        assert_eq!(channel_name_for("1.0.0-beta.2"), "Open Sea");
+        assert_eq!(channel_name_for("1.0.0-rc.1"), "Open Sea");
+        assert_eq!(channel_name_for("1.0.0"), "Harbor");
+        assert_eq!(channel_name_for("1.0.1"), "Harbor");
+        assert_eq!(channel_name(), channel_name_for(APP_VERSION));
+        assert_eq!(CODENAME, "Keel");
     }
 }

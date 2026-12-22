@@ -428,6 +428,42 @@ impl Views {
         self.tabs.get(&id).map(|t| t.token.as_str())
     }
 
+    pub fn verify_tab_token(&self, id: TabId, token: &str) -> bool {
+        let Some(expected) = self.tabs.get(&id).map(|t| t.token.as_bytes()) else {
+            return false;
+        };
+        let given = token.as_bytes();
+        expected.len() == given.len() && expected.iter().zip(given).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    }
+
+    pub fn open_devtools(&self, id: TabId) {
+        if let Some(t) = self.tabs.get(&id) {
+            platform::open_devtools(&t.view);
+        }
+    }
+
+    /// Logical `(x, y)` origin of a tab's web view inside the window.
+    pub fn tab_origin(&self, id: TabId, layout: Layout) -> (f64, f64) {
+        let rect = if !layout.expanded
+            && let Some(sv) =
+                self.split.filter(|sv| self.tabs.contains_key(&sv.primary) && self.tabs.contains_key(&sv.secondary))
+        {
+            let (rect_a, rect_b) = split_rects(&self.window, layout, sv);
+            if id == sv.primary {
+                rect_a
+            } else if id == sv.secondary {
+                rect_b
+            } else {
+                content_rect(&self.window, layout)
+            }
+        } else {
+            content_rect(&self.window, layout)
+        };
+        let scale = self.window.scale_factor().max(0.5);
+        let pos = rect.position.to_logical::<f64>(scale);
+        (pos.x, pos.y)
+    }
+
     pub fn awake_count(&self) -> usize {
         self.tabs.len()
     }
@@ -444,6 +480,7 @@ impl Views {
         hooks: TabHooks,
         privacy_opts: TabPrivacyOptions,
         privacy_script: &str,
+        inject_login_detector: bool,
     ) -> Result<(), ViewError> {
         let kind = ViewKind::for_url(display_url);
         let token = new_token();
@@ -529,6 +566,12 @@ impl Views {
                 if !privacy_script.is_empty() {
                     builder = builder.with_initialization_script(privacy_script);
                 }
+                if !self.is_private && inject_login_detector {
+                    let login_js = crate::autofill::build_login_detector_script(&token);
+                    if !login_js.is_empty() {
+                        builder = builder.with_initialization_script_for_main_only(login_js, true);
+                    }
+                }
                 if !platform::NATIVE_POPUPS {
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         // A sized window.open() (sign-in popups) keeps a real
@@ -564,7 +607,11 @@ impl Views {
 
     /// Drop a tab's web view, releasing the engine resources behind it.
     pub fn destroy_tab_view(&mut self, id: TabId) -> bool {
-        self.tabs.remove(&id).is_some()
+        let removed = self.tabs.remove(&id).is_some();
+        if removed && self.tabs.capacity() > self.tabs.len().saturating_mul(4) + 16 {
+            self.tabs.shrink_to_fit();
+        }
+        removed
     }
 
     pub fn set_tab_visible(&self, id: TabId, visible: bool, can_suspend: bool) {
@@ -608,6 +655,10 @@ impl Views {
 
     pub fn pick_save_file(&self, default_dir: Option<&std::path::Path>, suggested_name: &str) -> Option<PathBuf> {
         platform::pick_save_file(&self.window, default_dir, suggested_name)
+    }
+
+    pub fn hwnd_raw(&self) -> isize {
+        platform::window_hwnd_raw(&self.window)
     }
 
     /// Recompute every bound after a resize, DPI change or layout switch.

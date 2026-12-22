@@ -117,17 +117,21 @@ struct ChromeState<'a> {
     zoom: Option<u32>,
     bookmarkable: bool,
     bookmarked: bool,
+    has_saved_passwords: bool,
     shield: Option<ShieldInfo>,
     downloads: DownloadsInfo,
+    active_panel: Option<&'static str>,
     bookmarks_bar: Vec<BarItem<'a>>,
     update: Option<UpdatePill<'a>>,
 }
 
 impl Browser {
     fn link_info<'a>(&self, link: &'a QuickLink) -> LinkInfo<'a> {
-        let favicon = crate::favicons::origin_of(&link.url)
-            .and_then(|o| self.favicon_keys.get(&o))
-            .map(|k| protocol::favicon_url(k));
+        let favicon = crate::favicons::default_quicklink_icon(&link.url)
+            .map(str::to_string)
+            .or_else(|| {
+                crate::favicons::lookup_favicon_key(&self.favicon_keys, &link.url).map(protocol::favicon_url)
+            });
         LinkInfo { title: &link.title, url: &link.url, favicon }
     }
 
@@ -167,10 +171,23 @@ impl Browser {
                 .filter_map(|d| d.total.map(|t| (d.received, t)))
                 .fold((0u64, 0u64), |(g, t), (r, n)| (g + r.min(n), t + n));
             DownloadsInfo {
-                visible: !model.items().is_empty(),
+                visible: true,
                 active: running.len(),
                 progress: (total > 0).then(|| got as f64 / total as f64),
             }
+        };
+        let active_panel = match self.overlay.panel {
+            Some(super::overlay::PanelKind::Downloads) => Some("downloads"),
+            Some(super::overlay::PanelKind::Shield) => Some("shield"),
+            Some(super::overlay::PanelKind::TabSearch) => Some("tabSearch"),
+            Some(super::overlay::PanelKind::Bookmark) => Some("bookmark"),
+            Some(super::overlay::PanelKind::HoverCard) => Some("hoverCard"),
+            Some(super::overlay::PanelKind::Find) => Some("find"),
+            Some(super::overlay::PanelKind::Suggestions) => Some("suggestions"),
+            Some(super::overlay::PanelKind::ContextMenu) => Some("contextMenu"),
+            Some(super::overlay::PanelKind::PasswordPrompt) => Some("passwordPrompt"),
+            Some(super::overlay::PanelKind::PasswordAutofill) => Some("passwordAutofill"),
+            None => None,
         };
         let on_new_tab = is_new_tab(url);
         let bar = if self.config.appearance.bookmarks_bar_visible(on_new_tab) && !is_private {
@@ -258,6 +275,7 @@ impl Browser {
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
             bookmarkable: web && !is_private,
             bookmarked: web && !is_private && self.bookmark_urls.contains(url),
+            has_saved_passwords: web && !is_private && active.is_some_and(|t| self.tab_has_saved_passwords.contains(&t.id)),
             shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),
                 blocked: active.map_or(0, |t| t.blocked),
@@ -267,6 +285,7 @@ impl Browser {
                 blocked_cosmetic: active.map_or(0, |t| self.blocked_cosmetic_by_tab.get(&t.id).copied().unwrap_or(0)),
             }),
             downloads,
+            active_panel,
             bookmarks_bar: bar,
             update,
         }

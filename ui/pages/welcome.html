@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/png" sizes="32x32" href="/assets/logo-32.png">
+  <link rel="icon" type="image/svg+xml" href="/assets/ship-mark.svg">
   <title></title>
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
@@ -15,30 +15,33 @@
 </head>
 <body class="welcome-page">
   <main class="welcome-shell" id="welcome-root">
-    <div class="welcome-top">
-      <div class="welcome-dots" id="welcome-dots" aria-label="Setup progress">
-        <button type="button" class="welcome-dot active" data-step-dot="1" aria-label="Step 1"></button>
-        <button type="button" class="welcome-dot" data-step-dot="2" aria-label="Step 2"></button>
-        <button type="button" class="welcome-dot" data-step-dot="3" aria-label="Step 3"></button>
-        <button type="button" class="welcome-dot" data-step-dot="4" aria-label="Step 4"></button>
-        <button type="button" class="welcome-dot" data-step-dot="5" aria-label="Step 5"></button>
-      </div>
-      <button type="button" class="btn ghost" id="welcome-skip" data-i18n="welcome.skip"></button>
-    </div>
-
     <div class="welcome-card">
+      <div class="welcome-top">
+        <div class="welcome-dots" id="welcome-dots" aria-label="Setup progress">
+          <button type="button" class="welcome-dot active" data-step-dot="1" aria-label="Step 1"></button>
+          <button type="button" class="welcome-dot" data-step-dot="2" aria-label="Step 2"></button>
+          <button type="button" class="welcome-dot" data-step-dot="3" aria-label="Step 3"></button>
+          <button type="button" class="welcome-dot" data-step-dot="4" aria-label="Step 4"></button>
+          <button type="button" class="welcome-dot" data-step-dot="5" aria-label="Step 5"></button>
+        </div>
+        <button type="button" class="btn ghost welcome-skip-btn" id="welcome-skip">
+          <span data-i18n="welcome.skip"></span>
+          <svg class="icon welcome-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg>
+        </button>
+      </div>
+
       <!-- Step 1: Welcome & Language -->
       <section class="welcome-body" id="w-step-1">
         <header class="welcome-header">
           <div class="welcome-logo" aria-hidden="true">
-            <img class="logo-img" src="/assets/logo-64.png" width="40" height="40" decoding="async" alt="">
+            <span class="welcome-ship ship-mark" aria-hidden="true"></span>
           </div>
           <h1 data-i18n="welcome.title"></h1>
           <p data-i18n="welcome.subtitle"></p>
         </header>
         <div>
           <div class="welcome-sublabel" data-i18n="welcome.stepLang"></div>
-          <div class="welcome-choice-grid" id="w-lang-grid" role="radiogroup"></div>
+          <div class="welcome-choice-grid welcome-lang-grid" id="w-lang-grid" role="radiogroup"></div>
           <p class="muted welcome-hint" data-i18n="welcome.stepLangHint"></p>
         </div>
       </section>
@@ -90,19 +93,48 @@
           </span>
           <input type="checkbox" class="switch" id="w-adblock">
         </label>
-        <div class="welcome-setting-row">
-          <span class="label" data-i18n="settings.performance.sleepAfter"></span>
-          <select class="field" id="w-sleep-after">
-            <option value="5m" data-i18n="settings.performance.options.5m"></option>
-            <option value="15m" data-i18n="settings.performance.options.15m"></option>
-            <option value="30m" data-i18n="settings.performance.options.30m"></option>
-            <option value="1h" data-i18n="settings.performance.options.1h"></option>
-            <option value="never" data-i18n="settings.performance.options.never"></option>
-          </select>
+        <div class="welcome-tier-wrap" id="w-adblock-tier-wrap">
+          <div class="welcome-sublabel" data-i18n="welcome.adblockTierLabel"></div>
+          <div class="welcome-tier-grid" id="w-adblock-tier" role="radiogroup">
+            <button type="button" class="welcome-choice welcome-tier-card" data-tier="compact" role="radio" aria-checked="false">
+              <span class="welcome-choice-title" data-i18n="settings.adblock.tierCompact"></span>
+              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierCompactMeta"></span>
+            </button>
+            <button type="button" class="welcome-choice welcome-tier-card selected" data-tier="standard" role="radio" aria-checked="true">
+              <span class="welcome-choice-title" data-i18n="settings.adblock.tierStandard"></span>
+              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierStandardMeta"></span>
+            </button>
+            <button type="button" class="welcome-choice welcome-tier-card" data-tier="full" role="radio" aria-checked="false">
+              <span class="welcome-choice-title" data-i18n="settings.adblock.tierFull"></span>
+              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierFullMeta"></span>
+            </button>
+          </div>
         </div>
-        <div class="welcome-setting-row">
-          <span class="label" data-i18n="settings.performance.energyGroup"></span>
-          <select class="field" id="w-energy-mode"></select>
+        <div class="welcome-accel-wrap">
+          <div class="welcome-sublabel" data-i18n="welcome.downloadAccelLabel"></div>
+          <label class="welcome-setting-row welcome-accel-row">
+            <span class="text">
+              <span class="label" data-i18n="welcome.downloadAccelTitle"></span>
+              <span class="welcome-row-hint" data-i18n="welcome.downloadAccelHint"></span>
+            </span>
+            <input type="checkbox" class="switch" id="w-dl-accel" checked>
+          </label>
+        </div>
+        <div class="welcome-perf-grid">
+          <div class="welcome-setting-row">
+            <span class="label" data-i18n="settings.performance.sleepAfter"></span>
+            <select class="field" id="w-sleep-after">
+              <option value="5m" data-i18n="settings.performance.options.5m"></option>
+              <option value="15m" data-i18n="settings.performance.options.15m"></option>
+              <option value="30m" data-i18n="settings.performance.options.30m"></option>
+              <option value="1h" data-i18n="settings.performance.options.1h"></option>
+              <option value="never" data-i18n="settings.performance.options.never"></option>
+            </select>
+          </div>
+          <div class="welcome-setting-row">
+            <span class="label" data-i18n="settings.performance.energyGroup"></span>
+            <select class="field" id="w-energy-mode"></select>
+          </div>
         </div>
       </section>
 
@@ -144,10 +176,13 @@
       </section>
 
       <footer class="welcome-footer">
-        <button type="button" class="btn ghost" id="w-back" data-i18n="welcome.back"></button>
+        <button type="button" class="btn ghost welcome-back-btn" id="w-back" data-i18n="welcome.back"></button>
         <div class="btn-row">
-          <button type="button" class="btn primary" id="w-next" data-i18n="welcome.next"></button>
-          <button type="button" class="btn primary" id="w-finish" data-i18n="welcome.finish" hidden></button>
+          <button type="button" class="btn primary welcome-next-btn" id="w-next">
+            <span data-i18n="welcome.next"></span>
+            <svg class="icon welcome-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg>
+          </button>
+          <button type="button" class="btn primary welcome-next-btn" id="w-finish" data-i18n="welcome.finish" hidden></button>
         </div>
       </footer>
     </div>
