@@ -198,9 +198,6 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
 /// No-op on Linux (titlebar drag is initiated via [`start_drag_window`]).
 pub fn set_titlebar_metrics(_window: &Window, _metrics: TitlebarMetrics) {}
 
-/// No-op on Linux (shortcuts are forwarded via the shared JS listener).
-pub fn attach_chrome_hooks(_chrome: &WebView, _on_signal: Rc<dyn Fn(WindowEventSignal)>) {}
-
 pub fn minimize_window(window: &Window) {
     window.set_minimized(true);
 }

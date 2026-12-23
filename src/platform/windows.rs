@@ -689,16 +689,6 @@ pub fn set_titlebar_metrics(window: &Window, metrics: TitlebarMetrics) {
     });
 }
 
-/// Attach WebView2 `AcceleratorKeyPressed` shortcut & browser mouse-button hooks
-/// to the chrome top-bar web view.
-pub fn attach_chrome_hooks(chrome: &WebView, on_signal: Rc<dyn Fn(WindowEventSignal)>) {
-    let slot = Rc::new(RefCell::new(Some(on_signal)));
-    if let Err(e) = install_accelerator_hook(&chrome.controller(), slot) {
-        tracing::warn!("could not install chrome accelerator hook: {e}");
-    }
-    track_focus(chrome);
-}
-
 pub fn minimize_window(window: &Window) {
     window.set_minimized(true);
 }
@@ -1359,6 +1349,7 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
 
 impl Engine {
     pub fn new(chrome: &WebView, _paths: &Paths, downloads: DownloadHooks, _rules: NativeFilterFn) -> Self {
+        track_focus(chrome);
         Self {
             chrome: chrome.webview(),
             chrome_controller: chrome.controller(),
