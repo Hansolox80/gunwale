@@ -337,11 +337,6 @@ button.pill:hover {
   color: var(--text-primary);
 }
 
-#side-panel-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
 /* Split View drag-to-edge drop cue */
 .split-drop-cue {
   position: fixed;
@@ -1152,7 +1147,6 @@ button.pill:hover {
 :root[data-layout="compact"] #tab-search { order: 11; }
 :root[data-layout="compact"] #downloads { order: 12; }
 :root[data-layout="compact"] #new-private { order: 13; }
-:root[data-layout="compact"] #side-panel-btn { order: 14; }
 :root[data-layout="compact"] #stats-btn { order: 15; }
 :root[data-layout="compact"] #settings { order: 16; }
 :root[data-layout="compact"] #window-controls { order: 20; margin-top: 0; }

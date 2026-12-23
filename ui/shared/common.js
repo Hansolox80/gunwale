@@ -298,7 +298,6 @@
     var motion = a.motion || "smooth";
     var energySaver = a.energySaverActive ? "true" : "false";
     var tabOverflow = a.tabOverflow || "shrink";
-    var sidePanel = a.sidePanelPosition || "right";
     var sidebarHover = a.hoverExpandSidebar ? "true" : "false";
     var customKey = theme === "custom"
       ? [ct.baseColor || "", ct.surfaceColor || "", ct.accentColor || "", ct.borderIntensity || ""].join("|")
@@ -323,7 +322,6 @@
       lastAppearance.motion === motion &&
       lastAppearance.energySaver === energySaver &&
       lastAppearance.tabOverflow === tabOverflow &&
-      lastAppearance.sidePanel === sidePanel &&
       lastAppearance.sidebarHover === sidebarHover
     ) {
       return;
@@ -391,9 +389,6 @@
     if (!lastAppearance || lastAppearance.tabOverflow !== tabOverflow) {
       root.dataset.tabOverflow = tabOverflow;
     }
-    if (!lastAppearance || lastAppearance.sidePanel !== sidePanel) {
-      root.dataset.sidePanel = sidePanel;
-    }
     if (!lastAppearance || lastAppearance.sidebarHover !== sidebarHover) {
       root.dataset.sidebarHover = sidebarHover;
     }
@@ -416,7 +411,6 @@
       motion: motion,
       energySaver: energySaver,
       tabOverflow: tabOverflow,
-      sidePanel: sidePanel,
       sidebarHover: sidebarHover,
     };
   }

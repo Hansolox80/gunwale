@@ -54,7 +54,6 @@ function mbResolveShortcut(e, isMac) {
     if (letter === "n") return "new-private-window";
     if (letter === "o") return "open-bookmarks";
     if (letter === "a") return "tab-search";
-    if (letter === "e") return "toggle-side-panel";
     if (isMac && letter === "j") return "open-downloads";
     return null;
   }

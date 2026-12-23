@@ -27,7 +27,7 @@ use tao::platform::windows::WindowExtWindows;
 use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler,
+    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
     ContextMenuRequestedEventHandler, DownloadStartingEventHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
@@ -50,7 +50,11 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Power::{
+    GetSystemPowerStatus, HPOWERNOTIFY, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
+    UnregisterPowerSettingNotification,
+};
+use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -70,7 +74,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, WM_ACTIVATE,
+    SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
+    PBT_POWERSETTINGCHANGE, WM_ACTIVATE, WM_POWERBROADCAST,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_SIZE, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
     WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
@@ -80,11 +85,13 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::ResourceType;
 use crate::config::Paths;
+use crate::energy::PowerStatus;
+use crate::loads::{LoadEnd, LoadTracker};
 
 /// Popups use wry's handler (WebView2 opens real popups with `window.opener`).
 pub const NATIVE_POPUPS: bool = false;
@@ -158,6 +165,16 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
+pub fn is_profile_busy(error: &wry::Error) -> bool {
+    // ERROR_BUSY, and ERROR_INVALID_STATE when that engine was started with other options.
+    const BUSY: [u32; 2] = [0x8007_00AA, 0x8007_139F];
+    matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if BUSY.contains(&(e.code().0 as u32)))
+}
+
+/// The end of a Windows session gives no time to close; the next start removes what is left.
+pub fn on_quit_signal(_quit: impl Fn() + 'static) {}
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
@@ -350,7 +367,6 @@ fn resolve_win32_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
             v if v == u32::from(b'N') => Some("new-private-window"),
             v if v == u32::from(b'O') => Some("open-bookmarks"),
             v if v == u32::from(b'A') => Some("tab-search"),
-            v if v == u32::from(b'E') => Some("toggle-side-panel"),
             _ => None,
         };
     }
@@ -543,6 +559,14 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
                 && let Some(cb) = &on_signal
             {
                 cb(WindowEventSignal::Activated);
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_POWERBROADCAST => {
+            if matches!(wparam.0 as u32, PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE | PBT_APMRESUMEAUTOMATIC)
+                && let Some(cb) = &on_signal
+            {
+                cb(WindowEventSignal::PowerChanged);
             }
             call_orig(orig_proc, hwnd, msg, wparam, lparam)
         }
@@ -1043,6 +1067,9 @@ unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> 
     can_copy_image
 }
 
+/// The engine drops the tooltip together with the `title` it came from.
+pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
+
 pub fn open_devtools(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     let _ = unsafe { view.webview().OpenDevToolsWindow() };
@@ -1175,18 +1202,48 @@ pub fn keyring() -> Option<&'static dyn crate::vault::Keyring> {
     None
 }
 
-/// Query current battery and AC status on demand via `GetSystemPowerStatus`.
-pub fn system_power() -> SystemPower {
+pub const ENGINE_DATABASES: &[&str] = &[];
+
+/// The allocator of the system gives freed memory back by itself.
+pub fn release_freed_memory() {}
+
+/// Battery and charger, read when asked.
+pub fn system_power() -> PowerStatus {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: `status` is a valid writable `SYSTEM_POWER_STATUS` struct.
     if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
-        return SystemPower::default();
+        return PowerStatus::default();
     }
-    let has_battery = (status.BatteryFlag & 128) == 0 && status.BatteryFlag != 255;
-    let on_battery = has_battery && status.ACLineStatus == 0;
-    let battery_percent =
-        if has_battery && status.BatteryLifePercent <= 100 { Some(status.BatteryLifePercent) } else { None };
-    SystemPower { has_battery, on_battery, battery_percent }
+    PowerStatus::from_windows(status.ACLineStatus, status.BatteryFlag, status.BatteryLifePercent)
+}
+
+/// `WM_POWERBROADCAST` reports every change: no timer.
+pub const POWER_EVENTS: bool = true;
+
+/// Every window hears about the charger. While this lives, the window also hears about each
+/// percent of the battery (as [`WindowEventSignal::PowerChanged`]).
+pub struct PowerWatch(Vec<HPOWERNOTIFY>);
+
+impl PowerWatch {
+    pub fn start(window: &Window, _on_change: Rc<dyn Fn()>) -> Self {
+        let hwnd = HANDLE(window.hwnd() as _);
+        let register = |setting: &windows::core::GUID| {
+            // SAFETY: `hwnd` is our live top-level window; the handle is given back in `drop`.
+            unsafe { RegisterPowerSettingNotification(hwnd, setting, DEVICE_NOTIFY_WINDOW_HANDLE) }
+                .inspect_err(|e| tracing::debug!("no power events: {e}"))
+                .ok()
+        };
+        Self([&GUID_ACDC_POWER_SOURCE, &GUID_BATTERY_PERCENTAGE_REMAINING].into_iter().filter_map(register).collect())
+    }
+}
+
+impl Drop for PowerWatch {
+    fn drop(&mut self) {
+        for handle in self.0.drain(..) {
+            // SAFETY: a handle from `RegisterPowerSettingNotification`, released once.
+            let _ = unsafe { UnregisterPowerSettingNotification(handle) };
+        }
+    }
 }
 
 /// Read the Windows dark/light app theme preference from the user registry.
@@ -1654,6 +1711,18 @@ unsafe fn extract_cookie_header(list: &ICoreWebView2CookieList) -> Option<String
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+/// Reloading or going back while a page loads ends the old load as "canceled", "aborted" or, now
+/// and then, "unknown", depending on how far it got.
+fn load_end(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> LoadEnd {
+    match status {
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => LoadEnd::Cancelled,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
+        | COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR => LoadEnd::Aborted,
+        _ => LoadEnd::Failed,
+    }
+}
+
 fn web_error_code(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match status {
         COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "ERR_NAME_NOT_RESOLVED",
@@ -1948,9 +2017,9 @@ fn attach(
         // HTTPS-Only fallback detection: track the starting navigation URI by
         // id so TLS/connection failures report the exact failing `https://` URL
         // even before `Source()` updates.
-        let pending_nav: Rc<RefCell<Option<(u64, String)>>> = Rc::default();
+        let loads = Rc::new(RefCell::new(LoadTracker::new(hooks.loads.clone())));
         {
-            let pending_nav = Rc::clone(&pending_nav);
+            let loads = Rc::clone(&loads);
             let doc_url_nav = Rc::clone(&current_doc_url);
             webview.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
@@ -1962,7 +2031,23 @@ fn attach(
                         if uri.starts_with("http://") || uri.starts_with("https://") {
                             *doc_url_nav.borrow_mut() = uri.clone();
                         }
-                        *pending_nav.borrow_mut() = Some((nav_id, uri));
+                        loads.borrow_mut().started(nav_id, &uri);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        {
+            let loads = Rc::clone(&loads);
+            webview.add_ContentLoading(
+                &ContentLoadingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let (mut nav_id, mut is_error) = (0u64, BOOL::default());
+                    args.NavigationId(&mut nav_id)?;
+                    args.IsErrorPage(&mut is_error)?;
+                    if is_error.as_bool() {
+                        loads.borrow_mut().error_page(nav_id);
                     }
                     Ok(())
                 })),
@@ -1971,7 +2056,6 @@ fn attach(
         }
         {
             let signal = Rc::clone(&hooks.signal);
-            let pending_nav = Rc::clone(&pending_nav);
             let recent_downloads_nav = Rc::clone(&recent_downloads);
             let doc_url_done = Rc::clone(&current_doc_url);
             webview.add_NavigationCompleted(
@@ -1981,15 +2065,8 @@ fn attach(
                     args.IsSuccess(&mut is_success)?;
                     let mut nav_id = 0u64;
                     let _ = args.NavigationId(&mut nav_id);
-                    let tracked_uri = {
-                        let mut pending = pending_nav.borrow_mut();
-                        if pending.as_ref().is_some_and(|(id, _)| *id == nav_id) {
-                            pending.take().map(|(_, u)| u)
-                        } else {
-                            None
-                        }
-                    };
                     if is_success.as_bool() {
+                        loads.borrow_mut().finished(nav_id, LoadEnd::Done);
                         let mut raw = PWSTR::null();
                         if sender.Source(&mut raw).is_ok() {
                             let src = take_pwstr(raw);
@@ -2001,16 +2078,13 @@ fn attach(
                     }
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     args.WebErrorStatus(&mut status)?;
-                    if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                        return Ok(());
-                    }
-                    let uri = tracked_uri.or_else(|| {
-                        let mut raw = PWSTR::null();
-                        sender.Source(&mut raw).ok().map(|()| take_pwstr(raw))
-                    });
-                    let Some(uri) = uri.filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+                    let Some((uri, load)) = loads.borrow_mut().finished(nav_id, load_end(status)) else {
+                        tracing::debug!("load {nav_id} ended without an error to show: {}", status.0);
                         return Ok(());
                     };
+                    if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                        return Ok(());
+                    }
                     {
                         let now = Instant::now();
                         let mut recent = recent_downloads_nav.borrow_mut();
@@ -2034,11 +2108,12 @@ fn attach(
                             | COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE
                     );
                     if tls_or_conn && uri.starts_with("https://") {
-                        signal(TabSignal::HttpsUpgradeFailed(uri.clone()));
+                        signal(TabSignal::HttpsUpgradeFailed { url: uri.clone(), load: load.clone() });
                     }
                     signal(TabSignal::NavigationFailed {
                         url: uri,
                         code: web_error_code(status).to_string(),
+                        load,
                     });
                     Ok(())
                 })),

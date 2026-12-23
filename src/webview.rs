@@ -35,6 +35,7 @@ use wry::{
     NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
 };
 
+use crate::loads::LoadSeq;
 use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
 use crate::config::Paths;
@@ -52,6 +53,13 @@ use crate::tabs::{SplitOrientation, SplitView, TabId};
 const SHORTCUTS_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/shared/shortcuts.js"));
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/gunwale-48.png");
 
+/// How long to wait for the engine of a copy that just closed, and between two tries.
+const PROFILE_BUSY_LIMIT: Duration = Duration::from_secs(10);
+const PROFILE_BUSY_WAIT: Duration = Duration::from_millis(200);
+/// The window is up and the first page is drawn by then.
+const TIDY_AFTER_START: Duration = Duration::from_secs(4);
+/// Views closed one after the other are cleaned up after together.
+const TIDY_AFTER_CLOSE: Duration = Duration::from_secs(2);
 /// The overlay is dropped after being hidden for this long.
 const OVERLAY_IDLE: Duration = Duration::from_secs(60);
 
@@ -137,6 +145,14 @@ struct TabView {
     view: WebView,
     token: String,
     kind: ViewKind,
+    loads: LoadSeq,
+}
+
+impl Drop for TabView {
+    /// Reports of this view can still be on their way.
+    fn drop(&mut self) {
+        self.loads.begin();
+    }
 }
 
 struct Overlay {
@@ -173,6 +189,8 @@ pub struct Views {
     downloads: DownloadHooks,
     /// Whether this window refuses permission requests; the open pages read it too.
     refuse_permissions: Arc<AtomicBool>,
+    /// When to give back the memory that a view (or the start of the window) left behind.
+    tidy_at: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -304,36 +322,47 @@ impl Views {
                 block_webgl: false,
                 webrtc_ip_protection: false,
             };
-            let ipc_proxy = proxy.clone();
-            let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
-            let builder = WebViewBuilder::new_with_web_context(&mut context);
-            let builder = with_protocol(
-                builder,
-                Arc::clone(&language),
-                Arc::clone(&wallpaper),
-                register,
-                &favicons,
-                &storage,
-            )
-                .with_url(InternalPage::Chrome.load_url())
-                .with_bounds(chrome_rect(&window, layout))
-                .with_background_color(bg_rgba)
-                .with_devtools(cfg!(debug_assertions))
-                .with_hotkeys_zoom(false)
-                .with_clipboard(true)
-                .with_ipc_handler(move |req| {
-                    let _ = ipc_proxy.send_event(UserEvent::Ipc {
-                        window: window_id,
-                        source: Source::Chrome,
-                        url: req.uri().to_string(),
-                        body: req.into_body(),
-                    });
-                })
-                // The top bar never navigates anywhere else.
-                .with_navigation_handler(|url| protocol::page_of(&url) == Some(InternalPage::Chrome))
-                .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
-            let builder = platform::configure_builder(builder, options);
-            host.build(&window, builder)?
+            // Opened again right after it closed, or after an update: the engine of the old copy can
+            // still be putting the profile away.
+            let give_up = Instant::now() + PROFILE_BUSY_LIMIT;
+            loop {
+                let ipc_proxy = proxy.clone();
+                let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
+                let builder = WebViewBuilder::new_with_web_context(&mut context);
+                let builder = with_protocol(
+                    builder,
+                    Arc::clone(&language),
+                    Arc::clone(&wallpaper),
+                    register,
+                    &favicons,
+                    &storage,
+                )
+                    .with_url(InternalPage::Chrome.load_url())
+                    .with_bounds(chrome_rect(&window, layout))
+                    .with_background_color(bg_rgba)
+                    .with_devtools(cfg!(debug_assertions))
+                    .with_hotkeys_zoom(false)
+                    .with_clipboard(true)
+                    .with_ipc_handler(move |req| {
+                        let _ = ipc_proxy.send_event(UserEvent::Ipc {
+                            window: window_id,
+                            source: Source::Chrome,
+                            url: req.uri().to_string(),
+                            body: req.into_body(),
+                        });
+                    })
+                    // The top bar never navigates anywhere else.
+                    .with_navigation_handler(|url| protocol::page_of(&url) == Some(InternalPage::Chrome))
+                    .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+                let builder = platform::configure_builder(builder, options);
+                match host.build(&window, builder) {
+                    Err(e) if platform::is_profile_busy(&e) && Instant::now() < give_up => {
+                        tracing::info!("the profile is still in use; trying again");
+                        std::thread::sleep(PROFILE_BUSY_WAIT);
+                    }
+                    built => break built?,
+                }
+            }
         };
         let engine = Engine::new(&chrome, paths, downloads.clone(), filter_rules);
         {
@@ -364,6 +393,7 @@ impl Views {
             storage,
             downloads,
             refuse_permissions: Arc::new(AtomicBool::new(true)),
+            tidy_at: Some(Instant::now() + TIDY_AFTER_START),
         })
     }
 
@@ -621,11 +651,12 @@ impl Views {
         };
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
+        let loads = hooks.loads.clone();
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
-        self.tabs.insert(id, TabView { view, token, kind });
+        self.tabs.insert(id, TabView { view, token, kind, loads });
         if let Some(o) = &mut self.overlay {
             o.covered = true;
         }
@@ -635,10 +666,20 @@ impl Views {
     /// Drop a tab's web view, releasing the engine resources behind it.
     pub fn destroy_tab_view(&mut self, id: TabId) -> bool {
         let removed = self.tabs.remove(&id).is_some();
+        if removed {
+            self.tidy_at = Some(Instant::now() + TIDY_AFTER_CLOSE);
+        }
         if removed && self.tabs.capacity() > self.tabs.len().saturating_mul(4) + 16 {
             self.tabs.shrink_to_fit();
         }
         removed
+    }
+
+    /// The browser is about to load something else: failures reported until then are old news.
+    pub fn new_load(&self, id: TabId) {
+        if let Some(t) = self.tabs.get(&id) {
+            t.loads.begin();
+        }
     }
 
     pub fn set_tab_visible(&self, id: TabId, visible: bool, can_suspend: bool) {
@@ -798,6 +839,14 @@ impl Views {
     /// Window size in logical pixels.
     pub fn window_size(&self) -> (f64, f64) {
         window_logical_size(&self.window)
+    }
+
+    /// Tooltips the system already has for what is under the pointer, in the top bar and `tab`.
+    pub fn allow_tooltips(&self, tab: Option<TabId>, allow: bool) {
+        platform::allow_tooltip(&self.chrome, allow);
+        if let Some(t) = tab.and_then(|id| self.tabs.get(&id)) {
+            platform::allow_tooltip(&t.view, allow);
+        }
     }
 
     pub fn eval_chrome(&self, js: &str) {
@@ -986,6 +1035,20 @@ impl Views {
         }
     }
 
+    /// Whether [`tidy_memory`](Self::tidy_memory) has something to do now, with no site open.
+    pub fn idle_without_sites(&self, now: Instant) -> bool {
+        self.tidy_at.is_some_and(|at| now >= at) && !self.tabs.values().any(|t| t.kind == ViewKind::Web)
+    }
+
+    /// Give freed memory back to the system when it is time. Returns when to check again.
+    pub fn tidy_memory(&mut self, now: Instant) -> Option<Instant> {
+        if self.tidy_at.is_some_and(|at| now >= at) {
+            self.tidy_at = None;
+            platform::release_freed_memory();
+        }
+        self.tidy_at
+    }
+
     /// Drop the overlay if it has been hidden long enough. Returns true if
     /// it was dropped. `due` is when to check again.
     pub fn drop_idle_overlay(&mut self, now: Instant) -> (bool, Option<Instant>) {
@@ -994,6 +1057,7 @@ impl Views {
                 let at = o.hidden_since + OVERLAY_IDLE;
                 if now >= at {
                     self.overlay = None;
+                    self.tidy_at = Some(now + TIDY_AFTER_CLOSE);
                     (true, None)
                 } else {
                     (false, Some(at))

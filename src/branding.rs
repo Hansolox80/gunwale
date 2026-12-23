@@ -95,9 +95,9 @@ pub fn releases_list_api_url() -> String {
     format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases?per_page=10")
 }
 
-/// Human-facing GitHub Releases page URL.
+/// Human-facing GitHub Releases page URL (`/latest` does not exist while there are only pre-releases).
 pub fn releases_page_url() -> String {
-    format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest")
+    format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases")
 }
 
 /// License identifier shown on the About page.

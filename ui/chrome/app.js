@@ -45,7 +45,6 @@
     splitDropCue: $("split-drop-cue"),
     energyIndicator: $("energy-indicator"),
     newPrivate: $("new-private"),
-    sidePanelBtn: $("side-panel-btn"),
     updatePill: $("update-pill"),
     updateOpen: $("update-open"),
     updateDismiss: $("update-dismiss"),
@@ -69,6 +68,42 @@
     downloads: els.downloads,
     tabSearch: els.tabSearch,
   };
+
+  // The system draws tooltips above everything, so while a popover, a menu or the tab card is
+  // open the labels of the top bar wait in `data-tip`.
+  var tipWatch = null;
+
+  function tipOf(el) {
+    return el.title || el.dataset.tip || "";
+  }
+
+  function hideTip(el) {
+    if (!el.title) return;
+    el.dataset.tip = el.title;
+    el.removeAttribute("title");
+  }
+
+  function quietTips(quiet) {
+    if (quiet === !!tipWatch) return;
+    if (quiet) {
+      document.querySelectorAll("[title]").forEach(hideTip);
+      // The bar can change meanwhile.
+      tipWatch = new MutationObserver(function (changes) {
+        changes.forEach(function (c) {
+          if (c.type === "attributes") hideTip(c.target);
+          else if (c.addedNodes.length) c.target.querySelectorAll("[title]").forEach(hideTip);
+        });
+      });
+      tipWatch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+      return;
+    }
+    tipWatch.disconnect();
+    tipWatch = null;
+    document.querySelectorAll("[data-tip]").forEach(function (el) {
+      if (!el.title) el.title = el.dataset.tip;
+      delete el.dataset.tip;
+    });
+  }
 
   var state = null;
   var tabEls = new Map();
@@ -282,6 +317,8 @@
       }
     }
     var split = state.split || null;
+    var hoverCard = state.appearance && state.appearance.hoverCard;
+    var hasCard = !!(hoverCard && hoverCard.enabled);
     var prev = null;
     state.tabs.forEach(function (tab, idx) {
       var group = (tab.groupId != null && groupsById.has(tab.groupId)) ? groupsById.get(tab.groupId) : null;
@@ -335,9 +372,13 @@
       el.hidden = !!(group && group.collapsed);
       var ariaSel = active ? "true" : "false";
       if (el.getAttribute("aria-selected") !== ariaSel) el.setAttribute("aria-selected", ariaSel);
-      var tooltip = title;
-      if (tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
-      if (el.title !== tooltip) el.title = tooltip;
+      // The preview card says the same and more.
+      var tooltip = hasCard ? "" : title;
+      if (tooltip && tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
+      if (tipOf(el) !== tooltip) {
+        delete el.dataset.tip;
+        el.title = tooltip;
+      }
       if (el._title.textContent !== title) el._title.textContent = title;
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
@@ -481,7 +522,6 @@
     var showDlBtn = tb.downloads !== false;
     var showSleepBtn = tb.sleepIndicator !== undefined ? !!tb.sleepIndicator : !!a.showMemoryIndicator;
     var showEnergyBtn = tb.energyIndicator !== false;
-    var showSidePanelBtn = tb.sidePanel === true;
 
     els.back.hidden = !showBackFwd;
     els.forward.hidden = !showBackFwd;
@@ -500,12 +540,6 @@
     els.tabSearch.hidden = !showTabSearch;
     els.newPrivate.hidden = !showPrivate;
     els.statsBtn.hidden = !showStatsBtn;
-    els.sidePanelBtn.hidden = !showSidePanelBtn;
-    els.sidePanelBtn.classList.toggle("active", !!state.sidePanelOpen);
-    var sidePressed = state.sidePanelOpen ? "true" : "false";
-    if (els.sidePanelBtn.getAttribute("aria-pressed") !== sidePressed) {
-      els.sidePanelBtn.setAttribute("aria-pressed", sidePressed);
-    }
 
     var secState = state.newTab ? "none" : state.security;
     if (els.security.dataset.state !== secState) {
@@ -535,8 +569,8 @@
       var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
       if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
-      if (els.shield.dataset.tip !== label) {
-        setTip(els.shield, label);
+      if (tipOf(els.shield) !== label) {
+        els.shield.title = label;
         els.shield.setAttribute("aria-label", label);
       }
     }
@@ -547,8 +581,8 @@
     els.star.disabled = !canBookmark;
     els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
     var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
-    if (els.star.dataset.tip !== starLabel) {
-      setTip(els.star, starLabel);
+    if (tipOf(els.star) !== starLabel) {
+      els.star.title = starLabel;
       els.star.setAttribute("aria-label", starLabel);
     }
 
@@ -560,9 +594,7 @@
       lastActivePanel = state.activePanel || null;
       for (var panel in PANEL_BUTTONS) {
         var panelBtn = PANEL_BUTTONS[panel];
-        var tip = panelBtn.title || panelBtn.dataset.tip;
         panelBtn.classList.toggle("panel-open", panel === lastActivePanel);
-        setTip(panelBtn, tip);
       }
     }
     var ringOffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
@@ -570,8 +602,8 @@
       els.ring.style.strokeDashoffset = ringOffset;
     }
     var dlLabel = dl.active > 0 ? MB.plural("chrome.downloadsActive", dl.active) : MB.t("chrome.downloads");
-    if (els.downloads.dataset.tip !== dlLabel) {
-      setTip(els.downloads, dlLabel);
+    if (tipOf(els.downloads) !== dlLabel) {
+      els.downloads.title = dlLabel;
       els.downloads.setAttribute("aria-label", dlLabel);
     }
 
@@ -598,8 +630,8 @@
       var ver = upd.version || "";
       if (ver !== lastUpdateVersion) {
         lastUpdateVersion = ver;
-        els.updateOpen.textContent = MB.t("chrome.updateAvailable", { version: ver });
-        var updTitle = MB.t("chrome.updateTitle", { version: ver });
+        els.updateOpen.textContent = MB.t("chrome.updateAvailable", { version: upd.displayVersion });
+        var updTitle = MB.t("chrome.updateTitle", { version: upd.displayVersion });
         els.updateOpen.title = updTitle;
         els.updateOpen.setAttribute("aria-label", updTitle);
       }
@@ -1390,14 +1422,13 @@
   });
   els.home.addEventListener("click", function () { MB.send({ cmd: "home" }); });
   els.newPrivate.addEventListener("click", function () { MB.send({ cmd: "newPrivateWindow" }); });
-  els.sidePanelBtn.addEventListener("click", function () { MB.send({ cmd: "toggleSidePanel" }); });
   els.splitSwap.addEventListener("click", function () { MB.send({ cmd: "swapSplitView" }); });
   els.splitClose.addEventListener("click", function () { MB.send({ cmd: "exitSplitView" }); });
   els.statsBtn.addEventListener("click", function () { MB.send({ cmd: "openPage", page: "stats" }); });
   els.settings.addEventListener("click", function () { MB.send({ cmd: "openSettings" }); });
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
   els.zoom.addEventListener("click", function () { MB.send({ cmd: "zoomReset" }); });
-  els.updateOpen.addEventListener("click", function () { MB.send({ cmd: "openUpdateRelease" }); });
+  els.updateOpen.addEventListener("click", function () { MB.send({ cmd: "showUpdate" }); });
   els.updateDismiss.addEventListener("click", function () {
     if (state && state.update && state.update.version) {
       MB.send({ cmd: "dismissUpdate", version: state.update.version });
@@ -1405,11 +1436,6 @@
   });
 
   // Popovers open under their button (right edge, bottom).
-  // The tooltip of a button would cover the popover that hangs from it.
-  function setTip(btn, label) {
-    btn.dataset.tip = label;
-    btn.title = btn.classList.contains("panel-open") ? "" : label;
-  }
 
   function openPanel(name, el) {
     if (!el || el.hidden || el.disabled) return;
@@ -1596,7 +1622,6 @@
     "star": "star",
     "sleep-indicator": "sleepIndicator",
     "energy-indicator": "energyIndicator",
-    "side-panel-btn": "sidePanel",
   };
   var TOOLBAR_CTX_SELECTOR = "#" + Object.keys(TOOLBAR_CTX_MAP).join(", #");
 
@@ -1698,6 +1723,7 @@
       suggestions = [];
       selected = -1;
     },
+    quietTips: quietTips,
     openPanel: function (name) {
       openPanel(name, PANEL_BUTTONS[name]);
     },

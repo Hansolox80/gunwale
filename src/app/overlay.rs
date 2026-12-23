@@ -69,6 +69,8 @@ pub(super) struct OverlayState {
     anchor_hint: Option<LogicalRect>,
     /// The panel's data changed while it was open (re-render on flush).
     pub refresh_pending: bool,
+    /// The top bar shows no tooltips for now.
+    tooltips_quiet: bool,
     /// Which popover closed last, and when: a click on its button that
     /// blurred (and so closed) the popover must not open it again.
     closed: Option<(PanelKind, Instant)>,
@@ -77,6 +79,12 @@ pub(super) struct OverlayState {
 }
 
 impl OverlayState {
+    /// Whether to re-render now. While the overlay page loads the request waits: what the panel
+    /// shows first was collected before the data that changed.
+    fn take_refresh(&mut self) -> bool {
+        self.ready && std::mem::take(&mut self.refresh_pending)
+    }
+
     fn should_ignore_close(&self, focus: bool, now: Instant) -> bool {
         !focus && self.opened_at.is_some_and(|t| now.saturating_duration_since(t) < OPEN_GRACE)
     }
@@ -122,6 +130,8 @@ impl Browser {
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
         self.overlay.opened_at = Some(Instant::now());
+        // The find bar stays for as long as the person reads: the top bar keeps its tooltips.
+        self.quiet_tooltips(kind != PanelKind::Find);
         if matches!(prev_kind, Some(PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark))
             || matches!(kind, PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark)
         {
@@ -292,6 +302,15 @@ impl Browser {
         }
     }
 
+    /// A tooltip is drawn above every view, so none may show over an open panel.
+    fn quiet_tooltips(&mut self, quiet: bool) {
+        if self.overlay.tooltips_quiet != quiet {
+            self.overlay.tooltips_quiet = quiet;
+            self.views.eval_chrome(&format!("window.mb && window.mb.quietTips({quiet});"));
+            self.views.allow_tooltips(self.tabs.active_id(), !quiet);
+        }
+    }
+
     pub(super) fn hide_overlay(&mut self) {
         // An answer still on its way must not open the list again, maybe over another tab.
         self.overlay.suggest_text.clear();
@@ -301,6 +320,7 @@ impl Browser {
         self.overlay.anchor = None;
         self.overlay.pending = None;
         self.views.hide_overlay();
+        self.quiet_tooltips(false);
         self.views.eval_overlay("window.ov && window.ov.hide();");
         match kind {
             PanelKind::Find => self.close_find_highlights(),
@@ -641,11 +661,10 @@ impl Browser {
     /// Re-render an open popover whose data changed (downloads progress,
     /// blocked counter). Called from `flush`.
     pub(super) fn refresh_panel(&mut self) {
-        self.overlay.refresh_pending = false;
-        let Some(kind) = self.overlay.panel else { return };
-        if !self.overlay.ready {
+        if !self.overlay.take_refresh() {
             return;
         }
+        let Some(kind) = self.overlay.panel else { return };
         if let Some(content) = self.panel_content(kind) {
             self.views.eval_overlay(&format!("window.ov && window.ov.update({content});"));
         }
@@ -883,5 +902,15 @@ mod tests {
         // Without an open timestamp, never ignore close.
         let empty = OverlayState::default();
         assert!(!empty.should_ignore_close(false, t0));
+    }
+
+    #[test]
+    fn data_that_arrives_while_the_panel_loads_is_shown_once_it_is_ready() {
+        let mut state = OverlayState { refresh_pending: true, ..OverlayState::default() };
+        assert!(!state.take_refresh(), "the page can't draw yet");
+        assert!(state.refresh_pending, "so the request waits");
+        state.ready = true;
+        assert!(state.take_refresh());
+        assert!(!state.take_refresh(), "once");
     }
 }

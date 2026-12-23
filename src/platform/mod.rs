@@ -16,7 +16,10 @@
 //! * [`minimize_window`], [`toggle_maximize_window`], [`close_window`],
 //!   [`start_drag_window`], [`is_window_maximized`] — custom window controls.
 //! * [`open_default_apps_settings`] — open OS default browser settings.
-//! * [`system_power`] — on-demand battery/AC status.
+//! * [`release_freed_memory`] — what this process freed goes back to the system.
+//! * [`is_profile_busy`] — the engine of a copy that just closed still has the profile.
+//! * [`on_quit_signal`] — the system asks the program to end.
+//! * [`system_power`] and [`PowerWatch`] — battery and charger, and when they change.
 //! * [`system_prefers_dark`] — OS dark/light theme preference.
 //! * [`pick_folder`] / [`pick_save_file`] — native folder and save-file dialogs.
 //! * [`keyring`] — the system keyring that holds the vault key (Linux only:
@@ -26,6 +29,7 @@
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
+//! * [`allow_tooltip`] — no tooltip over an open popover.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
@@ -45,10 +49,13 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::loads::{LoadId, LoadSeq};
 use crate::adblock::{NativeFilter, ResourceType};
 
 mod instance;
 pub use instance::*;
+
+pub mod update;
 
 #[cfg(target_os = "linux")]
 mod keyring;
@@ -161,11 +168,12 @@ pub enum TabSignal {
     /// "finished" event is about that page, although it carries the new address.
     LoadReplaced,
     /// An HTTPS-Only upgrade failed (TLS/connection error); offer HTTP fallback warning.
-    HttpsUpgradeFailed(String),
+    HttpsUpgradeFailed { url: String, load: LoadId },
     /// A top-level HTTP(S) navigation failed (non-canceled); show `gunwale://error`.
     NavigationFailed {
         url: String,
         code: String,
+        load: LoadId,
     },
     /// The address opened in the tab was a file, now handled by the engine's own downloads.
     BecameDownload,
@@ -201,6 +209,8 @@ pub type NativeFilterFn = Rc<dyn Fn() -> Option<NativeFilter>>;
 #[derive(Clone)]
 pub struct TabHooks {
     pub signal: Rc<dyn Fn(TabSignal)>,
+    /// The loads of the view.
+    pub loads: LoadSeq,
     /// Should this request be blocked? `(url, page_url, type)`. Counts it.
     pub block: BlockFn,
     /// Should the content filter be active on this page URL?
@@ -244,6 +254,8 @@ pub enum WindowEventSignal {
     MaximizedChanged(bool),
     /// Window re-activated (`WM_ACTIVATE` WA_ACTIVE/WA_CLICKACTIVE, focus-in).
     Activated,
+    /// The charger was connected or disconnected, or the battery charge changed.
+    PowerChanged,
 }
 
 /// Draggable titlebar geometry in logical pixels, used by native frameless
@@ -269,12 +281,4 @@ pub struct ClearKinds {
     pub cookies: bool,
     /// Optional Unix timestamp cutoff (when set, clear only data at or after this time).
     pub since_epoch_secs: Option<i64>,
-}
-
-/// Current system power and battery state (queried on demand; never polled).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SystemPower {
-    pub has_battery: bool,
-    pub on_battery: bool,
-    pub battery_percent: Option<u8>,
 }

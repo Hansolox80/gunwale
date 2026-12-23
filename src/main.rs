@@ -13,8 +13,9 @@ use gunwale::app::{Browser, UserEvent};
 use gunwale::config::{self, Config, Paths, Session};
 use gunwale::favicons::{self, Fetcher, SharedFavicons};
 use gunwale::launch::{self, Launch, LaunchRequest};
-use gunwale::private_mode;
+use gunwale::{owner_only, private_mode};
 use gunwale::storage::{self, StorageHandle, StorageThread};
+use gunwale::update_install::{self, Helper};
 use gunwale::{branding, platform};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use gunwale::webview::ViewError;
@@ -64,11 +65,10 @@ impl Profile {
         config: Config,
         urls: &[String],
     ) -> Result<Browser, ViewError> {
-        let session: Session = if config.performance.restore_tabs {
-            config::load_json_or_default(&self.paths.session_file())
-        } else {
-            Session::default()
-        };
+        let mut session: Session = config::load_json_or_default(&self.paths.session_file());
+        if !config.performance.restore_tabs && !session.restart {
+            session = Session::default();
+        }
         let storage = self
             .storage
             .get_or_insert_with(|| spawn_storage(&self.paths, self.favicons.clone(), self.proxy.clone()))
@@ -153,6 +153,10 @@ fn open_request(
 }
 
 fn main() {
+    if let Some(plan) = update_install::helper_plan(std::env::args_os().skip(1)) {
+        update_install::run_helper(&plan);
+        return;
+    }
     let dir = std::env::current_dir().unwrap_or_default();
     let (command, unknown) = launch::parse_args(std::env::args_os().skip(1), &dir);
     let mut request = match command {
@@ -175,6 +179,7 @@ fn main() {
         eprintln!("{}: could not determine the user configuration directory", branding::APP_NAME);
         std::process::exit(1);
     };
+    owner_only::protect_profile(&paths);
     request.activation = platform::activation_token();
     let mut instance = match launch::start(&paths.data_dir, &request) {
         Launch::First(instance) => instance,
@@ -203,6 +208,11 @@ fn main() {
         }
     });
 
+    let quit_proxy = event_loop.create_proxy();
+    platform::on_quit_signal(move || {
+        let _ = quit_proxy.send_event(UserEvent::Quit);
+    });
+
     let mut profile = Profile::new(paths.clone(), event_loop.create_proxy());
     let first_window = if request.private {
         Browser::new_private(&event_loop, event_loop.create_proxy(), paths.clone(), &config, &request.urls)
@@ -224,8 +234,11 @@ fn main() {
     let mut focused_window: WindowId = first_window.window_id();
     windows.insert(first_window.window_id(), first_window);
 
-    // Defensive cleanup of orphaned private browsing directories off the cold-start critical path.
-    let _ = std::thread::Builder::new().name("private-cleanup".into()).spawn(|| {
+    // Off the cold-start path: private folders of a copy that crashed, and files that an older
+    // version left readable by other people of this computer.
+    let folders = paths.clone();
+    let _ = std::thread::Builder::new().name("private-cleanup".into()).spawn(move || {
+        owner_only::protect_files(&folders);
         let cleaned = private_mode::cleanup_orphaned_profiles();
         if cleaned > 0 {
             tracing::info!("cleaned up {cleaned} orphaned private session folder(s)");
@@ -249,7 +262,10 @@ fn main() {
         }
     };
 
+    let mut restart: Option<Helper> = None;
+
     event_loop.run(move |event, target, control_flow| {
+        let mut quit = false;
         match event {
             Event::Opened { urls } => {
                 let urls = urls.into_iter().map(Into::into).collect();
@@ -292,6 +308,7 @@ fn main() {
                     open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
                     let _ = handled.send(());
                 }
+                UserEvent::Quit => quit = true,
                 UserEvent::Storage(ev) => {
                     if let Some(id) = primary_window_id
                         && let Some(b) = windows.get_mut(&id)
@@ -312,6 +329,8 @@ fn main() {
                     }
                 }
             },
+            // The system ends the program (Quit in the Dock, end of the session).
+            Event::LoopDestroyed => quit = true,
             Event::MainEventsCleared => {
                 for b in windows.values_mut() {
                     b.flush();
@@ -320,6 +339,17 @@ fn main() {
             _ => {}
         }
 
+        // An update is ready: close every window as if the person had, then let the helper work.
+        if let Some(helper) = windows.values_mut().find_map(Browser::take_restart) {
+            restart = Some(helper);
+            quit = true;
+        }
+        if quit {
+            let open: Vec<WindowId> = windows.keys().copied().collect();
+            for id in open {
+                close_window(&mut windows, &mut primary_window_id, id);
+            }
+        }
         let exiting: Vec<WindowId> =
             windows.iter().filter(|(_, b)| b.exit_requested()).map(|(&id, _)| id).collect();
         for id in exiting {
@@ -329,6 +359,9 @@ fn main() {
         if windows.is_empty() {
             profile.shutdown();
             private_mode::finish_cleanup();
+            if let Some(helper) = restart.take() {
+                helper.go();
+            }
             *control_flow = ControlFlow::Exit;
             return;
         }
@@ -356,6 +389,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::DataCleared { window, .. }
         | UserEvent::KeyringAnswered { window, .. }
         | UserEvent::UpdateChecked { window, .. }
+        | UserEvent::UpdateStep { window, .. }
         | UserEvent::MigrationLoaded { window, .. }
         | UserEvent::MigrationProgress { window, .. }
         | UserEvent::MigrationPreview { window, .. }
@@ -366,6 +400,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         UserEvent::Storage(_)
         | UserEvent::Menu(_)
         | UserEvent::OpenPrivateWindow { .. }
+        | UserEvent::Quit
         | UserEvent::Launch { .. } => None,
     }
 }

@@ -390,9 +390,9 @@
 
     if (msg.type === "vaultExportResult") {
       if (msg.ok) {
-        toast(MB.t("settings.autofill.csvExported", { path: msg.path || msg.fileName || "" }));
+        toast(MB.t("settings.autofill.csvExported", { path: msg.path || "" }));
       } else {
-        toast(MB.t("settings.migration.importFailed", { error: msg.error || "" }));
+        toast(MB.t("settings.migration.exportFailed", { error: msg.error || "" }));
       }
       return;
     }

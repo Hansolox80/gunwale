@@ -188,7 +188,6 @@
           <div class="card">
             <div class="setting stack" data-segmented="appearance.layout" data-label="settings.appearance.layoutMode" data-hint="settings.appearance.layoutHint" data-options="standard=settings.appearance.standard compact=settings.appearance.compact sidebarLeft=settings.appearance.sidebarLeft sidebarRight=settings.appearance.sidebarRight"></div>
             <label class="setting" data-switch="appearance.hoverExpandSidebar" data-label="settings.appearance.hoverExpandSidebar" data-hint="settings.appearance.hoverExpandSidebarHint"></label>
-            <div class="setting" data-segmented="appearance.sidePanelPosition" data-label="settings.appearance.sidePanelPosition" data-options="left=settings.appearance.sideLeft right=settings.appearance.sideRight"></div>
             <div class="setting" data-segmented="appearance.density" data-label="settings.appearance.density" data-hint="settings.appearance.densityHint" data-options="comfortable=settings.appearance.comfortable compact=settings.appearance.compact"></div>
           </div>
         </div>
@@ -771,26 +770,27 @@
       <section class="section" id="about" hidden><template>
         <header><h2 data-i18n="settings.nav.about"></h2></header>
 
-        <div class="group" data-title="settings.about.browserGroup">
-          <div class="card">
-            <div class="setting" data-label="settings.about.version"><span class="kv" id="about-version"></span></div>
-            <div class="setting" data-label="settings.about.license"><span class="kv" data-i18n="settings.about.licenseValue"></span></div>
-            <div class="setting" data-label="settings.about.repository"><a class="kv" id="about-repo"></a></div>
-            <div class="setting" data-label="settings.about.language"><select class="field" id="language"></select></div>
-            <div class="setting" data-label="about.title"><a class="btn" id="about-page" data-page="about" data-i18n="settings.about.openAbout"></a></div>
-          </div>
-        </div>
-
         <div class="group" data-title="settings.about.updatesGroup">
           <div class="card">
             <div class="setting">
-              <div class="text"><div class="label" id="update-status" role="status"></div></div>
+              <div class="text"><div class="label update-title" role="status"><span id="update-status"></span><span class="seg-badge" id="update-channel-name" hidden></span></div></div>
               <button class="btn" id="check-updates" type="button" data-i18n="settings.about.checkUpdatesButton"></button>
             </div>
             <div class="setting stack" id="update-details" hidden>
-              <div class="update-notes" id="update-notes" tabindex="0" hidden></div>
+              <div class="update-notes">
+                <p id="update-summary" hidden></p>
+                <ul id="update-highlights" hidden></ul>
+                <button class="text-btn" id="update-full-notes" type="button" data-i18n="settings.about.updateFullNotes"></button>
+              </div>
+              <div id="update-progress" hidden>
+                <div role="status" id="update-progress-label"></div>
+                <div class="progress"><span id="update-progress-bar"></span></div>
+              </div>
+              <div class="hint" id="update-message" role="status" hidden></div>
+              <code class="update-command" id="update-command" hidden></code>
               <div class="btn-row">
-                <button class="btn primary" id="update-download" type="button" data-i18n="settings.about.updateDownload"></button>
+                <button class="btn primary" id="update-install" type="button"></button>
+                <button class="btn" id="update-github" type="button" data-i18n="settings.about.updateGithub"></button>
                 <button class="btn ghost" id="update-skip" type="button" data-i18n="settings.about.updateSkip"></button>
               </div>
             </div>
@@ -801,6 +801,16 @@
                 <option value="beta" data-i18n="settings.about.channelBeta"></option>
               </select>
             </div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.about.browserGroup">
+          <div class="card">
+            <div class="setting" data-label="settings.about.version"><span class="kv" id="about-version"></span></div>
+            <div class="setting" data-label="settings.about.license"><span class="kv" data-i18n="settings.about.licenseValue"></span></div>
+            <div class="setting" data-label="settings.about.repository"><a class="kv" id="about-repo"></a></div>
+            <div class="setting" data-label="settings.about.language"><select class="field" id="language"></select></div>
+            <div class="setting" data-label="about.title"><a class="btn" id="about-page" data-page="about" data-i18n="settings.about.openAbout"></a></div>
           </div>
         </div>
 

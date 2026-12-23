@@ -19,6 +19,7 @@
 mod overlay;
 mod pages;
 mod render;
+mod updates;
 
 use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
@@ -37,16 +38,17 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    ColorMode, Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, StartupBehavior, Theme, ToolbarButtons,
-    WebFontSize, WebFonts,
+    ColorMode, Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
+    ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
 use crate::downloads::{self, Downloads};
-use crate::energy::{self, EnergySaverMode, PowerStatus};
+use crate::energy::{self, PowerStatus};
 use crate::favicons::{self, SharedFavicons};
 use crate::i18n;
 use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
 use crate::launch::LaunchRequest;
+use crate::loads::{LoadId, LoadSeq};
 use crate::memory::{self, SleepAfter};
 use crate::migration::{
     AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
@@ -67,8 +69,9 @@ use crate::storage::{
     Query, StorageEvent, StorageHandle, Tag, unix_now,
 };
 use crate::tabs::{
-    self, Activation, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState,
+    self, Activation, DraftField, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState,
 };
+use crate::update_install;
 use crate::updater::{self, UpdateOutcome};
 use crate::userscripts::UserScriptStore;
 use crate::vault::{PasswordEntry, Vault};
@@ -76,8 +79,11 @@ use crate::webview::{Layout, SidebarSide, TabPrivacyOptions, ViewError, ViewKind
 use crate::zoom;
 
 use overlay::{FindState, OverlayState};
+use updates::Updates;
 
 /// Minimum time between two session writes.
+/// How often to look at the battery where the system may not report changes.
+const POWER_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 /// Minimum interval between batched local statistics flushes to SQLite.
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
@@ -264,6 +270,8 @@ pub enum UserEvent {
         unlocked: bool,
     },
     Menu(String),
+    /// The system asked the program to end: close every window as if the person had.
+    Quit,
     /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
     OpenPrivateWindow {
         urls: Vec<String>,
@@ -278,8 +286,12 @@ pub enum UserEvent {
     UpdateChecked {
         window: WindowId,
         manual: bool,
-        reply: Option<(TabId, Capability)>,
         outcome: UpdateOutcome,
+    },
+    /// Progress of the update that is being downloaded and checked.
+    UpdateStep {
+        window: WindowId,
+        step: update_install::Step,
     },
     /// Multi-browser migration extraction finished off the UI thread.
     MigrationLoaded {
@@ -318,6 +330,7 @@ pub enum UserEvent {
         tab: TabId,
         url: String,
         code: String,
+        load: LoadId,
     },
     /// Native OS window events (frameless controls, focus, mouse back/forward, shortcuts).
     WindowSignal {
@@ -438,6 +451,9 @@ pub struct Browser {
     startup_hardware_acceleration: bool,
     /// Snapshot of host battery / AC state (queried on demand, never idle-polled).
     power_status: PowerStatus,
+    /// Present only while the Energy Saver follows the battery.
+    power_watch: Option<platform::PowerWatch>,
+    next_power_check: Instant,
     /// OS dark mode preference (queried once at startup and when switching to System mode).
     system_dark: bool,
     /// Local encrypted vault — opened lazily on first Vault command ONLY (0 RAM when unused).
@@ -454,8 +470,6 @@ pub struct Browser {
     last_energy_tick: Instant,
     /// Peak observed speed (bytes/sec) per active session download id.
     download_peak_speed: HashMap<u64, u64>,
-    /// Whether the optional side panel is currently open.
-    side_panel_open: bool,
     /// Bar between two split tabs: under the pointer, and being dragged.
     split_bar_hover: bool,
     split_bar_drag: bool,
@@ -469,9 +483,10 @@ pub struct Browser {
     session_dirty: bool,
     last_session_save: Instant,
     next_memory_check: Instant,
-    /// Deferred 15-second startup update check (None if skipped/already done/private).
-    pending_update_check: Option<Instant>,
-    update_checking: bool,
+    updates: Updates,
+    /// The next start restores the tabs, whatever the startup preference says.
+    restarting: bool,
+    restart_helper: Option<update_install::Helper>,
     /// Deferred weekly AdBlock list update check.
     pending_adblock_update: Option<Instant>,
     overlay: OverlayState,
@@ -497,10 +512,6 @@ fn random_seed() -> u64 {
     let mut h = RandomState::new().build_hasher();
     h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
     h.finish()
-}
-
-fn power_status_from(sys: platform::SystemPower) -> PowerStatus {
-    PowerStatus { has_battery: sys.has_battery, on_battery: sys.on_battery, battery_percent: sys.battery_percent }
 }
 
 fn theme_colors_for(config: &Config, private: bool, system_dark: bool) -> WindowThemeColors {
@@ -672,8 +683,7 @@ impl Browser {
         let show_welcome = !is_private && !config.onboarding_completed;
         let restoring = !is_private
             && !show_welcome
-            && config.startup_behavior == StartupBehavior::Restore
-            && config.performance.restore_tabs
+            && restores_tabs(&config, &session)
             && !session.tabs.is_empty();
         let first_url = if show_welcome {
             InternalPage::Welcome.display_url()
@@ -694,7 +704,12 @@ impl Browser {
         let web_data_dir = private_profile
             .as_ref()
             .map_or_else(|| paths.web_data_dir.clone(), |p| p.web_data_dir());
-        let power_status = power_status_from(platform::system_power());
+        // Read only if it matters now. Settings asks again when it opens.
+        let power_status = if config.performance.energy_saver.mode.follows_battery() || !config.onboarding_completed {
+            platform::system_power()
+        } else {
+            PowerStatus::default()
+        };
         let system_dark = platform::system_prefers_dark();
         let theme_colors = theme_colors_for(&config, is_private, system_dark);
         let title = if is_private {
@@ -786,12 +801,6 @@ impl Browser {
         } else {
             UserScriptStore::load_lazy(&paths.userscripts_file())
         };
-        // Schedule one lightweight update check 15s after startup (zero cold-start cost, max 1x/24h).
-        let pending_update_check = if !is_private && updater::should_auto_check(&config.updates, unix_now()) {
-            Some(now + Duration::from_secs(updater::STARTUP_DELAY_SECS))
-        } else {
-            None
-        };
         let pending_adblock_update = if !is_private && adblock::should_auto_update(&config.adblock, unix_now()) {
             Some(now + Duration::from_secs(updater::STARTUP_DELAY_SECS + 5))
         } else {
@@ -852,6 +861,8 @@ impl Browser {
             wallpaper_version: 1,
             detected_browsers: Vec::new(),
             power_status,
+            power_watch: None,
+            next_power_check: now + POWER_CHECK_INTERVAL,
             system_dark,
             vault: None,
             keyring_request: KeyringRequest::default(),
@@ -862,7 +873,6 @@ impl Browser {
             last_stats_range: StatsRange::Days7,
             last_energy_tick: now,
             download_peak_speed: HashMap::new(),
-            side_panel_open: false,
             split_bar_hover: false,
             split_bar_drag: false,
             pending_clipboard_clear: None,
@@ -874,8 +884,9 @@ impl Browser {
             session_dirty: false,
             last_session_save: now,
             next_memory_check: now + memory::CHECK_INTERVAL,
-            pending_update_check,
-            update_checking: false,
+            updates: Updates::default(),
+            restarting: false,
+            restart_helper: None,
             pending_adblock_update,
             overlay: OverlayState::default(),
             find: FindState::default(),
@@ -888,7 +899,9 @@ impl Browser {
             shut_down: false,
         };
         browser.sync_titlebar_metrics();
+        browser.sync_power_watch();
         browser.open_first_tabs(session, launch_urls);
+        browser.start_updates();
         if !is_private {
             browser.query(QueryTarget::Startup, Query::ZoomLevels);
             browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
@@ -940,24 +953,42 @@ impl Browser {
         val
     }
 
-    pub(super) fn refresh_power_status(&mut self) -> bool {
+    /// Read the battery and the charger again, and turn the Energy Saver on or off if they say so.
+    pub(super) fn refresh_power_status(&mut self) {
         self.record_energy_elapsed(Instant::now());
+        self.next_power_check = Instant::now() + POWER_CHECK_INTERVAL;
         let was_active = self.energy_saver_active();
-        let next = power_status_from(platform::system_power());
-        if next != self.power_status {
-            self.power_status = next;
-            self.chrome_dirty = true;
+        let next = platform::system_power();
+        if next == self.power_status {
+            return;
         }
-        let now_active = self.energy_saver_active();
-        if now_active != was_active {
-            self.chrome_dirty = true;
+        self.power_status = next;
+        self.chrome_dirty = true;
+        if self.energy_saver_active() != was_active {
+            tracing::info!("energy saver {}: {next:?}", if was_active { "off" } else { "on" });
             self.broadcast_appearance_to_internal_pages();
             if self.overlay.panel.is_some() {
                 self.overlay.refresh_pending = true;
             }
-            return true;
         }
-        false
+        for tab in self.tabs_showing(InternalPage::Settings) {
+            self.push_power_status(tab, Capability::Settings);
+        }
+    }
+
+    /// Listen to the battery and the charger only while the Energy Saver depends on them.
+    fn sync_power_watch(&mut self) {
+        if !self.config.performance.energy_saver.mode.follows_battery() {
+            self.power_watch = None;
+        } else if self.power_watch.is_none() {
+            let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+            self.power_watch = Some(platform::PowerWatch::start(
+                &self.views.window,
+                Rc::new(move || {
+                    let _ = proxy.send_event(UserEvent::WindowSignal { window, signal: WindowEventSignal::PowerChanged });
+                }),
+            ));
+        }
     }
 
     fn broadcast_appearance_to_internal_pages(&self) {
@@ -1045,18 +1076,12 @@ impl Browser {
             return Some(self.tabs.open(&welcome, "", Placement::End, false, true, now));
         }
         if !self.is_private() {
+            if restores_tabs(&self.config, &session) && !session.tabs.is_empty() {
+                // An update asked for these tabs once: write the file again without that request.
+                self.session_dirty |= session.restart;
+                return reopen_tabs(&mut self.tabs, &session, now);
+            }
             match self.config.startup_behavior {
-                StartupBehavior::Restore if self.config.performance.restore_tabs && !session.tabs.is_empty() => {
-                    let mut ids = Vec::with_capacity(session.tabs.len());
-                    for t in session.tabs.iter().filter(|t| navigation::normalize_url(&t.url).is_some()) {
-                        let id = self.tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
-                        if let Some(tab) = self.tabs.get_mut(id) {
-                            tab.scroll = t.scroll.map(|[x, y]| (x, y));
-                        }
-                        ids.push(id);
-                    }
-                    return ids.get(session.active_index.min(ids.len().saturating_sub(1))).copied();
-                }
                 StartupBehavior::Pages if !self.config.startup_pages.is_empty() => {
                     let pages = self.config.startup_pages.clone();
                     let mut first = None;
@@ -1200,6 +1225,7 @@ impl Browser {
         let filter = Rc::clone(&self.adblock);
         let priv_ref = Rc::clone(&self.shared_privacy);
         TabHooks {
+            loads: LoadSeq::default(),
             signal: Rc::new(move |signal| {
                 let _ = proxy.send_event(UserEvent::Tab { window, tab: id, signal });
             }),
@@ -1697,6 +1723,7 @@ impl Browser {
             self.tabs.set_loading(id, false);
             self.tabs.set_history(id, false, false);
         } else if current_kind == Some(target_kind) && !(target_kind == ViewKind::Web && host_changed && has_site_ex) {
+            self.views.new_load(id);
             if let Some(view) = self.views.view(id)
                 && let Err(e) = view.load_url(&protocol::to_load_url(display_url))
             {
@@ -1788,6 +1815,7 @@ impl Browser {
         if view_can {
             self.history_moves.insert(id, HistoryMove::back());
             self.drop_drafts(id, true);
+            self.views.new_load(id);
             self.with_active_view(|v| v.go_back());
             return;
         }
@@ -1806,6 +1834,7 @@ impl Browser {
         if view_can {
             self.history_moves.insert(id, HistoryMove::forward());
             self.drop_drafts(id, true);
+            self.views.new_load(id);
             self.with_active_view(|v| v.go_forward());
             return;
         }
@@ -1823,6 +1852,9 @@ impl Browser {
         {
             self.load_in_tab_inner(Some(id), &err_url, false);
             return;
+        }
+        if let Some(id) = self.tabs.active_id() {
+            self.views.new_load(id);
         }
         self.with_active_view(|v| v.reload());
     }
@@ -1874,10 +1906,6 @@ impl Browser {
             }
             Shortcut::TabSearch => self.open_tab_search(),
             Shortcut::ToggleSplit => self.toggle_split_view(),
-            Shortcut::ToggleSidePanel => {
-                self.side_panel_open = !self.side_panel_open;
-                self.chrome_dirty = true;
-            }
             Shortcut::OpenSettings => self.open_internal(InternalPage::Settings),
             Shortcut::ToggleFullscreen => self.toggle_fullscreen(),
             Shortcut::Find => self.open_find(),
@@ -2037,9 +2065,8 @@ impl Browser {
                     self.tab_action(tab, action);
                 }
             }
-            UserEvent::UpdateChecked { manual, reply, outcome, .. } => {
-                self.on_update_checked(manual, reply, outcome);
-            }
+            UserEvent::UpdateChecked { manual, outcome, .. } => self.on_update_checked(manual, outcome),
+            UserEvent::UpdateStep { step, .. } => self.on_update_step(step),
             UserEvent::MigrationLoaded { tab, cap, payload, .. } => {
                 self.on_migration_loaded(tab, cap, *payload);
             }
@@ -2055,8 +2082,8 @@ impl Browser {
             UserEvent::DiagnosticsReady { tab, payload, .. } => {
                 self.send_to_page(tab, Capability::ErrorPage, &payload);
             }
-            UserEvent::DeferredNavigationAbort { tab, url, code, .. } => {
-                self.on_deferred_navigation_abort(tab, url, code);
+            UserEvent::DeferredNavigationAbort { tab, url, code, load, .. } => {
+                self.on_deferred_navigation_abort(tab, url, code, &load);
             }
             UserEvent::WindowSignal { signal, .. } => match signal {
                 WindowEventSignal::NavigateBack => self.go_back(),
@@ -2074,8 +2101,9 @@ impl Browser {
                     }
                 }
                 WindowEventSignal::Activated => self.on_window_focused(),
+                WindowEventSignal::PowerChanged => self.refresh_power_status(),
             },
-            UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } => {}
+            UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } | UserEvent::Quit => {}
         }
     }
 
@@ -2294,7 +2322,10 @@ impl Browser {
                 self.replaced_loads.insert(id);
             }
             TabSignal::BecameDownload => self.leave_download(id),
-            TabSignal::HttpsUpgradeFailed(failed_url) => {
+            TabSignal::HttpsUpgradeFailed { url: failed_url, load } => {
+                if !load.is_current() {
+                    return;
+                }
                 if let Some((orig_http, upgraded)) = self.https_upgraded.remove(&id)
                     && (failed_url == upgraded || navigation::host_of(&failed_url) == navigation::host_of(&upgraded))
                 {
@@ -2303,8 +2334,8 @@ impl Browser {
                     self.load_in_tab(Some(id), &warn_url);
                 }
             }
-            TabSignal::NavigationFailed { url, code } => {
-                self.on_navigation_failed(id, url, code);
+            TabSignal::NavigationFailed { url, code, load } => {
+                self.on_navigation_failed(id, url, code, load);
             }
             TabSignal::DownloadRequested { url, suggested_name, referer, user_agent, cookies, total_bytes } => {
                 self.pending_aborts.remove(&id);
@@ -2360,8 +2391,12 @@ impl Browser {
         self.save_session(Instant::now());
     }
 
-    fn on_navigation_failed(&mut self, id: TabId, url: String, code: String) {
+    fn on_navigation_failed(&mut self, id: TabId, url: String, code: String, load: LoadId) {
         if self.tabs.get(id).is_none() {
+            return;
+        }
+        tracing::info!("load failed in tab {id}: {code}{}", if load.is_current() { "" } else { " (replaced, ignored)" });
+        if !load.is_current() {
             return;
         }
         let now = Instant::now();
@@ -2390,21 +2425,21 @@ impl Browser {
             let window = self.views.window_id();
             let _ = std::thread::Builder::new().name("gw-abort-grace".into()).spawn(move || {
                 std::thread::sleep(Duration::from_millis(220));
-                let _ = proxy.send_event(UserEvent::DeferredNavigationAbort { window, tab: id, url, code });
+                let _ = proxy.send_event(UserEvent::DeferredNavigationAbort { window, tab: id, url, code, load });
             });
             return;
         }
         self.show_navigation_error(id, url, code);
     }
 
-    pub fn on_deferred_navigation_abort(&mut self, id: TabId, url: String, code: String) {
+    fn on_deferred_navigation_abort(&mut self, id: TabId, url: String, code: String, load: &LoadId) {
         let matches_pending = self.pending_aborts.get(&id).is_some_and(|(u, _)| u == &url);
         if !matches_pending {
             return;
         }
         self.pending_aborts.remove(&id);
         maybe_shrink_map(&mut self.pending_aborts);
-        if self.tabs.get(id).is_none() {
+        if self.tabs.get(id).is_none() || !load.is_current() {
             return;
         }
         if should_suppress_download_error(self.recent_download_tabs.get(&id), &code, Instant::now()) {
@@ -2621,8 +2656,10 @@ impl Browser {
                 let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
             }
             IpcMessage::OpenUpdateRelease => self.open_update_release(),
+            IpcMessage::ShowUpdate => self.show_update(),
+            IpcMessage::InstallUpdate => self.install_update(),
             IpcMessage::DismissUpdate { version } | IpcMessage::SkipUpdateVersion { version } => {
-                self.skip_update_version(version);
+                self.skip_update_version(&version);
             }
             IpcMessage::WindowMinimize => self.views.minimize(),
             IpcMessage::WindowToggleMaximize => {
@@ -2752,10 +2789,6 @@ impl Browser {
             IpcMessage::ExitSplitView => self.exit_split_view(),
             IpcMessage::SwapSplitView => self.swap_split_view(),
             IpcMessage::SetSplitRatio { ratio } => self.set_split_ratio(ratio),
-            IpcMessage::ToggleSidePanel => {
-                self.side_panel_open = !self.side_panel_open;
-                self.chrome_dirty = true;
-            }
             IpcMessage::TabHover { id, x, y } => self.show_tab_hover(id, x, y),
             IpcMessage::TabHoverEnd => self.hide_tab_hover(),
             IpcMessage::SearchTabs { query } => self.search_tabs(query),
@@ -2779,9 +2812,7 @@ impl Browser {
                     self.send_power_status(id, cap);
                 }
             }
-            IpcMessage::CheckUpdatesChannel { channel } => {
-                self.check_updates_channel(channel, source_tab.map(|t| (t, cap)));
-            }
+            IpcMessage::CheckUpdatesChannel { channel } => self.check_updates_channel(channel),
             IpcMessage::VaultList => {
                 if let Some(id) = source_tab {
                     self.vault_list(id, cap);
@@ -3082,6 +3113,11 @@ impl Browser {
                     self.import_bookmarks_html(id, cap, &html);
                 }
             }
+            IpcMessage::ExportTheme { theme } => {
+                if let Some(id) = source_tab {
+                    self.export_theme(id, cap, &theme);
+                }
+            }
             IpcMessage::ExportPortableConfig => {
                 if let Some(id) = source_tab {
                     self.export_portable_config(id, cap);
@@ -3102,9 +3138,7 @@ impl Browser {
                     self.save_userscripts(id, cap, rules);
                 }
             }
-            IpcMessage::CheckForUpdates => {
-                self.start_update_check(true, source_tab.map(|t| (t, cap)));
-            }
+            IpcMessage::CheckForUpdates => self.start_update_check(true),
             IpcMessage::SetMemorySaver { enabled } => {
                 if self.config.performance.memory_saver != enabled {
                     self.config.performance.memory_saver = enabled;
@@ -3756,8 +3790,11 @@ impl Browser {
                 if let Some(id) = tab_id {
                     if self.tabs.active_id() == Some(id) {
                         self.reload();
-                    } else if let Some(view) = self.views.view(id) {
-                        let _ = view.reload();
+                    } else if self.views.view(id).is_some() {
+                        self.views.new_load(id);
+                        if let Some(view) = self.views.view(id) {
+                            let _ = view.reload();
+                        }
                     }
                 }
             }
@@ -4230,6 +4267,7 @@ impl Browser {
     // ------------------------------------------------------------------
 
     fn apply_config(&mut self, mut next: Config) {
+        next.updates = self.config.updates.accept_choices(&next.updates);
         next.sanitize();
         if next.appearance.color_mode == ColorMode::System {
             self.system_dark = platform::system_prefers_dark();
@@ -4271,7 +4309,17 @@ impl Browser {
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.ask_before_download.set(next.downloads.ask_before_download);
+        let auto_check_changed = next.updates.auto_check != self.config.updates.auto_check;
+        let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         self.config = next;
+        if auto_check_changed {
+            self.schedule_update_check(updater::STARTUP_DELAY_SECS);
+        }
+        if energy_mode_changed {
+            // Decide with the battery as it is now, not as it was at the last look.
+            self.refresh_power_status();
+            self.sync_power_watch();
+        }
         if notes_turned_on && self.notes_text.is_empty() && !self.is_private() {
             self.notes_text = std::fs::read_to_string(self.paths.notes_file()).unwrap_or_default();
         }
@@ -4289,6 +4337,7 @@ impl Browser {
         if lang_changed {
             self.views.set_language(&self.config.language);
             self.broadcast_locale();
+            self.push_update_status();
             if self.is_private() {
                 let title = format!("{} — {}", branding::APP_NAME, i18n::t(&self.config.language, "chrome.privateBadge"));
                 self.views.window.set_title(&title);
@@ -4330,25 +4379,21 @@ impl Browser {
             });
         };
 
-        // Memory Saver only needs a timer when enabled (or Energy Saver battery mode
-        // is watching a laptop battery) AND there is at least one awake background tab.
+        if !platform::POWER_EVENTS && self.power_watch.is_some() && self.power_status.has_battery {
+            if now >= self.next_power_check {
+                self.refresh_power_status();
+            }
+            push_deadline(self.next_power_check);
+        }
+
+        // Memory Saver only needs a timer when enabled AND there is at least one awake background tab.
         let has_bg_awake = self.tabs.tabs().iter().any(|t| t.state == TabState::Background && !is_new_tab(&t.url));
-        let battery_mode = matches!(
-            self.config.performance.energy_saver.mode,
-            EnergySaverMode::Below20 | EnergySaverMode::OnBattery
-        );
         let eff_policy = self.effective_sleep_policy();
-        let memory_active = has_bg_awake
-            && ((eff_policy.enabled && eff_policy.after != SleepAfter::Never)
-                || (battery_mode && self.power_status.has_battery));
+        let memory_active = has_bg_awake && eff_policy.enabled && eff_policy.after != SleepAfter::Never;
         if memory_active {
             if now >= self.next_memory_check {
                 self.next_memory_check = now + memory::CHECK_INTERVAL;
-                if battery_mode {
-                    self.refresh_power_status();
-                }
-                let policy = self.effective_sleep_policy();
-                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &policy, now);
+                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &eff_policy, now);
                 for id in due {
                     if !self.tabs.is_in_split(id) {
                         self.sleep_tab(id, false);
@@ -4393,6 +4438,12 @@ impl Browser {
         if let Some(next) = next {
             push_deadline(next);
         }
+        if self.views.idle_without_sites(now) {
+            self.adblock.release();
+        }
+        if let Some(next) = self.views.tidy_memory(now) {
+            push_deadline(next);
+        }
 
         if self.session_dirty && self.storage_policy.allows_session_write() {
             let save_at = self.last_session_save + SESSION_SAVE_DELAY;
@@ -4415,13 +4466,8 @@ impl Browser {
             }
         }
 
-        if let Some(check_at) = self.pending_update_check {
-            if now >= check_at {
-                self.pending_update_check = None;
-                self.start_update_check(false, None);
-            } else {
-                push_deadline(check_at);
-            }
+        if let Some(at) = self.tick_updates(now) {
+            push_deadline(at);
         }
 
         if let Some(ad_at) = self.pending_adblock_update {
@@ -4442,21 +4488,8 @@ impl Browser {
         if !self.storage_policy.allows_session_write() {
             return;
         }
-        let session = if self.config.performance.restore_tabs {
-            Session {
-                tabs: self
-                    .tabs
-                    .tabs()
-                    .iter()
-                    .map(|t| crate::config::SessionTab {
-                        url: t.url.clone(),
-                        title: t.title.clone(),
-                        pinned: t.pinned,
-                        scroll: t.scroll.map(|(x, y)| [x, y]),
-                    })
-                    .collect(),
-                active_index: self.tabs.active_id().and_then(|id| self.tabs.index_of(id)).unwrap_or(0),
-            }
+        let session = if self.config.performance.restore_tabs || self.restarting {
+            session_of(&self.tabs, self.restarting)
         } else {
             // Respect the user's choice: keep no list of open sites on disk.
             Session::default()
@@ -4556,7 +4589,7 @@ fn group_color_label(color: TabGroupColor) -> &'static str {
     }
 }
 
-const TOOLBAR_MENU_BUTTONS: [(&str, &str); 10] = [
+const TOOLBAR_MENU_BUTTONS: [(&str, &str); 9] = [
     ("downloads", "settings.appearance.btnDownloads"),
     ("privateWindow", "settings.appearance.btnPrivate"),
     ("stats", "settings.appearance.btnStats"),
@@ -4566,7 +4599,6 @@ const TOOLBAR_MENU_BUTTONS: [(&str, &str); 10] = [
     ("star", "settings.appearance.btnStar"),
     ("sleepIndicator", "settings.appearance.btnSleep"),
     ("energyIndicator", "settings.appearance.energyIndicatorBtn"),
-    ("sidePanel", "settings.appearance.sidePanelBtn"),
 ];
 
 fn toolbar_button_get(tb: &ToolbarButtons, key: &str) -> Option<bool> {
@@ -4580,7 +4612,6 @@ fn toolbar_button_get(tb: &ToolbarButtons, key: &str) -> Option<bool> {
         "star" => Some(tb.star),
         "sleepIndicator" => Some(tb.sleep_indicator),
         "energyIndicator" => Some(tb.energy_indicator),
-        "sidePanel" => Some(tb.side_panel),
         _ => None,
     }
 }
@@ -4596,7 +4627,6 @@ fn toolbar_button_mut<'a>(tb: &'a mut ToolbarButtons, key: &str) -> Option<&'a m
         "star" => Some(&mut tb.star),
         "sleepIndicator" => Some(&mut tb.sleep_indicator),
         "energyIndicator" => Some(&mut tb.energy_indicator),
-        "sidePanel" => Some(&mut tb.side_panel),
         _ => None,
     }
 }
@@ -4677,6 +4707,79 @@ fn build_autofill_script(username: &str, password: &str) -> String {
     )
 }
 
+/// Whether the saved tabs open again: the preference, or an update that restarted the browser.
+fn restores_tabs(config: &Config, session: &Session) -> bool {
+    session.restart
+        || (config.startup_behavior == StartupBehavior::Restore && config.performance.restore_tabs)
+}
+
+/// What `session.json` keeps. Text that was typed and not sent only goes to the disk for the few
+/// seconds of a restart.
+fn session_of(tabs: &TabManager, restart: bool) -> Session {
+    let groups = tabs.groups();
+    Session {
+        tabs: tabs
+            .tabs()
+            .iter()
+            .map(|t| SessionTab {
+                url: t.url.clone(),
+                title: t.title.clone(),
+                pinned: t.pinned,
+                scroll: t.scroll.map(|(x, y)| [x, y]),
+                group: t.group_id.and_then(|id| groups.iter().position(|g| g.id == id)),
+                omnibox_draft: t.omnibox_draft.clone().filter(|_| restart),
+                search_draft: t.search_draft.clone().filter(|_| restart),
+            })
+            .collect(),
+        active_index: tabs.active_id().and_then(|id| tabs.index_of(id)).unwrap_or(0),
+        groups: groups
+            .iter()
+            .map(|g| SessionGroup {
+                name: g.name.clone(),
+                color: g.color,
+                collapsed: g.collapsed,
+                pinned_to_bookmarks: g.pinned_to_bookmarks,
+            })
+            .collect(),
+        restart,
+    }
+}
+
+/// Puts the saved tabs back, asleep, with their groups and typed text. Returns the one that was in front.
+fn reopen_tabs(tabs: &mut TabManager, session: &Session, now: Instant) -> Option<TabId> {
+    let mut ids = Vec::with_capacity(session.tabs.len());
+    let mut active = None;
+    for (i, t) in session.tabs.iter().enumerate() {
+        if navigation::normalize_url(&t.url).is_none() {
+            continue;
+        }
+        let id = tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
+        if let Some(tab) = tabs.get_mut(id) {
+            tab.scroll = t.scroll.map(|[x, y]| (x, y));
+        }
+        tabs.set_draft(id, DraftField::Omnibox, t.omnibox_draft.as_deref());
+        tabs.set_draft(id, DraftField::Search, t.search_draft.as_deref());
+        ids.push((id, t.group));
+        if i == session.active_index {
+            active = Some(id);
+        }
+    }
+    for (g, saved) in session.groups.iter().enumerate() {
+        let members: Vec<TabId> = ids.iter().filter(|(_, of)| *of == Some(g)).map(|&(id, _)| id).collect();
+        if members.is_empty() {
+            continue;
+        }
+        let group = tabs.create_group(&saved.name, saved.color, None, saved.pinned_to_bookmarks);
+        for id in members {
+            tabs.set_tab_group(id, Some(group));
+        }
+        if saved.collapsed {
+            tabs.toggle_group_collapsed(group);
+        }
+    }
+    active.or(ids.last().map(|&(id, _)| id))
+}
+
 fn page_cap(page: InternalPage) -> Option<Capability> {
     match page {
         InternalPage::Settings => Some(Capability::Settings),
@@ -4696,6 +4799,64 @@ fn page_cap(page: InternalPage) -> Option<Capability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_brings_tabs_groups_and_typed_text_back() {
+        let now = Instant::now();
+        let mut tabs = TabManager::new();
+        let ids: Vec<TabId> = ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/"]
+            .iter()
+            .map(|url| tabs.open(url, "Title", Placement::End, false, false, now))
+            .collect();
+        tabs.set_pinned(ids[0], true);
+        let empty = tabs.create_group("Empty", TabGroupColor::Red, None, false);
+        let work = tabs.create_group("Work", TabGroupColor::Teal, Some(ids[1]), true);
+        tabs.set_tab_group(ids[2], Some(work));
+        tabs.toggle_group_collapsed(work);
+        tabs.set_draft(ids[3], DraftField::Omnibox, Some("half typed"));
+        tabs.set_draft(ids[3], DraftField::Search, Some("boats"));
+        tabs.activate(ids[3], now);
+        assert_ne!(empty, work);
+
+        let saved = session_of(&tabs, true);
+        let json = serde_json::to_string(&saved).unwrap();
+        let mut back = TabManager::new();
+        let active = reopen_tabs(&mut back, &serde_json::from_str(&json).unwrap(), now);
+
+        let urls = |t: &TabManager| t.tabs().iter().map(|t| t.url.clone()).collect::<Vec<_>>();
+        assert_eq!(urls(&back), urls(&tabs));
+        assert!(back.tabs()[0].pinned && back.tabs().iter().all(|t| !t.is_awake()));
+        let [group] = back.groups() else { panic!("one group with tabs") };
+        assert_eq!((group.name.as_str(), group.color), ("Work", TabGroupColor::Teal));
+        assert!(group.collapsed && group.pinned_to_bookmarks);
+        let grouped = |t: &TabManager| t.tabs().iter().map(|t| t.group_id.is_some()).collect::<Vec<_>>();
+        assert_eq!(grouped(&back), grouped(&tabs));
+        let front = back.get(active.unwrap()).unwrap();
+        assert_eq!(front.url, "https://d.test/");
+        assert_eq!(front.omnibox_draft.as_deref(), Some("half typed"));
+        assert_eq!(front.search_draft.as_deref(), Some("boats"));
+    }
+
+    #[test]
+    fn typed_text_only_reaches_the_disk_for_a_restart() {
+        let mut tabs = TabManager::new();
+        let id = tabs.open("https://a.test/", "", Placement::End, false, false, Instant::now());
+        tabs.set_draft(id, DraftField::Omnibox, Some("secret"));
+        let json = serde_json::to_string(&session_of(&tabs, false)).unwrap();
+        assert!(!json.contains("secret") && !json.contains("restart"), "{json}");
+    }
+
+    #[test]
+    fn an_update_restores_tabs_whatever_the_startup_preference() {
+        let mut config = Config::default();
+        config.performance.restore_tabs = false;
+        config.startup_behavior = StartupBehavior::NewTab;
+        assert!(!restores_tabs(&config, &Session::default()));
+        assert!(restores_tabs(&config, &Session { restart: true, ..Default::default() }));
+        config.performance.restore_tabs = true;
+        config.startup_behavior = StartupBehavior::Restore;
+        assert!(restores_tabs(&config, &Session::default()));
+    }
 
     #[test]
     fn the_previous_tab_leaves_when_the_next_one_is_drawn() {

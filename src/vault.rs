@@ -236,7 +236,7 @@ impl Vault {
         if ephemeral {
             return Ok(Self { inner: None });
         }
-        fs::create_dir_all(data_dir)
+        crate::owner_only::create_dir(data_dir)
             .map_err(|e| format!("failed to create vault directory: {e}"))?;
         let key_path = data_dir.join(VAULT_KEY_FILE);
         let is_new = !key_path.exists();
@@ -281,9 +281,10 @@ impl Vault {
     /// Useful for isolated tests without touching OS key protection (DPAPI).
     pub fn open_with_key(db_path: &Path, key: [u8; MASTER_KEY_LEN]) -> Result<Self, String> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)
+            crate::owner_only::create_dir(parent)
                 .map_err(|e| format!("failed to create vault db parent directory: {e}"))?;
         }
+        crate::owner_only::prepare_file(db_path).map_err(|e| format!("failed to create vault database: {e}"))?;
         let conn = Connection::open(db_path)
             .map_err(|e| format!("failed to open vault database: {e}"))?;
         configure_sqlite(&conn)?;

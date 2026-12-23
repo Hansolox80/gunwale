@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use super::{Browser, is_new_tab, is_web};
+use crate::branding;
 use crate::config::{NewTabPrefs, QuickLink, Theme};
 use crate::energy::PowerStatus;
 use crate::navigation::{self, Security};
@@ -82,7 +83,7 @@ struct BarItem<'a> {
 #[serde(rename_all = "camelCase")]
 struct UpdatePill<'a> {
     version: &'a str,
-    release_url: &'a str,
+    display_version: String,
 }
 
 #[derive(Serialize)]
@@ -113,7 +114,6 @@ struct ChromeState<'a> {
     groups: &'a [TabGroup],
     pinned_tab_groups: Vec<&'a TabGroup>,
     split: Option<SplitView>,
-    side_panel_open: bool,
     energy_saver_active: bool,
     power_status: PowerStatus,
     /// Present while the active tab shows the New Tab page.
@@ -217,7 +217,10 @@ impl Browser {
             None
         } else {
             self.visible_update()
-                .map(|info| UpdatePill { version: &info.version, release_url: &info.release_url })
+                .map(|info| UpdatePill {
+                    version: &info.version,
+                    display_version: branding::format_display_version(&info.version),
+                })
         };
         let pinned_tab_groups = if self.config.appearance.show_tab_groups_in_bookmarks && !is_private {
             self.tabs.groups().iter().filter(|g| g.pinned_to_bookmarks).collect()
@@ -269,7 +272,6 @@ impl Browser {
             groups: self.tabs.groups(),
             pinned_tab_groups,
             split: self.tabs.split_view(),
-            side_panel_open: self.side_panel_open,
             energy_saver_active: self.energy_saver_active(),
             power_status: self.power_status,
             new_tab: on_new_tab.then(|| NewTabInfo {

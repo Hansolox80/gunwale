@@ -18,7 +18,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -40,11 +40,13 @@ use webkit2gtk::{
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
+use crate::energy::PowerStatus;
+use crate::loads::{LoadEnd, LoadTracker};
 
 /// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
 pub const NATIVE_POPUPS: bool = true;
@@ -112,6 +114,50 @@ pub fn prepare_environment(hardware_acceleration: bool) {
         // SAFETY: called first thing in `main`, while the process is still
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
+        keep_opengl_out();
+    }
+}
+
+/// Without compositing this process only copies finished pictures to the window, yet GTK and
+/// WebKit load the OpenGL driver into it anyway: Mesa and LLVM, about 50 MB. The web processes
+/// still find the driver, so WebGL keeps working.
+fn keep_opengl_out() {
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    type EglQueryString = unsafe extern "C" fn(*mut c_void, i32) -> *const c_char;
+    const EGL_EXTENSIONS: i32 = 0x3055;
+    const VENDORS: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
+    if std::env::var_os(VENDORS).is_some() {
+        return;
+    }
+    // SAFETY: single-threaded (see `prepare_environment`). `eglQueryString` has this signature,
+    // and accepts "no display" when asked for the extensions. EGL looks for the drivers during
+    // its first call and never again: they are hidden from this process, not from its children.
+    unsafe {
+        std::env::set_var("GDK_GL", "disable");
+        let query = dlsym(std::ptr::null_mut(), c"eglQueryString".as_ptr());
+        if !query.is_null() {
+            std::env::set_var(VENDORS, "/dev/null");
+            std::mem::transmute::<*mut c_void, EglQueryString>(query)(std::ptr::null_mut(), EGL_EXTENSIONS);
+            std::env::remove_var(VENDORS);
+        }
+    }
+}
+
+/// Databases the engine creates in the profile, readable by the group unless they exist already.
+pub const ENGINE_DATABASES: &[&str] = &["cookies", "hsts-storage.sqlite"];
+
+/// Give the memory this process freed back to the system. The C library keeps it otherwise:
+/// about 10 MB once the window is up.
+pub fn release_freed_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: takes no pointers and may be called at any time.
+        unsafe { malloc_trim(0) };
     }
 }
 
@@ -135,6 +181,50 @@ pub fn wake_at(when: Option<Instant>) {
             (at, source)
         });
     });
+}
+
+/// Two copies of the engine can share a profile here.
+pub fn is_profile_busy(_error: &wry::Error) -> bool {
+    false
+}
+
+/// Call `quit` when the session ends or somebody asks the program to stop. Without it the process
+/// just dies, and a private window leaves its folder behind.
+pub fn on_quit_signal(quit: impl Fn() + 'static) {
+    unsafe extern "C" {
+        // In GLib since 2.30; the bindings leave it out.
+        fn g_unix_signal_add(signal: i32, handler: glib::ffi::GSourceFunc, data: glib::ffi::gpointer) -> u32;
+    }
+    thread_local!(static QUIT: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) });
+    unsafe extern "C" fn asked(_: glib::ffi::gpointer) -> glib::ffi::gboolean {
+        QUIT.with_borrow(|quit| {
+            if let Some(quit) = quit {
+                quit();
+            }
+        });
+        // Once: the second signal ends the program right away.
+        glib::ffi::G_SOURCE_REMOVE
+    }
+
+    const SIGHUP: i32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    // What whoever started us chose to ignore (`nohup`) stays ignored.
+    let ignored = std::fs::read_to_string("/proc/self/status").map_or(0, |s| ignored_signals(&s));
+    QUIT.set(Some(Box::new(quit)));
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        if ignored & (1 << (signal - 1)) == 0 {
+            // SAFETY: GLib calls `asked` from the main loop of this thread, never inside a signal
+            // handler, and hands it the null pointer it does not use.
+            unsafe { g_unix_signal_add(signal, Some(asked), std::ptr::null_mut()) };
+        }
+    }
+}
+
+/// `SigIgn` of `/proc/<pid>/status`: one bit per signal.
+fn ignored_signals(status: &str) -> u64 {
+    let mask = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
+    mask.and_then(|m| u64::from_str_radix(m.trim(), 16).ok()).unwrap_or(0)
 }
 
 /// Text printed by the command line already reaches the terminal.
@@ -266,6 +356,13 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> We
     builder.with_related_view(chrome.webview())
 }
 
+/// GTK shows the last tooltip WebKit gave it even when the page has none by then.
+pub fn allow_tooltip(view: &WebView, allow: bool) {
+    let wv = view.webview();
+    wv.set_has_tooltip(allow);
+    wv.trigger_tooltip_query();
+}
+
 pub fn open_devtools(view: &WebView) {
     if let Some(insp) = view.webview().inspector() {
         webkit2gtk::WebInspectorExt::show(&insp);
@@ -357,67 +454,54 @@ fn spawn_detached(program: &str, args: &[&std::ffi::OsStr]) -> bool {
     }
 }
 
-/// Query current battery and AC status on demand by scanning `/sys/class/power_supply/`.
-pub fn system_power() -> SystemPower {
-    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
-        return SystemPower::default();
-    };
-    let mut has_battery = false;
-    let mut any_discharging = false;
-    let mut mains_seen = false;
-    let mut mains_online = false;
-    let mut best: Option<(bool, Option<u8>)> = None;
+/// Battery and charger, read when asked.
+pub fn system_power() -> PowerStatus {
+    PowerStatus::from_sysfs(Path::new("/sys/class/power_supply"))
+}
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = std::fs::read_to_string(path.join("type")) else { continue };
-        match kind.trim() {
-            "Mains" => {
-                mains_seen = true;
-                if let Ok(online) = std::fs::read_to_string(path.join("online"))
-                    && online.trim() == "1"
-                {
-                    mains_online = true;
-                }
-            }
-            "Battery" => {
-                // Ignore HID/peripheral batteries (e.g. wireless mice/keyboards).
-                if let Ok(scope) = std::fs::read_to_string(path.join("scope"))
-                    && scope.trim().eq_ignore_ascii_case("Device")
-                {
-                    continue;
-                }
-                has_battery = true;
-                if let Ok(status) = std::fs::read_to_string(path.join("status"))
-                    && status.trim().eq_ignore_ascii_case("Discharging")
-                {
-                    any_discharging = true;
-                }
-                let is_bat = entry.file_name().to_string_lossy().starts_with("BAT");
-                let cap = std::fs::read_to_string(path.join("capacity"))
-                    .ok()
-                    .and_then(|s| s.trim().parse::<u8>().ok())
-                    .filter(|&v| v <= 100);
-                let replace = match best {
-                    None => true,
-                    Some((prev_bat, prev_cap)) => {
-                        (is_bat && !prev_bat) || (is_bat == prev_bat && prev_cap.is_none() && cap.is_some())
-                    }
-                };
-                if replace {
-                    best = Some((is_bat, cap));
-                }
-            }
-            _ => {}
-        }
-    }
+/// The desktop's power service is not everywhere: also look now and then.
+pub const POWER_EVENTS: bool = false;
 
-    if !has_battery {
-        return SystemPower::default();
+/// Tells when the charger or the charge changes, while it lives (UPower's signals, no timer).
+pub struct PowerWatch {
+    subscriptions: Rc<RefCell<Vec<gio::SignalSubscription>>>,
+    cancel: gio::Cancellable,
+}
+
+impl PowerWatch {
+    pub fn start(_window: &Window, on_change: Rc<dyn Fn()>) -> Self {
+        let watch = Self { subscriptions: Rc::default(), cancel: gio::Cancellable::new() };
+        let slot = Rc::clone(&watch.subscriptions);
+        gio::bus_get(gio::BusType::System, Some(&watch.cancel), move |bus| {
+            let bus = match bus {
+                Ok(bus) => bus,
+                Err(e) => return tracing::debug!("no power events: {e}"),
+            };
+            // The service itself knows about the charger, its "display device" the total charge.
+            *slot.borrow_mut() = ["/org/freedesktop/UPower", "/org/freedesktop/UPower/devices/DisplayDevice"]
+                .into_iter()
+                .map(|object| {
+                    let on_change = Rc::clone(&on_change);
+                    bus.subscribe_to_signal(
+                        Some("org.freedesktop.UPower"),
+                        Some("org.freedesktop.DBus.Properties"),
+                        Some("PropertiesChanged"),
+                        Some(object),
+                        None,
+                        gio::DBusSignalFlags::NONE,
+                        move |_| on_change(),
+                    )
+                })
+                .collect();
+        });
+        watch
     }
-    let on_battery = any_discharging || (mains_seen && !mains_online);
-    let battery_percent = best.and_then(|(_, cap)| cap);
-    SystemPower { has_battery, on_battery, battery_percent }
+}
+
+impl Drop for PowerWatch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// Detect whether the active GTK theme prefers dark mode; defaults to `true`.
@@ -794,7 +878,7 @@ unsafe extern "C" fn on_identifiers(
 }
 
 fn start_filter_load(filters_dir: &Path, state: SharedFilter, rules: NativeFilter) {
-    if let Err(e) = std::fs::create_dir_all(filters_dir) {
+    if let Err(e) = crate::owner_only::create_dir(filters_dir) {
         tracing::warn!("could not create {}: {e}", filters_dir.display());
     }
     let Ok(path) = CString::new(filters_dir.to_string_lossy().as_bytes()) else { return };
@@ -922,6 +1006,7 @@ impl Engine {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
         tune_settings(&wv, options);
+        swipe_when_used(&wv);
         if let Some(opts) = options
             && let Some(cm) = self.context.as_ref().and_then(|c| c.cookie_manager())
         {
@@ -983,14 +1068,38 @@ impl Engine {
         });
 
         // HTTPS-Only fallback detection and native error page on TLS or load errors.
+        // WebKit has no ids for loads: count the ones that start. It reports the main frame only.
+        let loads = Rc::new(RefCell::new((0u64, LoadTracker::new(hooks.loads.clone()))));
+        let tracked = Rc::clone(&loads);
+        wv.connect_load_changed(move |wv, event| {
+            let (count, tracker) = &mut *tracked.borrow_mut();
+            match event {
+                LoadEvent::Started => {
+                    *count += 1;
+                    tracker.started(*count, &wv.uri().unwrap_or_default());
+                }
+                LoadEvent::Finished => {
+                    tracker.finished(*count, LoadEnd::Done);
+                }
+                _ => {}
+            }
+        });
+        let failed = move |end| {
+            let (count, tracker) = &mut *loads.borrow_mut();
+            tracker.finished(*count, end).map(|(_, load)| load)
+        };
+        let tls_failed = failed.clone();
         let signal = Rc::clone(&hooks.signal);
         wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, _| {
             if failing_uri.starts_with("https://") {
-                signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
-                signal(TabSignal::NavigationFailed {
-                    url: failing_uri.to_string(),
-                    code: "ERR_CERT_AUTHORITY_INVALID".to_string(),
-                });
+                if let Some(load) = tls_failed(LoadEnd::Failed) {
+                    signal(TabSignal::HttpsUpgradeFailed { url: failing_uri.to_string(), load: load.clone() });
+                    signal(TabSignal::NavigationFailed {
+                        url: failing_uri.to_string(),
+                        code: "ERR_CERT_AUTHORITY_INVALID".to_string(),
+                        load,
+                    });
+                }
                 return true;
             }
             false
@@ -1009,13 +1118,15 @@ impl Engine {
                 {
                     return false;
                 }
+                let Some(load) = failed(LoadEnd::Failed) else { return true };
                 if failing_uri.starts_with("https://") {
-                    signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
+                    signal(TabSignal::HttpsUpgradeFailed { url: failing_uri.to_string(), load: load.clone() });
                 }
                 let code = load_error_code(err);
                 signal(TabSignal::NavigationFailed {
                     url: failing_uri.to_string(),
                     code: code.to_string(),
+                    load,
                 });
                 return true;
             }
@@ -1141,13 +1252,59 @@ fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
         settings.set_enable_hyperlink_auditing(false);
         settings.set_enable_html5_database(false);
         settings.set_enable_offline_web_application_cache(false);
-        settings.set_enable_back_forward_navigation_gestures(true);
         settings.set_enable_smooth_scrolling(true);
         if let Some(opts) = options {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);
         }
     }
+}
+
+/// Pages after a sideways swipe that still get a picture for the next one.
+const SWIPE_PICTURES: u8 = 8;
+
+/// Two fingers sideways go back and forward. While that is on, WebKit keeps a picture of every
+/// page left behind (about 4 MB each, up to 400 MB) in the browser process, so it is on only for
+/// people who use it: the first sideways scroll of a touchpad, or a touch, turns it on in time
+/// for that same swipe. Only the picture of the pages visited before is missing.
+fn swipe_when_used(wv: &webkit2gtk::WebView) {
+    let left = Rc::new(Cell::new(0));
+    let used = {
+        let left = Rc::clone(&left);
+        move |wv: &webkit2gtk::WebView| {
+            if left.replace(SWIPE_PICTURES) == 0
+                && let Some(settings) = WebViewExt::settings(wv)
+            {
+                settings.set_enable_back_forward_navigation_gestures(true);
+            }
+        }
+    };
+    let swiped = used.clone();
+    wv.connect_scroll_event(move |wv, event| {
+        let (dx, dy) = event.delta();
+        let touchpad = event.source_device().is_some_and(|d| d.source() == gdk::InputSource::Touchpad);
+        if touchpad && dx.abs() > dy.abs() {
+            swiped(wv);
+        }
+        glib::Propagation::Proceed
+    });
+    wv.connect_touch_event(move |wv, event| {
+        if event.event_type() == gdk::EventType::TouchBegin {
+            used(wv);
+        }
+        glib::Propagation::Proceed
+    });
+    wv.connect_load_changed(move |wv, event| {
+        if event != LoadEvent::Committed || left.get() == 0 {
+            return;
+        }
+        left.set(left.get() - 1);
+        if left.get() == 0
+            && let Some(settings) = WebViewExt::settings(wv)
+        {
+            settings.set_enable_back_forward_navigation_gestures(false);
+        }
+    });
 }
 
 /// `create` signal: `target="_blank"` links become tabs; `window.open()`
@@ -1403,7 +1560,7 @@ fn install_web_extension(dir: &Path) -> std::io::Result<()> {
     if std::fs::read(&file).is_ok_and(|current| current == WEB_EXTENSION) {
         return Ok(());
     }
-    std::fs::create_dir_all(dir)?;
+    crate::owner_only::create_dir(dir)?;
     crate::config::write_atomic(&file, WEB_EXTENSION)
 }
 
@@ -1509,6 +1666,13 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks, tab
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signals_the_parent_ignores_are_read_from_the_process_status() {
+        let ignored = ignored_signals("Name:\tgunwale\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001003\n");
+        assert_eq!([1, 2, 13, 15].map(|s| ignored & (1 << (s - 1)) != 0), [true, true, true, false]);
+        assert_eq!(ignored_signals("Name:\tx\n"), 0);
+    }
 
     #[test]
     fn a_graphics_card_is_a_render_node_or_the_nvidia_driver() {

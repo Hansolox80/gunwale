@@ -16,29 +16,56 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::storage::Store;
 
 /// Waits between the checks that the private profile is really gone.
-const CLEANUP_CHECKS_MS: [u64; 4] = [250, 1_000, 2_500, 5_000];
+const CLEANUP_CHECKS_MS: [u64; 5] = [250, 1_000, 2_500, 5_000, 20_000];
+
+/// When the program ends: how long a folder has to stay gone, and how long to try.
+const GONE_FOR: Duration = Duration::from_millis(600);
+const FINISH_LIMIT: Duration = Duration::from_secs(4);
+
+/// After folders of a dead copy were removed: its engine may still have been ending.
+const SECOND_SWEEP: Duration = Duration::from_secs(3);
 
 /// Private profiles whose checks have not finished yet.
 static BEING_CLEANED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// Every private profile this process made. They are never orphans while it runs.
+static OURS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// Call when the program ends, with every window already closed: the cleanup thread ends with it,
 /// so the last checks happen here. Returns at once when no private window was closed recently.
 pub fn finish_cleanup() {
-    let dirs = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
-    if dirs.is_empty() {
-        return;
+    let recent = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
+    let mut dirs = OURS.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
+    // Those of long ago are gone. Look once: nothing else would remove them today.
+    dirs.retain(|d| recent.contains(d) || d.exists());
+    if !remove_for_good(&dirs, GONE_FOR, FINISH_LIMIT) {
+        tracing::warn!("a private profile is still in use; the next start removes it");
     }
-    for delay_ms in [250, 750] {
-        thread::sleep(Duration::from_millis(delay_ms));
-        for dir in &dirs {
+}
+
+/// Remove `dirs` until none has come back for `quiet`. False when time ran out first.
+fn remove_for_good(dirs: &[PathBuf], quiet: Duration, limit: Duration) -> bool {
+    let start = Instant::now();
+    let mut last_seen = start;
+    while !dirs.is_empty() {
+        for dir in dirs.iter().filter(|d| d.exists()) {
+            last_seen = Instant::now();
             let _ = fs::remove_dir_all(dir);
         }
+        if last_seen.elapsed() >= quiet {
+            break;
+        }
+        if start.elapsed() >= limit {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
     }
+    true
 }
 
 /// Prefix shared by every ephemeral private browsing profile directory.
@@ -55,6 +82,13 @@ const WEB_DATA_SUBDIR: &str = "web-data";
 const ORPHAN_MAX_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 
 static PROFILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Private windows open in this process.
+static OPEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn open_windows() -> u64 {
+    OPEN.load(Ordering::Relaxed)
+}
 
 /// Governs whether a window may persist state to the user's normal profile on
 /// disk (`storage.sqlite3`, `session.json`, `config.json`).
@@ -145,6 +179,10 @@ impl PrivateProfile {
                 }
             };
 
+            OPEN.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut ours) = OURS.lock() {
+                ours.push(dir.clone());
+            }
             return Ok(Self { dir, cleaned: false, lock });
         }
 
@@ -219,6 +257,7 @@ impl PrivateProfile {
 
 impl Drop for PrivateProfile {
     fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::Relaxed);
         if !self.cleaned {
             self.cleanup();
         }
@@ -228,20 +267,28 @@ impl Drop for PrivateProfile {
 /// Remove orphaned private profile directories left behind in the OS temp
 /// directory by previously crashed browser instances. Returns how many
 /// directories were removed.
+///
+/// Takes a few seconds when there were any: call it from a background thread.
 pub fn cleanup_orphaned_profiles() -> usize {
-    cleanup_orphaned_profiles_in(&std::env::temp_dir())
+    let base = std::env::temp_dir();
+    let removed = cleanup_orphaned_profiles_in(&base);
+    if removed > 0 {
+        thread::sleep(SECOND_SWEEP);
+        cleanup_orphaned_profiles_in(&base);
+    }
+    removed
 }
 
 /// Remove orphaned `gunwale-private-*` subdirectories inside `base`.
 ///
 /// Never follows symlinks, never touches unrelated directories, never removes
-/// profiles owned by the current process PID, and skips profiles whose `.lock`
-/// file is still held by a live sibling browser process.
+/// profiles made by this process, and skips profiles whose `.lock` file is still
+/// held by a live sibling browser process.
 pub fn cleanup_orphaned_profiles_in(base: &Path) -> usize {
     let Ok(entries) = fs::read_dir(base) else {
         return 0;
     };
-    let current_pid = std::process::id();
+    let ours = OURS.lock().map(|d| d.clone()).unwrap_or_default();
     let mut removed = 0;
 
     for entry in entries.flatten() {
@@ -259,10 +306,10 @@ pub fn cleanup_orphaned_profiles_in(base: &Path) -> usize {
         let Some(pid) = parse_profile_pid(name_str) else {
             continue;
         };
-        if pid == current_pid {
+        let path = entry.path();
+        if ours.contains(&path) {
             continue;
         }
-        let path = entry.path();
         if !is_orphan_profile(pid, &path) {
             continue;
         }
@@ -306,13 +353,17 @@ fn is_orphan_profile(pid: u32, dir: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 fn fallback_orphan_check(pid: u32, dir: &Path) -> bool {
-    !Path::new(&format!("/proc/{pid}")).exists() || is_older_than(dir, ORPHAN_MAX_AGE)
+    // The number may belong to another program by now, or to this process: in a container the
+    // browser gets the same one every time.
+    let name = |pid: u32| fs::read(format!("/proc/{pid}/comm")).ok();
+    let us = std::process::id();
+    pid == us || name(pid).is_none_or(|n| Some(n) != name(us)) || is_older_than(dir, ORPHAN_MAX_AGE)
 }
 
 #[cfg(not(target_os = "linux"))]
 fn fallback_orphan_check(_pid: u32, _dir: &Path) -> bool {
-    // Caller already verified `pid != std::process::id()` and no live `.lock`
-    // file is held. On Windows, any still-running WebView2 holds open file
+    // Caller already verified that this process did not make it and that no live
+    // `.lock` file is held. On Windows, any still-running WebView2 holds open file
     // handles inside `web-data`, causing `remove_dir_all` to fail harmlessly.
     true
 }
@@ -478,6 +529,41 @@ mod tests {
     }
 
     #[test]
+    fn ending_waits_until_the_engine_stops_writing() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join(format!("{PRIVATE_DIR_PREFIX}1-0-0"));
+        let origin = dir.join("web-data").join("storage").join("origin");
+        let engine = thread::spawn(move || {
+            for _ in 0..8 {
+                let _ = fs::create_dir_all(origin.parent().unwrap()).and_then(|()| fs::write(&origin, "https://a.example"));
+                thread::sleep(Duration::from_millis(40));
+            }
+        });
+        let ms = Duration::from_millis;
+        assert!(!remove_for_good(std::slice::from_ref(&dir), ms(300), ms(100)), "still being written");
+        assert!(remove_for_good(std::slice::from_ref(&dir), ms(300), ms(5_000)));
+        assert!(!dir.exists());
+        engine.join().unwrap();
+        assert!(!dir.exists(), "it left before the engine was done");
+        assert!(remove_for_good(&[], ms(60_000), ms(60_000)), "nothing to wait for");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_reused_process_number_does_not_protect_an_orphan() {
+        let base = tempfile::tempdir().unwrap();
+        let ours = PrivateProfile::create_in(base.path()).unwrap();
+        // Left by an earlier copy that had our number (containers), and by one whose number now
+        // belongs to the system's first process. The engine wrote both back without a lock.
+        let left = [std::process::id(), 1].map(|pid| base.path().join(format!("{PRIVATE_DIR_PREFIX}{pid}-7-1700000000")));
+        for dir in &left {
+            fs::create_dir_all(dir.join("web-data").join("storage")).unwrap();
+        }
+        assert_eq!(cleanup_orphaned_profiles_in(base.path()), 2);
+        assert!(left.iter().all(|d| !d.exists()) && ours.dir().exists());
+    }
+
+    #[test]
     fn orphan_cleanup_removes_dead_profiles_and_preserves_active_and_unrelated() {
         let base = tempfile::tempdir().unwrap();
 
@@ -538,10 +624,9 @@ mod tests {
             tabs: vec![SessionTab {
                 url: "https://normal.example.com/".into(),
                 title: "Normal".into(),
-                pinned: false,
-                scroll: None,
+                ..Default::default()
             }],
-            active_index: 0,
+            ..Default::default()
         };
         config::save_json(&session_path, &initial_session).unwrap();
 
@@ -578,10 +663,9 @@ mod tests {
                     tabs: vec![SessionTab {
                         url: "https://secret.private.example/".into(),
                         title: "Secret".into(),
-                        pinned: false,
-                        scroll: None,
+                        ..Default::default()
                     }],
-                    active_index: 0,
+                    ..Default::default()
                 };
                 config::save_json(&session_path, &private_session).unwrap();
             }

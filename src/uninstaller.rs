@@ -250,7 +250,7 @@ pub fn build_unix_cleanup_script(
     script
 }
 
-fn macos_app_bundle_root(exe_path: &Path) -> Option<PathBuf> {
+pub fn macos_app_bundle_root(exe_path: &Path) -> Option<PathBuf> {
     let macos_dir = exe_path.parent()?;
     if macos_dir.file_name()?.to_str()? != "MacOS" {
         return None;
@@ -462,7 +462,7 @@ fn find_registered_uninstaller_windows() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
-fn detect_windows_install_mode() -> Option<String> {
+pub fn detect_windows_install_mode() -> Option<String> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     let subkey = uninstall_subkey();
@@ -475,7 +475,7 @@ fn detect_windows_install_mode() -> Option<String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn detect_windows_install_mode() -> Option<String> {
+pub fn detect_windows_install_mode() -> Option<String> {
     None
 }
 

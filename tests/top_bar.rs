@@ -283,3 +283,31 @@ fn the_new_tab_page_says_when_it_covers_the_window() {
         same("switching" in document.documentElement.dataset, false, "transitions are back");
     "#);
 }
+
+#[test]
+fn no_tooltip_shows_over_an_open_panel() {
+    run(r#"
+        var star = document.getElementById("star"), downloads = document.getElementById("downloads");
+        var tab = { id: 1, title: "One", state: "active" }, list = document.getElementById("tabs");
+        function bar(active, card) {
+            show(1, "https://a.example/", { tabs: [tab], bookmarked: true, downloads: { visible: true, active: active, progress: null },
+                appearance: { layout: "standard", hoverCard: { enabled: card } } });
+        }
+        bar(0, false);
+        var label = downloads.title, starred = star.title;
+        same([!!label, !!starred, list.children[0].title], [true, true, "One"], "tooltips at rest");
+
+        mb.quietTips(true);
+        same([downloads.title, star.title, list.children[0].title], ["", "", ""], "a panel is open");
+        bar(2, false); same(downloads.title, "", "a new label waits too");
+        same(downloads.getAttribute("aria-label") !== label, true, "and screen readers get it");
+        mb.quietTips(true);
+        mb.quietTips(false);
+        same([downloads.title, star.title, list.children[0].title], [downloads.getAttribute("aria-label"), starred, "One"], "back");
+
+        // The preview card of a tab says it already.
+        bar(0, true); same([list.children[0].title, downloads.title], ["", label], "the tab has a card");
+        mb.quietTips(true); bar(0, false); mb.quietTips(false);
+        same(list.children[0].title, "One", "no card, a tooltip again");
+    "#);
+}

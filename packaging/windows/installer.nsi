@@ -62,6 +62,7 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 
 Name "${APP_NAME} ${VERSION}"
 OutFile "${OUTFILE}"
@@ -180,6 +181,7 @@ Function .onInit
   SetRegView 64
   !insertmacro MULTIUSER_INIT
   !insertmacro MUI_LANGDLL_DISPLAY
+  Call PrepareUpdate
 FunctionEnd
 
 Function un.onInit
@@ -298,6 +300,24 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
+
+; The browser updates itself with "/S /UPDATE": only the program files change. Shortcuts the person
+; removed do not come back, the default browser entries stay as they are, and so does the language.
+Function PrepareUpdate
+  ClearErrors
+  ${GetParameters} $0
+  ${GetOptions} "$0" "/UPDATE" $1
+  ${IfNot} ${Errors}
+    !insertmacro UnselectSection ${SecDesktop}
+    !insertmacro UnselectSection ${SecStartMenu}
+    !insertmacro UnselectSection ${SecDefaultBrowser}
+    ReadRegStr $1 SHCTX "${UNINST_KEY}" "InstallerLanguage"
+    ${If} $1 != ""
+      StrCpy $LANGUAGE $1
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+FunctionEnd
 
 ; Localized section descriptions
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN

@@ -1,15 +1,16 @@
 //! Minimalist, privacy-respecting update checker with zero background daemon.
 //!
 //! * Never runs on cold start (`STARTUP_DELAY_SECS` gives the UI priority).
-//! * Throttled to at most once every 24 hours (`CHECK_INTERVAL_SECS`) and
-//!   fully opt-out via [`UpdatePrefs::auto_check`].
+//! * At most one automatic check every 24 hours (`CHECK_INTERVAL_SECS`), also in windows that stay
+//!   open for days, and fully opt-out via [`UpdatePrefs::auto_check`]. A check that failed (no
+//!   network) is tried again after `RETRY_SECS`.
 //! * Uses `If-None-Match` (`ETag`) so unchanged checks return `304 Not Modified`
 //!   with zero body bytes transferred.
 //! * Supports [`UpdateChannel::Stable`] (with automatic fallback from
 //!   `/releases/latest` to `/releases?per_page=10` on HTTP `404`) and
 //!   [`UpdateChannel::Beta`] (evaluating pre-releases via `/releases?per_page=10`).
-//! * Never downloads or executes binaries: only surfaces a link to the official
-//!   GitHub Release page after validating the URL and comparing SemVer.
+//! * Only finds releases. Downloading and installing one needs a click and lives in
+//!   `update_install.rs`.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -19,17 +20,19 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::release_notes::{self, Notes};
+
 /// Minimum interval between automatic update checks (24 hours).
 pub const CHECK_INTERVAL_SECS: i64 = 24 * 3600;
 
 /// Delay after launch before an automatic check may fire so cold start is untouched.
-pub const STARTUP_DELAY_SECS: u64 = 15;
+pub const STARTUP_DELAY_SECS: u64 = 10;
+
+/// Wait after an automatic check that failed.
+pub const RETRY_SECS: u64 = 3600;
 
 /// Upper bound on GitHub Releases API response size (512 KiB — enough for 10 releases).
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
-
-/// Maximum release-notes summary length kept in [`UpdateInfo::notes`].
-const MAX_NOTES_CHARS: usize = 500;
 
 /// GitHub REST API version header value.
 const GITHUB_API_VERSION: &str = "2022-11-28";
@@ -264,6 +267,51 @@ pub struct UpdatePrefs {
     pub cached_latest: Option<UpdateInfo>,
     #[serde(default)]
     pub channel: UpdateChannel,
+    /// The person picked the channel. Otherwise it follows the installed version, so a
+    /// pre-release never looks for updates in a channel that has none.
+    pub channel_chosen: bool,
+    /// Version that made the last check: its `etag` says nothing to another version. Empty in a
+    /// file from before this was written down, unlike the default.
+    #[serde(default)]
+    pub checked_by: String,
+}
+
+impl UpdatePrefs {
+    /// Repair what an older version (or another channel) left in the file.
+    pub fn sanitize(&mut self, current_version: &str) {
+        if !self.channel_chosen {
+            self.channel = UpdateChannel::default_for_version(current_version);
+        }
+        if self.checked_by != current_version {
+            self.checked_by = current_version.to_string();
+            self.forget_check();
+        }
+    }
+
+    /// The next check asks GitHub for the whole answer again.
+    pub fn forget_check(&mut self) {
+        self.last_checked = 0;
+        self.etag.clear();
+        self.cached_latest = None;
+    }
+
+    /// The settings pages send back the whole configuration, as it was when they opened. What the
+    /// checks wrote since then stays; only the choices on the page change.
+    pub fn accept_choices(&self, from_page: &Self) -> Self {
+        let mut next = Self { auto_check: from_page.auto_check, ..self.clone() };
+        if from_page.channel != self.channel {
+            next.choose_channel(from_page.channel);
+            // Back to the defaults: follow the version again.
+            next.channel_chosen = from_page.channel_chosen || from_page.channel != UpdateChannel::default();
+        }
+        next
+    }
+
+    pub fn choose_channel(&mut self, channel: UpdateChannel) {
+        self.channel = channel;
+        self.channel_chosen = true;
+        self.forget_check();
+    }
 }
 
 impl Default for UpdatePrefs {
@@ -275,6 +323,8 @@ impl Default for UpdatePrefs {
             skipped_version: String::new(),
             cached_latest: None,
             channel: UpdateChannel::default_for_version(crate::branding::APP_VERSION),
+            channel_chosen: false,
+            checked_by: crate::branding::APP_VERSION.to_string(),
         }
     }
 }
@@ -284,9 +334,23 @@ impl Default for UpdatePrefs {
 #[serde(default, rename_all = "camelCase")]
 pub struct UpdateInfo {
     pub version: String,
+    /// Git tag, part of the addresses of the files.
+    pub tag: String,
     pub release_url: String,
-    pub notes: String,
+    #[serde(flatten)]
+    pub notes: Notes,
     pub published_at: String,
+}
+
+impl UpdateInfo {
+    /// "Gunwale 1.0-b4 — Keel". The code name belongs to a line of versions (`major.minor`).
+    pub fn display_name(&self) -> String {
+        let name = format!("{} {}", crate::branding::APP_NAME, crate::branding::format_display_version(&self.version));
+        let same_line = SemVer::parse(&self.version)
+            .zip(SemVer::parse(crate::branding::APP_VERSION))
+            .is_some_and(|(a, b)| (a.major, a.minor) == (b.major, b.minor));
+        if same_line { format!("{name} — {}", crate::branding::CODENAME) } else { name }
+    }
 }
 
 /// Outcome of a single update check request.
@@ -298,9 +362,15 @@ pub enum UpdateOutcome {
     Error(String),
 }
 
-/// Whether an automatic update check should run at `now_secs`.
-pub fn should_auto_check(prefs: &UpdatePrefs, now_secs: i64) -> bool {
-    prefs.auto_check && now_secs.saturating_sub(prefs.last_checked) >= CHECK_INTERVAL_SECS
+/// Seconds until the next automatic check, or `None` when they are off.
+///
+/// A date in the future (the clock was wrong) counts as never.
+pub fn next_auto_check(prefs: &UpdatePrefs, now_secs: i64) -> Option<u64> {
+    if !prefs.auto_check {
+        return None;
+    }
+    let since = now_secs.saturating_sub(prefs.last_checked);
+    Some(if since < 0 { 0 } else { u64::try_from(CHECK_INTERVAL_SECS - since).unwrap_or(0) })
 }
 
 /// Whether `info` should be presented as an available update to the user.
@@ -336,20 +406,6 @@ struct GithubRelease {
     prerelease: bool,
 }
 
-fn truncate_notes(raw: &str, max_chars: usize) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() <= max_chars {
-        return trimmed.to_string();
-    }
-    let cut = max_chars.saturating_sub(1);
-    let mut out: String = trimmed.chars().take(cut).collect();
-    while out.ends_with(char::is_whitespace) {
-        out.pop();
-    }
-    out.push('…');
-    out
-}
-
 fn is_valid_github_release_url(url: &str) -> bool {
     url.starts_with("https://github.com/")
         && Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str() == Some("github.com"))
@@ -359,7 +415,8 @@ fn release_to_info(release: &GithubRelease, parsed_ver: &SemVer) -> UpdateInfo {
     UpdateInfo {
         version: parsed_ver.to_string(),
         release_url: release.html_url.trim().to_string(),
-        notes: release.body.as_deref().map(|b| truncate_notes(b, MAX_NOTES_CHARS)).unwrap_or_default(),
+        tag: release.tag_name.trim().to_string(),
+        notes: release.body.as_deref().map(release_notes::read).unwrap_or_default(),
         published_at: release.published_at.as_deref().unwrap_or_default().trim().to_string(),
     }
 }
@@ -431,7 +488,9 @@ pub fn parse_github_releases_list(
     UpdateOutcome::UpdateAvailable { info, etag }
 }
 
-fn build_agent(current_version: &str) -> ureq::Agent {
+type AgentConfig = ureq::config::ConfigBuilder<ureq::typestate::AgentScope>;
+
+fn agent_config(current_version: &str) -> AgentConfig {
     let user_agent = format!("{}/{current_version} (+{})", crate::branding::APP_NAME, crate::branding::REPOSITORY_URL);
     ureq::Agent::config_builder()
         .tls_config(
@@ -440,16 +499,45 @@ fn build_agent(current_version: &str) -> ureq::Agent {
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
-        .timeout_global(Some(Duration::from_secs(10)))
-        .timeout_connect(Some(Duration::from_secs(5)))
         .max_redirects(4)
         .http_status_as_error(false)
         .user_agent(user_agent)
+}
+
+fn build_agent(current_version: &str) -> ureq::Agent {
+    agent_config(current_version)
+        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_connect(Some(Duration::from_secs(5)))
         .build()
         .into()
 }
 
-fn format_transport_error(err: ureq::Error) -> String {
+/// For the files of a release: they take minutes on a slow line, and only come over HTTPS.
+pub(crate) fn download_agent() -> ureq::Agent {
+    agent_config(crate::branding::APP_VERSION)
+        .https_only(test_server().is_none() && !cfg!(test))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
+        .build()
+        .into()
+}
+
+/// `MB_UPDATE_SERVER=http://127.0.0.1:…` replaces GitHub in debug builds, to try a whole update.
+fn test_server() -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var("MB_UPDATE_SERVER").ok() } else { None }
+}
+
+/// Where the files of the release `tag` are.
+pub(crate) fn download_base(tag: &str) -> Option<String> {
+    let safe = !tag.is_empty()
+        && !tag.contains("..")
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'));
+    let site = test_server().unwrap_or_else(|| crate::branding::REPOSITORY_URL.to_string());
+    safe.then(|| format!("{site}/releases/download/{tag}"))
+}
+
+pub(crate) fn format_transport_error(err: ureq::Error) -> String {
     match err {
         ureq::Error::Timeout(t) => format!("request timed out: {t:?}"),
         ureq::Error::HostNotFound => "offline: host not found".to_string(),
@@ -579,8 +667,10 @@ pub fn check_endpoints_blocking(
 
 /// Perform a blocking update check against GitHub Releases for `channel`.
 pub fn check_now_for_channel(current_version: &str, etag: &str, channel: UpdateChannel) -> UpdateOutcome {
-    let latest = crate::branding::releases_api_url();
-    let list = crate::branding::releases_list_api_url();
+    let (latest, list) = match test_server() {
+        Some(site) => (format!("{site}/releases/latest"), format!("{site}/releases?per_page=10")),
+        None => (crate::branding::releases_api_url(), crate::branding::releases_list_api_url()),
+    };
     check_endpoints_blocking(&latest, &list, current_version, etag, channel)
 }
 
@@ -671,17 +761,78 @@ mod tests {
     }
 
     #[test]
-    fn auto_check_throttling_and_opt_out() {
-        let mut prefs = UpdatePrefs::default();
-        assert!(prefs.auto_check);
-        assert!(should_auto_check(&prefs, CHECK_INTERVAL_SECS));
+    fn automatic_checks_run_once_a_day() {
+        const NOW: i64 = 1_700_000_000;
+        let day = CHECK_INTERVAL_SECS;
+        let checked = |last_checked| UpdatePrefs { last_checked, ..Default::default() };
+        assert_eq!(next_auto_check(&checked(0), NOW), Some(0), "never checked");
+        assert_eq!(next_auto_check(&checked(NOW), NOW), Some(day as u64), "just checked: the next is planned");
+        assert_eq!(next_auto_check(&checked(NOW - day + 60), NOW), Some(60));
+        assert_eq!(next_auto_check(&checked(NOW - 9 * day), NOW), Some(0));
+        assert_eq!(next_auto_check(&checked(NOW + 9 * day), NOW), Some(0), "the clock was wrong");
+        let off = UpdatePrefs { auto_check: false, ..Default::default() };
+        assert_eq!(next_auto_check(&off, NOW), None);
+    }
 
-        prefs.last_checked = 1_700_000_000;
-        assert!(!should_auto_check(&prefs, 1_700_000_000 + CHECK_INTERVAL_SECS - 1));
-        assert!(should_auto_check(&prefs, 1_700_000_000 + CHECK_INTERVAL_SECS));
+    #[test]
+    fn the_channel_follows_the_version_until_the_person_picks_one() {
+        // What 1.0-b3 left behind: a pre-release looking only for stable versions.
+        let mut prefs: UpdatePrefs = serde_json::from_str(
+            r#"{"autoCheck":true,"lastChecked":5,"etag":"x","channel":"stable",
+                "cachedLatest":{"version":"1.0.0-beta.3","notes":"**raw**","releaseUrl":"https://github.com/a"}}"#,
+        )
+        .unwrap();
+        prefs.sanitize("1.0.0-beta.4");
+        assert_eq!(prefs.channel, UpdateChannel::Beta);
+        assert_eq!((prefs.last_checked, prefs.etag.as_str(), &prefs.cached_latest), (0, "", &None), "asks again");
 
-        prefs.auto_check = false;
-        assert!(!should_auto_check(&prefs, 1_700_000_000 + CHECK_INTERVAL_SECS * 10));
+        prefs.last_checked = 7;
+        prefs.etag = "y".into();
+        prefs.sanitize("1.0.0-beta.4");
+        assert_eq!((prefs.last_checked, prefs.etag.as_str()), (7, "y"), "same version: nothing to forget");
+        prefs.sanitize("1.0.0");
+        assert_eq!(prefs.channel, UpdateChannel::Stable);
+
+        prefs.choose_channel(UpdateChannel::Stable);
+        prefs.sanitize("1.1.0-beta.1");
+        assert_eq!(prefs.channel, UpdateChannel::Stable);
+    }
+
+    #[test]
+    fn an_old_settings_page_does_not_undo_a_check() {
+        let page = UpdatePrefs { auto_check: false, etag: "old".into(), last_checked: 1, ..Default::default() };
+        let now = UpdatePrefs {
+            etag: "new".into(),
+            last_checked: 9,
+            skipped_version: "2.0.0".into(),
+            cached_latest: Some(UpdateInfo::default()),
+            ..Default::default()
+        };
+        assert_eq!(now.accept_choices(&page), UpdatePrefs { auto_check: false, ..now.clone() });
+
+        let other = UpdatePrefs { channel: UpdateChannel::Stable, ..now.clone() };
+        let next = UpdatePrefs { channel: UpdateChannel::Beta, ..now }.accept_choices(&other);
+        assert!(next.channel == UpdateChannel::Stable && next.channel_chosen && next.etag.is_empty());
+    }
+
+    #[test]
+    fn names_people_know() {
+        let named = |version: &str| UpdateInfo { version: version.into(), ..Default::default() }.display_name();
+        let app = crate::branding::APP_NAME;
+        assert_eq!(named("1.0.0-beta.4"), format!("{app} 1.0-b4 — {}", crate::branding::CODENAME));
+        assert_eq!(named("1.0.1"), format!("{app} 1.0.1 — {}", crate::branding::CODENAME));
+        assert_eq!(named("7.0.0"), format!("{app} 7.0"));
+    }
+
+    #[test]
+    fn files_only_come_from_our_releases() {
+        assert_eq!(
+            download_base("v1.0.0-beta.4"),
+            Some(format!("{}/releases/download/v1.0.0-beta.4", crate::branding::REPOSITORY_URL))
+        );
+        for bad in ["", "../../other", "v1/x", "v1?x", "v1..2", "v1#"] {
+            assert_eq!(download_base(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -689,8 +840,8 @@ mod tests {
         let info = UpdateInfo {
             version: "0.2.0".into(),
             release_url: "https://github.com/Hansolox80/gunwale/releases/tag/v0.2.0".into(),
-            notes: "New features".into(),
             published_at: "2026-01-01T00:00:00Z".into(),
+            ..Default::default()
         };
         let mut prefs = UpdatePrefs::default();
         assert!(is_visible_update(&prefs, "0.1.0", &info));
@@ -709,11 +860,10 @@ mod tests {
 
     #[test]
     fn parse_github_release_cases() {
-        let long_body = "x".repeat(800);
         let newer_json = serde_json::json!({
             "tag_name": "v0.2.0",
             "html_url": "https://github.com/Hansolox80/gunwale/releases/tag/v0.2.0",
-            "body": long_body,
+            "body": "One **bold** sentence.\n\n> **Channel:** x\n\n## Highlights\n- **Fast:** very.",
             "published_at": "2026-03-10T12:00:00Z"
         })
         .to_string();
@@ -722,8 +872,9 @@ mod tests {
             UpdateOutcome::UpdateAvailable { info, etag } => {
                 assert_eq!(info.version, "0.2.0");
                 assert_eq!(info.release_url, "https://github.com/Hansolox80/gunwale/releases/tag/v0.2.0");
-                assert!(info.notes.chars().count() <= MAX_NOTES_CHARS);
-                assert!(info.notes.ends_with('…'));
+                assert_eq!(info.tag, "v0.2.0");
+                assert_eq!(info.notes.summary, "One bold sentence.");
+                assert_eq!(info.notes.highlights[0].title, "Fast");
                 assert_eq!(info.published_at, "2026-03-10T12:00:00Z");
                 assert_eq!(etag.as_deref(), Some("\"etag-1\""));
             }
@@ -917,7 +1068,7 @@ mod tests {
         let received_etag = match first {
             UpdateOutcome::UpdateAvailable { info, etag } => {
                 assert_eq!(info.version, "0.2.0");
-                assert_eq!(info.notes, "Fast & light");
+                assert_eq!(info.notes.summary, "Fast & light");
                 etag.expect("server sent ETag")
             }
             other => panic!("expected UpdateAvailable, got {other:?}"),

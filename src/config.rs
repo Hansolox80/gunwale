@@ -19,6 +19,7 @@ use crate::memory::{SleepAfter, SleepPolicy};
 use crate::navigation::{self, SearchEngine};
 use crate::preload::PreloadConfig;
 use crate::privacy::PrivacySettings;
+use crate::tabs::TabGroupColor;
 use crate::updater::UpdatePrefs;
 
 pub const CONFIG_FILE: &str = "config.json";
@@ -250,14 +251,6 @@ pub enum TabOverflow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub enum SidePanelPosition {
-    Left,
-    #[default]
-    Right,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
 pub enum WebFontSize {
     VerySmall,
     Small,
@@ -346,7 +339,6 @@ pub struct ToolbarButtons {
     pub downloads: bool,
     pub sleep_indicator: bool,
     pub energy_indicator: bool,
-    pub side_panel: bool,
     pub stats: bool,
     pub order: Vec<String>,
 }
@@ -364,7 +356,6 @@ impl Default for ToolbarButtons {
             downloads: true,
             sleep_indicator: true,
             energy_indicator: true,
-            side_panel: false,
             stats: true,
             order: default_toolbar_order(),
         }
@@ -379,7 +370,6 @@ pub fn default_toolbar_order() -> Vec<String> {
         "tabSearch",
         "downloads",
         "privateWindow",
-        "sidePanel",
         "stats",
     ]
     .into_iter()
@@ -404,7 +394,6 @@ pub struct Appearance {
     pub sidebar_width: u32,
     pub sidebar_collapsed: bool,
     pub hover_expand_sidebar: bool,
-    pub side_panel_position: SidePanelPosition,
     pub tab_style: TabStyle,
     pub tab_width: TabWidth,
     pub tab_overflow: TabOverflow,
@@ -445,7 +434,6 @@ impl Default for Appearance {
             sidebar_collapsed: false,
             layout_before_sidebar: None,
             hover_expand_sidebar: false,
-            side_panel_position: SidePanelPosition::default(),
             tab_style: TabStyle::default(),
             tab_width: TabWidth::default(),
             tab_overflow: TabOverflow::default(),
@@ -838,6 +826,7 @@ impl Config {
     /// of the app can trust them.
     pub fn sanitize(&mut self) {
         self.version = CONFIG_VERSION;
+        self.updates.sanitize(branding::APP_VERSION);
         if !is_hex_color(&self.appearance.accent_color) {
             self.appearance.accent_color = DEFAULT_ACCENT.to_string();
         }
@@ -885,6 +874,8 @@ impl Config {
         if self.appearance.toolbar_buttons.order.is_empty() {
             self.appearance.toolbar_buttons.order = default_toolbar_order();
         }
+        // Its button never opened anything, and is gone since 1.0.0-beta.4.
+        self.appearance.toolbar_buttons.order.retain(|name| name != "sidePanel");
         self.autofill.sanitize();
         self.startup_pages = crate::startup::sanitize_startup_pages(&self.startup_pages);
         if self.startup_behavior == StartupBehavior::Pages && self.startup_pages.is_empty() {
@@ -951,7 +942,7 @@ pub fn sanitize_quick_links(links: Vec<QuickLink>) -> Vec<QuickLink> {
 }
 
 /// A tab as stored in `session.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionTab {
     pub url: String,
     #[serde(default)]
@@ -961,6 +952,25 @@ pub struct SessionTab {
     /// Scroll position of a sleeping tab, restored when it wakes up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll: Option<[f64; 2]>,
+    /// Position in [`Session::groups`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<usize>,
+    /// Typed in the address bar and not sent. Only written while the browser restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omnibox_draft: Option<String>,
+    /// The same for the New Tab search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_draft: Option<String>,
+}
+
+/// A tab group as it comes back after a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionGroup {
+    pub name: String,
+    pub color: TabGroupColor,
+    pub collapsed: bool,
+    pub pinned_to_bookmarks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -968,6 +978,12 @@ pub struct SessionTab {
 pub struct Session {
     pub tabs: Vec<SessionTab>,
     pub active_index: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SessionGroup>,
+    /// The browser closed to install an update: the next start opens these tabs, even when the
+    /// person starts with other pages.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub restart: bool,
 }
 
 /// Resolved on-disk locations.
@@ -1082,14 +1098,14 @@ fn maybe_migrate_legacy_dir(new_dir: &Path, old_dir: &Path) {
     }
 }
 
-/// Write `bytes` to `path` atomically.
+/// Write `bytes` to a file of the profile atomically. Only the owner may read it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
-    fs::create_dir_all(dir)?;
+    crate::owner_only::create_dir(dir)?;
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
     let tmp = dir.join(format!(".{file_name}.tmp-{}", std::process::id()));
     {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = crate::owner_only::create_file(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
     }
@@ -1309,10 +1325,15 @@ mod tests {
                     title: "A".into(),
                     pinned: true,
                     scroll: Some([0.0, 840.5]),
+                    group: Some(0),
+                    omnibox_draft: Some("half typed".into()),
+                    search_draft: None,
                 },
-                SessionTab { url: branding::internal_url("newtab"), title: String::new(), pinned: false, scroll: None },
+                SessionTab { url: branding::internal_url("newtab"), ..Default::default() },
             ],
             active_index: 1,
+            groups: vec![SessionGroup { name: "Work".into(), color: TabGroupColor::Teal, collapsed: true, ..Default::default() }],
+            restart: true,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_json_or_default::<Session>(&path), s);
@@ -1327,7 +1348,6 @@ mod tests {
         let custom = ToolbarButtons {
             stats: false,
             downloads: false,
-            side_panel: true,
             ..Default::default()
         };
         let json = serde_json::to_string(&custom).unwrap();

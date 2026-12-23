@@ -1,6 +1,6 @@
 [package]
 name = "gunwale"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 edition = "2024"
 rust-version = "1.89"
 description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
@@ -28,6 +28,8 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # Local encrypted vault (AES-256-GCM, pure Rust, opened lazily on demand).
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "getrandom"] }
+# Checks a downloaded update against the published checksums (already in the tree through `wry`).
+sha2 = { version = "0.11", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 
 # Inflates the embedded interface files (already in the tree through `png` and `flate2`).
@@ -59,6 +61,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
@@ -75,6 +79,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSPasteboard", "NSWindow"] }
+objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKPreferences", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 

@@ -24,7 +24,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::net::IpAddr;
@@ -763,13 +763,13 @@ fn write_bytes_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent)?;
+        crate::owner_only::create_dir(parent)?;
     }
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("adblock");
     let tmp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", std::process::id()));
     let result = (|| {
-        let mut f = File::create(&tmp)?;
+        let mut f = crate::owner_only::create_file(&tmp)?;
         f.write_all(data)?;
         f.flush()?;
         drop(f);
@@ -2026,6 +2026,12 @@ impl AdBlocker {
         FilterBackend::Engine(Box::new(RuleEngine::from_config_with_override(&cfg, override_rules.as_deref())))
     }
 
+    /// Forget the rules in memory while no site is open. The next request loads them again from
+    /// the snapshot, as after a start.
+    pub fn release(&self) {
+        *self.engine.borrow_mut() = None;
+    }
+
     fn ensure_engine(&self) {
         if self.engine.borrow().is_none() {
             let backend = self.build_backend();
@@ -2371,6 +2377,17 @@ mod tests {
         assert!(elem_css.contains(".adsbygoogle"));
         assert!(elem_css.contains(".cookie-banner"));
         assert_eq!(elem_count, 2);
+    }
+
+    #[test]
+    fn rules_leave_memory_with_the_last_site_and_come_back_with_the_next() {
+        let b = AdBlocker::new(true, &[]);
+        let ad = "https://ad.doubleclick.net/ddm/ad.js";
+        assert!(b.check(ad, PAGE, ResourceType::Script));
+        b.release();
+        assert!(!b.is_initialized());
+        assert_eq!(b.blocked_network_count(), 1, "the count of the session stays");
+        assert!(b.check(ad, PAGE, ResourceType::Script), "and the next page is protected");
     }
 
     #[test]

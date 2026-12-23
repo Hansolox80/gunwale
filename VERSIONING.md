@@ -9,18 +9,18 @@ Gunwale uses a **commercial-style display version paired with a nautical codenam
 | Channel | Purpose | GitHub Release Flag | Display Example |
 |---------|---------|---------------------|-----------------|
 | **Harbor** *(Stable)* | Tested, day-to-day releases. | *Latest* (not pre-release) | `Gunwale 1.0 — Keel` |
-| **Open Sea** *(Beta / RC)* | New features and testing before a Harbor release. | *Pre-release* | `Gunwale 1.0-b3 — Keel` |
+| **Open Sea** *(Beta / RC)* | New features and testing before a Harbor release. | *Pre-release* | `Gunwale 1.0-b4 — Keel` |
 | **Storm** *(Experimental / Nightly — planned)* | Fast continuous-integration builds for testing bleeding-edge work. | *Pre-release* (future) | — |
 
 ---
 
 ## Display Name vs. Technical SemVer Mapping
 
-`Cargo.toml` and Git tags always use strict SemVer. The friendly label (`1.0-b3 — Keel`) and channel name (**Harbor** / **Open Sea**) are presentation labels used in the UI and GitHub Release titles.
+`Cargo.toml` and Git tags always use strict SemVer. The friendly label (`1.0-b4 — Keel`) and channel name (**Harbor** / **Open Sea**) are presentation labels used in the UI and GitHub Release titles.
 
 | Channel | Display Name (UI / Release Title) | `Cargo.toml` | Git Tag | GitHub Pre-release |
 |---------|-----------------------------------|--------------|---------|--------------------|
-| **Open Sea** *(Beta)* | `Gunwale 1.0-b3 — Keel` | `1.0.0-beta.3` | `v1.0.0-beta.3` | Yes |
+| **Open Sea** *(Beta)* | `Gunwale 1.0-b4 — Keel` | `1.0.0-beta.4` | `v1.0.0-beta.4` | Yes |
 | **Open Sea** *(RC)* | `Gunwale 1.0-rc1 — Keel` | `1.0.0-rc.1` | `v1.0.0-rc.1` | Yes |
 | **Harbor** *(Stable)* | `Gunwale 1.0 — Keel` | `1.0.0` | `v1.0.0` | No (*Latest*) |
 | **Harbor** *(Patch)* | `Gunwale 1.0.1 — Keel` | `1.0.1` | `v1.0.1` | No |
@@ -66,7 +66,7 @@ Gunwale uses a **commercial-style display version paired with a nautical codenam
 3. **Bump `Cargo.toml`:**
    - For an *Open Sea* build: set `version = "X.Y.Z-beta.N"` (or `rc.N`).
    - To promote *Open Sea → Harbor*: drop the `-beta.N` / `-rc.N` suffix so `version = "X.Y.Z"`.
-4. **Update documentation if needed:** reflect the new version/codename in `README.md` (and `VERSIONING.md` if a new codename is introduced).
+4. **Update documentation:** reflect the new version/codename in `README.md` (and `VERSIONING.md` if a new codename is introduced), and write `packaging/release-notes.md`: the first line is the release title, the rest is its text. The update card of older versions reads its first paragraph and the first item of each highlights group, and `cargo test` fails while the file is about another version.
 5. **Commit, tag, and push:**
    ```sh
    git tag vX.Y.Z[-prerelease]
@@ -76,3 +76,4 @@ Gunwale uses a **commercial-style display version paired with a nautical codenam
    - Confirm the release title follows `Gunwale X.Y[-bN|-rcN] — <Codename> (<Channel>)`.
    - Confirm the *Pre-release* flag matches the channel (**Open Sea** = checked, **Harbor** = unchecked / *Latest*).
    - Confirm all platform binaries/installers and `SHA256SUMS.txt` are attached and checksums verify cleanly.
+   - Confirm the attestations: `gh attestation verify <file> --repo Hansolox80/gunwale`.

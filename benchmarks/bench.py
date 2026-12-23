@@ -373,16 +373,24 @@ def wait_painted(x11, br, timeout=20):
 
 
 def find_sleep_pill(x11, br):
-    """The Memory Saver pill sits at the right end of the tab row. Scan the row
-    from the right edge for its border and return a point inside it."""
+    """The Memory Saver pill of the tab row: from the right, the first shape whose top edge is a
+    straight line. The window buttons next to it are thin glyphs, never wider than 12 pixels."""
     _, wx, wy, w, _ = br.window
-    for y in (22, 20, 18):
-        row = x11.region(wx, wy + y, w, 1)[0]
-        base = row[-2]
-        for x in range(w - 3, w // 2, -1):
-            if not close(row[x], base, 6):
-                return (x - 14, y)
-    return (w - 30, 22)
+    rows = x11.region(wx, wy, w, 24) or []
+    # Bare tab row: what fills most of the end of each line, where no tab reaches.
+    bare = [statistics.mode(row[-200:]) for row in rows]
+    for x_end in range(w - 1, w // 2, -1):
+        for y, row in enumerate(rows):
+            line, base = row[x_end], bare[y]
+            if close(line, base, 6):
+                continue
+            start = x_end
+            while start > 0 and close(row[start - 1], line, 2):
+                start -= 1
+            # Wider than a button and narrower than a tab.
+            if 14 <= x_end - start <= 80:
+                return ((start + x_end) // 2, y + 12)
+    raise RuntimeError("the Memory Saver pill is not on the tab row")
 
 
 # ---------------------------------------------------------------------------
@@ -429,6 +437,8 @@ def scenario_tabs(binary, env, x11, server, settle, config):
         x, y = find_sleep_pill(x11, br)
         br.click(x, y)
         slept = settled_memory(br.proc.pid, settle)
+        if not 0 < slept["processes"] < five["processes"]:
+            raise RuntimeError("no tab went to sleep: the click missed the Memory Saver pill")
         print(f"  after Sleep Now: total PSS {slept['total_pss_mb']} MB ({slept['processes']} processes)", flush=True)
     finally:
         br.stop()
@@ -509,8 +519,11 @@ def main():
         env["DBUS_SESSION_BUS_ADDRESS"] = dbus.stdout.readline().strip()
     x11 = X11(disp)
     server = Server()
-    # Only the setting under test is written; everything else stays default.
-    config = {"performance": {"hardwareAcceleration": args.hwaccel == "on"},
+    # The settings under test. Besides them: the first-run assistant would open in place of the
+    # saved tabs, and a check for updates would add network noise. Everything else stays default.
+    config = {"onboardingCompleted": True,
+              "updates": {"autoCheck": False},
+              "performance": {"hardwareAcceleration": args.hwaccel == "on"},
               "privacy": {"adBlocker": args.adblock == "on"}}
 
     result = {

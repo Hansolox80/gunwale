@@ -16,7 +16,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -30,6 +32,7 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu,
     NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSUserInterfaceItemIdentification, NSWindow,
 };
+use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
@@ -38,11 +41,12 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
+use crate::energy::PowerStatus;
 
 pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
@@ -77,6 +81,14 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// Two copies of the engine can share a profile here.
+pub fn is_profile_busy(_error: &wry::Error) -> bool {
+    false
+}
+
+/// Quit in the Dock and the end of the session arrive as `Event::LoopDestroyed`.
+pub fn on_quit_signal(_quit: impl Fn() + 'static) {}
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
@@ -165,6 +177,9 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
     builder
 }
+
+/// The engine drops the tooltip together with the `title` it came from.
+pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
 
 pub fn open_devtools(_view: &WebView) {}
 
@@ -317,9 +332,77 @@ pub fn keyring() -> Option<&'static dyn crate::vault::Keyring> {
     None
 }
 
-/// Portable safe fallback for system power status on macOS (no subprocess spawning).
-pub fn system_power() -> SystemPower {
-    SystemPower::default()
+pub const ENGINE_DATABASES: &[&str] = &[];
+
+/// Give the memory this process freed back to the system. The system only asks for it when the
+/// whole Mac is short of memory.
+pub fn release_freed_memory() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means all of them, and a goal of zero as much as possible.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
+/// Battery and charger, read when asked.
+pub fn system_power() -> PowerStatus {
+    match std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output() {
+        Ok(out) => PowerStatus::from_pmset(&String::from_utf8_lossy(&out.stdout)),
+        Err(e) => {
+            tracing::debug!("could not read the battery: {e}");
+            PowerStatus::default()
+        }
+    }
+}
+
+/// IOKit reports every change: no timer.
+pub const POWER_EVENTS: bool = true;
+
+type PowerCallback = Rc<dyn Fn()>;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOPSNotificationCreateRunLoopSource(
+        callback: extern "C" fn(*mut c_void),
+        context: *mut c_void,
+    ) -> Option<NonNull<CFRunLoopSource>>;
+}
+
+/// Tells when the charger or the charge changes, while it lives.
+pub struct PowerWatch {
+    source: Option<CFRetained<CFRunLoopSource>>,
+    /// Where the callback finds what to call; the box must not move.
+    _on_change: Box<PowerCallback>,
+}
+
+impl PowerWatch {
+    pub fn start(_window: &Window, on_change: Rc<dyn Fn()>) -> Self {
+        extern "C" fn changed(context: *mut c_void) {
+            // SAFETY: the box of the watch, which removes the source before it goes away. Both
+            // happen on the main thread, whose run loop makes this call.
+            let on_change = unsafe { &*context.cast::<PowerCallback>() };
+            on_change();
+        }
+        let on_change = Box::new(on_change);
+        let context = std::ptr::from_ref(&*on_change).cast_mut().cast();
+        // SAFETY: a "Create" function: the caller owns the source it returns.
+        let source = unsafe { IOPSNotificationCreateRunLoopSource(changed, context) }
+            // SAFETY: as above.
+            .map(|source| unsafe { CFRetained::from_raw(source) });
+        if let (Some(run_loop), Some(source)) = (CFRunLoop::main(), &source) {
+            // SAFETY: the name of a mode, a constant of the system.
+            run_loop.add_source(Some(source), unsafe { kCFRunLoopCommonModes });
+        }
+        Self { source, _on_change: on_change }
+    }
+}
+
+impl Drop for PowerWatch {
+    fn drop(&mut self) {
+        if let Some(source) = &self.source {
+            source.invalidate();
+        }
+    }
 }
 
 /// Default to dark theme preference on macOS.

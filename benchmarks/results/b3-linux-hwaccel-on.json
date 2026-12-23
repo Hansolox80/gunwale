@@ -1,0 +1,272 @@
+{
+  "label": "1.0-b3",
+  "binary": "gunwale",
+  "hardware_acceleration": "on",
+  "ad_blocker": "on",
+  "binary_mb": 6.31,
+  "date": "2026-12-23 19:48:18",
+  "host": {
+    "kernel": "6.18.44-fc-v5705",
+    "cpus": 4,
+    "display": "Xvfb",
+    "webkitgtk": "2.52.6"
+  },
+  "startup": {
+    "runs": [
+      {
+        "window_ms": 100.7,
+        "top_bar_ms": 855.8,
+        "new_tab_ms": 855.8,
+        "memory": {
+          "processes": 3,
+          "browser_pss_mb": 95.3,
+          "browser_rss_mb": 163.3,
+          "engine_pss_mb": 111.9,
+          "engine_rss_mb": 202.7,
+          "total_pss_mb": 207.2,
+          "total_rss_mb": 366.0,
+          "total_uss_mb": 137.1,
+          "detail": [
+            {
+              "pid": 18679,
+              "name": "gunwale",
+              "rss_kb": 167184,
+              "pss_kb": 97538,
+              "uss_kb": 64868,
+              "pss_mb": 95.3
+            },
+            {
+              "pid": 18713,
+              "name": "WebKitWebProces",
+              "rss_kb": 159592,
+              "pss_kb": 94619,
+              "uss_kb": 65592,
+              "pss_mb": 92.4
+            },
+            {
+              "pid": 18709,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48012,
+              "pss_kb": 20007,
+              "uss_kb": 9916,
+              "pss_mb": 19.5
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 93.3,
+        "top_bar_ms": 824.4,
+        "new_tab_ms": 824.4,
+        "memory": {
+          "processes": 3,
+          "browser_pss_mb": 95.6,
+          "browser_rss_mb": 163.6,
+          "engine_pss_mb": 114.7,
+          "engine_rss_mb": 205.4,
+          "total_pss_mb": 210.2,
+          "total_rss_mb": 369.0,
+          "total_uss_mb": 140.1,
+          "detail": [
+            {
+              "pid": 18764,
+              "name": "gunwale",
+              "rss_kb": 167528,
+              "pss_kb": 97857,
+              "uss_kb": 65152,
+              "pss_mb": 95.6
+            },
+            {
+              "pid": 18798,
+              "name": "WebKitWebProces",
+              "rss_kb": 162260,
+              "pss_kb": 97354,
+              "uss_kb": 68344,
+              "pss_mb": 95.1
+            },
+            {
+              "pid": 18794,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48048,
+              "pss_kb": 20066,
+              "uss_kb": 9976,
+              "pss_mb": 19.6
+            }
+          ]
+        }
+      },
+      {
+        "window_ms": 89.5,
+        "top_bar_ms": 812.5,
+        "new_tab_ms": 812.5,
+        "memory": {
+          "processes": 3,
+          "browser_pss_mb": 95.3,
+          "browser_rss_mb": 163.3,
+          "engine_pss_mb": 114.5,
+          "engine_rss_mb": 205.3,
+          "total_pss_mb": 209.8,
+          "total_rss_mb": 368.6,
+          "total_uss_mb": 139.7,
+          "detail": [
+            {
+              "pid": 18846,
+              "name": "gunwale",
+              "rss_kb": 167208,
+              "pss_kb": 97553,
+              "uss_kb": 64896,
+              "pss_mb": 95.3
+            },
+            {
+              "pid": 18880,
+              "name": "WebKitWebProces",
+              "rss_kb": 162116,
+              "pss_kb": 97204,
+              "uss_kb": 68180,
+              "pss_mb": 94.9
+            },
+            {
+              "pid": 18876,
+              "name": "WebKitNetworkPr",
+              "rss_kb": 48148,
+              "pss_kb": 20074,
+              "uss_kb": 9968,
+              "pss_mb": 19.6
+            }
+          ]
+        }
+      }
+    ],
+    "window_ms": 93.3,
+    "top_bar_ms": 824.4,
+    "new_tab_ms": 824.4,
+    "total_pss_mb": 209.8,
+    "total_rss_mb": 368.6,
+    "total_uss_mb": 139.7,
+    "browser_pss_mb": 95.3,
+    "engine_pss_mb": 114.5,
+    "processes": 3
+  },
+  "tabs": {
+    "five_tabs": {
+      "processes": 8,
+      "browser_pss_mb": 88.4,
+      "browser_rss_mb": 176.2,
+      "engine_pss_mb": 287.2,
+      "engine_rss_mb": 971.6,
+      "total_pss_mb": 375.6,
+      "total_rss_mb": 1147.8,
+      "total_uss_mb": 258.2,
+      "detail": [
+        {
+          "pid": 18930,
+          "name": "gunwale",
+          "rss_kb": 180480,
+          "pss_kb": 90523,
+          "uss_kb": 74072,
+          "pss_mb": 88.4
+        },
+        {
+          "pid": 19089,
+          "name": "WebKitWebProces",
+          "rss_kb": 156088,
+          "pss_kb": 45342,
+          "uss_kb": 28784,
+          "pss_mb": 44.3
+        },
+        {
+          "pid": 19070,
+          "name": "WebKitWebProces",
+          "rss_kb": 156244,
+          "pss_kb": 45320,
+          "uss_kb": 28740,
+          "pss_mb": 44.3
+        },
+        {
+          "pid": 19051,
+          "name": "WebKitWebProces",
+          "rss_kb": 156096,
+          "pss_kb": 45308,
+          "uss_kb": 28756,
+          "pss_mb": 44.2
+        },
+        {
+          "pid": 19035,
+          "name": "WebKitWebProces",
+          "rss_kb": 156368,
+          "pss_kb": 45384,
+          "uss_kb": 28784,
+          "pss_mb": 44.3
+        },
+        {
+          "pid": 18983,
+          "name": "WebKitWebProces",
+          "rss_kb": 156668,
+          "pss_kb": 45509,
+          "uss_kb": 28816,
+          "pss_mb": 44.4
+        },
+        {
+          "pid": 18964,
+          "name": "WebKitWebProces",
+          "rss_kb": 156408,
+          "pss_kb": 49275,
+          "uss_kb": 33468,
+          "pss_mb": 48.1
+        },
+        {
+          "pid": 18960,
+          "name": "WebKitNetworkPr",
+          "rss_kb": 57028,
+          "pss_kb": 17996,
+          "uss_kb": 12964,
+          "pss_mb": 17.6
+        }
+      ]
+    },
+    "after_sleep_now": {
+      "processes": 4,
+      "browser_pss_mb": 91.3,
+      "browser_rss_mb": 168.8,
+      "engine_pss_mb": 156.3,
+      "engine_rss_mb": 361.5,
+      "total_pss_mb": 247.6,
+      "total_rss_mb": 530.2,
+      "total_uss_mb": 142.3,
+      "detail": [
+        {
+          "pid": 18930,
+          "name": "gunwale",
+          "rss_kb": 172844,
+          "pss_kb": 93454,
+          "uss_kb": 66380,
+          "pss_mb": 91.3
+        },
+        {
+          "pid": 18983,
+          "name": "WebKitWebProces",
+          "rss_kb": 156596,
+          "pss_kb": 69019,
+          "uss_kb": 33116,
+          "pss_mb": 67.4
+        },
+        {
+          "pid": 18964,
+          "name": "WebKitWebProces",
+          "rss_kb": 156872,
+          "pss_kb": 69687,
+          "uss_kb": 33960,
+          "pss_mb": 68.1
+        },
+        {
+          "pid": 18960,
+          "name": "WebKitNetworkPr",
+          "rss_kb": 56660,
+          "pss_kb": 21335,
+          "uss_kb": 12288,
+          "pss_mb": 20.8
+        }
+      ]
+    }
+  }
+}

@@ -4,7 +4,7 @@ Guidance for anyone (human or AI) working on this repository.
 
 ## What this is
 
-A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b3 — Keel**, `1.0.0-beta.3`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
+A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b4 — Keel**, `1.0.0-beta.4`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
 
 1. **Low memory use.** Drastically less RAM than Chrome/Edge/Brave. Every change
    must keep memory low: no background preloading, no speculative work, no
@@ -34,11 +34,12 @@ src/
   app/             Browser: central state + command dispatch
     mod.rs         IPC, events, zero-idle-CPU timers, tab/webview/split lifecycle, HTTPS-Only, error recovery, login popups, stats recorder
     overlay.rs     shared overlay panels (suggestions, find, bookmark, privacy shield, downloads, tab search, hover card, native context menus, login save/autofill popups — zero extra WebView)
-    pages.rs       internal pages (settings, welcome, passwords, stats, error, history, bookmarks, downloads, about), vault, migration, uninstaller, updater
+    pages.rs       internal pages (settings, welcome, passwords, stats, error, history, bookmarks, downloads, about), vault, migration, uninstaller
+    updates.rs     the update a person sees: check, card state, "Update and restart", restart once every window is closed
     render.rs      state snapshots sent to the top bar (tabs, groups, split, sidebar, NTP/Private NTP, energy/update pills, password key indicator, window controls)
   config.rs        config.json + session.json (serde, 10 themes + custom, ColorMode, WebFonts, ToolbarButtons.stats, clean NTP default hide_customize_trigger=true, energy/preload/autofill/startup/downloads accel prefs)
   downloader.rs    multi-part parallel HTTP Range download engine (work-stealing, manual CDN redirects, same-origin cookie isolation, fixed 64 KB buffers, pause/resume/cancel, transparent fallback)
-  energy.rs        Energy Saver policy (battery vs desktop detection, sleep cap, UI motion suppression)
+  energy.rs        Energy Saver policy (what each system says about battery and charger, the four modes, sleep cap, UI motion suppression)
   preload.rs       opt-in privacy-respecting preconnect / single-slot prefetch (off by default, blocked in Private/Energy/AdBlock)
   startup.rs       startup URL sanitization & cross-platform OS autostart (Win32 Run + StartupApproved check, `--autostart`, Linux .desktop, macOS LaunchAgent)
   stats.rs         100% local SQLite v4 statistics engine (local days and hours, debounced recorder, zero Private Mode tracking, live Rust RAM reader)
@@ -51,19 +52,23 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,096 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,109 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
   migration.rs     multi-profile Chromium/Gecko detector (incl. Arc), preview counts, folder tree, Top Sites, Web Data, Undo batches, Netscape/JSON
-  updater.rs       lightweight GitHub Releases SemVer checker (ETag/304, 24h throttle, 15s deferred check, no daemon)
+  updater.rs       lightweight GitHub Releases SemVer checker (ETag/304, 24h throttle, 10s deferred check, channels, no daemon)
+  release_notes.rs release Markdown -> plain summary + at most 5 highlights
+  update_install.rs one-click update: which file for this copy, SHA-256, helper process, swap with rollback, failure report
+  owner_only.rs    profile folders `0700` and files `0600` (new ones, and those of older versions at start)
+  loads.rs         load ids per tab: a failure of a load that was replaced or cancelled is dropped
   userscripts.rs   lightweight per-site Custom CSS & isolated JS manager (zero RAM when empty, zero IPC access)
   storage.rs       SQLite WAL (lean PRAGMAs, schema v4 stats_daily/stats_domains/stats_counters + bookmark_folders + import_batches/Undo, time-range clear)
   favicons.rs      async fetch, monogram fallback, LRU + disk TTL (14 days)
   downloads.rs     download model, speed/ETA/segments state, "name (1).ext" naming, Content-Disposition parsing
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
-  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service, `linux_extension.c` WebKit extension: request headers, selected text)
+  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service, `update.rs` what an update needs from the system, `linux_extension.c` WebKit extension: request headers, selected text)
 build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
 .cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)
@@ -222,7 +227,7 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Lightweight Privacy Suite (`src/privacy.rs`).** Profiles (`Standard`, `Strict`, `Custom`), per-site exceptions in the Shield popover, URL tracking-parameter stripping, HTTPS-Only Mode with `gunwale://https-warning` interstitial, native GPC/DNT/strict-Referer headers and permission guard (Windows/Linux), and dynamically compiled JS protection scripts (Canvas/Audio/Hardware/WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard) injecting **zero bytes** when disabled.
 - **Isolated Private Browsing (`src/private_mode.rs`).** `Ctrl+Shift+N`, toolbar button, or `--private` launches an in-process Private Window with an ephemeral `PrivateProfile` directory + `.with_incognito(true)`, `StorageHandle::disconnected()`, `StoragePolicy::Ephemeral` (zero writes to `storage.sqlite3` or `session.json`), hardened privacy defaults, async cleanup after `WebContext` drop, and startup orphan cleanup.
 - **Migration, Double-Confirmed Deletion, Updater & Userscripts.** Multi-browser auto-detect (Chrome, Edge, Brave, Opera/GX, Vivaldi, Chromium, Firefox, LibreWolf, Waterfox, Zen) with safe temp-copy read-only SQLite reads; Netscape HTML & portable JSON import/export; 2-step confirmation modals for Clear Browsing Data (with time range), Delete All Bookmarks (`DELETE`), Reset Settings (`RESET`), and Factory Reset (`RESET`); ETag/`304` 24h-throttled GitHub Releases update checker (15s deferred, no daemon); zero-overhead per-site Custom CSS & isolated JS manager (`src/userscripts.rs`) with zero IPC access.
-- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,096 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
+- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,109 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
 
 ## v1.0.0-beta.2 notes
 
@@ -248,3 +253,26 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
   - **Split View:** the 6px bar between the pages is draggable in every layout (window events in Rust; `app.js` when the sidebar covers it).
   - **Block counters:** the shield counts elements the cosmetic rules really matched (`page_scripts::cosmetic_hide`), never the number of rules; a failed load counts nothing and is not a visit.
   - **Measuring:** wait at least 15 s after "Sleep now" before reading memory; the engine releases it slowly.
+
+## v1.0.0-beta.4 notes
+
+- **Load failures.** Every load of a tab has a `LoadId` (`src/loads.rs`). A new load (address, reload, back, forward, restore) starts a new id, and a failure is shown only when it is of the current load, of the main frame and not a cancellation. Never open `gunwale://error` from an engine event without asking the tracker. WebView2 reports a replaced load as `CONNECTION_ABORTED`, not only as `OPERATION_CANCELED`.
+- **Energy Saver.** `PowerStatus` says "on battery" only when the system says so; anything unknown counts as plugged in. The charger decides before the percentage. Changes arrive as events (`WM_POWERBROADCAST`, UPower on D-Bus, IOKit run loop source), and `PowerWatch` exists only while a mode follows the battery. A Linux battery can still say `Discharging` right after the charger goes in: trust the charger.
+- **Updates.** `updater.rs` finds a version, `release_notes.rs` makes the card's text, `update_install.rs` does the work, `app/updates.rs` ties it to the UI.
+  - The check is a deadline of the event loop (`next_auto_check`), planned again after each check, not once at start. `Config::sanitize` puts a pre-release on Open Sea until the person picks a channel.
+  - The page only sends "install": Rust picks the file, takes `SHA256SUMS.txt` from the same release and deletes a file that doesn't match. `InstallUpdate` is `Capability::Settings` only.
+  - A copy of the program waits with the plan **before** the windows close. It continues when the browser has exited (session, SQLite and vault flushed), checks the hash again, renames the old file to `.old`, swaps, starts the new version and watches it for 8 s; if it dies, `.old` returns and `failure.json` tells the next start why. Copy the helper before a package manager runs: it replaces the program the copy is made from.
+  - The Windows installer gets `/S /UPDATE` plus the mode it was installed with; `/UPDATE` leaves shortcuts and the default browser alone. The `.deb` goes through `pkexec apt-get install`, because `dpkg -i` leaves the package broken when a dependency is new.
+  - Try it without GitHub: debug builds read `MB_UPDATE_SERVER` (a local server with the release JSON and the files).
+- **Session.** `session.json` holds tab groups after every restart. Drafts (address bar, New Tab search) are written only for an update restart, and those tabs come back whatever the start-up preference says.
+- **Files of the profile.** Create them through `owner_only` (`create_dir`, `create_file`), never with `fs::create_dir_all` or `File::create`. What the engine writes inside `web-data` keeps its own modes, behind a `0700` folder. No process-wide `umask`: it would change downloads too.
+- **Saving a file from an internal page.** The page sends a command and Rust writes to the downloads folder (`save_export` in `app/pages.rs`). `blob:` links and `<a download>` don't work from the internal scheme in WebKit.
+- **Tooltips.** The system draws them above every view. While a panel other than the find bar is open, `quietTips` in `ui/chrome/app.js` moves every `title` to `data-tip`, and Linux also turns the widget's tooltip off, because GTK shows the last one it was given. Read a label with `tipOf`, not `el.title`.
+- **Overlay data that arrives early.** Set `refresh_pending`; `take_refresh` keeps it until the overlay page is ready. Clearing it before made the Downloads popover open empty after a restart.
+- **Private folders.** WebKit writes `origin` files while its processes end, so a removed folder can come back: `finish_cleanup` waits until it has stayed away. `on_quit_signal` closes the windows on `SIGTERM`, `SIGINT` and `SIGHUP`. A folder without a lock is an orphan unless this process made it, whatever its process number says (containers reuse numbers).
+- **Back and forward on Linux.** `enable-back-forward-navigation-gestures` makes WebKit keep a picture of every page left in the browser process (3.7 MB each, up to 400 MB). `swipe_when_used` turns it on with the first sideways scroll and off again.
+- **Ad-block rules in memory.** `AdBlocker::release` drops them when no site is open; the snapshot brings them back.
+- **Profile in use on Windows.** WebView2 answers `0x800700AA` for a moment after the last window closed. `Views::new` tries again for up to 10 s.
+- **Release text.** `packaging/release-notes.md` is what `release.yml` publishes: title on the first line. A test reads it as the update card does and fails when it is about another version. The comment `<!-- pt-BR` at its end is what the card shows in Portuguese; the test wants one for every language. The workflow gives write access and the attestation permissions only to the job that publishes.
+- **Linux memory.** Without a graphics card the browser process no longer loads Mesa and LLVM (`keep_opengl_out`), and `malloc_trim` runs once things close (`tidy_memory`). Measured and rejected, no gain: WebGL, media, Web Audio, WebRTC or the page cache off in the UI views, `MALLOC_ARENA_MAX`, `LP_NUM_THREADS`. Rejected for what they cost: `GALLIUM_DRIVER=softpipe` and `JSC_useJIT=0` (slow pages). Hiding OpenGL from the web process stops it from starting. `WebKitMemoryPressureSettings` can't be set through `wry`.
+- **Windows memory.** Idle stays near 100 MB of private working set (160 MB of private bytes), as in 1.0-b3: the GPU process alone takes 45 MB idle and 56 MB after use, our process 6 to 9 MB. Measured and rejected, no gain in three alternating pairs: `Memory.simulatePressureNotification`, with and without a JavaScript collection, `--force_low_power_gpu` (it already runs on the integrated card) and `--gpu-program-cache-size-kb`. `MemoryUsageTargetLevel::Low` on the top bar shows 18 MB while the private bytes stay at 196: the same trick as `EmptyWorkingSet`. Compare private bytes, which vary less.

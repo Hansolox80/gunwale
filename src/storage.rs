@@ -219,8 +219,9 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::owner_only::create_dir(dir);
         }
+        let _ = crate::owner_only::prepare_file(path);
         let conn = Connection::open(path)?;
         Self::init(conn)
     }

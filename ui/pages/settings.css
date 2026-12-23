@@ -191,7 +191,7 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-.setting[hidden] + .setting:first-of-type {
+.setting[hidden]:first-child + .setting {
   border-top: 0;
 }
 
@@ -1033,12 +1033,56 @@ a.kv {
 }
 
 /* ---------- About ---------- */
+.update-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .update-notes {
-  max-height: 200px;
-  overflow: auto;
+  max-width: 72ch;
   color: var(--text-secondary);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.update-notes p {
+  margin: 0;
+}
+
+.update-notes ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.update-notes li + li {
+  margin-top: 4px;
+}
+
+.update-notes strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.text-btn {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-text);
+  font-size: var(--text-sm);
+}
+
+.text-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.update-command {
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ---------- Dialogs ---------- */

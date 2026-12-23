@@ -139,7 +139,6 @@ pub enum Shortcut {
     ToggleSidebar,
     TabSearch,
     ToggleSplit,
-    ToggleSidePanel,
     /// Escape: closes the find bar / popovers.
     Escape,
 }
@@ -360,6 +359,10 @@ pub enum IpcMessage {
     NewPrivateWindow,
     /// Open the latest release page from the top-bar update pill.
     OpenUpdateRelease,
+    /// Open the update card in Settings.
+    ShowUpdate,
+    /// Download, check and install the update that was found, then restart.
+    InstallUpdate,
     /// Dismiss the top-bar update pill for a version.
     DismissUpdate {
         version: String,
@@ -391,7 +394,7 @@ pub enum IpcMessage {
         data_url: String,
     },
     ClearNewTabWallpaper,
-    // --- tab groups, split view, tab search, hover card & side panel -------
+    // --- tab groups, split view, tab search, hover card ---------------------
     CreateTabGroup {
         tab_id: TabId,
         name: String,
@@ -445,7 +448,6 @@ pub enum IpcMessage {
     SetSplitRatio {
         ratio: f32,
     },
-    ToggleSidePanel,
     TabHover {
         id: TabId,
         x: f64,
@@ -643,6 +645,8 @@ pub enum IpcMessage {
     },
     /// Export portable settings + theme + privacy + userscripts JSON.
     ExportPortableConfig,
+    /// Save the colours of the custom theme as a file.
+    ExportTheme { theme: crate::config::CustomTheme },
     /// Import portable settings + rules JSON.
     ImportPortableConfig {
         json: String,
@@ -870,7 +874,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             M::Ready
                 | M::NewTab { .. }
                 | M::NewPrivateWindow
-                | M::OpenUpdateRelease
+                | M::ShowUpdate
                 | M::DismissUpdate { .. }
                 | M::ActivateTab { .. }
                 | M::CloseTab { .. }
@@ -924,7 +928,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ExitSplitView
                 | M::SwapSplitView
                 | M::SetSplitRatio { .. }
-                | M::ToggleSidePanel
                 | M::TabHover { .. }
                 | M::TabHoverEnd
                 | M::Shortcut { .. }
@@ -983,6 +986,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ExportBookmarksHtml
                 | M::ImportBookmarksHtml { .. }
                 | M::ExportPortableConfig
+                | M::ExportTheme { .. }
                 | M::ImportPortableConfig { .. }
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
@@ -992,6 +996,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::CheckUpdatesChannel { .. }
                 | M::SkipUpdateVersion { .. }
                 | M::OpenUpdateRelease
+                | M::InstallUpdate
                 | M::SleepInactiveTabs
                 | M::PickDownloadFolder
                 | M::SetAutostart { .. }
@@ -1055,7 +1060,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             M::GetState
                 | M::SetMemorySaver { .. }
                 | M::CheckForUpdates
-                | M::OpenUpdateRelease
+                | M::ShowUpdate
                 | M::OpenPage { .. }
                 | M::Shortcut { .. }
         ),
@@ -1250,6 +1255,7 @@ mod tests {
             r#"{"cmd":"exportBookmarksHtml"}"#,
             r#"{"cmd":"importBookmarksHtml","html":"<a href='https://a.com'>a</a>"}"#,
             r#"{"cmd":"exportPortableConfig"}"#,
+            r##"{"cmd":"exportTheme","theme":{"baseColor":"#101010","surfaceColor":"#202020","accentColor":"#303030"}}"##,
             r#"{"cmd":"importPortableConfig","json":"{}"}"#,
             r#"{"cmd":"getUserscripts"}"#,
             r#"{"cmd":"saveUserscripts","rules":[]}"#,
@@ -1422,6 +1428,26 @@ mod tests {
     }
 
     #[test]
+    fn only_settings_installs_updates() {
+        let install = r#"{"cmd":"installUpdate"}"#;
+        assert_eq!(authorize(Capability::Settings, install, None), Ok(IpcMessage::InstallUpdate));
+        for cap in [
+            Capability::Web,
+            Capability::Chrome,
+            Capability::Overlay,
+            Capability::About,
+            Capability::Welcome,
+            Capability::ErrorPage,
+            Capability::Downloads,
+        ] {
+            assert_eq!(authorize(cap, install, Some("t")), Err(Denied::NotAllowed), "{cap:?}");
+        }
+        for body in [r#"{"cmd":"showUpdate"}"#, r#"{"cmd":"checkForUpdates"}"#, r#"{"cmd":"openUpdateRelease"}"#] {
+            assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
+        }
+    }
+
+    #[test]
     fn about_capability_is_narrow_and_web_cannot_toggle_memory_saver() {
         assert_eq!(
             authorize(Capability::About, r#"{"cmd":"setMemorySaver","enabled":false}"#, None),
@@ -1432,8 +1458,8 @@ mod tests {
             Ok(IpcMessage::CheckForUpdates)
         );
         assert_eq!(
-            authorize(Capability::About, r#"{"cmd":"openUpdateRelease"}"#, None),
-            Ok(IpcMessage::OpenUpdateRelease)
+            authorize(Capability::About, r#"{"cmd":"showUpdate"}"#, None),
+            Ok(IpcMessage::ShowUpdate)
         );
         for denied in [
             r#"{"cmd":"saveConfig","config":{}}"#,

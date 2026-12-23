@@ -114,7 +114,8 @@ fn main() {
         match event {
             Event::UserEvent(answer) => {
                 match (current.take(), answer) {
-                    (Some(step), Some(answer)) => drop(check(step.name, &answer, &step.expected)),
+                    // WebKit on macOS escapes the slashes of its answers.
+                    (Some(step), Some(answer)) => drop(check(step.name, &answer.replace("\\/", "/"), &step.expected)),
                     // The page of a step has loaded: its answer comes later.
                     (step @ Some(_), None) => {
                         current = step;

@@ -28,7 +28,7 @@
     restartRequired: false,
     defaultDownloadFolder: "",
   };
-  var update = { status: "idle" }; // idle | checking | available | upToDate | error
+  var update = { stage: "idle" }; // the last "updateStatus" from Rust
 
   var SECTIONS = {};
   var mounted = {};
@@ -684,13 +684,13 @@
 
     onClick("ct-export", function () {
       if (!config) return;
-      var blob = new Blob([JSON.stringify(config.appearance.customTheme, null, 2)], { type: "application/json" });
-      var a = el("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "custom-theme.json";
-      a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      MB.send({ cmd: "exportTheme", theme: config.appearance.customTheme });
     });
+    handlers.themeExported = function (msg) {
+      toast(msg.ok
+        ? MB.t("settings.migration.fileSaved", { path: msg.path || "" })
+        : MB.t("settings.migration.exportFailed", { error: msg.error || "" }));
+    };
 
     pickFile("ct-import", "ct-import-file", function (file) {
       readText(file, function (text) {
@@ -783,7 +783,6 @@
     star: "btnStar",
     sleepIndicator: "btnSleep",
     energyIndicator: "energyIndicatorBtn",
-    sidePanel: "sidePanelBtn",
   };
 
   SECTIONS.toolbar = function () {
@@ -1806,7 +1805,7 @@
     };
     handlers.vaultExportResult = function (msg) {
       toast(msg.ok
-        ? MB.t("settings.autofill.csvExported", { path: msg.path || msg.fileName || "" })
+        ? MB.t("settings.autofill.csvExported", { path: msg.path || "" })
         : MB.t("settings.migration.exportFailed", { error: msg.error || "" }));
     };
     handlers.secretCopied = function () { toast(MB.t("settings.autofill.copied")); };
@@ -2357,24 +2356,21 @@
     $("about-repo").textContent = (MB.meta.repository || "").replace(/^https?:\/\//, "");
     $("about-repo").href = MB.meta.repository || "#";
 
-    function check(message) {
-      update = { status: "checking" };
-      render();
-      MB.send(message);
-    }
-    onClick("check-updates", function () { check({ cmd: "checkForUpdates" }); });
+    onClick("check-updates", function () { MB.send({ cmd: "checkForUpdates" }); });
     channel.addEventListener("change", function () {
       if (!config) return;
       config.updates.channel = channel.value;
-      check({ cmd: "checkUpdatesChannel", channel: channel.value });
+      MB.send({ cmd: "checkUpdatesChannel", channel: channel.value });
     });
-    onClick("update-download", function () { MB.send({ cmd: "openUpdateRelease" }); });
+    onClick("update-install", function () { MB.send({ cmd: "installUpdate" }); });
+    onClick("update-github", openRelease);
+    onClick("update-full-notes", openRelease);
     onClick("update-skip", function () {
-      MB.send({ cmd: "skipUpdateVersion", version: update.info.version });
-      update = { status: "idle" };
-      render();
+      MB.send({ cmd: "skipUpdateVersion", version: update.available.version });
       toast(MB.t("settings.saved"));
     });
+    function openRelease() { MB.send({ cmd: "openUpdateRelease" }); }
+
     onClick("reset", function () {
       confirmAction({
         title: MB.t("modal.dangerTitleReset"),
@@ -2389,35 +2385,89 @@
     });
     onClick("btn-open-uninstall", openUninstallDialog);
 
-    function render() {
-      var status = $("update-status");
-      var available = update.status === "available";
-      var version = { version: available ? update.info.version : update.currentVersion || MB.meta.displayVersion || MB.meta.version || "" };
-      renderLanguage();
-      channel.value = config.updates.channel || "stable";
-      $("check-updates").disabled = update.status === "checking";
-      status.classList.toggle("error", update.status === "error");
-      setText(status, update.status === "checking" ? MB.t("settings.about.checkingUpdates")
-        : available ? MB.t("settings.about.updateReady", version)
-        : update.status === "upToDate" ? MB.t("settings.about.updateUpToDateVersion", version)
-        : update.status === "error" ? MB.t(update.errorKey)
-        : MB.t("about.version", version));
+    // What the bar says while an update is being installed.
+    var STEPS = { downloading: "updateDownloading", verifying: "updateVerifying", installing: "updateInstalling", restarting: "updateRestarting" };
 
-      var notes = available ? (update.info.notes || "").trim() : "";
-      $("update-details").hidden = !available;
-      $("update-notes").hidden = !notes;
-      setText($("update-notes"), notes);
+    function statusText(stage, found) {
+      var current = { version: MB.meta.displayVersion || MB.meta.version || "" };
+      if (stage === "checking") return MB.t("settings.about.checkingUpdates");
+      if (stage === "checkFailed") return MB.t(update.errorKey);
+      if (found) return MB.t("settings.about.updateReady", { name: found.name });
+      return MB.t(stage === "upToDate" ? "settings.about.updateUpToDateVersion" : "about.version", current);
+    }
+
+    // Everything comes from the text of a release: it only enters the page as text nodes.
+    function renderNotes(found) {
+      setText($("update-summary"), found.summary || "");
+      $("update-summary").hidden = !found.summary;
+      var list = $("update-highlights");
+      list.hidden = !found.highlights.length;
+      if (list.dataset.version === found.version) return;
+      list.dataset.version = found.version;
+      list.replaceChildren.apply(list, found.highlights.map(function (h) {
+        var item = el("li");
+        var ends = /[.!?…]$/.test(h.title) || !h.text;
+        if (h.title) item.append(el("strong", "", ends ? h.title : h.title + ":"), " ");
+        item.append(h.text || "");
+        return item;
+      }));
+    }
+
+    function renderInstall(stage, found) {
+      var step = STEPS[stage];
+      $("update-progress").hidden = !step;
+      if (step) {
+        var percent = stage === "downloading" ? update.percent || 0 : 100;
+        setText($("update-progress-label"), MB.t("settings.about." + step, { percent: percent }));
+        $("update-progress-bar").style.transform = "scaleX(" + percent / 100 + ")";
+      }
+
+      var failed = stage === "installFailed";
+      var message = failed ? MB.t(update.errorKey)
+        : stage === "openedDisk" ? MB.t("settings.about.updateOpenedDisk")
+        : stage === "askRestart" ? askRestart()
+        : "";
+      setStatus($("update-message"), message, failed ? "error" : "");
+      setText($("update-command"), update.command || "");
+      $("update-command").hidden = !update.command;
+
+      var install = $("update-install");
+      install.hidden = !found.canInstall;
+      install.disabled = !!step;
+      setText(install, MB.t("settings.about." + (stage === "askRestart" ? "updateRestartAnyway" : failed ? "updateRetry" : "updateInstall")));
+      $("update-github").classList.toggle("primary", !found.canInstall);
+      $("update-skip").disabled = !!step;
+    }
+
+    function askRestart() {
+      var parts = [];
+      if (update.downloads) parts.push(MB.t("settings.about.updateStopsDownloads"));
+      if (update.privateWindows) parts.push(MB.t("settings.about.updateClosesPrivate"));
+      return parts.join(" ");
+    }
+
+    function render() {
+      var stage = update.stage;
+      var found = update.available;
+      var status = $("update-status");
+      renderLanguage();
+      channel.value = update.channel || config.updates.channel || "stable";
+      $("check-updates").disabled = stage === "checking" || stage in STEPS;
+      status.classList.toggle("error", stage === "checkFailed");
+      setText(status, statusText(stage, found));
+      $("update-channel-name").hidden = !found || stage === "checking" || stage === "checkFailed";
+      setText($("update-channel-name"), found ? found.channelName : "");
+      $("update-details").hidden = !found;
+      if (!found) return;
+      renderNotes(found);
+      renderInstall(stage, found);
     }
 
     return { render: render };
   };
 
   handlers.updateStatus = function (msg) {
-    var current = msg.currentVersion || MB.meta.version || "";
-    if (msg.info && msg.info.version) update = { status: "available", info: msg.info };
-    else if (msg.status === "upToDate" || msg.status === "notModified") update = { status: "upToDate", currentVersion: current };
-    else if (msg.status === "error") update = { status: "error", errorKey: msg.errorKey || "settings.about.updateError" };
-    else update = { status: msg.status === "checking" ? "checking" : "idle", currentVersion: current };
+    update = msg;
     rerender("about");
   };
 
@@ -2495,8 +2545,7 @@
       if (msg[key] !== undefined) state[key] = msg[key];
     });
     state.autostartEnabled = state.autostartEnabled && !state.autostartBlocked;
-    if (msg.update && msg.update.version) update = { status: "available", info: msg.update };
-    else if ("update" in msg && update.status === "available") update = { status: "idle" };
+    if (msg.update) update = msg.update;
 
     MB.applyAppearance(msg.appearance || config.appearance);
     renderSection(activeSection);

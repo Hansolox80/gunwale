@@ -7,7 +7,7 @@
 //! exit, so two processes never write the same session and database.
 
 use std::ffi::OsString;
-use std::fs::{self, File, TryLockError};
+use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::mpsc;
@@ -142,7 +142,7 @@ pub fn start(profile: &Path, request: &LaunchRequest) -> Launch {
 }
 
 fn lock_profile(profile: &Path) -> io::Result<Option<File>> {
-    fs::create_dir_all(profile)?;
+    crate::owner_only::create_dir(profile)?;
     let file = File::options().create(true).truncate(false).write(true).open(profile.join(LOCK_FILE))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),

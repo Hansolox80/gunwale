@@ -11,7 +11,6 @@ use super::{
     Browser, ClearJob, DownloadNotice, KeyringRequest, MigrationPayload, PendingDownloadRequest, QueryTarget,
     UserEvent, is_new_tab, maybe_shrink_map,
 };
-use crate::branding;
 use crate::config::{Config, StartupBehavior};
 use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
@@ -23,8 +22,7 @@ use crate::platform::{self, ClearKinds};
 use crate::protocol::{self, InternalPage};
 use crate::startup;
 use crate::storage::{Answer, ClearSelection, DownloadRecord, DownloadState, ImportBatchSummary, Job, StorageEvent, unix_now};
-use crate::tabs::{Placement, TabId};
-use crate::updater::{self, UpdateChannel, UpdateOutcome};
+use crate::tabs::TabId;
 use crate::userscripts::UserScriptRule;
 use crate::vault::{ContactProfile, DocumentEntry, OpenError, PasswordEntry, PaymentMethod, Vault, VaultCounts};
 
@@ -70,6 +68,13 @@ pub(super) fn record_json(record: &DownloadRecord) -> serde_json::Value {
 enum DownloadRef {
     Session(u64),
     Stored(i64),
+}
+
+fn export_result(kind: &str, saved: std::io::Result<PathBuf>) -> serde_json::Value {
+    match saved {
+        Ok(path) => json!({ "type": kind, "ok": true, "path": path.display().to_string() }),
+        Err(e) => json!({ "type": kind, "ok": false, "error": e.to_string() }),
+    }
 }
 
 fn parse_download_id(id: &str) -> Option<DownloadRef> {
@@ -118,7 +123,7 @@ impl Browser {
                 "stats": stats,
                 "restartRequired": self.config.performance.hardware_acceleration != self.startup_hardware_acceleration,
                 "defaultDownloadFolder": downloads::download_dir("").display().to_string(),
-                "update": self.visible_update(),
+                "update": self.update_status(),
                 "isPrivate": self.is_private(),
                 "latestImportBatch": self.latest_import_batch,
                 "wallpaperUrl": self.config.new_tab.has_wallpaper.then(|| protocol::wallpaper_url(self.wallpaper_version)),
@@ -150,7 +155,7 @@ impl Browser {
                 "type": "state",
                 "appearance": appearance,
                 "stats": stats,
-                "update": self.visible_update(),
+                "update": self.update_status(),
             }),
             Capability::HttpsWarning => {
                 let target = self.tabs.get(tab).map(|t| extract_warning_target(&t.url)).unwrap_or_default();
@@ -1743,21 +1748,30 @@ impl Browser {
 
     pub(super) fn export_bookmarks_html(&self, tab: TabId, cap: Capability) {
         let html = migration::export_netscape_html_with_folders(&self.bookmarks, &self.bookmark_folders);
+        let saved = self.save_export("bookmarks.html", html.as_bytes(), false);
+        self.send_to_page(tab, cap, &export_result("exportResult", saved));
+    }
+
+    /// The colours on the page: what was picked a moment ago may not be saved yet.
+    pub(super) fn export_theme(&self, tab: TabId, cap: Capability, theme: &crate::config::CustomTheme) {
+        let saved = serde_json::to_vec_pretty(theme)
+            .map_err(std::io::Error::other)
+            .and_then(|json| self.save_export("custom-theme.json", &json, false));
+        self.send_to_page(tab, cap, &export_result("themeExported", saved));
+    }
+
+    /// Write a file for the person to the downloads folder, under a name that is free.
+    /// `secret` keeps other people of this computer out of it.
+    fn save_export(&self, name: &str, bytes: &[u8], secret: bool) -> std::io::Result<PathBuf> {
         let dir = downloads::download_dir(&self.config.downloads.folder);
-        let res = std::fs::create_dir_all(&dir).and_then(|()| {
-            let path = downloads::unique_path(&dir, "bookmarks.html", |p| p.exists(), &std::collections::HashSet::new());
-            crate::config::write_atomic(&path, html.as_bytes()).map(|()| path)
-        });
-        match res {
-            Ok(path) => self.send_to_page(
-                tab,
-                cap,
-                &json!({ "type": "exportResult", "ok": true, "path": path.display().to_string() }),
-            ),
-            Err(e) => {
-                self.send_to_page(tab, cap, &json!({ "type": "exportResult", "ok": false, "error": e.to_string() }))
-            }
+        std::fs::create_dir_all(&dir)?;
+        let path = downloads::unique_path(&dir, name, |p| p.exists(), &std::collections::HashSet::new());
+        if secret {
+            crate::config::write_atomic(&path, bytes)?;
+        } else {
+            std::fs::write(&path, bytes)?;
         }
+        Ok(path)
     }
 
     pub(super) fn import_bookmarks_html(&mut self, tab: TabId, cap: Capability, html: &str) {
@@ -1796,22 +1810,8 @@ impl Browser {
                 return;
             }
         };
-        let dir = downloads::download_dir(&self.config.downloads.folder);
-        let res = std::fs::create_dir_all(&dir).and_then(|()| {
-            let path =
-                downloads::unique_path(&dir, "settings-backup.json", |p| p.exists(), &std::collections::HashSet::new());
-            crate::config::write_atomic(&path, json_str.as_bytes()).map(|()| path)
-        });
-        match res {
-            Ok(path) => self.send_to_page(
-                tab,
-                cap,
-                &json!({ "type": "exportResult", "ok": true, "path": path.display().to_string() }),
-            ),
-            Err(e) => {
-                self.send_to_page(tab, cap, &json!({ "type": "exportResult", "ok": false, "error": e.to_string() }))
-            }
-        }
+        let saved = self.save_export("settings-backup.json", json_str.as_bytes(), false);
+        self.send_to_page(tab, cap, &export_result("exportResult", saved));
     }
 
     pub(super) fn import_portable_config(&mut self, tab: TabId, cap: Capability, raw: &str) {
@@ -1848,151 +1848,15 @@ impl Browser {
     }
 
     // ------------------------------------------------------------------
-    // Lightweight Update Checker
-    // ------------------------------------------------------------------
-
-    pub(super) fn visible_update(&self) -> Option<&updater::UpdateInfo> {
-        self.config
-            .updates
-            .cached_latest
-            .as_ref()
-            .filter(|info| updater::is_visible_update(&self.config.updates, branding::APP_VERSION, info))
-    }
-
-    pub(super) fn start_update_check(&mut self, manual: bool, reply: Option<(TabId, Capability)>) {
-        if self.update_checking {
-            return;
-        }
-        self.update_checking = true;
-        let current = branding::APP_VERSION.to_string();
-        let etag = self.config.updates.etag.clone();
-        let channel = self.config.updates.channel;
-        let proxy = self.proxy.clone();
-        let window = self.views.window_id();
-        updater::spawn_check_channel(current, etag, channel, move |outcome| {
-            let _ = proxy.send_event(UserEvent::UpdateChecked { window, manual, reply, outcome });
-        });
-    }
-
-    pub(super) fn check_updates_channel(
-        &mut self,
-        channel: UpdateChannel,
-        reply: Option<(TabId, Capability)>,
-    ) {
-        self.config.updates.channel = channel;
-        self.config.updates.etag.clear();
-        self.config.updates.cached_latest = None;
-        if self.storage_policy.allows_config_write() {
-            self.save_file(self.paths.config_file(), &self.config);
-        }
-        self.chrome_dirty = true;
-        self.start_update_check(true, reply);
-    }
-
-    pub(super) fn on_update_checked(
-        &mut self,
-        manual: bool,
-        reply: Option<(TabId, Capability)>,
-        outcome: UpdateOutcome,
-    ) {
-        self.update_checking = false;
-        let now = unix_now();
-        let mut config_changed = false;
-        let status_payload = match outcome {
-            UpdateOutcome::UpdateAvailable { info, etag } => {
-                self.config.updates.last_checked = now;
-                if let Some(tag) = etag {
-                    self.config.updates.etag = tag;
-                }
-                self.config.updates.cached_latest = Some(info.clone());
-                config_changed = true;
-                self.chrome_dirty = true;
-                json!({
-                    "type": "updateStatus",
-                    "status": "available",
-                    "info": info,
-                    "currentVersion": branding::APP_VERSION,
-                })
-            }
-            UpdateOutcome::UpToDate { etag } => {
-                self.config.updates.last_checked = now;
-                if let Some(tag) = etag {
-                    self.config.updates.etag = tag;
-                }
-                self.config.updates.cached_latest = None;
-                config_changed = true;
-                self.chrome_dirty = true;
-                json!({
-                    "type": "updateStatus",
-                    "status": "upToDate",
-                    "currentVersion": branding::APP_VERSION,
-                })
-            }
-            UpdateOutcome::NotModified => {
-                self.config.updates.last_checked = now;
-                config_changed = true;
-                if let Some(info) = self.visible_update().cloned() {
-                    json!({
-                        "type": "updateStatus",
-                        "status": "available",
-                        "info": info,
-                        "currentVersion": branding::APP_VERSION,
-                    })
-                } else {
-                    json!({
-                        "type": "updateStatus",
-                        "status": "upToDate",
-                        "currentVersion": branding::APP_VERSION,
-                    })
-                }
-            }
-            UpdateOutcome::Error(err) => {
-                tracing::warn!("update check failed: {err}");
-                let kind = updater::classify_error(&err);
-                let error_key = updater::error_i18n_key(kind);
-                json!({
-                    "type": "updateStatus",
-                    "status": "error",
-                    "error": err,
-                    "errorKey": error_key,
-                })
-            }
-        };
-        if config_changed && self.storage_policy.allows_config_write() {
-            self.save_file(self.paths.config_file(), &self.config);
-        }
-        if manual && let Some((tab, cap)) = reply {
-            self.send_to_page(tab, cap, &status_payload);
-        }
-    }
-
-    pub(super) fn skip_update_version(&mut self, version: String) {
-        let mut next = self.config.clone();
-        next.updates.skipped_version = version.trim().to_string();
-        self.apply_config(next);
-        for tab in self.tabs_showing(InternalPage::Settings) {
-            self.send_page_state(tab, Capability::Settings);
-        }
-        for tab in self.tabs_showing(InternalPage::About) {
-            self.send_page_state(tab, Capability::About);
-        }
-    }
-
-    pub(super) fn open_update_release(&mut self) {
-        let url = self
-            .visible_update()
-            .map(|u| u.release_url.clone())
-            .filter(|u| u.starts_with("https://"))
-            .unwrap_or_else(branding::releases_page_url);
-        self.open_tab(&url, Placement::End);
-    }
-
-    // ------------------------------------------------------------------
     // Power Status, Startup & Download Folder Settings
     // ------------------------------------------------------------------
 
     pub(super) fn send_power_status(&mut self, tab: TabId, cap: Capability) {
         self.refresh_power_status();
+        self.push_power_status(tab, cap);
+    }
+
+    pub(super) fn push_power_status(&self, tab: TabId, cap: Capability) {
         self.send_to_page(
             tab,
             cap,
@@ -2235,31 +2099,11 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        let dir = downloads::download_dir(&self.config.downloads.folder);
-        let csv_res = self.ensure_vault().and_then(Vault::export_passwords_csv);
-        let payload = match csv_res {
-            Ok(csv) => {
-                let res = std::fs::create_dir_all(&dir).and_then(|()| {
-                    let path =
-                        downloads::unique_path(&dir, "passwords.csv", |p| p.exists(), &std::collections::HashSet::new());
-                    crate::config::write_atomic(&path, csv.as_bytes()).map(|()| path)
-                });
-                match res {
-                    Ok(path) => {
-                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("passwords.csv");
-                        json!({
-                            "type": "vaultExportResult",
-                            "ok": true,
-                            "path": path.display().to_string(),
-                            "fileName": file_name,
-                        })
-                    }
-                    Err(e) => json!({ "type": "vaultExportResult", "ok": false, "error": e.to_string() }),
-                }
-            }
-            Err(e) => json!({ "type": "vaultExportResult", "ok": false, "error": e }),
-        };
-        self.send_to_page(tab, cap, &payload);
+        let csv = self.ensure_vault().and_then(Vault::export_passwords_csv);
+        let saved = csv
+            .map_err(std::io::Error::other)
+            .and_then(|csv| self.save_export("passwords.csv", csv.as_bytes(), true));
+        self.send_to_page(tab, cap, &export_result("vaultExportResult", saved));
     }
 
     pub(super) fn vault_import_passwords_csv(&mut self, tab: TabId, cap: Capability, csv: &str) {
@@ -2554,6 +2398,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branding;
 
     #[test]
     fn download_ids_are_parsed_strictly() {

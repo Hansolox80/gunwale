@@ -43,9 +43,7 @@ function Element(tag, id) {
   this.type = "text";
   this.maxLength = -1;
   this.textContent = "";
-  this.innerHTML = "";
   this.className = "";
-  this.title = "";
   this.scrollLeft = 0;
   this.selected = "";
   this._value = "";
@@ -72,6 +70,15 @@ Object.assign(Element.prototype, {
   setAttribute: function (k, v) { this.attrs[k] = String(v); },
   getAttribute: function (k) { return k in this.attrs ? this.attrs[k] : null; },
   removeAttribute: function (k) { delete this.attrs[k]; },
+  // Only what the tooltips need: everything with a `title` or a `data-tip`.
+  querySelectorAll: function (q) {
+    var out = [];
+    this.children.forEach(function (c) {
+      if (q === "[title]" ? c.title : q === "[data-tip]" && "tip" in (c.dataset || {})) out.push(c);
+      if (c.querySelectorAll) out = out.concat(c.querySelectorAll(q));
+    });
+    return out;
+  },
   hasAttribute: function (k) { return k in this.attrs; },
   appendChild: function (c) { return this.insertBefore(c, null); },
   append: function () { for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]); },
@@ -93,7 +100,6 @@ Object.assign(Element.prototype, {
   },
   closest: function () { return null; },
   querySelector: function (q) { return (this.found = this.found || {})[q] || (this.found[q] = new Element("div")); },
-  querySelectorAll: function () { return []; },
   getBoundingClientRect: function () { return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 }; },
   scrollIntoView: function () {},
   setPointerCapture: function () {},
@@ -123,6 +129,30 @@ Object.assign(Element.prototype, {
     },
   });
 });
+Object.defineProperty(Element.prototype, "title", {
+  get: function () { return this.attrs.title || ""; },
+  set: function (v) { this.attrs.title = String(v); if (observer) observer([{ type: "attributes", target: this }]); },
+});
+// Markup becomes its outermost elements, without their contents.
+Object.defineProperty(Element.prototype, "innerHTML", {
+  get: function () { return this.markup || ""; },
+  set: function (html) {
+    var depth = 0, tags = /<(\/?)([a-z]+)[^>]*?(\/?)>/gi, tag;
+    this.markup = String(html);
+    this.replaceChildren();
+    while ((tag = tags.exec(this.markup))) {
+      if (tag[1]) { depth--; continue; }
+      if (!depth) this.appendChild(new Element(tag[2]));
+      if (!tag[3]) depth++;
+    }
+  },
+});
+// The one observer the top bar has, told at once.
+var observer = null;
+window.MutationObserver = function (fn) {
+  this.observe = function () { observer = fn; };
+  this.disconnect = function () { observer = null; };
+};
 Object.defineProperty(Element.prototype, "parentElement", { get: function () { return this.parentNode || null; } });
 Object.defineProperty(Element.prototype, "value", {
   get: function () { return this._value; },
@@ -152,7 +182,11 @@ Object.assign(document, {
     return ids[id];
   },
   querySelector: function (q) { return document.body.querySelector(q); },
-  querySelectorAll: function () { return []; },
+  querySelectorAll: function (q) {
+    var page = new Element("page");
+    page.children = Object.keys(ids).map(function (id) { return ids[id]; });
+    return Array.from(new Set(page.querySelectorAll(q)));
+  },
   execCommand: function (name, ui, text) { insert(document.activeElement, text); return true; },
 });
 document.activeElement = document.body;
