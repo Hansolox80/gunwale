@@ -228,6 +228,14 @@ pub fn build_login_detector_script(token: &str) -> String {
   var NOISE_RE = /\b(search|pesquis\w*|buscar|busca|comment\w*|coment\w*|chat|newsletter|subscrib\w*|unsubscrib\w*|filter|filtro)\b/i;
   var AUTH_HINT_RE = /(login|log[\s-]?in|sign[\s-]?in|signin|entrar|acessar|fazer login|iniciar sess[aã]o|\/auth\b|authenticate)/i;
 
+  // No login has a name or password this long: never copy or compare longer texts.
+  var MAX_VALUE = 256;
+
+  function shortValue(el) {{
+    var value = el.value || "";
+    return value.length > MAX_VALUE ? "" : value;
+  }}
+
   var formReported = false;
   var lastFocusAt = 0;
   var lastSubmitSig = "";
@@ -332,7 +340,7 @@ pub fn build_login_detector_script(token: &str) -> String {
       for (var i = 0; i < btns.length && i < 6; i++) {{
         var b = btns[i];
         if (!isVisible(b)) continue;
-        parts.push((b.value || b.textContent || "").trim().slice(0, 64));
+        parts.push((b.value || b.textContent || "").slice(0, 256).trim().slice(0, 64));
       }}
     }}
     return parts.join(" ").toLowerCase();
@@ -412,9 +420,9 @@ pub fn build_login_detector_script(token: &str) -> String {
     var password = "";
     var pwEl = null;
     for (var i = 0; i < pws.length; i++) {{
-      if (isVisible(pws[i]) && pws[i].value && pws[i].value.length > 0) {{
+      if (isVisible(pws[i]) && shortValue(pws[i])) {{
         pwEl = pws[i];
-        password = pws[i].value;
+        password = shortValue(pws[i]);
         break;
       }}
     }}
@@ -428,7 +436,7 @@ pub fn build_login_detector_script(token: &str) -> String {
       if (!isVisible(inp) || isSearchOrNoiseInput(inp)) continue;
       var t = (inp.getAttribute("type") || "text").toLowerCase();
       if (t === "password") continue;
-      var val = (inp.value || "").trim();
+      var val = shortValue(inp).trim();
       if (!val) continue;
       var ac = (inp.getAttribute("autocomplete") || "").toLowerCase();
       if (ac.indexOf("username") !== -1 || t === "email") {{

@@ -80,6 +80,10 @@ objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRu
 addr = { version = "0.15", default-features = false, features = ["psl"] }
 tempfile = "3"
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Runs the scripts of the top bar in tests (already in the tree through `webkit2gtk`).
+javascriptcore = { package = "javascriptcore-rs", version = "2.1" }
+
 [profile.release]
 opt-level = "z"
 lto = "fat"

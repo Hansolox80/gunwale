@@ -19,6 +19,19 @@ pub const CLOSED_STACK_LIMIT: usize = 25;
 /// Maximum entries kept in a tab's unified cross-view navigation stack.
 pub const TAB_HISTORY_LIMIT: usize = 100;
 
+/// Longest page title kept (bytes). A page can set a title of megabytes, and every title goes
+/// to the top bar with each update.
+pub const TITLE_LIMIT: usize = 1024;
+
+/// The start of `text` that fits in `max` bytes, without splitting a character.
+pub fn cut(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// Color palette for tab groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -575,7 +588,7 @@ impl TabManager {
 
     pub fn set_title(&mut self, id: TabId, title: &str) {
         if let Some(t) = self.get_mut(id) {
-            t.title = title.to_string();
+            t.title = cut(title, TITLE_LIMIT).to_string();
         }
     }
 
@@ -1525,5 +1538,15 @@ mod tests {
         t.push_history("https://a.test/", "https://a.test/file.zip");
         assert_eq!(t.drop_current().as_deref(), Some("https://a.test/"));
         assert!(t.back_stack.is_empty() && t.forward_stack.is_empty() && t.back_url.is_none());
+    }
+
+    #[test]
+    fn huge_titles_are_cut_between_characters() {
+        let mut m = TabManager::new();
+        let id = m.open("https://a.example/", "", Placement::End, false, true, Instant::now());
+        m.set_title(id, &"é".repeat(1_000_000));
+        assert_eq!(m.get(id).map(|t| t.title.len()), Some(TITLE_LIMIT));
+        assert_eq!(cut("aé", 2), "a");
+        assert_eq!(cut("short", 100), "short");
     }
 }

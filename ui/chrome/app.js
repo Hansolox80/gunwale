@@ -1418,9 +1418,13 @@
   // Address bar + suggestions
   // ------------------------------------------------------------------
 
+  // Nobody searches history for this much text: the list just closes.
+  var SUGGEST_LIMIT = 1024;
+
   function requestSuggestions() {
     var text = els.address.value;
     typed = text;
+    if (text.length > SUGGEST_LIMIT) text = "";
     var r = els.omnibox.getBoundingClientRect();
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width });
   }

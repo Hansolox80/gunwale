@@ -462,6 +462,39 @@
     initRanges(document);
   }
 
+  // The engine lays out all of a one-line field at once: a paste of 1 MB froze the page for more
+  // than a second. These fields take FIELD_LIMIT characters unless they set their own `maxlength`,
+  // and a longer paste is cut here, before the engine sees it: `maxlength` cuts it only at the end.
+  var FIELD_LIMIT = 4096;
+  var ONE_LINE = /^(text|search|url|email|password|tel)$/;
+
+  function pasteLimit(el) {
+    if (!el || (el.tagName !== "TEXTAREA" && !(el.tagName === "INPUT" && ONE_LINE.test(el.type)))) return 0;
+    if (el.maxLength > 0) return el.maxLength;
+    return el.tagName === "INPUT" ? FIELD_LIMIT : 0;
+  }
+
+  function cutText(text, limit) {
+    if (text.length <= limit) return text;
+    var last = text.charCodeAt(limit - 1);
+    return text.slice(0, last >= 0xd800 && last < 0xdc00 ? limit - 1 : limit); // never half an emoji
+  }
+
+  document.addEventListener("focusin", function (e) {
+    var limit = pasteLimit(e.target);
+    if (limit && e.target.maxLength !== limit) e.target.maxLength = limit;
+  });
+
+  document.addEventListener("paste", function (e) {
+    var limit = pasteLimit(e.target);
+    var text = limit && e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    if (!limit || text.length <= limit) return;
+    e.preventDefault();
+    text = cutText(text, limit);
+    if (e.target.tagName === "INPUT") text = text.replace(/[\r\n]+/g, " ");
+    document.execCommand("insertText", false, text); // keeps undo and the input event
+  }, true);
+
   function hostOf(url) {
     try {
       return new URL(url).hostname.replace(/^www\./, "");

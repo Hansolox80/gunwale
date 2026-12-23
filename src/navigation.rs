@@ -94,6 +94,14 @@ impl HistoryMove {
     }
 }
 
+/// Longest address the address bar shows (bytes), the same as the field's `maxlength`.
+pub const SHOWN_URL_LIMIT: usize = 16 * 1024;
+
+/// Enter on an address too long for the bar must open all of it, not the part that fits.
+pub fn whole_address<'a>(input: &'a str, current: &'a str) -> &'a str {
+    if current.len() > SHOWN_URL_LIMIT && input == crate::tabs::cut(current, SHOWN_URL_LIMIT) { current } else { input }
+}
+
 /// Resolve omnibox input. Returns `None` for empty input.
 pub fn resolve_input(input: &str, engine: SearchEngine, custom_template: &str) -> Option<OmniboxTarget> {
     let text = input.trim();
@@ -391,5 +399,14 @@ mod tests {
     fn host_extraction() {
         assert_eq!(host_of("https://www.example.com/x").as_deref(), Some("example.com"));
         assert_eq!(host_of("not a url"), None);
+    }
+
+    #[test]
+    fn enter_on_an_address_too_long_for_the_bar_opens_all_of_it() {
+        let long = format!("https://a.example/?q={}", "x".repeat(SHOWN_URL_LIMIT));
+        let shown = crate::tabs::cut(&long, SHOWN_URL_LIMIT);
+        assert_eq!(whole_address(shown, &long), long);
+        assert_eq!(whole_address("https://b.example/", &long), "https://b.example/");
+        assert_eq!(whole_address("https://a.example/", "https://a.example/page"), "https://a.example/");
     }
 }

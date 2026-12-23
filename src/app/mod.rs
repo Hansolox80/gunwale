@@ -66,7 +66,9 @@ use crate::storage::{
     Bookmark, BookmarkFolder, DownloadRecord, HistoryEntry, ImportBatchSummary, ImportBookmark, ImportFolder, Job,
     Query, StorageEvent, StorageHandle, Tag, unix_now,
 };
-use crate::tabs::{Activation, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState};
+use crate::tabs::{
+    self, Activation, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState,
+};
 use crate::updater::{self, UpdateOutcome};
 use crate::userscripts::UserScriptStore;
 use crate::vault::{PasswordEntry, Vault};
@@ -1994,7 +1996,7 @@ impl Browser {
         if self.tabs.get(tab).is_none() || !self.views.has_view(tab) {
             return;
         }
-        let title = title.trim();
+        let title = tabs::cut(title.trim(), tabs::TITLE_LIMIT);
         self.tabs.set_title(tab, title);
         // Single-page apps change the URL without a page load; the title
         // change is a cheap moment to resync it.
@@ -2827,7 +2829,8 @@ impl Browser {
                     self.views.eval_chrome("window.mb && window.mb.blurAddress();");
                 }
                 let tab = source_tab.or(self.tabs.active_id());
-                self.navigate(tab, &input);
+                let current = tab.and_then(|id| self.tabs.get(id)).map(|t| t.url.clone()).unwrap_or_default();
+                self.navigate(tab, navigation::whole_address(&input, &current));
                 if from_chrome_ui && let Some(id) = self.tabs.active_id() {
                     self.views.focus_tab(id);
                 }

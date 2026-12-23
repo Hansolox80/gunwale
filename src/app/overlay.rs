@@ -22,6 +22,8 @@ use crate::webview::LogicalRect;
 
 /// Suggestions from history and bookmarks (plus the typed text itself).
 const SUGGESTIONS: usize = 6;
+/// Longer texts (bytes) are never searched in history: a paste, not something being typed.
+const SUGGEST_LIMIT: usize = 4 * 1024;
 const FIND_WIDTH: f64 = 380.0;
 const TAB_SEARCH_WIDTH: f64 = 380.0;
 const HOVER_CARD_WIDTH: f64 = 280.0;
@@ -317,7 +319,7 @@ impl Browser {
     // ------------------------------------------------------------------
 
     pub(super) fn suggest(&mut self, text: String, x: f64, y: f64, width: f64) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || text.len() > SUGGEST_LIMIT {
             if self.overlay.panel == Some(PanelKind::Suggestions) {
                 self.hide_overlay();
             }

@@ -9,11 +9,13 @@ use crate::energy::PowerStatus;
 use crate::navigation::{self, Security};
 use crate::protocol;
 use crate::storage::DownloadState;
-use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState};
+use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState, cut};
 use crate::zoom;
 
 /// Bookmarks shown on the bookmarks bar (the rest are on the Bookmarks page).
 const BAR_ITEMS: usize = 40;
+/// The tab strip only needs the site of each address (bytes).
+const TAB_URL_LIMIT: usize = 2048;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -227,7 +229,7 @@ impl Browser {
                 .map(|t| TabInfo {
                     id: t.id,
                     title: &t.title,
-                    url: &t.url,
+                    url: cut(&t.url, TAB_URL_LIMIT),
                     pinned: t.pinned,
                     state: t.state,
                     loading: t.loading,
@@ -238,7 +240,7 @@ impl Browser {
                 })
                 .collect(),
             active_id: self.tabs.active_id(),
-            url,
+            url: cut(url, navigation::SHOWN_URL_LIMIT),
             security: match self.tabs.active_id() {
                 // Nothing was loaded from the address, so there is no secure connection.
                 Some(id) if self.tab_errors.contains_key(&id) => Security::Insecure,
