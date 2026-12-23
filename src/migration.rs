@@ -376,10 +376,14 @@ struct BrowserRoot {
 /// Scan standard OS profile locations for installed Chromium- and Gecko-based
 /// browsers that have bookmarks or history available to import.
 pub fn detect_browsers() -> Vec<DetectedBrowser> {
+    scan_roots(platform_browser_roots())
+}
+
+fn scan_roots(roots: Vec<BrowserRoot>) -> Vec<DetectedBrowser> {
     let mut found = Vec::new();
     let mut seen_ids = HashSet::new();
 
-    for root in platform_browser_roots() {
+    for root in roots {
         match root.family {
             BrowserFamily::Chromium => {
                 scan_chromium_root(root.slug, root.name, &root.path, root.flat_profile, &mut found, &mut seen_ids);
@@ -942,7 +946,18 @@ fn platform_browser_roots() -> Vec<BrowserRoot> {
         .map(PathBuf::from)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| home.join(".config"));
+    browser_roots_in(&home, &config)
+}
 
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn browser_roots_in(home: &Path, config: &Path) -> Vec<BrowserRoot> {
+    let firefox = |path| BrowserRoot {
+        slug: "firefox",
+        name: "Mozilla Firefox",
+        family: BrowserFamily::Gecko,
+        path,
+        flat_profile: false,
+    };
     vec![
         BrowserRoot {
             slug: "chrome",
@@ -993,13 +1008,21 @@ fn platform_browser_roots() -> Vec<BrowserRoot> {
             path: config.join("chromium"),
             flat_profile: false,
         },
+        // Snap and Flatpak keep each app's files in a folder of its own.
         BrowserRoot {
-            slug: "firefox",
-            name: "Mozilla Firefox",
-            family: BrowserFamily::Gecko,
-            path: home.join(".mozilla").join("firefox"),
+            slug: "chromium",
+            name: "Chromium",
+            family: BrowserFamily::Chromium,
+            path: home.join("snap/chromium/common/chromium"),
             flat_profile: false,
         },
+        firefox(home.join(".mozilla/firefox")),
+        // New profiles since Firefox 147.
+        firefox(config.join("mozilla/firefox")),
+        firefox(home.join("snap/firefox/common/.mozilla/firefox")),
+        firefox(home.join("snap/firefox/common/.config/mozilla/firefox")),
+        firefox(home.join(".var/app/org.mozilla.firefox/.mozilla/firefox")),
+        firefox(home.join(".var/app/org.mozilla.firefox/config/mozilla/firefox")),
         BrowserRoot {
             slug: "librewolf",
             name: "LibreWolf",
@@ -2652,6 +2675,42 @@ pub fn import_portable_json(raw: &str) -> Result<(Config, serde_json::Value), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn browsers_installed_as_snap_or_flatpak_are_found() {
+        let home = tempfile::tempdir().expect("tempdir");
+        for profile in [
+            ".mozilla/firefox/a.default",
+            ".config/mozilla/firefox/b.default",
+            "snap/firefox/common/.mozilla/firefox/c.default",
+            "snap/firefox/common/.config/mozilla/firefox/d.default",
+            ".var/app/org.mozilla.firefox/.mozilla/firefox/e.default",
+            ".var/app/org.mozilla.firefox/config/mozilla/firefox/f.default",
+        ] {
+            let dir = home.path().join(profile);
+            fs::create_dir_all(&dir).expect("profile");
+            fs::write(dir.join("places.sqlite"), b"").expect("places");
+        }
+        let chromium = home.path().join("snap/chromium/common/chromium/Default");
+        fs::create_dir_all(&chromium).expect("profile");
+        fs::write(chromium.join("Bookmarks"), b"{}").expect("bookmarks");
+
+        let found = scan_roots(browser_roots_in(home.path(), &home.path().join(".config")));
+        let ids: Vec<&str> = found.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "chromium:default",
+                "firefox:a-default",
+                "firefox:b-default",
+                "firefox:c-default",
+                "firefox:d-default",
+                "firefox:e-default",
+                "firefox:f-default"
+            ]
+        );
+    }
 
     #[test]
     fn chromium_bookmarks_json_nested_timestamps_and_filtering() {
