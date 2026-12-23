@@ -235,7 +235,7 @@ All global shortcuts work even while a website has focus. On macOS, use <kbd>Cmd
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>8</kbd> | Go to tab 1 to 8 |
 | <kbd>Ctrl</kbd>+<kbd>9</kbd> | Go to the last tab |
 | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Back / forward (<kbd>Cmd</kbd>+<kbd>[</kbd> / <kbd>]</kbd> on macOS) |
-| <kbd>Ctrl</kbd>+<kbd>B</kbd> | Toggle vertical sidebar (collapse/expand) |
+| <kbd>Ctrl</kbd>+<kbd>B</kbd> | Show or hide the vertical sidebar |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Open Tab Search (open & recently closed tabs) |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> | Toggle Split View |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Toggle Side Panel |

@@ -397,6 +397,9 @@ pub struct Appearance {
     pub corner_style: CornerStyle,
     pub border_intensity: BorderIntensity,
     pub layout: LayoutMode,
+    /// The layout to go back to when the shortcut that showed the sidebar hides it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_before_sidebar: Option<LayoutMode>,
     pub density: Density,
     pub sidebar_width: u32,
     pub sidebar_collapsed: bool,
@@ -440,6 +443,7 @@ impl Default for Appearance {
             density: Density::default(),
             sidebar_width: 224,
             sidebar_collapsed: false,
+            layout_before_sidebar: None,
             hover_expand_sidebar: false,
             side_panel_position: SidePanelPosition::default(),
             tab_style: TabStyle::default(),
@@ -502,6 +506,20 @@ impl Appearance {
             (LayoutMode::Compact | LayoutMode::SidebarLeft | LayoutMode::SidebarRight, Density::Compact) => 38,
         };
         bar + if self.bookmarks_bar_visible(on_new_tab) { self.bookmarks_bar_height() } else { 0 }
+    }
+
+    /// What `Ctrl+B` does: show the tabs in a sidebar and go back to the layout
+    /// before it. A sidebar chosen in the settings only collapses and expands.
+    pub fn toggle_sidebar(&mut self) {
+        if !self.layout.is_sidebar() {
+            self.layout_before_sidebar = Some(self.layout);
+            self.layout = LayoutMode::SidebarLeft;
+            self.sidebar_collapsed = false;
+        } else if let Some(previous) = self.layout_before_sidebar.take() {
+            self.layout = previous;
+        } else {
+            self.sidebar_collapsed = !self.sidebar_collapsed;
+        }
     }
 
     /// Logical width reserved by the vertical tab sidebar (0 when using horizontal tabs).
@@ -837,6 +855,9 @@ impl Config {
         self.appearance.custom_theme.surface_color.make_ascii_lowercase();
         self.appearance.custom_theme.accent_color.make_ascii_lowercase();
         self.appearance.sidebar_width = self.appearance.sidebar_width.clamp(160, 360);
+        if !self.appearance.layout.is_sidebar() {
+            self.appearance.layout_before_sidebar = None;
+        }
         self.appearance.ui_scale = match self.appearance.ui_scale {
             0..=92 => 90,
             93..=97 => 95,
@@ -1115,6 +1136,27 @@ pub fn load_config(path: &Path) -> Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sidebar_shortcut_always_does_something_and_can_be_undone() {
+        let mut c = Config::default();
+        c.appearance.layout = LayoutMode::Compact;
+        c.appearance.sidebar_collapsed = true;
+        c.appearance.toggle_sidebar();
+        assert_eq!(c.appearance.sidebar_width_px(), c.appearance.sidebar_width);
+
+        // It survives a restart, and a second press goes back.
+        let mut c: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        c.sanitize();
+        c.appearance.toggle_sidebar();
+        assert_eq!(c.appearance.layout, LayoutMode::Compact);
+
+        // A sidebar chosen in the settings stays, collapsed or expanded.
+        c.appearance.layout = LayoutMode::SidebarRight;
+        c.appearance.sidebar_collapsed = false;
+        c.appearance.toggle_sidebar();
+        assert_eq!((c.appearance.layout, c.appearance.sidebar_collapsed), (LayoutMode::SidebarRight, true));
+    }
+
     #[test]
     fn profile_dir_keeps_everything_under_one_root() {
         let root = std::path::Path::new("/tmp/mb-profile");

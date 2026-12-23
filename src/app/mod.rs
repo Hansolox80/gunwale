@@ -1781,11 +1781,9 @@ impl Browser {
             Shortcut::Back => self.go_back(),
             Shortcut::Forward => self.go_forward(),
             Shortcut::ToggleSidebar => {
-                if self.config.appearance.layout.is_sidebar() {
-                    let mut next = self.config.clone();
-                    next.appearance.sidebar_collapsed = !next.appearance.sidebar_collapsed;
-                    self.apply_config(next);
-                }
+                let mut next = self.config.clone();
+                next.appearance.toggle_sidebar();
+                self.apply_config(next);
             }
             Shortcut::TabSearch => self.open_tab_search(),
             Shortcut::ToggleSplit => self.toggle_split_view(),
