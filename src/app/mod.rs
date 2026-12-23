@@ -3686,7 +3686,7 @@ impl Browser {
         self.show_context_menu(x, y, serde_json::Value::Array(items));
     }
 
-    fn copy_text_to_clipboard(&self, text: &str) {
+    pub(super) fn copy_text_to_clipboard(&self, text: &str) {
         if !platform::copy_text(&self.views.window, text) {
             tracing::warn!("could not write to the clipboard");
         }
@@ -4352,11 +4352,7 @@ impl Browser {
         if let Some((clear_at, _)) = &self.pending_clipboard_clear {
             if now >= *clear_at {
                 if let Some((_, secret)) = self.pending_clipboard_clear.take() {
-                    let secret_json = serde_json::to_string(&secret).unwrap_or_else(|_| "\"\"".to_string());
-                    let js = format!(
-                        "(function(){{try{{if(!navigator.clipboard)return;navigator.clipboard.readText().then(function(cur){{if(cur==={secret_json})return navigator.clipboard.writeText('');}}).catch(function(){{navigator.clipboard.writeText('').catch(function(){{}});}});}}catch(_){{}}}})();"
-                    );
-                    self.views.eval_chrome(&js);
+                    platform::clear_copied_text(&self.views.window, &secret);
                 }
             } else {
                 push_deadline(*clear_at);

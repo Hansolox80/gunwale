@@ -2389,11 +2389,7 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
-        let js = format!(
-            "(function(){{try{{if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText({text_json}).catch(function(){{}});}}}}catch(_){{}}}})();"
-        );
-        self.views.eval_tab(tab, &js);
+        self.copy_text_to_clipboard(&text);
         let clear_secs = self.config.autofill.clipboard_clear_secs;
         if clear_secs > 0 {
             let clear_at = Instant::now() + Duration::from_secs(u64::from(clear_secs));

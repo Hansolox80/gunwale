@@ -30,6 +30,7 @@
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
 //!   their page has the keyboard, which the top bar never has when a menu closes.
+//! * [`clear_copied_text`] — empties it again, unless something else was copied since.
 //! * [`close_page_menu`] — the menu opened for [`TabSignal::ContextMenu`] is gone.
 //! * [`set_background`] — hint the engine that a tab is hidden.
 //! * [`Engine`] — per-window engine state: content blocker, per-tab hooks
@@ -59,7 +60,7 @@ pub use keyring::keyring;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "linux")]
-pub use linux_copy::{close_page_menu, copy_image, copy_text};
+pub use linux_copy::{clear_copied_text, close_page_menu, copy_image, copy_text};
 
 #[cfg(target_os = "windows")]
 mod windows;

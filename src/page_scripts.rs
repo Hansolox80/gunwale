@@ -230,6 +230,13 @@ pub fn parse_string(json: &str) -> Option<String> {
     serde_json::from_str::<String>(json).ok()
 }
 
+/// Address of the image under a point given as shares of the page's width and height, or "".
+pub fn image_address_at(x: f64, y: f64) -> String {
+    format!(
+        r#"(function(){{function find(root,x,y){{var all=root.elementsFromPoint(x,y);for(var i=0;i<all.length;i++){{var e=all[i],t=e.localName,r;if(e.shadowRoot&&e.shadowRoot!==root&&(r=find(e.shadowRoot,x,y)))return r;if(t==="iframe"&&e.contentDocument){{var b=e.getBoundingClientRect();if(r=find(e.contentDocument,x-b.left-e.clientLeft,y-b.top-e.clientTop))return r;}}if(t==="img"||t==="input"&&e.type==="image"){{if(r=e.currentSrc||e.src)return r;}}if(t==="image"&&e.href&&e.href.baseVal)return new URL(e.href.baseVal,e.baseURI).href;}}return"";}}try{{return find(document,{x}*innerWidth,{y}*innerHeight);}}catch(_){{return"";}}}})()"#
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

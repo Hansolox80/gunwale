@@ -166,6 +166,7 @@ cargo run                       # debug build (devtools enabled)
 cargo check
 cargo clippy --all-targets      # must be warning-free
 cargo test                      # must pass
+MB_ENGINE_TESTS=1 cargo test --test engine   # real engine: scroll bars, theme, clipboard, page menu (opens a window)
 RUST_LOG=debug cargo run        # verbose logs
 ```
 

@@ -55,6 +55,15 @@ jobs:
       - name: Cargo test
         run: cargo test
 
+      # Opens a window with the engine of the system. Its result is for reading: it depends on
+      # the desktop and the engine version of the runner, so it does not decide the build.
+      - name: Engine checks (scroll bars, theme, clipboard, page menu)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: MB_ENGINE_TESTS=1 cargo test --test engine
+
       - name: Verify locale parity (en.json and pt-BR.json)
         if: runner.os == 'Linux'
         shell: bash

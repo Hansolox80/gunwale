@@ -10,6 +10,7 @@
 //!   tab's `WKUserContentController` (respecting per-site pauses).
 //! * **Private windows**: `with_incognito(true)` uses a non-persistent
 //!   `WKWebsiteDataStore`.
+//! * **Page menu**: WebKit's own, plus "Copy image address", which only its GTK port has.
 //! * Popups open as tabs and downloads use wry's portable handlers; mute and
 //!   audio state need private WebKit API and are not available.
 
@@ -21,18 +22,20 @@ use std::time::Instant;
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use objc2::MainThreadMarker;
+use objc2::ffi::class_addMethod;
 use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSPasteboard,
-    NSPasteboardTypeString, NSWindow,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu,
+    NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSUserInterfaceItemIdentification, NSWindow,
 };
 use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
-use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
+use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
 
 use super::{
     ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
@@ -174,16 +177,96 @@ pub fn edit(_view: &WebView, _command: &str) -> bool {
 }
 
 pub fn copy_text(_window: &Window, text: &str) -> bool {
+    write_text(text)
+}
+
+/// Empty the clipboard if it still holds `text`.
+pub fn clear_copied_text(_window: &Window, text: &str) {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: a constant of AppKit.
+    let current = pasteboard.stringForType(unsafe { NSPasteboardTypeString });
+    if current.is_some_and(|current| current.to_string() == text) {
+        pasteboard.clearContents();
+    }
+}
+
+fn write_text(text: &str) -> bool {
     let pasteboard = NSPasteboard::generalPasteboard();
     pasteboard.clearContents();
     // SAFETY: a constant of AppKit.
     pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
 }
 
-/// Pages show the engine's own menu here, which copies images by itself.
+/// The engine's own menu, which pages show here, copies images by itself.
 pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {}
 
 pub fn close_page_menu() {}
+
+pub type MenuText = Rc<dyn Fn(&str) -> String>;
+
+thread_local! {
+    static MENU_TEXT: RefCell<Option<MenuText>> = const { RefCell::new(None) };
+    /// Where the menu was opened, as shares of the width and height of the page.
+    static MENU_POINT: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
+}
+
+/// Add "Copy image address" to the menu of the pages. AppKit asks the view before the menu
+/// opens; wry's class does not answer, so the answer is added to it, once.
+pub fn extend_page_menu(text: MenuText) {
+    static ADDED: std::sync::Once = std::sync::Once::new();
+    MENU_TEXT.with(|t| *t.borrow_mut() = Some(text));
+    ADDED.call_once(|| {
+        let class = std::ptr::from_ref::<AnyClass>(WryWebView::class()).cast_mut();
+        let open: unsafe extern "C-unwind" fn(&WryWebView, Sel, &NSMenu, &NSEvent) = will_open_menu;
+        let copy: unsafe extern "C-unwind" fn(&WryWebView, Sel, *mut AnyObject) = copy_image_address;
+        // SAFETY: the functions have the signatures that their type strings describe, and AppKit
+        // calls them on the main thread with live objects.
+        unsafe {
+            let open =
+                std::mem::transmute::<unsafe extern "C-unwind" fn(&WryWebView, Sel, &NSMenu, &NSEvent), Imp>(open);
+            let copy = std::mem::transmute::<unsafe extern "C-unwind" fn(&WryWebView, Sel, *mut AnyObject), Imp>(copy);
+            let _ = class_addMethod(class, sel!(willOpenMenu:withEvent:), open, c"v@:@@".as_ptr());
+            let _ = class_addMethod(class, sel!(copyImageAddress:), copy, c"v@:@".as_ptr());
+        }
+    });
+}
+
+unsafe extern "C-unwind" fn will_open_menu(view: &WryWebView, _: Sel, menu: &NSMenu, event: &NSEvent) {
+    // SAFETY: every `NSView` has this method.
+    let _: () = unsafe { msg_send![super(view, WKWebView::class()), willOpenMenu: menu, withEvent: event] };
+    // The name WebKit gives to its "Copy Image".
+    let copy_image = NSString::from_str("WKMenuItemIdentifierCopyImage");
+    let Some(index) = menu.itemArray().iter().position(|item| item.identifier().is_some_and(|id| id == copy_image))
+    else {
+        return;
+    };
+    let (point, size) = (view.convertPoint_fromView(event.locationInWindow(), None), view.bounds().size);
+    let y = if view.isFlipped() { point.y } else { size.height - point.y };
+    MENU_POINT.set((point.x / size.width.max(1.0), y / size.height.max(1.0)));
+    let title = MENU_TEXT.with_borrow(|t| t.as_ref().map(|text| text("contextMenu.copyImageUrl"))).unwrap_or_default();
+    let item = NSMenuItem::new(view.mtm());
+    item.setTitle(&NSString::from_str(&title));
+    // SAFETY: the view answers to the action (see `extend_page_menu`) and outlives its menu.
+    unsafe {
+        item.setAction(Some(sel!(copyImageAddress:)));
+        item.setTarget(Some(view));
+    }
+    menu.insertItem_atIndex(&item, index as isize + 1);
+}
+
+unsafe extern "C-unwind" fn copy_image_address(view: &WryWebView, _: Sel, _sender: *mut AnyObject) {
+    let (x, y) = MENU_POINT.get();
+    let done: RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> = RcBlock::new(|address: *mut AnyObject, _| {
+        // SAFETY: WebKit passes the result of the script, or null, for the duration of the block.
+        let address = unsafe { address.as_ref() }.and_then(|a| a.downcast_ref::<NSString>()).map(ToString::to_string);
+        if !address.is_some_and(|a| !a.is_empty() && write_text(&a)) {
+            tracing::warn!("could not copy the address of the image");
+        }
+    });
+    let script = NSString::from_str(&crate::page_scripts::image_address_at(x, y));
+    // SAFETY: a live view and a heap block, on the main thread.
+    unsafe { view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
+}
 
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;
@@ -523,6 +606,7 @@ impl Engine {
     pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+        extend_page_menu(Rc::clone(&hooks.text));
         let wv = view.webview();
         let wk_ref: &WKWebView = &wv;
         let manager = view.manager();

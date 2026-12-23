@@ -87,6 +87,11 @@ tempfile = "3"
 # Runs the scripts of the top bar in tests (already in the tree through `webkit2gtk`).
 javascriptcore = { package = "javascriptcore-rs", version = "2.1" }
 
+[[test]]
+# Opens a window, and needs the main thread.
+name = "engine"
+harness = false
+
 [profile.release]
 opt-level = "z"
 lto = "fat"

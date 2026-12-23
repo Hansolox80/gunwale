@@ -33,6 +33,16 @@ pub fn copy_text(_window: &tao::window::Window, text: &str) -> bool {
     true
 }
 
+/// Empty the clipboard if it still holds `text`.
+pub fn clear_copied_text(_window: &tao::window::Window, text: &str) {
+    let text = text.to_string();
+    clipboard().request_text(move |clipboard, current| {
+        if current == Some(text.as_str()) {
+            clipboard.set_text("");
+        }
+    });
+}
+
 /// Copy the image at `url`, shown by the page at `page`. The clipboard changes when it is ready.
 pub fn copy_image(view: &WebView, url: &str, page: &str) {
     let (view, url, page) = (view.webview(), url.to_string(), page.to_string());

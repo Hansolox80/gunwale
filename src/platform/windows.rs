@@ -35,7 +35,7 @@ use webview2_com::{
     ZoomFactorChangedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{
-    ERROR_SUCCESS, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    ERROR_SUCCESS, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
@@ -45,8 +45,10 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -825,21 +827,27 @@ pub fn edit(_view: &WebView, _command: &str) -> bool {
     false
 }
 
+/// Whoever gets `true` has to close the clipboard.
+fn open_clipboard(window: &Window) -> bool {
+    let owner = Some(HWND(window.hwnd() as _));
+    // Another program can be using it for an instant.
+    (0..5).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // SAFETY: the HWND belongs to our live window.
+        unsafe { OpenClipboard(owner) }.is_ok()
+    })
+}
+
 pub fn copy_text(window: &Window, text: &str) -> bool {
     let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: the HWND belongs to our live window. The memory is filled while it is locked and
-    // belongs to the system once `SetClipboardData` takes it.
+    if !open_clipboard(window) {
+        return false;
+    }
+    // SAFETY: the clipboard is open. The memory is filled while it is locked and belongs to the
+    // system once `SetClipboardData` takes it.
     unsafe {
-        // Another program can be using the clipboard for an instant.
-        let owner = Some(HWND(window.hwnd() as _));
-        if !(0..5).any(|i| {
-            if i > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            OpenClipboard(owner).is_ok()
-        }) {
-            return false;
-        }
         let copied = EmptyClipboard().is_ok()
             && GlobalAlloc(GMEM_MOVEABLE, text.len() * 2).is_ok_and(|memory| {
                 let target = GlobalLock(memory).cast::<u16>();
@@ -855,6 +863,29 @@ pub fn copy_text(window: &Window, text: &str) -> bool {
             });
         let _ = CloseClipboard();
         copied
+    }
+}
+
+/// Empty the clipboard if it still holds `text`.
+pub fn clear_copied_text(window: &Window, text: &str) {
+    if !open_clipboard(window) {
+        return;
+    }
+    let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the clipboard is open, so its memory stays valid; no more than its size is read.
+    unsafe {
+        if let Ok(data) = GetClipboardData(CF_UNICODETEXT.0.into()) {
+            let memory = HGLOBAL(data.0);
+            let current = GlobalLock(memory).cast::<u16>();
+            let same = !current.is_null()
+                && GlobalSize(memory) >= text.len() * 2
+                && std::slice::from_raw_parts(current, text.len()) == text;
+            let _ = GlobalUnlock(memory);
+            if same {
+                let _ = EmptyClipboard();
+            }
+        }
+        let _ = CloseClipboard();
     }
 }
 

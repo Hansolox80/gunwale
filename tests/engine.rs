@@ -1,0 +1,223 @@
+//! What only the real engine of each system can answer, in a real window: scroll bars, colour
+//! scheme, clipboard and page menu. `cargo test` skips it; run it with
+//! `MB_ENGINE_TESTS=1 cargo test --test engine`. It uses the clipboard.
+
+use std::time::{Duration, Instant};
+
+use gunwale::page_scripts::image_address_at;
+use gunwale::platform::{self, EngineOptions, WebViewHost, WindowThemeColors};
+use tao::dpi::LogicalSize;
+use tao::event::{Event, StartCause};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::window::{Window, WindowBuilder};
+use wry::{WebContext, WebView, WebViewBuilder};
+
+/// Taller than the window, with an image in its middle and no colour scheme of its own.
+const PAGE: &str = r#"<!doctype html><body style="margin:0;height:5000px">
+<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="position:fixed;left:25%;top:25%;width:50%;height:50%">"#;
+const IMAGE: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+const BAR_WIDTH: &str = "innerWidth - document.documentElement.clientWidth";
+const DARK: &str = "matchMedia('(prefers-color-scheme: dark)').matches";
+
+struct Step {
+    name: &'static str,
+    before: fn(&Window, &WebView),
+    script: String,
+    expected: String,
+}
+
+fn steps() -> Vec<Step> {
+    let step = |name, before: fn(&Window, &WebView), script: &str, expected: &str| Step {
+        name,
+        before,
+        script: script.to_string(),
+        expected: expected.to_string(),
+    };
+    let mut steps = vec![
+        step("pages see the dark theme", |_, _| {}, DARK, "true"),
+        step("and the light one as soon as it is chosen", |w, v| set_theme(w, v, false), DARK, "false"),
+        step("the image under the pointer is found", |_, _| {}, &image_address_at(0.5, 0.5), &format!("{IMAGE:?}")),
+        step("and nothing where there is none", |_, _| {}, &image_address_at(0.1, 0.1), "\"\""),
+        step("bars styled by the page keep their size", |_, v| style_bars(v), BAR_WIDTH, "20"),
+    ];
+    // On macOS it depends on the mouse and on a setting of the system.
+    if !cfg!(target_os = "macos") {
+        steps.insert(0, step("the scroll bar takes no room from the page", |_, _| {}, BAR_WIDTH, "0"));
+    }
+    steps
+}
+
+fn set_theme(window: &Window, view: &WebView, dark: bool) {
+    platform::apply_window_theme(window, WindowThemeColors { dark, ..Default::default() });
+    platform::set_page_theme(view, dark);
+}
+
+fn style_bars(view: &WebView) {
+    let page = format!("{PAGE}<style>::-webkit-scrollbar{{width:20px}}</style>");
+    view.load_html(&page).expect("the page loads");
+}
+
+fn main() {
+    if std::env::var_os("MB_ENGINE_TESTS").is_none() {
+        println!("engine: skipped, MB_ENGINE_TESTS is not set");
+        return;
+    }
+    platform::prepare_environment(true);
+    let event_loop = EventLoopBuilder::<Option<String>>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let window =
+        WindowBuilder::new().with_inner_size(LogicalSize::new(800.0, 600.0)).build(&event_loop).expect("a window");
+    let host = WebViewHost::new(&window);
+    let profile = tempfile::tempdir().expect("a folder for the profile");
+    let mut context = WebContext::new(Some(profile.path().to_path_buf()));
+    let options = EngineOptions {
+        hardware_acceleration: true,
+        is_chrome: false,
+        is_private: false,
+        dark_theme: true,
+        block_third_party_cookies: false,
+        block_webgl: false,
+        webrtc_ip_protection: false,
+    };
+    let loaded = proxy.clone();
+    let builder = platform::configure_builder(WebViewBuilder::new_with_web_context(&mut context), options)
+        .with_bounds(wry::Rect {
+            position: tao::dpi::LogicalPosition::new(0, 0).into(),
+            size: LogicalSize::new(800, 600).into(),
+        })
+        .with_html(PAGE)
+        .with_on_page_load_handler(move |event, _| {
+            if matches!(event, wry::PageLoadEvent::Finished) {
+                let _ = loaded.send_event(None);
+            }
+        });
+    let view = host.build(&window, builder).expect("a web view");
+    platform::apply_window_theme(&window, WindowThemeColors::default());
+
+    let mut steps = steps().into_iter();
+    let mut current: Option<Step> = None;
+    let mut failed = 0;
+    let mut check = move |name: &str, got: &str, expected: &str| {
+        let ok = got == expected;
+        failed += i32::from(!ok);
+        println!(
+            "engine: {} - {name}{}",
+            if ok { "ok" } else { "FAILED" },
+            if ok { String::new() } else { format!(": got {got}, want {expected}") }
+        );
+        failed
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    event_loop.run(move |event, _, flow| {
+        let _alive = (&host, &profile, &context);
+        match event {
+            Event::UserEvent(answer) => {
+                match (current.take(), answer) {
+                    (Some(step), Some(answer)) => drop(check(step.name, &answer, &step.expected)),
+                    // The page of a step has loaded: its answer comes later.
+                    (step @ Some(_), None) => {
+                        current = step;
+                        return;
+                    }
+                    (None, _) => {}
+                }
+                current = steps.next();
+                match &current {
+                    Some(step) => (step.before)(&window, &view),
+                    None => {
+                        clipboard(&window, &view, &mut check);
+                        *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
+                        return;
+                    }
+                }
+                // Time for the change of the step to reach the page.
+                *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if let Some(step) = &current {
+                    let proxy = proxy.clone();
+                    let send = move |answer| drop(proxy.send_event(Some(answer)));
+                    view.evaluate_script_with_callback(&step.script, send).expect("the page runs scripts");
+                }
+                *flow = ControlFlow::WaitUntil(deadline);
+            }
+            _ if Instant::now() > deadline => {
+                check("the page answers", "nothing", "an answer");
+                *flow = ControlFlow::ExitWithCode(1);
+            }
+            Event::NewEvents(StartCause::Init) => *flow = ControlFlow::WaitUntil(deadline),
+            _ => {}
+        }
+    });
+}
+
+/// This program itself hands out the text there.
+#[cfg(target_os = "linux")]
+fn pasted() -> String {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).wait_for_text().unwrap_or_default().into()
+}
+
+/// The clipboard as another program sees it.
+#[cfg(not(target_os = "linux"))]
+fn pasted() -> String {
+    let (program, args): (_, &[&str]) = if cfg!(windows) {
+        ("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+    } else {
+        ("pbpaste", &[])
+    };
+    let output = std::process::Command::new(program).args(args).output().expect("the clipboard tool runs");
+    String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+}
+
+fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    assert!(platform::copy_text(window, "https://a.example/?a=1&b=2"));
+    check("copied text reaches other programs", &pasted(), "https://a.example/?a=1&b=2");
+    platform::clear_copied_text(window, "a password");
+    check("something copied later stays", &pasted(), "https://a.example/?a=1&b=2");
+    platform::clear_copied_text(window, "https://a.example/?a=1&b=2");
+    check("a password does not", &pasted(), "");
+    page_menu(view, check);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn page_menu(_: &WebView, _: &mut dyn FnMut(&str, &str, &str) -> i32) {}
+
+/// Open the menu of an image as AppKit does and choose "Copy image address".
+#[cfg(target_os = "macos")]
+fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use objc2::{MainThreadOnly, msg_send};
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
+    use objc2_app_kit::{NSUserInterfaceItemIdentification, NSView};
+    use objc2_foundation::{NSDate, NSPoint, NSRunLoop, NSString};
+    use wry::WebViewExtMacOS;
+
+    platform::extend_page_menu(std::rc::Rc::new(str::to_string));
+    let view = view.webview();
+    let page: &NSView = &view;
+    let menu = NSMenu::new(view.mtm());
+    let copy_image = NSMenuItem::new(view.mtm());
+    copy_image.setIdentifier(Some(&NSString::from_str("WKMenuItemIdentifierCopyImage")));
+    menu.addItem(&copy_image);
+    let middle = NSPoint::new(page.bounds().size.width / 2.0, page.bounds().size.height / 2.0);
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::RightMouseDown,
+        page.convertPoint_toView(middle, None),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        1,
+        1.0,
+    )
+    .expect("a mouse event");
+    // SAFETY: the method takes a menu and an event and returns nothing.
+    let _: () = unsafe { msg_send![&*view, willOpenMenu: &*menu, withEvent: &*event] };
+    let title = menu.itemAtIndex(1).map(|item| item.title().to_string()).unwrap_or_default();
+    check("the menu of an image offers its address", &title, "contextMenu.copyImageUrl");
+    if !title.is_empty() {
+        menu.performActionForItemAtIndex(1);
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(2.0));
+        check("and copies it", &pasted(), IMAGE);
+    }
+}
