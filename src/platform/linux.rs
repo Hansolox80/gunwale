@@ -30,9 +30,9 @@ use tao::window::{Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
-    NavigationType, NetworkError, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, PolicyError,
-    ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt,
+    NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
+    PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
+    UserContentManagerExt, WebContextExt,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -876,9 +876,11 @@ impl Engine {
                 signal(TabSignal::LoadReplaced);
             }
             if failing_uri.starts_with("http://") || failing_uri.starts_with("https://") {
-                // The page did not fail: the load was stopped, or its response became a download.
+                // The page did not fail: the load was stopped, its response became a download,
+                // or the media player takes over (an address that is a video or a sound).
                 if err.matches(NetworkError::Cancelled)
                     || err.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
+                    || err.matches(PluginError::WillHandleLoad)
                 {
                     return false;
                 }

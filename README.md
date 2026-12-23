@@ -67,6 +67,8 @@ Pre-built binaries for `v1.0.0-beta.2` (**Gunwale 1.0-b2 — Keel**, Open Sea ch
 | macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.2-macos-x86_64.dmg` / `.zip` |
 | All | SHA-256 Checksums | `SHA256SUMS.txt` |
 
+On Linux, MP4 video (H.264/AAC) needs a GStreamer codec package. The `.deb` installs it; with the AppImage or the tarball, install it yourself: `gstreamer1.0-libav` (Debian, Ubuntu) or `gstreamer1-plugin-libav` (Fedora). Without it, an MP4 address is downloaded instead of played.
+
 ### Verify checksums
 
 Download `SHA256SUMS.txt` next to your artifact and verify before running:
