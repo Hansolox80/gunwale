@@ -1933,6 +1933,8 @@ Site,https://brave.com/login,user1,pass1,note1\n";
 
         let reopened = Vault::open_in(dir.path(), false, Some(keyring)).expect("open from the keyring");
         assert_eq!(reopened.list_passwords().expect("list")[0].password, "secret");
+        // Windows does not delete a file that is still open.
+        drop(reopened);
 
         // A locked or missing keyring is an error, never a new key over the old one.
         keyring.locked.store(true, Ordering::SeqCst);
