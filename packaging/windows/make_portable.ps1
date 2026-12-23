@@ -49,9 +49,13 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 $Version = $Version.TrimStart("v")
 
 $licenseFile = Join-Path $RepoRoot "LICENSE"
+$noticesFile = Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md"
 $readmeFile = Join-Path $RepoRoot "README.md"
 if (-not (Test-Path -LiteralPath $licenseFile -PathType Leaf)) {
     throw "LICENSE file not found: $licenseFile"
+}
+if (-not (Test-Path -LiteralPath $noticesFile -PathType Leaf)) {
+    throw "THIRD-PARTY-NOTICES.md file not found: $noticesFile"
 }
 if (-not (Test-Path -LiteralPath $readmeFile -PathType Leaf)) {
     throw "README.md file not found: $readmeFile"
@@ -70,6 +74,7 @@ try {
 
     Copy-Item -LiteralPath $Binary -Destination (Join-Path $stageDir "gunwale.exe")
     Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $stageDir "LICENSE")
+    Copy-Item -LiteralPath $noticesFile -Destination (Join-Path $stageDir "THIRD-PARTY-NOTICES.md")
     Copy-Item -LiteralPath $readmeFile -Destination (Join-Path $stageDir "README.md")
 
     $portableTxt = @"
@@ -109,7 +114,7 @@ same GitHub Release before running:
 More Information
 ----------------
 Repository & Releases: https://github.com/Hansolox80/gunwale
-License: MIT (see LICENSE)
+License: MIT (see LICENSE; parts under other licenses are in THIRD-PARTY-NOTICES.md)
 "@
     [System.IO.File]::WriteAllText(
         (Join-Path $stageDir "PORTABLE.txt"),

@@ -333,4 +333,4 @@ Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --a
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). A few libraries and the public-suffix data are under the Mozilla Public License 2.0: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

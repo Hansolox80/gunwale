@@ -115,6 +115,7 @@ install -m 0755 "${BINARY}" "${APPDIR}/usr/bin/gunwale"
 install -m 0644 "${SCRIPT_DIR}/gunwale.desktop" "${APPDIR}/usr/share/applications/gunwale.desktop"
 install_hicolor_icons "${APPDIR}/usr/share/icons/hicolor"
 install -m 0644 "${REPO_ROOT}/LICENSE" "${APPDIR}/usr/share/licenses/gunwale/LICENSE"
+install -m 0644 "${REPO_ROOT}/THIRD-PARTY-NOTICES.md" "${APPDIR}/usr/share/licenses/gunwale/THIRD-PARTY-NOTICES.md"
 
 # Required top-level AppDir entry points
 install -m 0644 "${SCRIPT_DIR}/gunwale.desktop" "${APPDIR}/gunwale.desktop"

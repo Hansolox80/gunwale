@@ -63,6 +63,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 install -m 0755 "${BINARY}" "${MACOS_DIR}/gunwale"
 install -m 0644 "${REPO_ROOT}/LICENSE" "${RESOURCES_DIR}/LICENSE"
+install -m 0644 "${REPO_ROOT}/THIRD-PARTY-NOTICES.md" "${RESOURCES_DIR}/THIRD-PARTY-NOTICES.md"
 
 # Generate .icns via iconutil + sips on macOS; fall back to PNG elsewhere
 ICON_ENTRY="gunwale.png"

@@ -134,6 +134,7 @@ install -m 0755 "${BINARY}" "${PKG_DIR}/usr/bin/gunwale"
 install -m 0644 "${SCRIPT_DIR}/gunwale.desktop" "${PKG_DIR}/usr/share/applications/gunwale.desktop"
 install_hicolor_icons "${PKG_DIR}/usr/share/icons/hicolor"
 install -m 0644 "${REPO_ROOT}/LICENSE" "${PKG_DIR}/usr/share/doc/gunwale/copyright"
+install -m 0644 "${REPO_ROOT}/THIRD-PARTY-NOTICES.md" "${PKG_DIR}/usr/share/doc/gunwale/THIRD-PARTY-NOTICES.md"
 
 INSTALLED_SIZE="$(du -sk "${PKG_DIR}/usr" | awk '{print $1}')"
 

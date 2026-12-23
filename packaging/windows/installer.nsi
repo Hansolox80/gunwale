@@ -36,6 +36,9 @@ SetCompressor /SOLID lzma
 !ifndef LICENSE_FILE
   !define LICENSE_FILE "..\..\LICENSE"
 !endif
+!ifndef NOTICES_FILE
+  !define NOTICES_FILE "..\..\THIRD-PARTY-NOTICES.md"
+!endif
 !ifndef OUTFILE
   !define OUTFILE "..\..\gunwale-v${VERSION}-windows-x64-setup.exe"
 !endif
@@ -221,6 +224,7 @@ Section "$(SecCoreTitle)" SecCore
 
   File "/oname=${APP_EXE}" "${BINARY}"
   File "/oname=LICENSE" "${LICENSE_FILE}"
+  File "/oname=THIRD-PARTY-NOTICES.md" "${NOTICES_FILE}"
   File "/oname=gunwale.ico" "${ICON_FILE}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -320,6 +324,7 @@ Section "Uninstall"
   ; Remove installed files
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\gunwale.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
