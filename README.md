@@ -21,7 +21,7 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 - **Native styled context menus:** rendered in the shared `overlay` view (zero extra WebViews) across tabs, tab groups, web pages, New Tab, and toolbar icons — right-click optional toolbar icons (Downloads, Private Window, Statistics, etc.) to hide or restore them directly from the bar or Settings.
 - **Public AdBlock lists (`src/adblock.rs`):** Peter Lowe's Ad and Tracking Server List, EasyList, EasyPrivacy, uBlock Origin Filters, EasyList Cookie, and Fanboy's Annoyances in 3 selectable sizes (**Compact**, **Standard**, **Full**). Lazy-loaded binary snapshots keep idle RAM at zero, paired with a strict same-site first-party guard, domain-only cosmetic CSS, weekly `ETag`/`304` updates, custom rules, and per-site exceptions.
 - **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,082 keys**, exact parity tested).
-- **Encrypted local vault & smart login popup (`src/vault.rs`, `src/autofill.rs`):** lazy AES-256-GCM vault (DPAPI on Windows / `0600` key file on Unix) for passwords, payment methods (never stores CVV), addresses, and documents, paired with a top-right save/update and 1-click autofill popup reusing the shared `overlay` view. Strict origin matching never downgrades HTTPS to HTTP; disabled in Private Browsing; CSV import/export and dedicated `gunwale://passwords`.
+- **Encrypted local vault & smart login popup (`src/vault.rs`, `src/autofill.rs`):** lazy AES-256-GCM vault (key sealed with DPAPI on Windows, kept in the system keyring on Linux, or in a `0600` file on macOS and where there is no keyring) for passwords, payment methods (never stores CVV), addresses, and documents, paired with a top-right save/update and 1-click autofill popup reusing the shared `overlay` view. Strict origin matching never downgrades HTTPS to HTTP; disabled in Private Browsing; CSV import/export and dedicated `gunwale://passwords`.
 - **In-app uninstaller (`src/uninstaller.rs`):** remove Gunwale right from Settings with an explicit choice between **Keep my data** and **Delete all personal data** (Windows NSIS `/REMOVE_DATA=0|1` or detached cleanup helper for portable/Unix).
 
 ## Table of contents
@@ -251,7 +251,7 @@ All global shortcuts work even while a website has focus. On macOS, use <kbd>Cmd
 | Last session | `session.json` | `~/.config/gunwale/session.json` |
 | Site scripts & styles (created only if used) | `userscripts.json` | `~/.config/gunwale/userscripts.json` |
 | History, bookmarks, folders, downloads, zoom, favicons, local stats | `storage.sqlite3` | `~/.local/share/gunwale/storage.sqlite3` |
-| Encrypted vault (created only when used) | `vault` table / key | OS DPAPI (Windows) or `0600` key file (Unix) |
+| Encrypted vault (created only when used) | `vault` table / key | OS DPAPI (Windows), system keyring (Linux), or `0600` key file (macOS, Linux without a keyring) |
 | Web profile (cookies, cache) | engine data folder | `~/.local/share/gunwale/web-data` |
 
 - **Windows:** `%APPDATA%\Gunwale Project\Gunwale\config\` and `%LOCALAPPDATA%\Gunwale Project\Gunwale\data\`

@@ -18,6 +18,8 @@
 //! * [`system_power`] — on-demand battery/AC status.
 //! * [`system_prefers_dark`] — OS dark/light theme preference.
 //! * [`pick_folder`] / [`pick_save_file`] — native folder and save-file dialogs.
+//! * [`keyring`] — the system keyring that holds the vault key (Linux only:
+//!   Windows seals the key file with DPAPI, macOS keeps a private file).
 //! * [`tab_memory_mb`] — optional on-demand per-tab renderer memory hook.
 //! * [`set_default_background`] — override an engine view's canvas colour.
 //! * [`configure_builder`] — per-engine builder options.
@@ -41,7 +43,11 @@ mod instance;
 pub use instance::*;
 
 #[cfg(target_os = "linux")]
+mod keyring;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub use keyring::keyring;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 

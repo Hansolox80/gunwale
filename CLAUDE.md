@@ -44,7 +44,7 @@ src/
   stats.rs         100% local SQLite v4 statistics engine (local days and hours, debounced recorder, zero Private Mode tracking, live Rust RAM reader)
   tabs.rs          tab model: order, pinning, sleeping, closed stack, unified history, Tab Groups + drag-and-drop, MRU Ctrl+Tab, Split View, Tab Search
   uninstaller.rs   in-app uninstaller (NSIS `/REMOVE_DATA=1|0` or detached portable/Unix cleanup helper)
-  vault.rs         lazy AES-256-GCM local encrypted vault (Win32 DPAPI / Unix 0600 key, SQLite, CSV import/export, zero-disk Private guard)
+  vault.rs         lazy AES-256-GCM local encrypted vault (Win32 DPAPI / Linux Secret Service keyring, else 0600 key file, SQLite, CSV import/export, zero-disk Private guard)
   memory.rs        Memory Saver decisions (which tabs sleep, when; audio never sleeps)
   navigation.rs    omnibox: URL vs search, normalisation, security indicator
   webview.rs       frameless window (native icon + hooks) + web views (wry): layout, sidebar insets, white web canvas, MoveFocus, DevTools, live locale
@@ -63,7 +63,7 @@ src/
   downloads.rs     download model, speed/ETA/segments state, "name (1).ext" naming, Content-Disposition parsing
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
-  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe)
+  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service)
 build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
 .cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)

@@ -862,6 +862,11 @@ pub fn reveal_path(path: &Path) -> bool {
     std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn().is_ok()
 }
 
+/// DPAPI already seals the key file for this user (see `vault.rs`).
+pub fn keyring() -> Option<&'static dyn crate::vault::Keyring> {
+    None
+}
+
 /// Query current battery and AC status on demand via `GetSystemPowerStatus`.
 pub fn system_power() -> SystemPower {
     let mut status = SYSTEM_POWER_STATUS::default();

@@ -218,6 +218,11 @@ pub enum UserEvent {
         window: WindowId,
         ok: bool,
     },
+    /// The person answered the system's request to unlock its keyring.
+    KeyringAnswered {
+        window: WindowId,
+        unlocked: bool,
+    },
     Menu(String),
     /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
     OpenPrivateWindow {
@@ -315,6 +320,15 @@ struct PendingSleep {
     force: bool,
 }
 
+/// Where the system's request to unlock its keyring stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum KeyringRequest {
+    #[default]
+    Idle,
+    Asking,
+    Refused,
+}
+
 /// "Clear browsing data" waits for the database and the engine.
 struct ClearJob {
     reply: Option<(TabId, Capability)>,
@@ -386,6 +400,9 @@ pub struct Browser {
     system_dark: bool,
     /// Local encrypted vault — opened lazily on first Vault command ONLY (0 RAM when unused).
     vault: Option<Vault>,
+    keyring_request: KeyringRequest,
+    /// A login to save as soon as the keyring that protects the vault is unlocked.
+    login_to_save: Option<PasswordEntry>,
     /// Tabs whose current page origin has at least one saved login in the local vault.
     pub(super) tab_has_saved_passwords: HashSet<TabId>,
     /// Local-only browsing/privacy/performance statistics accumulator (strict no-op in Private Mode).
@@ -793,6 +810,8 @@ impl Browser {
             power_status,
             system_dark,
             vault: None,
+            keyring_request: KeyringRequest::default(),
+            login_to_save: None,
             tab_has_saved_passwords: HashSet::new(),
             stats: StatsRecorder::new(is_private),
             last_stats_flush: now,
@@ -1916,6 +1935,7 @@ impl Browser {
             UserEvent::Storage(event) => self.on_storage(event),
             UserEvent::Download { notice, .. } => self.on_download(notice),
             UserEvent::DataCleared { ok, .. } => self.clear_step_done(ok),
+            UserEvent::KeyringAnswered { unlocked, .. } => self.on_keyring_answered(unlocked),
             UserEvent::Menu(id) => {
                 if let Some((action, tab)) = TabAction::parse_menu_id(&id) {
                     self.tab_action(tab, action);
@@ -3958,33 +3978,10 @@ impl Browser {
         }
         match action {
             "save" => {
-                if let Some(norm_origin) = autofill::normalize_origin(origin)
+                if let Some(origin) = autofill::normalize_origin(origin)
                     && !password.is_empty()
                 {
-                    let existing_id = self
-                        .vault_passwords_for_origin(&norm_origin)
-                        .into_iter()
-                        .find(|e| e.username == username)
-                        .map_or(0, |e| e.id);
-                    let entry = PasswordEntry {
-                        id: existing_id,
-                        origin: norm_origin.clone(),
-                        username,
-                        password,
-                        note: String::new(),
-                        created_at: 0,
-                        updated_at: 0,
-                    };
-                    if let Ok(vault) = self.ensure_vault()
-                        && let Err(e) = vault.save_password(&entry)
-                    {
-                        tracing::warn!("could not save login credential: {e}");
-                    } else if let Some(active_id) = self.tabs.active_id()
-                        && self.tabs.get(active_id).is_some_and(|t| autofill::origin_matches(&norm_origin, &t.url))
-                    {
-                        self.tab_has_saved_passwords.insert(active_id);
-                        self.chrome_dirty = true;
-                    }
+                    self.save_login(PasswordEntry { origin, username, password, ..Default::default() });
                 }
                 self.hide_overlay();
             }
@@ -4024,6 +4021,30 @@ impl Browser {
             _ => {
                 self.hide_overlay();
             }
+        }
+    }
+
+    /// Save the login of the page's form, over the one saved for the same user name.
+    pub(super) fn save_login(&mut self, mut entry: PasswordEntry) {
+        if let Err(e) = self.ensure_vault() {
+            tracing::warn!("could not open the vault to save a login: {e}");
+            if self.keyring_request == KeyringRequest::Asking {
+                self.login_to_save = Some(entry);
+            }
+            return;
+        }
+        entry.id = self
+            .vault_passwords_for_origin(&entry.origin)
+            .into_iter()
+            .find(|e| e.username == entry.username)
+            .map_or(0, |e| e.id);
+        if let Err(e) = self.ensure_vault().and_then(|vault| vault.save_password(&entry)) {
+            tracing::warn!("could not save login credential: {e}");
+        } else if let Some(active_id) = self.tabs.active_id()
+            && self.tabs.get(active_id).is_some_and(|t| autofill::origin_matches(&entry.origin, &t.url))
+        {
+            self.tab_has_saved_passwords.insert(active_id);
+            self.chrome_dirty = true;
         }
     }
 

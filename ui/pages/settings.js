@@ -1747,6 +1747,9 @@
       if (msg.ok) {
         setEntries(msg);
         counts = msg.counts || {};
+      } else {
+        requested = false;
+        if (msg.error) toast(msg.error);
       }
       render();
     };

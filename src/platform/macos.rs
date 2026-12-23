@@ -188,6 +188,11 @@ pub fn reveal_path(path: &Path) -> bool {
     std::process::Command::new("open").arg("-R").arg(path).spawn().is_ok()
 }
 
+/// The Keychain is not wired yet: the vault key stays in its private file.
+pub fn keyring() -> Option<&'static dyn crate::vault::Keyring> {
+    None
+}
+
 /// Portable safe fallback for system power status on macOS (no subprocess spawning).
 pub fn system_power() -> SystemPower {
     SystemPower::default()

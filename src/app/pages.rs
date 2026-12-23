@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::{
-    Browser, ClearJob, DownloadNotice, MigrationPayload, PendingDownloadRequest, QueryTarget, UserEvent, is_new_tab,
-    maybe_shrink_map,
+    Browser, ClearJob, DownloadNotice, KeyringRequest, MigrationPayload, PendingDownloadRequest, QueryTarget,
+    UserEvent, is_new_tab, maybe_shrink_map,
 };
 use crate::branding;
 use crate::config::{Config, StartupBehavior};
@@ -26,7 +26,7 @@ use crate::storage::{Answer, ClearSelection, DownloadRecord, DownloadState, Impo
 use crate::tabs::{Placement, TabId};
 use crate::updater::{self, UpdateChannel, UpdateOutcome};
 use crate::userscripts::UserScriptRule;
-use crate::vault::{ContactProfile, DocumentEntry, PasswordEntry, PaymentMethod, Vault};
+use crate::vault::{ContactProfile, DocumentEntry, OpenError, PasswordEntry, PaymentMethod, Vault, VaultCounts};
 
 /// History entries per page (the History page loads more on scroll).
 pub(super) const HISTORY_PAGE: usize = 100;
@@ -2072,11 +2072,66 @@ impl Browser {
     // ------------------------------------------------------------------
 
     pub(super) fn ensure_vault(&mut self) -> Result<&Vault, String> {
+        self.open_vault(true)
+    }
+
+    /// `wanted` is false when no one asked for the vault: a page has a login form.
+    fn open_vault(&mut self, wanted: bool) -> Result<&Vault, String> {
         if self.vault.is_none() {
-            let opened = Vault::open(&self.paths.data_dir, self.is_private())?;
+            let opened = Vault::open(&self.paths.data_dir, self.is_private()).map_err(|e| match e {
+                OpenError::KeyringLocked => {
+                    self.request_keyring(wanted);
+                    i18n::t(&self.config.language, "passwords.keyringLocked")
+                }
+                OpenError::KeyMissing => i18n::t(&self.config.language, "passwords.keyMissing"),
+                OpenError::Other(e) => e,
+            })?;
             self.vault = Some(opened);
         }
         self.vault.as_ref().ok_or_else(|| "vault unavailable".to_string())
+    }
+
+    /// Have the system ask for the keyring's password, without holding the
+    /// window. After a refusal, only something the person does asks again.
+    fn request_keyring(&mut self, wanted: bool) {
+        if self.keyring_request == KeyringRequest::Asking
+            || (self.keyring_request == KeyringRequest::Refused && !wanted)
+        {
+            return;
+        }
+        let (proxy, window, data_dir) = (self.proxy.clone(), self.window_id(), self.paths.data_dir.clone());
+        let asked = std::thread::Builder::new().name("vault-unlock".into()).spawn(move || {
+            let unlocked = crate::vault::unlock_keyring(&data_dir);
+            let _ = proxy.send_event(UserEvent::KeyringAnswered { window, unlocked });
+        });
+        if asked.is_ok() {
+            self.keyring_request = KeyringRequest::Asking;
+        }
+    }
+
+    /// Finish what was waiting for the keyring: the open vault pages and a login to save.
+    pub(super) fn on_keyring_answered(&mut self, unlocked: bool) {
+        self.keyring_request = KeyringRequest::Refused;
+        let login = self.login_to_save.take();
+        if !unlocked || self.open_vault(false).is_err() {
+            return;
+        }
+        self.keyring_request = KeyringRequest::Idle;
+        if let Some(login) = login {
+            self.save_login(login);
+        }
+        let pages: Vec<(TabId, Capability)> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|t| (t.id, Capability::of(Source::Tab(t.id), &t.url)))
+            .filter(|(id, cap)| {
+                matches!(cap, Capability::Settings | Capability::Passwords) && self.views.has_view(*id)
+            })
+            .collect();
+        for (id, cap) in pages {
+            self.vault_list(id, cap);
+        }
     }
 
     /// Lazy password lookup for an origin: returns empty without opening SQLite
@@ -2088,7 +2143,7 @@ impl Browser {
         if self.vault.is_none() && !self.paths.data_dir.join(crate::vault::VAULT_DB_FILE).is_file() {
             return Vec::new();
         }
-        self.ensure_vault()
+        self.open_vault(false)
             .and_then(|v| v.passwords_for_origin(page_url))
             .unwrap_or_default()
     }
@@ -2315,7 +2370,13 @@ impl Browser {
             );
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.wipe_all()?, v.counts()))) {
+        let wiped = if self.vault.is_none() && !self.is_private() {
+            // Not open, maybe because its key is gone: the files go as they are.
+            Vault::erase(&self.paths.data_dir).map(|()| (0, VaultCounts::default()))
+        } else {
+            self.ensure_vault().and_then(|v| Ok((v.wipe_all()?, v.counts())))
+        };
+        let payload = match wiped {
             Ok((removed, counts)) => {
                 json!({ "type": "vaultWiped", "ok": true, "removed": removed, "counts": counts })
             }

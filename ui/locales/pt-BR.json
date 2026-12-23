@@ -901,6 +901,8 @@
     "stats": "Estatísticas"
   },
   "passwords": {
+    "keyringLocked": "Desbloqueie o chaveiro do sistema para abrir o cofre.",
+    "keyMissing": "O chaveiro do sistema não tem mais a chave deste cofre. Apague o cofre nas Configurações para começar outro.",
     "title": "Senhas",
     "subtitle": "Criptografadas e guardadas só neste dispositivo.",
     "openSettings": "Preenchimento automático",

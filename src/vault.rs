@@ -5,15 +5,16 @@
 //!   encrypted under a random 256-bit master key using AES-256-GCM and a fresh
 //!   96-bit random nonce per encrypted blob (`base64(nonce || ciphertext || tag)`).
 //! - Master key (`vault.key`) is sealed with Windows DPAPI (`CryptProtectData`
-//!   with `CRYPTPROTECT_UI_FORBIDDEN`) on Windows and stored with `0o600` file
-//!   permissions on Unix.
+//!   with `CRYPTPROTECT_UI_FORBIDDEN`) on Windows. On Linux it is kept in the
+//!   system keyring and `vault.key` only says which entry it is; without a
+//!   keyring, and on macOS, the key stays in that file with `0o600` permissions.
 //! - Private Browsing (`ephemeral = true`) performs **zero** disk reads or
 //!   writes: reads return empty collections and writes return an explicit error.
 //! - Payment methods **never** store CVV codes.
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::rand_core::RngCore;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::autofill;
+use crate::platform;
 
 /// SQLite vault database filename inside the profile data directory.
 pub const VAULT_DB_FILE: &str = "vault.sqlite3";
@@ -158,6 +160,46 @@ struct DocumentPayload {
     notes: String,
 }
 
+/// What `vault.key` holds, followed by the entry's id, once the key itself is
+/// in the system keyring.
+const IN_KEYRING: &str = "keyring:";
+
+/// The system keyring, where there is one that can hold the vault key.
+pub trait Keyring: Sync {
+    /// The value saved under `id`. Never asks the person anything.
+    fn load(&self, id: &str) -> Result<Vec<u8>, KeyringError>;
+    /// Have the system ask for the keyring's password. Waits for the answer:
+    /// never call it on the UI thread.
+    fn unlock(&self, id: &str) -> Result<(), KeyringError>;
+    /// Save `value` under `id`. With `ask`, a locked keyring is unlocked first,
+    /// as in [`Keyring::unlock`].
+    fn store(&self, id: &str, value: &[u8], ask: bool) -> Result<(), KeyringError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyringError {
+    Locked,
+    /// The keyring is open and has no such entry.
+    Missing,
+    Failed(String),
+}
+
+/// Why the vault could not be opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// The system keyring that holds the key is locked, or not answering.
+    KeyringLocked,
+    /// The system keyring no longer has the key: what was saved cannot be read.
+    KeyMissing,
+    Other(String),
+}
+
+impl From<String> for OpenError {
+    fn from(e: String) -> Self {
+        Self::Other(e)
+    }
+}
+
 struct VaultInner {
     conn: Connection,
     key: [u8; MASTER_KEY_LEN],
@@ -182,16 +224,56 @@ impl Vault {
     ///
     /// When `ephemeral == true` (Private Browsing), performs zero disk reads or
     /// writes: every read returns empty and every write returns an error.
-    pub fn open(data_dir: &Path, ephemeral: bool) -> Result<Self, String> {
+    pub fn open(data_dir: &Path, ephemeral: bool) -> Result<Self, OpenError> {
+        Self::open_in(data_dir, ephemeral, platform::keyring())
+    }
+
+    fn open_in(
+        data_dir: &Path,
+        ephemeral: bool,
+        keyring: Option<&'static dyn Keyring>,
+    ) -> Result<Self, OpenError> {
         if ephemeral {
             return Ok(Self { inner: None });
         }
         fs::create_dir_all(data_dir)
             .map_err(|e| format!("failed to create vault directory: {e}"))?;
         let key_path = data_dir.join(VAULT_KEY_FILE);
-        let key = load_or_create_master_key(&key_path)?;
+        let is_new = !key_path.exists();
+        let key = load_or_create_master_key(&key_path, keyring)?;
         let db_path = data_dir.join(VAULT_DB_FILE);
-        Self::open_with_key(&db_path, key)
+        let vault = Self::open_with_key(&db_path, key)?;
+        if let Some(keyring) = keyring
+            && keyring_entry(&key_path).is_none()
+        {
+            // Off the UI thread: the system may ask for the keyring's password,
+            // which only a new vault is worth interrupting the person for.
+            let _ = std::thread::Builder::new().name("vault-key".into()).spawn(move || {
+                if let Err(e) = move_key_to_keyring(&key_path, keyring, is_new) {
+                    tracing::info!("the vault key stays in its file: {e}");
+                }
+            });
+        }
+        Ok(vault)
+    }
+
+    /// Delete a vault that cannot be opened any more, with its key.
+    pub fn erase(data_dir: &Path) -> Result<(), String> {
+        let database = data_dir.join(VAULT_DB_FILE);
+        let beside = |suffix: &str| -> PathBuf {
+            let mut name = database.clone().into_os_string();
+            name.push(suffix);
+            name.into()
+        };
+        for path in [database.clone(), beside("-wal"), beside("-shm"), beside("-journal"), data_dir.join(VAULT_KEY_FILE)] {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("failed to delete {}: {e}", path.display()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Open a vault directly at `db_path` with an explicit 32-byte AES-256 key.
@@ -1174,11 +1256,67 @@ fn zeroize_bytes(buf: &mut [u8]) {
 // OS-protected master key persistence
 // ---------------------------------------------------------------------------
 
-fn load_or_create_master_key(key_path: &Path) -> Result<[u8; MASTER_KEY_LEN], String> {
+/// The entry of the system keyring that holds the key, when it is there.
+fn keyring_entry(key_path: &Path) -> Option<String> {
+    let id = fs::read_to_string(key_path).ok()?.trim().strip_prefix(IN_KEYRING)?.to_string();
+    (!id.is_empty()).then_some(id)
+}
+
+/// Have the system ask for the password of the keyring that holds the key of
+/// the vault in `data_dir`, and wait for the answer. Not for the UI thread.
+pub fn unlock_keyring(data_dir: &Path) -> bool {
+    let Some((keyring, id)) = platform::keyring().zip(keyring_entry(&data_dir.join(VAULT_KEY_FILE))) else {
+        return false;
+    };
+    match keyring.unlock(&id) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::info!("the system keyring was not unlocked: {e:?}");
+            false
+        }
+    }
+}
+
+/// Move a key that is still in its file to the system keyring. The file is
+/// replaced only after the keyring gave the same key back.
+fn move_key_to_keyring(key_path: &Path, keyring: &dyn Keyring, ask: bool) -> Result<(), String> {
+    let mut key = unprotect_key_bytes(
+        &fs::read(key_path).map_err(|e| format!("failed to read vault key file: {e}"))?,
+    )?;
+    let mut id = [0u8; 16];
+    OsRng.fill_bytes(&mut id);
+    let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    let stored = keyring.store(&id, &key, ask).and_then(|()| keyring.load(&id));
+    let same = stored.as_ref().is_ok_and(|saved| saved[..] == key[..]);
+    zeroize_bytes(&mut key);
+    if !same {
+        return Err(stored.map_or_else(|e| format!("{e:?}"), |_| "the keyring changed it".into()));
+    }
+    write_key_file(key_path, format!("{IN_KEYRING}{id}").as_bytes())
+}
+
+fn load_or_create_master_key(
+    key_path: &Path,
+    keyring: Option<&dyn Keyring>,
+) -> Result<[u8; MASTER_KEY_LEN], OpenError> {
+    if let Some(id) = keyring_entry(key_path) {
+        let mut saved = match keyring.map(|k| k.load(&id)) {
+            Some(Ok(saved)) => saved,
+            Some(Err(KeyringError::Missing)) => return Err(OpenError::KeyMissing),
+            other => {
+                tracing::info!("the system keyring cannot be read: {other:?}");
+                return Err(OpenError::KeyringLocked);
+            }
+        };
+        let key = <[u8; MASTER_KEY_LEN]>::try_from(saved.as_slice())
+            .map_err(|_| OpenError::Other(format!("invalid vault key in the keyring: {} bytes", saved.len())));
+        zeroize_bytes(&mut saved);
+        return key;
+    }
     if key_path.exists() {
         let protected =
             fs::read(key_path).map_err(|e| format!("failed to read vault key file: {e}"))?;
-        return unprotect_key_bytes(&protected);
+        return Ok(unprotect_key_bytes(&protected)?);
     }
 
     let mut key = [0u8; MASTER_KEY_LEN];
@@ -1344,6 +1482,9 @@ fn write_key_file(key_path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tempfile::tempdir;
 
     fn test_key(seed: u8) -> [u8; MASTER_KEY_LEN] {
@@ -1716,7 +1857,7 @@ Site,https://brave.com/login,user1,pass1,note1\n";
     fn open_persists_os_protected_master_key_across_reopens() {
         let dir = tempdir().expect("tempdir");
         {
-            let vault = Vault::open(dir.path(), false).expect("open 1");
+            let vault = Vault::open_in(dir.path(), false, None).expect("open 1");
             vault
                 .save_password(&PasswordEntry {
                     origin: "https://persisted.test".into(),
@@ -1729,10 +1870,82 @@ Site,https://brave.com/login,user1,pass1,note1\n";
         assert!(dir.path().join(VAULT_KEY_FILE).exists());
         assert!(dir.path().join(VAULT_DB_FILE).exists());
 
-        let reopened = Vault::open(dir.path(), false).expect("open 2");
+        let reopened = Vault::open_in(dir.path(), false, None).expect("open 2");
         let list = reopened.list_passwords().expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].username, "bob");
         assert_eq!(list[0].password, "dpapi-protected-secret");
+    }
+
+    #[derive(Default)]
+    struct FakeKeyring {
+        entries: Mutex<HashMap<String, Vec<u8>>>,
+        locked: AtomicBool,
+    }
+
+    impl Keyring for FakeKeyring {
+        fn load(&self, id: &str) -> Result<Vec<u8>, KeyringError> {
+            if self.locked.load(Ordering::SeqCst) {
+                return Err(KeyringError::Locked);
+            }
+            self.entries.lock().unwrap().get(id).cloned().ok_or(KeyringError::Missing)
+        }
+
+        fn unlock(&self, _id: &str) -> Result<(), KeyringError> {
+            self.locked.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn store(&self, id: &str, value: &[u8], ask: bool) -> Result<(), KeyringError> {
+            if self.locked.load(Ordering::SeqCst) {
+                if !ask {
+                    return Err(KeyringError::Locked);
+                }
+                self.unlock(id)?;
+            }
+            self.entries.lock().unwrap().insert(id.into(), value.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_old_key_file_moves_to_the_keyring_and_the_passwords_stay_readable() {
+        let dir = tempdir().expect("tempdir");
+        let key_path = dir.path().join(VAULT_KEY_FILE);
+        let keyring: &'static FakeKeyring = Box::leak(Box::default());
+        let entry = PasswordEntry {
+            origin: "https://moved.test".into(),
+            username: "ana".into(),
+            password: "secret".into(),
+            ..Default::default()
+        };
+        Vault::open_in(dir.path(), false, None).expect("open").save_password(&entry).expect("save");
+        let raw = fs::read(&key_path).expect("key file");
+
+        // Locked and without asking: nothing changes.
+        keyring.locked.store(true, Ordering::SeqCst);
+        assert!(move_key_to_keyring(&key_path, keyring, false).is_err());
+        assert_eq!(fs::read(&key_path).expect("key file"), raw);
+
+        move_key_to_keyring(&key_path, keyring, true).expect("moved");
+        let id = keyring_entry(&key_path).expect("the file names the entry");
+        assert!(!fs::read(&key_path).expect("key file").windows(8).any(|w| raw.windows(8).any(|r| r == w)));
+
+        let reopened = Vault::open_in(dir.path(), false, Some(keyring)).expect("open from the keyring");
+        assert_eq!(reopened.list_passwords().expect("list")[0].password, "secret");
+
+        // A locked or missing keyring is an error, never a new key over the old one.
+        keyring.locked.store(true, Ordering::SeqCst);
+        assert_eq!(Vault::open_in(dir.path(), false, Some(keyring)).err(), Some(OpenError::KeyringLocked));
+        assert_eq!(Vault::open_in(dir.path(), false, None).err(), Some(OpenError::KeyringLocked));
+        keyring.locked.store(false, Ordering::SeqCst);
+        keyring.entries.lock().unwrap().clear();
+        assert_eq!(Vault::open_in(dir.path(), false, Some(keyring)).err(), Some(OpenError::KeyMissing));
+        assert_eq!(keyring_entry(&key_path), Some(id));
+
+        // Then the only way forward is to erase it.
+        Vault::erase(dir.path()).expect("erase");
+        assert!(!key_path.exists() && !dir.path().join(VAULT_DB_FILE).exists());
+        assert!(Vault::open_in(dir.path(), false, None).expect("new vault").list_passwords().expect("list").is_empty());
     }
 }

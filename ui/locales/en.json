@@ -901,6 +901,8 @@
     "stats": "Statistics"
   },
   "passwords": {
+    "keyringLocked": "Unlock the system keyring to open the vault.",
+    "keyMissing": "The system keyring no longer has the key of this vault. Erase the vault in Settings to start a new one.",
     "title": "Passwords",
     "subtitle": "Encrypted and stored only on this device.",
     "openSettings": "Autofill settings",

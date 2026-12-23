@@ -337,6 +337,7 @@
       entries = msg.ok && Array.isArray(msg.passwords) ? msg.passwords : [];
       renderPrivateState();
       renderList();
+      if (!msg.ok && msg.error) toast(msg.error);
       return;
     }
 
