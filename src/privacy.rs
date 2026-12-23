@@ -81,8 +81,8 @@ impl Default for PrivacySettings {
 impl PrivacySettings {
     /// Balanced everyday defaults: ad/tracker blocking, tracking parameter
     /// stripping, strict referrer, GPC, WebRTC IP protection, beacon/ping
-    /// guard, clipboard/permissions guard and third-party cookie blocking,
-    /// without breaking sites that rely on canvas/WebGL or plain HTTP.
+    /// guard and third-party cookie blocking, without breaking sites that rely
+    /// on canvas/WebGL or plain HTTP. Sites may ask for permissions.
     pub fn standard() -> Self {
         Self {
             profile: PrivacyProfile::Standard,
@@ -94,7 +94,7 @@ impl PrivacySettings {
             webrtc_ip_protection: true,
             block_hardware_sensors: false,
             block_beacon_ping: true,
-            clipboard_permissions_guard: true,
+            clipboard_permissions_guard: false,
             https_only: false,
             strip_tracking_params: true,
             strict_referrer: true,
@@ -871,6 +871,7 @@ mod tests {
         assert_eq!(std_cfg.detect_profile(), PrivacyProfile::Standard);
         assert!(!std_cfg.resist_fingerprinting);
         assert!(!std_cfg.https_only);
+        assert!(!std_cfg.clipboard_permissions_guard, "sites may ask");
         assert!(std_cfg.webrtc_ip_protection);
         assert!(std_cfg.strip_tracking_params);
 
@@ -881,6 +882,7 @@ mod tests {
         assert!(strict_cfg.block_webgl);
         assert!(strict_cfg.block_webgpu);
         assert!(strict_cfg.https_only);
+        assert!(strict_cfg.clipboard_permissions_guard);
         assert!(strict_cfg.do_not_track);
 
         let priv_cfg = PrivacySettings::private_window_defaults();
@@ -888,6 +890,7 @@ mod tests {
         assert!(priv_cfg.ad_blocker);
         assert!(priv_cfg.resist_fingerprinting);
         assert!(priv_cfg.https_only);
+        assert!(priv_cfg.clipboard_permissions_guard);
         assert!(priv_cfg.block_hardware_sensors);
         assert!(priv_cfg.do_not_track);
         assert!(!priv_cfg.block_webgl);

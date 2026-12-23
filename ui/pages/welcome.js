@@ -75,7 +75,7 @@
     webrtcIpProtection: true,
     blockHardwareSensors: false,
     blockBeaconPing: true,
-    clipboardPermissionsGuard: true,
+    clipboardPermissionsGuard: false,
     httpsOnly: false,
     stripTrackingParams: true,
     strictReferrer: true,

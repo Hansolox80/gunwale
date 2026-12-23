@@ -1554,18 +1554,21 @@ fn attach(
             &mut token,
         )?;
 
-        // Permissions guard: silently deny invasive prompts and background
-        // clipboard reads when enabled (overrides wry's earlier clipboard allow).
+        // Permissions guard: silently deny invasive prompts and clipboard reads
+        // when enabled, else let WebView2 ask (wry allows every clipboard read).
         {
             let privacy_policy = Rc::clone(&hooks.privacy_policy);
             webview.add_PermissionRequested(
                 &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
-                    if !(privacy_policy)().clipboard_permissions_guard {
-                        return Ok(());
-                    }
                     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                     args.PermissionKind(&mut kind)?;
+                    if !(privacy_policy)().clipboard_permissions_guard {
+                        if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_DEFAULT)?;
+                        }
+                        return Ok(());
+                    }
                     if matches!(
                         kind,
                         COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION

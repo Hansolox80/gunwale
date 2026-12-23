@@ -1142,7 +1142,7 @@
     webrtcIpProtection: [true, true],
     blockHardwareSensors: [false, true],
     blockBeaconPing: [true, true],
-    clipboardPermissionsGuard: [true, true],
+    clipboardPermissionsGuard: [false, true],
     httpsOnly: [false, true],
     stripTrackingParams: [true, true],
     strictReferrer: [true, true],
