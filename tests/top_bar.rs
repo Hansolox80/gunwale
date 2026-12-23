@@ -136,13 +136,13 @@ fn the_bar_never_keeps_the_address_of_another_tab() {
         r#"{TWO}
         // Tabs are changed and closed with the keyboard while the bar has the focus.
         ADDRESS.focus(); wait(1); same(ADDRESS.selected, A, "the whole address, selected");
-        show(2, B); same(ADDRESS.value, B, "the other tab"); same(ADDRESS.selected, B, "selected again");
+        show(2, B); same([ADDRESS.value, ADDRESS.selected], ["b.example/page", ""], "the other tab, its page has the keyboard");
         show(3, ""); same(ADDRESS.value, "", "a new tab is empty");
         show(4, "about:blank"); same(ADDRESS.value, "", "so is a blank page");
         // Rust asks for the focus of a new tab before it sends the tab.
         show(2, B); mb.focusAddress(); show(5, ""); wait(500); same(ADDRESS.value, "", "new tab, bar focused");
         // The page of the same tab changes after a click on it: the bar keeps its element focused.
-        show(2, B); leave(); show(2, A); same(ADDRESS.value, "a.example", "a link followed on the page");
+        show(2, B); ADDRESS.focus(); wait(1); leave(); show(2, A); same(ADDRESS.value, "a.example", "a link followed on the page");
         wait(500); same(ADDRESS.value, "a.example", "and nothing late brings the old one back");
         enter(); wait(1); same(ADDRESS.value, A, "back in the bar: the full address");
         same(messages("saveDraft"), [], "nobody typed anything");
@@ -156,7 +156,7 @@ fn erased_text_does_not_leak_to_other_tabs() {
         r#"{TWO}
         ADDRESS.focus(); wait(1); erase();
         same(messages("saveDraft"), [{{ cmd: "saveDraft", id: 1, field: "omnibox", text: "" }}], "erased is a draft");
-        show(2, B); same(ADDRESS.value, B, "the other tab shows its own address");
+        show(2, B); same(ADDRESS.value, "b.example/page", "the other tab shows its own address");
         show(3, ""); same(ADDRESS.value, "", "and a new tab nothing");
         show(1, A, {{ omniboxDraft: "" }}); same(ADDRESS.value, "", "still erased on the way back");
         wait(500); same(ADDRESS.value, "", "for as long as it takes");
@@ -171,13 +171,14 @@ fn a_draft_belongs_to_its_tab_and_every_key_is_sent_at_once() {
         ADDRESS.focus(); wait(1); type("rust");
         same(messages("saveDraft").map(function (m) {{ return [m.id, m.text]; }}).pop(), [1, "rust"],
             "Rust has the last character before anything can close the tab");
-        show(2, B); same(ADDRESS.value, B, "not on the other tab");
+        show(2, B); same(ADDRESS.value, "b.example/page", "not on the other tab");
         show(1, A, {{ omniboxDraft: "rust" }}); same(ADDRESS.value, "rust", "back again");
-        type("y"); same(ADDRESS.value, "rusty", "typing goes on at the end");
+        ADDRESS.focus(); wait(1); type("y"); same(ADDRESS.value, "rusty", "typing goes on at the end");
         show(1, A, {{ omniboxDraft: "rust" }}); same(ADDRESS.value, "rusty", "an older snapshot changes nothing");
         leave(); wait(500); same(ADDRESS.value, "rusty", "looking at the page does not lose it");
         // A tab opened again with Ctrl+Shift+T has another id.
         show(9, B, {{ omniboxDraft: "half an add" }}); same(ADDRESS.value, "half an add", "opened again");
+        ADDRESS.focus(); wait(1);
         same(messages("navigate"), [], "nothing opens by itself");
         paste("z".repeat(9000)); same(messages("saveDraft").pop().text.length, 8192, "drafts are bounded");
     "#
@@ -252,4 +253,33 @@ fn the_suggestion_list_follows_the_keyboard() {
         mb.suggestionsClosed(); show(1, A); same(ADDRESS.value, A, "what was chosen stays");
     "#
     ));
+}
+
+#[test]
+fn leaving_the_new_tab_page_shows_the_bar_at_rest_at_once() {
+    run(r#"
+        show(1, ""); ADDRESS.focus(); wait(1);
+        show(2, "https://www.a.example/page");
+        same([ADDRESS.value, ADDRESS.selected], ["a.example/page", ""], "not selected, not the full address");
+        show(1, "", { omniboxDraft: "tea" }); ADDRESS.focus(); wait(300);
+        same([ADDRESS.value, document.activeElement.id], ["tea", "address"], "the new tab keeps the bar");
+    "#);
+}
+
+#[test]
+fn the_new_tab_page_says_when_it_covers_the_window() {
+    run(r#"
+        var shown = function () { return messages("newTabShown").map(function (m) { return m.id; }); };
+        var bar = document.getElementById("top"); bar.offsetHeight = 82;
+        window.innerHeight = 82;
+        show(1, "https://a.example/"); wait(100); same(shown(), [], "a site");
+        show(2, ""); wait(100); same(shown(), [], "the view still has the height of the bar");
+        window.innerHeight = 800; fire(window, "resize"); same(shown(), [], "not drawn yet");
+        wait(40); same(shown(), [2], "drawn");
+        show(2, ""); wait(100); same(shown(), [2], "once");
+        // Gone before it was drawn.
+        window.innerHeight = 82; show(3, ""); show(1, "https://a.example/");
+        window.innerHeight = 800; fire(window, "resize"); wait(100); same(shown(), [2], "another tab is active");
+        same("switching" in document.documentElement.dataset, false, "transitions are back");
+    "#);
 }

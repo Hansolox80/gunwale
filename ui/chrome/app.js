@@ -810,6 +810,8 @@
       cancelTabHover(true);
     }
     var tabChanged = state.activeId !== addressTab;
+    // The page changes at once, and so does the bar.
+    if (tabChanged) root.dataset.switching = "";
     syncAddress();
     renderTabs();
     renderToolbar();
@@ -826,6 +828,23 @@
       // Back where the person was writing.
       if (tabChanged && state.newTab && state.searchDraft && draft === null) window.mbNtp.focusSearch();
     }
+    if (tabChanged) {
+      void els.top.offsetHeight; // applies the new colours before the transitions return
+      delete root.dataset.switching;
+      if (state.newTab) reportNewTab(state.activeId);
+    }
+  }
+
+  // The previous page stays on screen until this one covers the window and is drawn.
+  function reportNewTab(id) {
+    if (state.activeId !== id) return;
+    if (window.innerHeight <= els.top.offsetHeight) {
+      window.addEventListener("resize", function () { reportNewTab(id); }, { once: true });
+      return;
+    }
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { MB.send({ cmd: "newTabShown", id: id }); });
+    });
   }
 
   // ------------------------------------------------------------------
@@ -1445,6 +1464,8 @@
       suggestions = [];
       selected = -1;
       draft = typeof state.omniboxDraft === "string" ? state.omniboxDraft : null;
+      // The page of the tab gets the keyboard, but the news arrives a few frames later.
+      if (!state.newTab) els.address.blur();
     } else if (selected > 0) {
       return; // the arrow keys show a suggestion
     }

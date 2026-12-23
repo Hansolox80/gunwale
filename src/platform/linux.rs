@@ -56,6 +56,8 @@ pub const NATIVE_PERMISSIONS: bool = true;
 /// drawn in the order they were added, so a view can't be raised. The
 /// overlay is recreated instead when a tab view was added after it.
 pub const CAN_RAISE: bool = false;
+/// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
+pub const SHOWS_BEFORE_DRAWING: bool = false;
 /// Ads and trackers are blocked natively (WebKit content filters).
 pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report requests its content filter blocked, so the

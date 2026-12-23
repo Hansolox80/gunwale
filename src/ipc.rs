@@ -333,6 +333,10 @@ pub enum IpcMessage {
         field: DraftField,
         text: Option<String>,
     },
+    /// The New Tab page of tab `id` is drawn, so the page it replaced can go.
+    NewTabShown {
+        id: TabId,
+    },
     /// Arrow keys in the address bar moved the highlighted suggestion.
     SuggestSelect {
         index: i32,
@@ -887,6 +891,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::MoveTab { .. }
                 | M::Suggest { .. }
                 | M::SaveDraft { .. }
+                | M::NewTabShown { .. }
                 | M::SuggestSelect { .. }
                 | M::OpenPanel { .. }
                 | M::ZoomReset
@@ -1293,6 +1298,7 @@ mod tests {
             r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,
             r#"{"cmd":"saveNotes","text":"secret"}"#,
             r#"{"cmd":"saveDraft","id":1,"field":"omnibox","text":"x"}"#,
+            r#"{"cmd":"newTabShown","id":1}"#,
             r#"{"cmd":"setNewTabWallpaper","dataUrl":"data:image/png;base64,AA=="}"#,
             r#"{"cmd":"clearNewTabWallpaper"}"#,
             r#"{"cmd":"reloadWithoutProtections"}"#,

@@ -84,17 +84,55 @@ const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 
+/// Longest time the previous tab stays on screen while the next one is drawn.
+const LEAVING_LIMIT: Duration = Duration::from_millis(250);
+/// From the first answer of a page that was hidden to its first picture: two frames.
+const FIRST_FRAME: Duration = Duration::from_millis(34);
+
 /// Which script result is coming back from a tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptKind {
     Favicon,
     SleepProbe,
+    /// A page that was hidden runs again, see [`Leaving`].
+    Awake,
     Find,
     /// Resources referenced by the page (blocked counter, see
     /// `platform::BLOCK_COUNT_PROBE`).
     BlockProbe,
     /// How many elements the ad-hiding style sheet matched.
     CosmeticHidden,
+}
+
+/// Tabs already replaced by another one but still on screen, oldest (the one the person sees)
+/// first, until the other one is drawn. Without this the empty window would flash in between.
+#[derive(Debug, Default)]
+struct Leaving {
+    tabs: Vec<TabId>,
+    until: Option<Instant>,
+}
+
+impl Leaving {
+    /// `to` replaces `from`; `wait` when it still has to be drawn. Returns the tabs to take away now.
+    fn switch(&mut self, from: Option<TabId>, to: TabId, wait: bool, now: Instant) -> Vec<TabId> {
+        let on_screen = self.tabs.contains(&to);
+        self.tabs.extend(from);
+        self.tabs.retain(|&t| t != to);
+        if on_screen || !wait || self.tabs.is_empty() {
+            return self.take();
+        }
+        self.until.get_or_insert(now + LEAVING_LIMIT);
+        Vec::new()
+    }
+
+    fn hurry(&mut self, until: Instant) {
+        self.until = self.until.map(|t| t.min(until));
+    }
+
+    fn take(&mut self) -> Vec<TabId> {
+        self.until = None;
+        std::mem::take(&mut self.tabs)
+    }
 }
 
 /// Metadata for an HTTP(S) download intercepted natively and queued for the Rust downloader.
@@ -438,6 +476,7 @@ pub struct Browser {
     pending_adblock_update: Option<Instant>,
     overlay: OverlayState,
     find: FindState,
+    leaving: Leaving,
     pending_sleep: HashMap<TabId, PendingSleep>,
     queries: HashMap<Tag, QueryTarget>,
     next_tag: Tag,
@@ -840,6 +879,7 @@ impl Browser {
             pending_adblock_update,
             overlay: OverlayState::default(),
             find: FindState::default(),
+            leaving: Leaving::default(),
             pending_sleep: HashMap::new(),
             queries: HashMap::new(),
             next_tag: 1,
@@ -1082,7 +1122,7 @@ impl Browser {
 
     pub fn relayout(&mut self) {
         let layout = self.layout();
-        self.views.relayout(layout);
+        self.views.relayout(layout, &self.leaving.tabs);
         self.sync_titlebar_metrics();
         self.reposition_overlay();
     }
@@ -1235,26 +1275,28 @@ impl Browser {
             self.views.set_split(None);
             for tid in [sv.primary, sv.secondary] {
                 if tid != act.current {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.put_away(tid);
                 }
             }
         }
-        if let Some(prev) = act.previous
-            && !(stay_in_split && self.tabs.is_in_split(prev))
-        {
-            // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
-            let can_suspend =
-                self.tabs.get(prev).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-            self.views.set_tab_visible(prev, false, can_suspend);
-        }
+        let previous = act
+            .previous
+            .filter(|&prev| self.views.has_view(prev) && !(stay_in_split && self.tabs.is_in_split(prev)));
         let url = self.tabs.get(act.current).map(|t| t.url.clone()).unwrap_or_default();
+        // The next tab shows before the previous one goes, or the window behind them would flash.
+        let mut covered = is_new_tab(&url);
         if self.views.has_view(act.current) {
             self.views.set_tab_visible(act.current, true, false);
+            covered = platform::SHOWS_BEFORE_DRAWING
+                && !stay_in_split
+                && self.views.eval_tab_with_result(act.current, "0", ScriptKind::Awake);
         } else if !is_new_tab(&url) {
             self.create_view(act.current, &url, true);
         }
+        for tid in self.leaving.switch(previous, act.current, covered, Instant::now()) {
+            self.put_away(tid);
+        }
+        self.views.cover_with(&self.leaving.tabs);
         if stay_in_split {
             self.sync_split_views();
         } else {
@@ -1265,6 +1307,24 @@ impl Browser {
             self.focus_address_bar();
         }
         self.mark_changed();
+    }
+
+    /// Take the view of a tab off the screen, for good when the tab was closed.
+    fn put_away(&mut self, id: TabId) {
+        let Some(tab) = self.tabs.get(id) else {
+            self.views.destroy_tab_view(id);
+            return;
+        };
+        // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
+        let can_suspend = !tab.playing_audio && !tab.loading && !is_new_tab(&tab.url);
+        self.views.set_tab_visible(id, false, can_suspend);
+    }
+
+    /// The active tab is on screen: the ones it replaced can go.
+    fn finish_leaving(&mut self) {
+        for id in self.leaving.take() {
+            self.put_away(id);
+        }
     }
 
     fn sync_split_views(&mut self) {
@@ -1435,11 +1495,15 @@ impl Browser {
         maybe_shrink_map(&mut self.recent_download_tabs);
         maybe_shrink_map(&mut self.pending_aborts);
         if let Some(outcome) = self.tabs.close(id, Instant::now()) {
-            self.views.destroy_tab_view(id);
             self.views.set_split(self.tabs.split_view());
             if let Some(act) = outcome.activation {
-                self.apply_activation(act);
-            } else if let Some(sv) = old_split
+                // The closed page goes once the next tab is in its place.
+                self.apply_activation(Activation { previous: Some(id), ..act });
+            } else {
+                self.views.destroy_tab_view(id);
+            }
+            if outcome.activation.is_none()
+                && let Some(sv) = old_split
                 && self.tabs.split_view().is_none()
             {
                 let active = self.tabs.active_id();
@@ -2405,6 +2469,11 @@ impl Browser {
                 let probe = page_scripts::parse_sleep_probe(result);
                 self.finish_sleep(tab, probe);
             }
+            ScriptKind::Awake => {
+                if self.tabs.active_id() == Some(tab) {
+                    self.leaving.hurry(Instant::now() + FIRST_FRAME);
+                }
+            }
             ScriptKind::Favicon => {
                 if !self.storage_policy.allows_favicon_disk_write() {
                     return;
@@ -2833,6 +2902,11 @@ impl Browser {
             }
             IpcMessage::Suggest { text, x, y, width } => self.suggest(text, x, y, width),
             IpcMessage::SaveDraft { id, field, text } => self.tabs.set_draft(id, field, text.as_deref()),
+            IpcMessage::NewTabShown { id } => {
+                if self.tabs.active_id() == Some(id) {
+                    self.finish_leaving();
+                }
+            }
             IpcMessage::SuggestSelect { index } => {
                 self.views.eval_overlay(&format!("window.ov && window.ov.select({index});"));
             }
@@ -4289,6 +4363,14 @@ impl Browser {
             }
         }
 
+        if let Some(until) = self.leaving.until {
+            if now >= until {
+                self.finish_leaving();
+            } else {
+                push_deadline(until);
+            }
+        }
+
         let expired: Vec<TabId> =
             self.pending_sleep.iter().filter(|(_, p)| now >= p.deadline).map(|(&id, _)| id).collect();
         for id in expired {
@@ -4608,6 +4690,37 @@ fn page_cap(page: InternalPage) -> Option<Capability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_previous_tab_leaves_when_the_next_one_is_drawn() {
+        let now = Instant::now();
+        let later = now + Duration::from_millis(100);
+        let mut l = Leaving::default();
+        // Nothing to wait for: it goes at once.
+        assert_eq!(l.switch(Some(1), 2, false, now), [1]);
+        assert_eq!((l.until, l.switch(None, 3, true, now)), (None, vec![]));
+        assert_eq!(l.until, None, "nothing on screen, nothing to wait for");
+
+        // Held until the next tab is ready, however fast the person goes through the tabs.
+        assert!(l.switch(Some(1), 2, true, now).is_empty());
+        assert!(l.switch(Some(2), 3, true, later).is_empty());
+        assert_eq!((l.tabs.as_slice(), l.until), ([1, 2].as_slice(), Some(now + LEAVING_LIMIT)));
+        l.hurry(later);
+        assert_eq!(l.until, Some(later));
+        l.hurry(now + LEAVING_LIMIT * 2);
+        assert_eq!(l.until, Some(later), "never longer");
+        assert_eq!((l.take(), l.until), (vec![1, 2], None));
+        l.hurry(later);
+        assert_eq!(l.until, None);
+
+        // Back to the tab still on screen: only the others go.
+        assert!(l.switch(Some(1), 2, true, now).is_empty());
+        assert_eq!(l.switch(Some(2), 1, true, later), [2]);
+        assert_eq!((l.tabs.len(), l.until), (0, None));
+        // On to a tab that needs no wait.
+        assert!(l.switch(Some(1), 2, true, now).is_empty());
+        assert_eq!(l.switch(None, 3, false, later), [1]);
+    }
 
     #[test]
     fn images_can_be_copied_and_so_can_their_address() {

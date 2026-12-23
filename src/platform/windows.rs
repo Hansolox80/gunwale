@@ -94,6 +94,8 @@ pub const NATIVE_DOWNLOADS: bool = true;
 pub const NATIVE_PERMISSIONS: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
+/// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
+pub const SHOWS_BEFORE_DRAWING: bool = true;
 pub const VIEW_SOURCE: bool = true;
 /// Ads and trackers are blocked in `WebResourceRequested`.
 pub const CONTENT_BLOCKING: bool = true;

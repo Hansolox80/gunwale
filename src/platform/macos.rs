@@ -48,6 +48,8 @@ pub const NATIVE_PERMISSIONS: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;
+/// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
+pub const SHOWS_BEFORE_DRAWING: bool = false;
 /// WKWebView cannot open `view-source:` addresses.
 pub const VIEW_SOURCE: bool = false;
 /// Ads and trackers are blocked natively through `WKContentRuleListStore`.

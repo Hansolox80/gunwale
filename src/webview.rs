@@ -657,6 +657,13 @@ impl Views {
         }
     }
 
+    /// Keep `ids` over the other tabs, the first one on top.
+    pub fn cover_with(&self, ids: &[TabId]) {
+        for t in ids.iter().rev().filter_map(|id| self.tabs.get(id)) {
+            platform::raise(&t.view);
+        }
+    }
+
     pub fn focus_tab(&self, id: TabId) {
         if let Some(t) = self.tabs.get(&id) {
             platform::focus_view(&t.view);
@@ -733,7 +740,8 @@ impl Views {
     }
 
     /// Recompute every bound after a resize, DPI change or layout switch.
-    pub fn relayout(&mut self, layout: Layout) {
+    /// `leaving` tabs keep their place: they are on screen only until the active one is drawn.
+    pub fn relayout(&mut self, layout: Layout, leaving: &[TabId]) {
         if let Err(e) = self.chrome.set_bounds(chrome_rect(&self.window, layout)) {
             tracing::warn!("chrome set_bounds failed: {e}");
         }
@@ -759,7 +767,7 @@ impl Views {
                 }
             }
         } else {
-            for (id, t) in &self.tabs {
+            for (id, t) in self.tabs.iter().filter(|(id, _)| !leaving.contains(id)) {
                 if let Err(e) = t.view.set_bounds(rect) {
                     tracing::warn!("set_bounds failed for tab {id}: {e}");
                 }
