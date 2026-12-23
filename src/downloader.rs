@@ -373,6 +373,26 @@ fn parse_content_range_total(header_val: &str) -> Option<u64> {
     trimmed.parse::<u64>().ok()
 }
 
+/// First byte and file size (when known) of the part a `206` answer carries.
+fn parse_content_range(header_val: &str) -> Option<(u64, Option<u64>)> {
+    let range = header_val.trim().strip_prefix("bytes")?;
+    let start = range.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, parse_content_range_total(range)))
+}
+
+/// Whether a `206` answer starts at `offset` of the file being downloaded.
+/// Anything else (a cache that returns another part, a file replaced by one of
+/// another size, no `Content-Range` at all) would corrupt the file in silence.
+fn continues_at(res: &ureq::http::Response<ureq::Body>, offset: u64, total: Option<u64>) -> bool {
+    res.headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range)
+        .is_some_and(|(start, size)| {
+            start == offset && size.is_none_or(|size| total.is_none_or(|total| size == total))
+        })
+}
+
 fn probe_server(agent: &ureq::Agent, req: &DownloadRequest) -> ProbeInfo {
     let mut info = ProbeInfo { final_url: req.url.clone(), total: None, supports_range: false };
     let mut head_ok = false;
@@ -404,7 +424,7 @@ fn probe_server(agent: &ureq::Agent, req: &DownloadRequest) -> ProbeInfo {
             let status = res.status().as_u16();
             if status == 206 {
                 info.final_url = final_url;
-                info.supports_range = true;
+                info.supports_range = continues_at(&res, 0, None);
                 if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok())
                     && let Some(total) = parse_content_range_total(cr)
                 {
@@ -531,6 +551,7 @@ struct ActiveSlice {
 struct WorkPool {
     queue: Vec<(u64, u64)>,
     active: Vec<ActiveSlice>,
+    total: u64,
     fallback_to_single: bool,
     fatal_error: Option<String>,
 }
@@ -554,7 +575,7 @@ impl WorkPool {
         // Pop from the back so worker 0 starts at offset 0.
         queue.reverse();
         let active = vec![ActiveSlice { cursor: 0, end: 0, active: false }; num_workers];
-        Self { queue, active, fallback_to_single: false, fatal_error: None }
+        Self { queue, active, total, fallback_to_single: false, fatal_error: None }
     }
 
     /// Pop the next slice or dynamically steal the upper half of the largest
@@ -1021,6 +1042,13 @@ fn multipart_worker(
                 return;
             }
 
+            if let Ok(mut p) = pool.lock()
+                && !continues_at(&res, cursor, Some(p.total))
+            {
+                p.fallback_to_single = true;
+                return;
+            }
+
             let mut reader = res.body_mut().as_reader();
             let mut paused_mid_stream = false;
             let mut io_failed = false;
@@ -1197,6 +1225,15 @@ fn run_single_stream(
                 total = Some(cl);
             }
         } else if resuming && status == 206 {
+            if !continues_at(&res, received, total) {
+                // Not the part we are missing: start over, without asking for parts.
+                supports_range = false;
+                received = 0;
+                if let Err(e) = file.set_len(0) {
+                    return SingleOutcome::Failed(format!("truncate part file: {e}"), total);
+                }
+                continue;
+            }
             if let Some(cr) = res.headers().get("content-range").and_then(|v| v.to_str().ok())
                 && let Some(t) = parse_content_range_total(cr)
             {
@@ -1516,6 +1553,78 @@ mod tests {
             speedup >= 2.2,
             "expected >= 2.2x speedup from 4-part download, got {speedup:.2}x (single={single_dur:?}, multi={multi_dur:?})"
         );
+    }
+
+    /// A server whose `206` answers always carry the first bytes of the file,
+    /// whatever part was asked for. With `cut`, the first plain answer stops
+    /// halfway, so the client has to ask for the rest.
+    fn start_wrong_range_server(payload: Arc<Vec<u8>>, cut: bool) -> TestServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let cut = Arc::new(AtomicBool::new(cut));
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { continue };
+                let data = Arc::clone(&payload);
+                let cut = Arc::clone(&cut);
+                std::thread::spawn(move || {
+                    let Ok(cloned) = stream.try_clone() else { return };
+                    let mut lines = BufReader::new(cloned).lines().map_while(Result::ok);
+                    let head = lines.next().unwrap_or_default().starts_with("HEAD");
+                    let asked = lines.take_while(|l| !l.is_empty()).find_map(|l| {
+                        let (start, end) = l.to_ascii_lowercase().strip_prefix("range: bytes=")?.split_once('-').map(
+                            |(s, e)| (s.parse::<usize>().unwrap_or(0), e.parse::<usize>().unwrap_or(usize::MAX)),
+                        )?;
+                        Some(end.min(data.len() - 1) - start + 1)
+                    });
+                    let total = data.len();
+                    let (status, body) = match asked {
+                        Some(len) => (format!("206 Partial Content\r\nContent-Range: bytes 0-{}/{total}", len - 1), len),
+                        None => ("200 OK".to_string(), total),
+                    };
+                    let header =
+                        format!("HTTP/1.1 {status}\r\nContent-Length: {body}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(header.as_bytes());
+                    if !head {
+                        let sent = if asked.is_none() && cut.swap(false, Ordering::SeqCst) { body / 2 } else { body };
+                        let _ = stream.write_all(&data[..sent]);
+                    }
+                });
+            }
+        });
+        TestServer { addr, stop }
+    }
+
+    #[test]
+    fn a_part_from_the_wrong_place_never_reaches_the_file() {
+        let payload = Arc::new(deterministic_payload(512 * 1024));
+        let dir = tempfile::tempdir().unwrap();
+        // In parts, and in one stream that has to be resumed.
+        for accelerated in [true, false] {
+            let server = start_wrong_range_server(Arc::clone(&payload), !accelerated);
+            let dest = dir.path().join(format!("file-{accelerated}.bin"));
+            let url = format!("http://{}/file.bin", server.addr);
+            let mut req = DownloadRequest::new(11, url, dest.clone(), accelerated, DownloadAccelConnections::Four);
+            req.min_multipart_bytes = 64 * 1024;
+            run_blocking(req, DownloadControl::new(), |_| {});
+            let bytes = fs::read(&dest).expect("the download finishes");
+            assert!(bytes == *payload, "corrupted file (in parts: {accelerated}, {} bytes)", bytes.len());
+        }
+    }
+
+    #[test]
+    fn content_range_is_read_whole() {
+        assert_eq!(parse_content_range("bytes 100-199/1000"), Some((100, Some(1000))));
+        assert_eq!(parse_content_range("bytes 0-0/*"), Some((0, None)));
+        assert_eq!(parse_content_range("bytes */1000"), None);
+        assert_eq!(parse_content_range("items 0-1/2"), None);
+        assert_eq!(parse_content_range(""), None);
     }
 
     #[test]
