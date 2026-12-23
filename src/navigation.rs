@@ -4,6 +4,7 @@
 //! Everything here is pure and covered by unit tests.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -61,6 +62,36 @@ pub enum Security {
     Insecure,
     Internal,
     None,
+}
+
+/// How long the page asked for with Back or Forward may take to answer.
+const HISTORY_MOVE_LIMIT: Duration = Duration::from_secs(20);
+
+/// Tells a page shown again with Back or Forward, which is not a new visit,
+/// from a page opened by any other means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryMove {
+    Asked { back: bool, at: Instant },
+    /// The page the move asked for is loading.
+    Loading,
+}
+
+impl HistoryMove {
+    pub fn back() -> Self {
+        Self::Asked { back: true, at: Instant::now() }
+    }
+
+    pub fn forward() -> Self {
+        Self::Asked { back: false, at: Instant::now() }
+    }
+
+    /// The tab started to show a page: is it the one the move asked for? Moves
+    /// inside one page load nothing, so the page may come from a later click,
+    /// which leaves nothing to go forward to.
+    pub fn page_started(self, can_go_forward: bool) -> Option<Self> {
+        let Self::Asked { back, at } = self else { return None };
+        (at.elapsed() < HISTORY_MOVE_LIMIT && (can_go_forward || !back)).then_some(Self::Loading)
+    }
 }
 
 /// Resolve omnibox input. Returns `None` for empty input.
@@ -247,6 +278,19 @@ mod tests {
 
     fn url(input: &str) -> Option<String> {
         normalize_url(input)
+    }
+
+    #[test]
+    fn only_the_page_a_history_move_asked_for_is_a_revisit() {
+        assert_eq!(HistoryMove::back().page_started(true), Some(HistoryMove::Loading));
+        assert_eq!(HistoryMove::forward().page_started(false), Some(HistoryMove::Loading));
+        // Going back inside the page and then following a link: a new page.
+        assert_eq!(HistoryMove::back().page_started(false), None);
+        // Another page took over before the first one finished.
+        assert_eq!(HistoryMove::Loading.page_started(true), None);
+        if let Some(at) = Instant::now().checked_sub(HISTORY_MOVE_LIMIT) {
+            assert_eq!(HistoryMove::Asked { back: false, at }.page_started(true), None);
+        }
     }
 
     #[test]

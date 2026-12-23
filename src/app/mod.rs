@@ -51,7 +51,7 @@ use crate::memory::{self, SleepAfter};
 use crate::migration::{
     AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
 };
-use crate::navigation::{self, OmniboxTarget, SearchEngine};
+use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, SleepProbe};
 use crate::platform::{
     self, DownloadHooks, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics, WebContextMenuInfo,
@@ -359,6 +359,8 @@ pub struct Browser {
     replaced_loads: HashSet<TabId>,
     /// Tabs whose web view has not shown any page yet.
     blank_views: HashSet<TabId>,
+    /// Tabs that went back or forward: the page they load is not a new visit.
+    history_moves: HashMap<TabId, HistoryMove>,
     downloads: Rc<RefCell<Downloads>>,
     download_folder: Rc<RefCell<String>>,
     ask_before_download: Rc<std::cell::Cell<bool>>,
@@ -786,6 +788,7 @@ impl Browser {
             tab_errors: HashMap::new(),
             replaced_loads: HashSet::new(),
             blank_views: HashSet::new(),
+            history_moves: HashMap::new(),
             downloads,
             download_folder,
             ask_before_download,
@@ -1414,6 +1417,7 @@ impl Browser {
         self.tab_errors.remove(&id);
         self.replaced_loads.remove(&id);
         self.blank_views.remove(&id);
+        self.history_moves.remove(&id);
         self.tab_has_saved_passwords.remove(&id);
         self.recent_download_tabs.remove(&id);
         self.pending_aborts.remove(&id);
@@ -1580,6 +1584,7 @@ impl Browser {
         };
         self.pending_aborts.remove(&id);
         maybe_shrink_map(&mut self.pending_aborts);
+        self.history_moves.remove(&id);
         if let Some(orig) = upgraded_from {
             self.stats.record_https_upgrade();
             self.https_upgraded.insert(id, (orig, display_url.to_string()));
@@ -1705,12 +1710,14 @@ impl Browser {
         let is_web_view = self.views.kind(id) == Some(ViewKind::Web);
         let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_back().unwrap_or(false));
         if view_can {
+            self.history_moves.insert(id, HistoryMove::back());
             self.with_active_view(|v| v.go_back());
             return;
         }
         let back = self.tabs.get_mut(id).and_then(|t| t.pop_back());
         if let Some(url) = back {
             self.load_in_tab_inner(Some(id), &url, false);
+            self.history_moves.insert(id, HistoryMove::back());
             self.chrome_dirty = true;
         }
     }
@@ -1720,12 +1727,14 @@ impl Browser {
         let is_web_view = self.views.kind(id) == Some(ViewKind::Web);
         let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_forward().unwrap_or(false));
         if view_can {
+            self.history_moves.insert(id, HistoryMove::forward());
             self.with_active_view(|v| v.go_forward());
             return;
         }
         let next = self.tabs.get_mut(id).and_then(|t| t.pop_forward());
         if let Some(url) = next {
             self.load_in_tab_inner(Some(id), &url, false);
+            self.history_moves.insert(id, HistoryMove::forward());
             self.chrome_dirty = true;
         }
     }
@@ -2036,6 +2045,16 @@ impl Browser {
             let forward = view.can_go_forward().unwrap_or(false);
             self.tabs.set_history(tab, back, forward);
         }
+        // The end of the page that was left can still arrive: it says nothing about the move.
+        let new_visit = self.history_moves.get(&tab) != Some(&HistoryMove::Loading);
+        if !finished || !new_visit {
+            let can_go_forward =
+                self.tabs.get(tab).is_some_and(|t| t.can_go_forward || !t.forward_stack.is_empty());
+            let asked = self.history_moves.remove(&tab);
+            if let Some(loading) = asked.filter(|_| !finished).and_then(|m| m.page_started(can_go_forward)) {
+                self.history_moves.insert(tab, loading);
+            }
+        }
         if !finished {
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
@@ -2056,7 +2075,9 @@ impl Browser {
                 if url.starts_with("https://") {
                     self.https_upgraded.remove(&tab);
                 }
-                self.stats.record_page_visit(&url);
+                if new_visit {
+                    self.stats.record_page_visit(&url);
+                }
                 self.probe_blocked(tab);
                 // Domain-specific lightweight cosmetic element hiding (pure CSS, zero scripts).
                 // Counted by the elements it hides, not by the rules sent.
@@ -2064,7 +2085,7 @@ impl Browser {
                     let js = page_scripts::cosmetic_hide(&css);
                     self.views.eval_tab_with_result(tab, &js, ScriptKind::CosmeticHidden);
                 }
-                if self.storage_policy.allows_history_write() {
+                if new_visit && self.storage_policy.allows_history_write() {
                     self.storage.send(Job::RecordVisit { url: url.clone(), title });
                 }
                 if self.storage_policy.allows_favicon_disk_write() {
