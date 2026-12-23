@@ -173,7 +173,8 @@ mod tests {
     /// Every rule of the list, at every depth around it, against the crate.
     #[test]
     fn agrees_with_the_full_public_suffix_list() {
-        let rules = include_str!("../filters/public_suffixes.txt");
+        // Windows checkouts may use CRLF line endings.
+        let rules = include_str!("../filters/public_suffixes.txt").replace("\r\n", "\n");
         let mut checked = 0;
         for rule in rules.lines().filter(|l| !l.is_empty() && !l.starts_with("//")) {
             let base = rule.trim_start_matches('!').trim_start_matches("*.");
