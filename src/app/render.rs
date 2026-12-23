@@ -91,6 +91,9 @@ struct ChromeState<'a> {
     tabs: Vec<TabInfo<'a>>,
     active_id: Option<TabId>,
     url: &'a str,
+    /// What was left half-written in the active tab.
+    omnibox_draft: Option<&'a str>,
+    search_draft: Option<&'a str>,
     security: Security,
     loading: bool,
     can_go_back: bool,
@@ -241,6 +244,8 @@ impl Browser {
                 .collect(),
             active_id: self.tabs.active_id(),
             url: cut(url, navigation::SHOWN_URL_LIMIT),
+            omnibox_draft: active.and_then(|t| t.omnibox_draft.as_deref()),
+            search_draft: active.and_then(|t| t.search_draft.as_deref()),
             security: match self.tabs.active_id() {
                 // Nothing was loaded from the address, so there is no secure connection.
                 Some(id) if self.tab_errors.contains_key(&id) => Security::Insecure,

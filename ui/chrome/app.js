@@ -102,8 +102,11 @@
   // Address bar suggestions (list owned by Rust, highlighted index here).
   var suggestions = [];
   var selected = -1;
-  var typed = "";
   var blurTimer = null;
+  // The tab the address bar shows, and what was typed there and not opened yet (null: nothing,
+  // so the bar shows the tab's address). Rust keeps the drafts of the other tabs.
+  var addressTab = null;
+  var draft = null;
 
   var ICON_INTERNAL_LOGO = '<span class="internal-logo ship-mark small" aria-hidden="true"></span>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
@@ -503,10 +506,6 @@
       els.sidePanelBtn.setAttribute("aria-pressed", sidePressed);
     }
 
-    if (document.activeElement !== els.address) {
-      var addrVal = addressText(state.url, false);
-      if (els.address.value !== addrVal) els.address.value = addrVal;
-    }
     var secState = state.newTab ? "none" : state.security;
     if (els.security.dataset.state !== secState) {
       els.security.dataset.state = secState;
@@ -611,7 +610,7 @@
   // The New Tab page shows an empty address bar with the placeholder.
   // When unfocused and showFullUrl is false, display clean host + path for http(s).
   function addressText(url, focused) {
-    if (!url) return "";
+    if (!url || url === "about:blank") return "";
     if (MB.isInternal(url) && /:\/\/newtab\/?$/.test(url)) return "";
     var showFull = !!(focused || (state && state.appearance && state.appearance.showFullUrl));
     if (showFull) return url;
@@ -757,7 +756,6 @@
   }
 
   function update(next) {
-    var wasNtp = state && !!state.newTab;
     state = next;
     MB.applyAppearance(state.appearance);
     var root = document.documentElement;
@@ -810,6 +808,8 @@
     if (!a.hoverCard || !a.hoverCard.enabled) {
       cancelTabHover(true);
     }
+    var tabChanged = state.activeId !== addressTab;
+    syncAddress();
     renderTabs();
     renderToolbar();
     renderBookmarksBar();
@@ -820,9 +820,10 @@
       revealActiveTab();
     }
     scheduleTitlebarMetrics();
-    if (window.mbNtp) window.mbNtp.render(state.newTab || null);
-    if (!!state.newTab !== wasNtp && document.activeElement === els.address && !state.newTab) {
-      els.address.value = addressText(state.url, true);
+    if (window.mbNtp) {
+      window.mbNtp.render(state.newTab || null, state.activeId, state.searchDraft);
+      // Back where the person was writing.
+      if (tabChanged && state.newTab && state.searchDraft && draft === null) window.mbNtp.focusSearch();
     }
   }
 
@@ -1421,9 +1422,41 @@
   // Nobody searches history for this much text: the list just closes.
   var SUGGEST_LIMIT = 1024;
 
+  // The bar keeps its focused element while a page or another window has the keyboard.
+  function hasKeyboard() {
+    return document.hasFocus() && document.activeElement === els.address;
+  }
+
+  // Sent with every change, so nothing is lost when the tab closes right after the last key.
+  function setDraft(text) {
+    if (text === "" && !addressText(state && state.url, true)) text = null;
+    if (text === null && draft === null) return;
+    draft = text;
+    if (addressTab !== null) MB.sendDraft(addressTab, "omnibox", text);
+  }
+
+  // The bar shows the draft of the active tab, or its address: never anything of another tab.
+  function syncAddress() {
+    if (!state) return;
+    if (state.activeId !== addressTab) {
+      addressTab = state.activeId;
+      clearTimeout(suggestTimer);
+      suggestions = [];
+      selected = -1;
+      draft = typeof state.omniboxDraft === "string" ? state.omniboxDraft : null;
+    } else if (selected > 0) {
+      return; // the arrow keys show a suggestion
+    }
+    var text = draft !== null ? draft : addressText(state.url, hasKeyboard());
+    if (els.address.value === text) return;
+    els.address.value = text;
+    if (!hasKeyboard()) return;
+    if (draft === null) els.address.select();
+    else els.address.setSelectionRange(text.length, text.length);
+  }
+
   function requestSuggestions() {
     var text = els.address.value;
-    typed = text;
     if (text.length > SUGGEST_LIMIT) text = "";
     var r = els.omnibox.getBoundingClientRect();
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width });
@@ -1431,6 +1464,7 @@
 
   function onAddressInput() {
     clearTimeout(suggestTimer);
+    setDraft(els.address.value);
     if (!els.address.value.trim()) {
       requestSuggestions();
       return;
@@ -1448,7 +1482,7 @@
   function moveSelection(delta) {
     if (!suggestions.length) return false;
     selected = (selected + delta + suggestions.length) % suggestions.length;
-    els.address.value = selected <= 0 ? typed : suggestions[selected].url;
+    els.address.value = selected <= 0 ? draft || "" : suggestions[selected].url;
     MB.send({ cmd: "suggestSelect", index: selected });
     return true;
   }
@@ -1461,6 +1495,7 @@
     suggestions = [];
     selected = -1;
     if (!input) return;
+    setDraft(null);
     MB.send({ cmd: "navigate", input: input });
     els.address.blur();
   });
@@ -1469,9 +1504,10 @@
 
   els.address.addEventListener("focus", function () {
     clearTimeout(blurTimer);
+    if (draft !== null) return;
     if (state) els.address.value = addressText(state.url, true);
     // Select everything on focus, like every other browser.
-    setTimeout(function () { els.address.select(); }, 0);
+    setTimeout(function () { if (draft === null) els.address.select(); }, 0);
   });
 
   els.address.addEventListener("keydown", function (e) {
@@ -1483,10 +1519,11 @@
       e.preventDefault();
       clearTimeout(suggestTimer);
       if (suggestions.length) {
-        els.address.value = typed;
+        els.address.value = draft || "";
         closeSuggestions();
         return;
       }
+      setDraft(null);
       els.address.value = state ? addressText(state.url, false) : "";
       els.address.blur();
       MB.send({ cmd: "focusPage" });
@@ -1498,10 +1535,9 @@
     clearTimeout(suggestTimer);
     clearTimeout(blurTimer);
     blurTimer = setTimeout(function () {
-      if (document.activeElement !== els.address) {
-        closeSuggestions();
-        if (state) els.address.value = addressText(state.url, false);
-      }
+      if (hasKeyboard()) return;
+      closeSuggestions();
+      syncAddress();
     }, 220);
   });
 
@@ -1600,9 +1636,22 @@
       if (state) update(state);
     },
     focusAddress: function () {
-      if (state) els.address.value = addressText(state.url, true);
       els.address.focus();
+      syncAddress();
       els.address.select();
+    },
+    // The tab went to another page. Unless the person asked for it, what they are typing stays.
+    dropDraft: function (id, commanded) {
+      if (id !== addressTab) return;
+      if (window.mbNtp) window.mbNtp.dropSearch();
+      if (draft === null) return;
+      if (!commanded && hasKeyboard()) {
+        MB.sendDraft(id, "omnibox", draft);
+        return;
+      }
+      draft = null;
+      closeSuggestions();
+      syncAddress();
     },
     blurAddress: function () {
       clearTimeout(suggestTimer);
@@ -1616,6 +1665,7 @@
       selected = suggestions.length ? 0 : -1;
     },
     suggestionsClosed: function () {
+      if (selected > 0) setDraft(els.address.value); // what the bar shows is what Enter opens
       suggestions = [];
       selected = -1;
     },

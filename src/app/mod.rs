@@ -1211,6 +1211,9 @@ impl Browser {
             self.blank_views.insert(id);
         }
         self.tabs.set_loading(id, true);
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.load_pending = true;
+        }
         self.apply_site_zoom(id, url, true);
         if self.tabs.get(id).is_some_and(|t| t.muted) {
             self.views.set_muted(id, true);
@@ -1604,6 +1607,9 @@ impl Browser {
         if record_history && let Some(t) = self.tabs.get_mut(id) {
             t.push_history(&old_url, display_url);
         }
+        if display_url != old_url {
+            self.drop_drafts(id, true);
+        }
         self.tabs.set_url(id, display_url);
         // Same internal page, other `#section`: no title event will follow.
         let same_internal_page =
@@ -1632,6 +1638,7 @@ impl Browser {
             self.views.focus_tab(id);
             if let Some(t) = self.tabs.get_mut(id) {
                 t.update_nav_flags(false, false);
+                t.load_pending = true;
             }
         } else {
             // New view: different kind, per-site exception change, or no view yet (New Tab / asleep).
@@ -1713,6 +1720,7 @@ impl Browser {
         let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_back().unwrap_or(false));
         if view_can {
             self.history_moves.insert(id, HistoryMove::back());
+            self.drop_drafts(id, true);
             self.with_active_view(|v| v.go_back());
             return;
         }
@@ -1730,6 +1738,7 @@ impl Browser {
         let view_can = is_web_view && self.views.view(id).is_some_and(|v| v.can_go_forward().unwrap_or(false));
         if view_can {
             self.history_moves.insert(id, HistoryMove::forward());
+            self.drop_drafts(id, true);
             self.with_active_view(|v| v.go_forward());
             return;
         }
@@ -1902,7 +1911,18 @@ impl Browser {
     }
 
     /// The page in the tab is at `url` now: its icon must be that site's too.
+    /// The tab goes to another page, so nothing typed there is waiting any more. Unless it was
+    /// a command of the person (`commanded`), the top bar keeps an address being typed right now.
+    fn drop_drafts(&mut self, id: TabId, commanded: bool) {
+        if self.tabs.clear_drafts(id) && self.tabs.active_id() == Some(id) {
+            self.views.eval_chrome(&format!("window.mb && window.mb.dropDraft({id}, {commanded});"));
+        }
+    }
+
     fn show_address(&mut self, id: TabId, url: &str) {
+        if self.tabs.get(id).is_some_and(|t| t.url != url && !t.load_pending) {
+            self.drop_drafts(id, false);
+        }
         let origin_changed = self.tabs.get(id).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(url));
         self.tabs.set_url(id, url);
         if origin_changed {
@@ -2040,6 +2060,9 @@ impl Browser {
             self.show_address(tab, &display);
             if !finished {
                 self.blank_views.remove(&tab);
+                if let Some(t) = self.tabs.get_mut(tab) {
+                    t.load_pending = false;
+                }
             }
         }
         if let Some(view) = self.views.view(tab) {
@@ -2809,6 +2832,7 @@ impl Browser {
                 }
             }
             IpcMessage::Suggest { text, x, y, width } => self.suggest(text, x, y, width),
+            IpcMessage::SaveDraft { id, field, text } => self.tabs.set_draft(id, field, text.as_deref()),
             IpcMessage::SuggestSelect { index } => {
                 self.views.eval_overlay(&format!("window.ov && window.ov.select({index});"));
             }
@@ -2830,6 +2854,9 @@ impl Browser {
                 }
                 let tab = source_tab.or(self.tabs.active_id());
                 let current = tab.and_then(|id| self.tabs.get(id)).map(|t| t.url.clone()).unwrap_or_default();
+                if from_chrome_ui && let Some(id) = tab {
+                    self.drop_drafts(id, true);
+                }
                 self.navigate(tab, navigation::whole_address(&input, &current));
                 if from_chrome_ui && let Some(id) = self.tabs.active_id() {
                     self.views.focus_tab(id);

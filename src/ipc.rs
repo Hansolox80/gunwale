@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, NewTabPrefs, QuickLink};
 use crate::migration::{DuplicatePolicy, HistoryRange};
 use crate::protocol::{self, InternalPage};
-use crate::tabs::{SplitOrientation, TabGroupColor, TabGroupId, TabId};
+use crate::tabs::{DraftField, SplitOrientation, TabGroupColor, TabGroupId, TabId};
 use crate::updater::UpdateChannel;
 use crate::userscripts::UserScriptRule;
 use crate::vault::{ContactProfile, DocumentEntry, PasswordEntry, PaymentMethod};
@@ -326,6 +326,12 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
         width: f64,
+    },
+    /// What is being typed in tab `id`, sent with every change; `None` when it was given up.
+    SaveDraft {
+        id: TabId,
+        field: DraftField,
+        text: Option<String>,
     },
     /// Arrow keys in the address bar moved the highlighted suggestion.
     SuggestSelect {
@@ -880,6 +886,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::FocusPage
                 | M::MoveTab { .. }
                 | M::Suggest { .. }
+                | M::SaveDraft { .. }
                 | M::SuggestSelect { .. }
                 | M::OpenPanel { .. }
                 | M::ZoomReset
@@ -1285,6 +1292,7 @@ mod tests {
             r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":140}"#,
             r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,
             r#"{"cmd":"saveNotes","text":"secret"}"#,
+            r#"{"cmd":"saveDraft","id":1,"field":"omnibox","text":"x"}"#,
             r#"{"cmd":"setNewTabWallpaper","dataUrl":"data:image/png;base64,AA=="}"#,
             r#"{"cmd":"clearNewTabWallpaper"}"#,
             r#"{"cmd":"reloadWithoutProtections"}"#,
@@ -1306,6 +1314,8 @@ mod tests {
             assert!(authorize(Capability::Web, &with_token, Some("t")).is_err(), "{with_token}");
         }
         assert!(authorize(Capability::Chrome, r#"{"cmd":"windowMinimize"}"#, None).is_ok());
+        assert!(authorize(Capability::Chrome, r#"{"cmd":"saveDraft","id":1,"field":"search","text":null}"#, None).is_ok());
+        assert!(authorize(Capability::Overlay, r#"{"cmd":"saveDraft","id":1,"field":"search","text":null}"#, None).is_err());
         assert!(authorize(Capability::Settings, r#"{"cmd":"windowClose"}"#, None).is_err());
         assert!(authorize(Capability::Welcome, r#"{"cmd":"completeOnboarding"}"#, None).is_ok());
         assert!(authorize(Capability::Welcome, r#"{"cmd":"factoryReset","confirm":"RESET"}"#, None).is_err());

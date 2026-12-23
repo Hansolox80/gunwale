@@ -480,6 +480,11 @@
     return text.slice(0, last >= 0xd800 && last < 0xdc00 ? limit - 1 : limit); // never half an emoji
   }
 
+  // Rust keeps up to 8 KB of an unfinished text for each tab (`tabs::DRAFT_LIMIT`).
+  function sendDraft(tab, field, text) {
+    send({ cmd: "saveDraft", id: tab, field: field, text: text === null ? null : cutText(text, 8192) });
+  }
+
   document.addEventListener("focusin", function (e) {
     var limit = pasteLimit(e.target);
     if (limit && e.target.maxLength !== limit) e.target.maxLength = limit;
@@ -533,6 +538,7 @@
     applyI18n: applyI18n,
     setLocale: setLocale,
     send: send,
+    sendDraft: sendDraft,
     applyAppearance: applyAppearance,
     syncRange: syncRange,
     initRanges: initRanges,

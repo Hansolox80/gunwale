@@ -124,3 +124,104 @@ fn the_login_detector_never_copies_huge_values() {
     "#
     ));
 }
+
+const TWO: &str = r#"
+    var A = "https://a.example/", B = "https://b.example/page";
+    show(1, A); same(ADDRESS.value, "a.example", "the first tab");
+"#;
+
+#[test]
+fn the_bar_never_keeps_the_address_of_another_tab() {
+    run(&format!(
+        r#"{TWO}
+        // Tabs are changed and closed with the keyboard while the bar has the focus.
+        ADDRESS.focus(); wait(1); same(ADDRESS.selected, A, "the whole address, selected");
+        show(2, B); same(ADDRESS.value, B, "the other tab"); same(ADDRESS.selected, B, "selected again");
+        show(3, ""); same(ADDRESS.value, "", "a new tab is empty");
+        show(4, "about:blank"); same(ADDRESS.value, "", "so is a blank page");
+        // Rust asks for the focus of a new tab before it sends the tab.
+        show(2, B); mb.focusAddress(); show(5, ""); wait(500); same(ADDRESS.value, "", "new tab, bar focused");
+        // The page of the same tab changes after a click on it: the bar keeps its element focused.
+        show(2, B); leave(); show(2, A); same(ADDRESS.value, "a.example", "a link followed on the page");
+        wait(500); same(ADDRESS.value, "a.example", "and nothing late brings the old one back");
+        enter(); wait(1); same(ADDRESS.value, A, "back in the bar: the full address");
+        same(messages("saveDraft"), [], "nobody typed anything");
+    "#
+    ));
+}
+
+#[test]
+fn erased_text_does_not_leak_to_other_tabs() {
+    run(&format!(
+        r#"{TWO}
+        ADDRESS.focus(); wait(1); erase();
+        same(messages("saveDraft"), [{{ cmd: "saveDraft", id: 1, field: "omnibox", text: "" }}], "erased is a draft");
+        show(2, B); same(ADDRESS.value, B, "the other tab shows its own address");
+        show(3, ""); same(ADDRESS.value, "", "and a new tab nothing");
+        show(1, A, {{ omniboxDraft: "" }}); same(ADDRESS.value, "", "still erased on the way back");
+        wait(500); same(ADDRESS.value, "", "for as long as it takes");
+    "#
+    ));
+}
+
+#[test]
+fn a_draft_belongs_to_its_tab_and_every_key_is_sent_at_once() {
+    run(&format!(
+        r#"{TWO}
+        ADDRESS.focus(); wait(1); type("rust");
+        same(messages("saveDraft").map(function (m) {{ return [m.id, m.text]; }}).pop(), [1, "rust"],
+            "Rust has the last character before anything can close the tab");
+        show(2, B); same(ADDRESS.value, B, "not on the other tab");
+        show(1, A, {{ omniboxDraft: "rust" }}); same(ADDRESS.value, "rust", "back again");
+        type("y"); same(ADDRESS.value, "rusty", "typing goes on at the end");
+        show(1, A, {{ omniboxDraft: "rust" }}); same(ADDRESS.value, "rusty", "an older snapshot changes nothing");
+        leave(); wait(500); same(ADDRESS.value, "rusty", "looking at the page does not lose it");
+        // A tab opened again with Ctrl+Shift+T has another id.
+        show(9, B, {{ omniboxDraft: "half an add" }}); same(ADDRESS.value, "half an add", "opened again");
+        same(messages("navigate"), [], "nothing opens by itself");
+        paste("z".repeat(9000)); same(messages("saveDraft").pop().text.length, 8192, "drafts are bounded");
+    "#
+    ));
+}
+
+#[test]
+fn enter_escape_and_a_real_navigation_end_the_draft() {
+    run(&format!(
+        r#"{TWO}
+        var form = document.getElementById("omnibox"), last = function () {{ return messages("saveDraft").pop().text; }};
+        ADDRESS.focus(); wait(1); type("b.example"); fire(form, "submit");
+        same([last(), messages("navigate").pop().input], [null, "b.example"], "Enter");
+        show(1, B); wait(500); same(ADDRESS.value, "b.example/page", "the new address");
+
+        ADDRESS.focus(); wait(1); type("x"); press("Escape");
+        same([last(), ADDRESS.value, messages("focusPage").length], [null, "b.example/page", 1], "Escape");
+
+        ADDRESS.focus(); wait(1); type("x"); leave();
+        mb.dropDraft(1, false); show(1, A); same(ADDRESS.value, "a.example", "a link on the page");
+        enter(); wait(1); type("half"); sent.length = 0;
+        mb.dropDraft(1, false); show(1, B); same(ADDRESS.value, "half", "a page that moves by itself while typing");
+        same(last(), "half", "and Rust gets the text back");
+        mb.dropDraft(1, true); show(1, A); same(ADDRESS.value, A, "Back or Forward");
+        mb.dropDraft(7, true); same(ADDRESS.value, A, "a late answer about another tab");
+    "#
+    ));
+}
+
+#[test]
+fn the_search_box_keeps_a_draft_for_each_tab() {
+    run(r#"
+        var last = function () { return messages("saveDraft").pop(); };
+        show(1, "");
+        fire(document.body, "keydown", { key: "k", ctrlKey: true, code: "KeyK" });
+        same(document.activeElement.id, "ntp-query", "Ctrl+K goes to the search box");
+        type("tea"); same(last(), { cmd: "saveDraft", id: 1, field: "search", text: "tea" }, "sent");
+        show(2, ""); same(QUERY.value, "", "another new tab");
+        show(1, "", { searchDraft: "tea" }); same(QUERY.value, "tea", "back");
+        show(3, "https://a.example/"); show(1, "", { searchDraft: "tea" }); same(QUERY.value, "tea", "after a page");
+        show(8, "", { searchDraft: "green tea" }); same(QUERY.value, "green tea", "opened again");
+        same(document.activeElement.id, "ntp-query", "ready to go on");
+        press("Escape"); same([QUERY.value, last().text], ["", null], "Escape");
+        type("milk"); fire(document.getElementById("ntp-search"), "submit");
+        same([QUERY.value, last().text, messages("navigate").pop().input], ["", null, "milk"], "Enter");
+    "#);
+}

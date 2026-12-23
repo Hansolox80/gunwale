@@ -23,6 +23,9 @@ pub const TAB_HISTORY_LIMIT: usize = 100;
 /// to the top bar with each update.
 pub const TITLE_LIMIT: usize = 1024;
 
+/// Longest text kept for a tab's unfinished address or search (bytes).
+pub const DRAFT_LIMIT: usize = 8 * 1024;
+
 /// The start of `text` that fits in `max` bytes, without splitting a character.
 pub fn cut(text: &str, max: usize) -> &str {
     let mut end = max.min(text.len());
@@ -30,6 +33,16 @@ pub fn cut(text: &str, max: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+/// The two texts a person can leave half-written in a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DraftField {
+    /// The address bar.
+    Omnibox,
+    /// The search box of the New Tab page (`Ctrl+K`).
+    Search,
 }
 
 /// Color palette for tab groups.
@@ -189,6 +202,13 @@ pub struct Tab {
     pub forward_stack: Vec<String>,
     /// Optional tab group membership.
     pub group_id: Option<TabGroupId>,
+    /// Address typed and not opened yet. An erased address is `Some("")`. Never saved to disk.
+    pub omnibox_draft: Option<String>,
+    /// Search typed in the New Tab page and not made yet. Never saved to disk.
+    pub search_draft: Option<String>,
+    /// A load was asked for and its page has not started: the address may still change
+    /// (a redirect) without anyone having left the page.
+    pub load_pending: bool,
 }
 
 impl Tab {
@@ -260,10 +280,13 @@ impl Tab {
 /// What is remembered about a closed tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedTab {
+    pub id: TabId,
     pub url: String,
     pub title: String,
     pub pinned: bool,
     pub index: usize,
+    pub omnibox_draft: Option<String>,
+    pub search_draft: Option<String>,
 }
 
 /// Where a new tab is inserted.
@@ -406,6 +429,9 @@ impl TabManager {
             back_stack: Vec::new(),
             forward_stack: Vec::new(),
             group_id: None,
+            omnibox_draft: None,
+            search_draft: None,
+            load_pending: false,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -445,7 +471,15 @@ impl TabManager {
     pub fn close(&mut self, id: TabId, now: Instant) -> Option<CloseOutcome> {
         let index = self.index_of(id)?;
         let tab = self.tabs.remove(index);
-        self.closed.push_back(ClosedTab { url: tab.url, title: tab.title, pinned: tab.pinned, index });
+        self.closed.push_back(ClosedTab {
+            id,
+            url: tab.url,
+            title: tab.title,
+            pinned: tab.pinned,
+            index,
+            omnibox_draft: tab.omnibox_draft,
+            search_draft: tab.search_draft,
+        });
         while self.closed.len() > CLOSED_STACK_LIMIT {
             self.closed.pop_front();
         }
@@ -479,7 +513,7 @@ impl TabManager {
     /// Pop the most recently closed tab and reinsert it (inactive).
     pub fn reopen_closed(&mut self, now: Instant) -> Option<TabId> {
         let closed = self.closed.pop_back()?;
-        Some(self.open(&closed.url, &closed.title, Placement::At(closed.index), closed.pinned, false, now))
+        Some(self.restore(closed, now))
     }
 
     /// Reopen the closed tab at reverse index `rev_index` (0 = most recently closed).
@@ -490,7 +524,41 @@ impl TabManager {
         }
         let pos = len - 1 - rev_index;
         let closed = self.closed.remove(pos)?;
-        Some(self.open(&closed.url, &closed.title, Placement::At(closed.index), closed.pinned, false, now))
+        Some(self.restore(closed, now))
+    }
+
+    fn restore(&mut self, closed: ClosedTab, now: Instant) -> TabId {
+        let id = self.open(&closed.url, &closed.title, Placement::At(closed.index), closed.pinned, false, now);
+        if let Some(tab) = self.get_mut(id) {
+            tab.omnibox_draft = closed.omnibox_draft;
+            tab.search_draft = closed.search_draft;
+        }
+        id
+    }
+
+    /// Remember what is being typed in a tab (`None` once it is opened or given up). The last
+    /// characters can arrive just after the tab was closed: they still belong to it.
+    pub fn set_draft(&mut self, id: TabId, field: DraftField, text: Option<&str>) {
+        let text = text.map(|t| cut(t, DRAFT_LIMIT).to_string());
+        let (omnibox, search) = if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            (&mut tab.omnibox_draft, &mut tab.search_draft)
+        } else if let Some(tab) = self.closed.iter_mut().find(|t| t.id == id) {
+            (&mut tab.omnibox_draft, &mut tab.search_draft)
+        } else {
+            return;
+        };
+        match field {
+            DraftField::Omnibox => *omnibox = text,
+            DraftField::Search => *search = text.filter(|t| !t.is_empty()),
+        }
+    }
+
+    /// The tab went to another page. Returns whether something typed was dropped.
+    pub fn clear_drafts(&mut self, id: TabId) -> bool {
+        let Some(tab) = self.get_mut(id) else { return false };
+        let omnibox = tab.omnibox_draft.take();
+        let search = tab.search_draft.take();
+        omnibox.is_some() || search.is_some()
     }
 
     /// Pin or unpin a tab, moving it to the boundary of the pinned group.
@@ -1548,5 +1616,68 @@ mod tests {
         assert_eq!(m.get(id).map(|t| t.title.len()), Some(TITLE_LIMIT));
         assert_eq!(cut("aé", 2), "a");
         assert_eq!(cut("short", 100), "short");
+    }
+
+    fn drafts(m: &TabManager, id: TabId) -> (Option<&str>, Option<&str>) {
+        m.get(id).map_or((None, None), |t| (t.omnibox_draft.as_deref(), t.search_draft.as_deref()))
+    }
+
+    #[test]
+    fn drafts_stay_with_their_tab_and_come_back_when_it_is_reopened() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        m.activate(a, now);
+        m.set_draft(a, DraftField::Omnibox, Some(""));
+        m.set_draft(a, DraftField::Search, Some("tea"));
+        m.activate(b, now);
+        assert_eq!(drafts(&m, b), (None, None));
+        assert_eq!(drafts(&m, a), (Some(""), Some("tea")), "an erased address is a draft too");
+
+        m.close(a, now);
+        m.set_draft(a, DraftField::Omnibox, Some("last key"));
+        let again = m.reopen_closed(now).unwrap();
+        assert_eq!(drafts(&m, again), (Some("last key"), Some("tea")), "keys that arrive after the tab closed count");
+        m.close(again, now);
+        let again = m.reopen_closed_at(0, now).unwrap();
+        assert_eq!(drafts(&m, again), (Some("last key"), Some("tea")));
+
+        assert!(m.clear_drafts(again));
+        assert!(!m.clear_drafts(again));
+        m.set_draft(again, DraftField::Search, Some(""));
+        m.set_draft(999, DraftField::Omnibox, Some("nobody"));
+        assert_eq!(drafts(&m, again), (None, None));
+        assert_eq!(drafts(&m, b), (None, None));
+    }
+
+    #[test]
+    fn drafts_are_bounded_and_go_away_with_the_oldest_closed_tabs() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        for i in 0..CLOSED_STACK_LIMIT + 5 {
+            let id = open(&mut m, "a", now);
+            m.set_draft(id, DraftField::Omnibox, Some(&format!("{i} {}", "x".repeat(1_000_000))));
+            m.close(id, now);
+        }
+        assert_eq!(m.closed_count(), CLOSED_STACK_LIMIT);
+        for closed in m.closed_tabs() {
+            let draft = closed.omnibox_draft.as_ref().unwrap();
+            assert!(draft.len() <= DRAFT_LIMIT && draft.capacity() <= DRAFT_LIMIT);
+        }
+        assert!(m.closed_tabs()[0].omnibox_draft.as_ref().unwrap().starts_with("5 "));
+    }
+
+    #[test]
+    fn windows_do_not_share_drafts() {
+        // Every window, private or not, has its own tabs and its own closed tabs.
+        let now = Instant::now();
+        let (mut private, mut normal) = (TabManager::new(), TabManager::new());
+        let secret = open(&mut private, "a", now);
+        let id = open(&mut normal, "a", now);
+        private.set_draft(secret, DraftField::Omnibox, Some("secret"));
+        private.close(secret, now);
+        assert_eq!(drafts(&normal, id), (None, None));
+        assert!(normal.reopen_closed(now).is_none());
     }
 }

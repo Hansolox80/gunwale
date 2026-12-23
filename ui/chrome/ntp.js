@@ -59,6 +59,7 @@
   var greetingTimer = null;
   var dimTimer = null;
   var dragIndex = -1;
+  var searchTab = null; // the tab whose search the box shows
 
   // Always-present lightweight skeleton elements.
   var ntpEl = $("ntp");
@@ -751,11 +752,30 @@
   });
 
   // Search box interactions (submit, live clear button, interactive Ctrl+K/Cmd+K keycap).
-  queryEl.addEventListener("input", syncSearchClear);
+  function setSearch(text) {
+    queryEl.value = text;
+    syncSearchClear();
+  }
+
+  function clearSearch() {
+    setSearch("");
+    MB.sendDraft(searchTab, "search", null);
+  }
+
+  queryEl.addEventListener("input", function () {
+    syncSearchClear();
+    MB.sendDraft(searchTab, "search", queryEl.value || null);
+  });
+
+  queryEl.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !queryEl.value) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearSearch();
+  });
 
   clearEl.addEventListener("click", function () {
-    queryEl.value = "";
-    syncSearchClear();
+    clearSearch();
     queryEl.focus();
   });
 
@@ -765,8 +785,7 @@
     e.preventDefault();
     var q = queryEl.value.trim();
     if (!q) return;
-    queryEl.value = "";
-    syncSearchClear();
+    clearSearch();
     MB.send({ cmd: "navigate", input: q });
   });
 
@@ -888,8 +907,10 @@
   }
 
   window.mbNtp = {
-    render: function (info) {
+    // `searchDraft`: what was typed in the search box of tab `tabId` before leaving it.
+    render: function (info, tabId, searchDraft) {
       if (!info) {
+        searchTab = null;
         if (shown) {
           flushNotesSave();
           stopClock();
@@ -916,8 +937,10 @@
       if (!wasShown) {
         ntpEl.hidden = false;
         shown = true;
-        queryEl.value = "";
-        syncSearchClear();
+      }
+      if (tabId !== searchTab) {
+        searchTab = tabId;
+        setSearch(searchDraft || "");
       }
 
       if (modeChanged) {
@@ -951,6 +974,12 @@
         if (drawerEl && !drawerEl.hidden) syncDrawer();
       }
     },
+    focusSearch: function () {
+      if (searchEl.hidden) return;
+      queryEl.focus();
+      queryEl.setSelectionRange(queryEl.value.length, queryEl.value.length);
+    },
+    dropSearch: function () { setSearch(""); },
     openCustomize: function () {
       if (!shown || lastPrivate) return;
       openDrawer();
