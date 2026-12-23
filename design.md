@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b2 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 1,082 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b2 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 1,095 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 

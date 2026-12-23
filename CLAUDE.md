@@ -51,7 +51,7 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,082 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,095 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
@@ -63,7 +63,7 @@ src/
   downloads.rs     download model, speed/ETA/segments state, "name (1).ext" naming, Content-Disposition parsing
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
-  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service)
+  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service, `linux_extension.c` WebKit extension: request headers, selected text)
 build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
 .cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)
@@ -192,7 +192,7 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Ad blocker.** WebView2: `WebResourceRequested` + `adblock` engine.
   WebKitGTK: `UserContentFilterStore` (WebKit compiles the rules; blocked loads
   are NOT reported, so the per-tab counter comes from `BLOCK_PROBE` scanning
-  page resources against the Rust matcher). macOS: not wired yet.
+  page resources against the Rust matcher). macOS: `WKContentRuleListStore`.
 - **Downloads (WebKitGTK).** WebKit shows a blank page for non-displayable
   responses, so `platform::linux` answers `decide-policy` itself and calls
   `decision.download()`; the destination is set in `download-started` and
@@ -221,7 +221,7 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Lightweight Privacy Suite (`src/privacy.rs`).** Profiles (`Standard`, `Strict`, `Custom`), per-site exceptions in the Shield popover, URL tracking-parameter stripping, HTTPS-Only Mode with `gunwale://https-warning` interstitial, native GPC/DNT/strict-Referer headers and permission guard (Windows/Linux), and dynamically compiled JS protection scripts (Canvas/Audio/Hardware/WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard) injecting **zero bytes** when disabled.
 - **Isolated Private Browsing (`src/private_mode.rs`).** `Ctrl+Shift+N`, toolbar button, or `--private` launches an in-process Private Window with an ephemeral `PrivateProfile` directory + `.with_incognito(true)`, `StorageHandle::disconnected()`, `StoragePolicy::Ephemeral` (zero writes to `storage.sqlite3` or `session.json`), hardened privacy defaults, async cleanup after `WebContext` drop, and startup orphan cleanup.
 - **Migration, Double-Confirmed Deletion, Updater & Userscripts.** Multi-browser auto-detect (Chrome, Edge, Brave, Opera/GX, Vivaldi, Chromium, Firefox, LibreWolf, Waterfox, Zen) with safe temp-copy read-only SQLite reads; Netscape HTML & portable JSON import/export; 2-step confirmation modals for Clear Browsing Data (with time range), Delete All Bookmarks (`DELETE`), Reset Settings (`RESET`), and Factory Reset (`RESET`); ETag/`304` 24h-throttled GitHub Releases update checker (15s deferred, no daemon); zero-overhead per-site Custom CSS & isolated JS manager (`src/userscripts.rs`) with zero IPC access.
-- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,082 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
+- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,095 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
 
 ## v1.0.0-beta.2 notes
 

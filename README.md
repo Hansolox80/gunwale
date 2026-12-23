@@ -20,7 +20,7 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 - **Local statistics (`gunwale://stats`):** 100% local SQLite schema v4 dashboard (`Today`, `7d`, `30d`, `All`) with zero chart libraries, zero telemetry, live Rust RAM readout, blocked/visited domain breakdowns, daily activity, time-of-day distribution, and download stats. Private Browsing is never recorded.
 - **Native styled context menus:** rendered in the shared `overlay` view (zero extra WebViews) across tabs, tab groups, web pages, New Tab, and toolbar icons — right-click optional toolbar icons (Downloads, Private Window, Statistics, etc.) to hide or restore them directly from the bar or Settings.
 - **Public AdBlock lists (`src/adblock.rs`):** Peter Lowe's Ad and Tracking Server List, EasyList, EasyPrivacy, uBlock Origin Filters, EasyList Cookie, and Fanboy's Annoyances in 3 selectable sizes (**Compact**, **Standard**, **Full**). Lazy-loaded binary snapshots keep idle RAM at zero, paired with a strict same-site first-party guard, domain-only cosmetic CSS, weekly `ETag`/`304` updates, custom rules, and per-site exceptions.
-- **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,082 keys**, exact parity tested).
+- **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,095 keys**, exact parity tested).
 - **Encrypted local vault & smart login popup (`src/vault.rs`, `src/autofill.rs`):** lazy AES-256-GCM vault (key sealed with DPAPI on Windows, kept in the system keyring on Linux, or in a `0600` file on macOS and where there is no keyring) for passwords, payment methods (never stores CVV), addresses, and documents, paired with a top-right save/update and 1-click autofill popup reusing the shared `overlay` view. Strict origin matching never downgrades HTTPS to HTTP; disabled in Private Browsing; CSV import/export and dedicated `gunwale://passwords`.
 - **In-app uninstaller (`src/uninstaller.rs`):** remove Gunwale right from Settings with an explicit choice between **Keep my data** and **Delete all personal data** (Windows NSIS `/REMOVE_DATA=0|1` or detached cleanup helper for portable/Unix).
 
@@ -30,6 +30,7 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 - [Installation](#installation)
 - [Screenshots](#screenshots)
 - [Benchmarks (Windows)](#benchmarks-windows)
+- [Benchmarks (Linux)](#benchmarks-linux)
 - [More features](#more-features)
 - [Build from source](#build-from-source)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -177,6 +178,18 @@ Measured on Windows `25H2` (build `26200.9711`, WebView2 Runtime `159.0.4402.72`
 
 Raw JSON: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/results/browser-comparison-windows.json). Because WebView2 updates and baseline overhead shift between releases, cross-browser figures are labeled by version and test date (`2026-12-20`) rather than mixed with `1.0-b2` runs.
 
+## Benchmarks (Linux)
+
+Ubuntu 24.04 with WebKitGTK `2.52.6`, on a virtual machine **without a graphics card**. One run each, one browser at a time. Memory is the PSS of the browser and all the engine processes, so it can't be compared with the Windows tables, which use the private working set. The ten tabs are `benchmarks/pages/tab1..5.html`, each opened twice.
+
+| Metric | `1.0-b2` | Next version |
+|---|---:|---:|
+| **New Tab, idle** | `358 MB` | **`187 MB`** |
+| **10 tabs** | `1,775 MB` | **`512 MB`** |
+| **10 tabs, 15 s after *Sleep now*** | `629 MB` | **`220 MB`** |
+
+`1.0-b2` had the processor do the graphics card's work in every tab, which cost about 100 MB each. With a graphics card nothing changed, and it has not been measured yet: expect more than the right column. Each tab has its own WebKit process, about 37 MB for a simple page here.
+
 ## More features
 
 - **Tabs & Memory Saver:** pin, drag-reorder, duplicate, mute audio, favicons, per-site zoom, reopen closed tab stack (25), background throttling (`MemoryUsageLevel::Low` + `TrySuspend` on Windows), configurable sleep thresholds (5 / 10 / 15 / 30 min, 1 hr, never), and one-click **Sleep Inactive Tabs Now**.
@@ -296,7 +309,7 @@ src/
   favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en.json & pt-BR.json (1,082 keys, exact parity tested)
+  locales/             en.json & pt-BR.json (1,095 keys, exact parity tested)
   shared/              tokens.css, motion.css, common.js, shortcuts.js
   chrome/              Frameless top bar, vertical sidebar, Tab Groups, Split View, clean NTP
   overlay/             Shared overlay: popovers, 368px Downloads popover, native context menus, login popups
@@ -316,7 +329,7 @@ cargo test
 ## Known limitations
 
 - **Beta status (`1.0-b2`):** Gunwale is actively polished on the **Open Sea** channel; installers are not yet code-signed, so Windows SmartScreen or macOS Gatekeeper may show a standard unsigned-app warning.
-- **macOS & Linux verification:** macOS (`WKContentRuleListStore`) and Linux (`UserContentFilterStore`, `HardwareAccelerationPolicy::OnDemand`) builds pass cross-target `cargo clippy --all-targets -- -D warnings`, but interactive benchmarks and cold-start timings still need verification on physical macOS and Linux hardware.
+- **macOS & Linux verification:** macOS (`WKContentRuleListStore`) and Linux (`UserContentFilterStore`, `HardwareAccelerationPolicy::OnDemand`) builds pass cross-target `cargo clippy --all-targets -- -D warnings`, but interactive benchmarks and cold-start timings still need verification on physical macOS and Linux hardware (Linux was only measured on a virtual machine without a graphics card).
 - **WebView2 baseline floor:** on modern Windows, WebView2's multi-process baseline (`~102 MB` private at 0 tabs in the latest run) dominates total idle RAM even while the Rust browser process stays at `4.30 MB` idle (`5.37 MB` with 10 active tabs).
 - **Plain `window.open(url)`:** opens in a new tab and drops `window.opener`; sized sign-in popups keep `window.opener`.
 
