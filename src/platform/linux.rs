@@ -868,7 +868,10 @@ impl Engine {
             false
         });
         let signal = Rc::clone(&hooks.signal);
-        wv.connect_load_failed(move |_, _, failing_uri, err| {
+        wv.connect_load_failed(move |wv, _, failing_uri, err| {
+            if err.matches(NetworkError::Cancelled) && wv.is_loading() {
+                signal(TabSignal::LoadReplaced);
+            }
             if failing_uri.starts_with("http://") || failing_uri.starts_with("https://") {
                 // The page did not fail: the load was stopped, or its response became a download.
                 if err.matches(NetworkError::Cancelled)

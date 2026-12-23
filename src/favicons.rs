@@ -184,9 +184,17 @@ impl FaviconCache {
 // Discovery
 // ---------------------------------------------------------------------------
 
-/// Evaluated in the page once it has loaded. Returns the best icon URL
-/// (SVG first, then the PNG closest to 64 px), or "" when none is declared.
-pub const DISCOVERY_SCRIPT: &str = r#"(function(){var b="",s=-1,l=document.querySelectorAll('link[rel~="icon" i],link[rel="shortcut icon" i],link[rel~="apple-touch-icon" i]');for(var i=0;i<l.length;i++){var e=l[i],h=e.href;if(!h)continue;var t=(e.type||"").toLowerCase(),r=(e.rel||"").toLowerCase(),v=0;if(t.indexOf("svg")>=0||/\.svg([?#]|$)/i.test(h))v=1000;else{var m=/(\d+)x(\d+)/.exec((e.sizes&&e.sizes.value)||""),n=m?parseInt(m[1],10):(r.indexOf("apple")>=0?180:16);v=n>=32?500-Math.abs(64-n):n;}if(r.indexOf("apple")>=0)v-=50;if(v>s){s=v;b=h;}}return b;})()"#;
+/// Evaluated in the page once it has loaded. Returns the page's origin and, on
+/// the next line, the best icon URL (SVG first, then the PNG closest to 64 px),
+/// or "" when none is declared. See [`declared_icon`].
+pub const DISCOVERY_SCRIPT: &str = r#"(function(){var b="",s=-1,l=document.querySelectorAll('link[rel~="icon" i],link[rel="shortcut icon" i],link[rel~="apple-touch-icon" i]');for(var i=0;i<l.length;i++){var e=l[i],h=e.href;if(!h)continue;var t=(e.type||"").toLowerCase(),r=(e.rel||"").toLowerCase(),v=0;if(t.indexOf("svg")>=0||/\.svg([?#]|$)/i.test(h))v=1000;else{var m=/(\d+)x(\d+)/.exec((e.sizes&&e.sizes.value)||""),n=m?parseInt(m[1],10):(r.indexOf("apple")>=0?180:16);v=n>=32?500-Math.abs(64-n):n;}if(r.indexOf("apple")>=0)v-=50;if(v>s){s=v;b=h;}}return location.origin+"\n"+b;})()"#;
+
+/// The icon URL in a [`DISCOVERY_SCRIPT`] result, or `None` when another page
+/// answered: the tab may have moved on (or not yet) while the script ran.
+pub fn declared_icon<'a>(page_url: &str, result: &'a str) -> Option<&'a str> {
+    let (origin, icon) = result.split_once('\n')?;
+    (origin_of(origin)? == origin_of(page_url)?).then_some(icon)
+}
 
 /// Decide which URL to fetch for a page: the declared icon if it is a usable
 /// web or `data:` URL, otherwise `/favicon.ico` of the page's origin.
@@ -474,6 +482,16 @@ mod tests {
     fn dims(bytes: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(bytes).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn icons_are_never_taken_from_another_page() {
+        let wiki = "https://en.wikipedia.org\nhttps://en.wikipedia.org/w.png";
+        assert_eq!(declared_icon("https://en.wikipedia.org/wiki/A", wiki), Some("https://en.wikipedia.org/w.png"));
+        assert_eq!(declared_icon("https://github.com/", wiki), None);
+        assert_eq!(declared_icon("https://github.com/", "https://github.com\n"), Some(""));
+        assert_eq!(declared_icon("https://github.com/", ""), None);
+        assert_eq!(declared_icon("about:blank", "null\n"), None);
     }
 
     #[test]

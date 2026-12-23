@@ -341,6 +341,8 @@ pub struct Browser {
     https_upgraded: HashMap<TabId, (String, String)>,
     /// Per-tab native error page state (`gunwale://error`); cleaned on close or navigation.
     tab_errors: HashMap<TabId, TabErrorInfo>,
+    /// Tabs whose next "finished" event belongs to a page that another navigation cut short.
+    replaced_loads: HashSet<TabId>,
     downloads: Rc<RefCell<Downloads>>,
     download_folder: Rc<RefCell<String>>,
     ask_before_download: Rc<std::cell::Cell<bool>>,
@@ -752,6 +754,7 @@ impl Browser {
             temp_http_allowed: HashSet::new(),
             https_upgraded: HashMap::new(),
             tab_errors: HashMap::new(),
+            replaced_loads: HashSet::new(),
             downloads,
             download_folder,
             ask_before_download,
@@ -1381,6 +1384,7 @@ impl Browser {
         self.blocked_cosmetic_by_tab.remove(&id);
         self.https_upgraded.remove(&id);
         self.tab_errors.remove(&id);
+        self.replaced_loads.remove(&id);
         self.tab_has_saved_passwords.remove(&id);
         self.recent_download_tabs.remove(&id);
         self.pending_aborts.remove(&id);
@@ -1859,6 +1863,15 @@ impl Browser {
         tab.favicon = favicons::origin_of(&tab.url).and_then(|o| self.favicon_keys.get(&o).cloned());
     }
 
+    /// The page in the tab is at `url` now: its icon must be that site's too.
+    fn show_address(&mut self, id: TabId, url: &str) {
+        let origin_changed = self.tabs.get(id).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(url));
+        self.tabs.set_url(id, url);
+        if origin_changed {
+            self.refresh_favicon(id);
+        }
+    }
+
     fn set_favicon_key(&mut self, origin: String, key: String) {
         for t in self.tabs.tabs().iter().map(|t| t.id).collect::<Vec<_>>() {
             if let Some(tab) = self.tabs.get_mut(t)
@@ -1953,7 +1966,7 @@ impl Browser {
             let keep_error_url =
                 protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
             if !display.is_empty() && display != "about:blank" && !keep_error_url {
-                self.tabs.set_url(tab, &display);
+                self.show_address(tab, &display);
             }
         }
         if self.storage_policy.allows_history_write()
@@ -1970,6 +1983,10 @@ impl Browser {
         if self.tabs.get(tab).is_none() || !self.views.has_view(tab) {
             return;
         }
+        // The previous page was cut short by this navigation, which only starts now.
+        if self.replaced_loads.remove(&tab) && finished {
+            return;
+        }
         let display = protocol::to_display_url(url);
         let is_error_page =
             protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
@@ -1981,12 +1998,7 @@ impl Browser {
         self.tabs.set_loading(tab, !finished);
         let has_page = !display.is_empty() && display != "about:blank";
         if has_page && !is_error_page {
-            let origin_changed =
-                self.tabs.get(tab).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(&display));
-            self.tabs.set_url(tab, &display);
-            if origin_changed {
-                self.refresh_favicon(tab);
-            }
+            self.show_address(tab, &display);
         }
         if let Some(view) = self.views.view(tab) {
             let back = view.can_go_back().unwrap_or(false);
@@ -2134,6 +2146,9 @@ impl Browser {
             }
             TabSignal::OpenTab(url) => self.on_new_window(id, &url),
             TabSignal::CloseRequested => self.close_tab(id),
+            TabSignal::LoadReplaced => {
+                self.replaced_loads.insert(id);
+            }
             TabSignal::HttpsUpgradeFailed(failed_url) => {
                 if let Some((orig_http, upgraded)) = self.https_upgraded.remove(&id)
                     && (failed_url == upgraded || navigation::host_of(&failed_url) == navigation::host_of(&upgraded))
@@ -2298,9 +2313,10 @@ impl Browser {
                     return;
                 }
                 let Some(page) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
-                let declared = page_scripts::parse_string(result).unwrap_or_default();
+                let answer = page_scripts::parse_string(result).unwrap_or_default();
+                let Some(declared) = favicons::declared_icon(&page, &answer) else { return };
                 let (Some(origin), Some(icon_url)) =
-                    (favicons::origin_of(&page), favicons::choose_icon_url(&page, &declared))
+                    (favicons::origin_of(&page), favicons::choose_icon_url(&page, declared))
                 else {
                     return;
                 };

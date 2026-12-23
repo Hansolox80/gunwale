@@ -137,6 +137,9 @@ pub enum TabSignal {
     CloseRequested,
     /// The engine changed the zoom by itself (WebView2's Ctrl+Scroll / keys).
     ZoomChanged(f64),
+    /// A page was still loading when another navigation replaced it. The next
+    /// "finished" event is about that page, although it carries the new address.
+    LoadReplaced,
     /// An HTTPS-Only upgrade failed (TLS/connection error); offer HTTP fallback warning.
     HttpsUpgradeFailed(String),
     /// A top-level HTTP(S) navigation failed (non-canceled); show `gunwale://error`.
