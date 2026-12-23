@@ -71,8 +71,8 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WebContextMenuInfo,
-    WindowEventSignal, WindowThemeColors,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TabSignal, TitlebarMetrics,
+    WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::ResourceType;
 use crate::config::Paths;
@@ -1016,7 +1016,7 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
 }
 
 impl Engine {
-    pub fn new(chrome: &WebView, _paths: &Paths, downloads: DownloadHooks) -> Self {
+    pub fn new(chrome: &WebView, _paths: &Paths, downloads: DownloadHooks, _rules: NativeFilterFn) -> Self {
         Self {
             chrome: chrome.webview(),
             chrome_controller: chrome.controller(),

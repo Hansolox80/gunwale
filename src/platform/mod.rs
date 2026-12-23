@@ -32,7 +32,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::adblock::ResourceType;
+use crate::adblock::{NativeFilter, ResourceType};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -162,6 +162,9 @@ pub type DownloadStartFn = Rc<dyn Fn(&str, &str) -> Option<(u64, PathBuf)>>;
 pub type DownloadStartAtFn = Rc<dyn Fn(&str, PathBuf) -> u64>;
 /// URL -> session id of the running download.
 pub type DownloadLookupFn = Rc<dyn Fn(&str) -> Option<u64>>;
+
+/// The rules a native content filter must use now, or `None` when the blocker is off.
+pub type NativeFilterFn = Rc<dyn Fn() -> Option<NativeFilter>>;
 
 /// Callbacks a tab's native hooks report to.
 #[derive(Clone)]

@@ -688,6 +688,10 @@ impl Browser {
             favicons,
             storage.clone(),
             hooks,
+            {
+                let blocker = Rc::clone(&adblock);
+                Rc::new(move || blocker.native_filter())
+            },
         )?;
         win_cell.set(Some(views.window_id()));
 
@@ -4023,8 +4027,18 @@ impl Browser {
             next.adblock != self.config.adblock || next.privacy.paused_sites != self.config.privacy.paused_sites;
         let notes_turned_on = next.new_tab.show_notes && !self.config.new_tab.show_notes;
         let tier = next.adblock.tier;
+        let tier_rules = self.paths.filters_dir().join(adblock::tier_rules_filename(tier));
+        // Lists picked for the first time are not on disk yet: do not wait for the weekly update.
+        if (tier != self.config.adblock.tier || (next.adblock.enabled && !self.config.adblock.enabled))
+            && next.adblock.enabled
+            && next.adblock.auto_update_lists
+            && !self.is_private()
+            && !tier_rules.is_file()
+        {
+            self.pending_adblock_update = Some(Instant::now());
+        }
         self.adblock.set_cache_path(self.paths.filters_dir().join(adblock::tier_snapshot_filename(tier)));
-        self.adblock.set_override_rules_path(self.paths.filters_dir().join(adblock::tier_rules_filename(tier)));
+        self.adblock.set_override_rules_path(tier_rules);
         self.adblock.configure(&next.adblock, &next.privacy.paused_sites);
         *self.shared_privacy.borrow_mut() = next.privacy.clone();
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;

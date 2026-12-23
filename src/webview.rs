@@ -37,7 +37,7 @@ use crate::config::Paths;
 use crate::favicons::SharedFavicons;
 use crate::ipc::Source;
 use crate::platform::{
-    self, ClearKinds, DownloadHooks, Engine, EngineOptions, TabHooks, WebViewHost, WindowThemeColors,
+    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, TabHooks, WebViewHost, WindowThemeColors,
 };
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
@@ -256,6 +256,7 @@ impl Views {
         favicons: SharedFavicons,
         storage: StorageHandle,
         downloads: DownloadHooks,
+        filter_rules: NativeFilterFn,
     ) -> Result<Self, ViewError> {
         let bg_rgba = (theme_colors.bg.0, theme_colors.bg.1, theme_colors.bg.2, 255);
         let mut wb = WindowBuilder::new()
@@ -326,7 +327,7 @@ impl Views {
             let builder = platform::configure_builder(builder, options);
             host.build(&window, builder)?
         };
-        let engine = Engine::new(&chrome, paths, downloads.clone());
+        let engine = Engine::new(&chrome, paths, downloads.clone(), filter_rules);
         {
             let sig_proxy = proxy.clone();
             engine.set_window_signal_handler(std::rc::Rc::new(move |signal| {

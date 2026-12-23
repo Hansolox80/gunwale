@@ -1150,6 +1150,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "directories",
+ "dispatch2",
  "gtk",
  "image",
  "miniz_oxide 0.9.1",

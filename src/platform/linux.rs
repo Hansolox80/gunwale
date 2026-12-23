@@ -7,9 +7,10 @@
 //!
 //! Engine features used natively (no per-request work in Rust where WebKit
 //! can do it itself):
-//! * **Content blocker**: the rule list is compiled once into a WebKit
+//! * **Content blocker**: the active rules are compiled into a WebKit
 //!   `UserContentFilter`, cached on disk by a `UserContentFilterStore`, and
 //!   attached to each tab's user content manager (removed on paused sites).
+//!   New settings or lists compile a new filter; the old one works meanwhile.
 //! * **Downloads**: one `download-started` handler on the shared context.
 //! * **Popups**: `window.open()` with a size gets a small related window that
 //!   keeps `window.opener` (OAuth sign-in flows); plain links open as tabs.
@@ -37,10 +38,10 @@ use webkit2gtk::{
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
     WindowThemeColors,
 };
-use crate::adblock;
+use crate::adblock::NativeFilter;
 use crate::config::Paths;
 
 /// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
@@ -429,6 +430,8 @@ struct TabEntry {
 #[derive(Default)]
 struct FilterState {
     filter: Option<Filter>,
+    /// Identifier of the filter in use or being prepared.
+    wanted: Option<String>,
     tabs: Vec<TabEntry>,
 }
 
@@ -459,9 +462,33 @@ impl FilterState {
 
     fn apply_all(&self) {
         for entry in &self.tabs {
-            let url = entry.view.upgrade().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
-            self.apply(entry, &url);
+            self.apply(entry, &entry.url());
         }
+    }
+
+    /// Swap the filter on every tab.
+    fn replace(&mut self, filter: Option<Filter>) {
+        self.prune();
+        for entry in &self.tabs {
+            if entry.attached.replace(false)
+                && let Some(manager) = entry.view.upgrade().and_then(|v| v.user_content_manager())
+            {
+                manager.remove_all_filters();
+            }
+        }
+        self.filter = filter;
+        self.apply_all();
+    }
+}
+
+impl TabEntry {
+    fn url(&self) -> String {
+        self.view.upgrade().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default()
+    }
+
+    /// Whether the blocker is on, at least outside the page the tab shows.
+    fn wants_filter(&self) -> bool {
+        (self.filter_active)("") || (self.filter_active)(&self.url())
     }
 }
 
@@ -472,7 +499,16 @@ struct LoadCtx {
     store: Rc<FilterStore>,
     state: SharedFilter,
     identifier: CString,
-    rules: &'static str,
+    rules: NativeFilter,
+    /// What was asked for: differs from `identifier` after a fallback.
+    wanted: String,
+}
+
+impl LoadCtx {
+    /// False once other settings or lists replaced these.
+    fn is_current(&self) -> bool {
+        self.state.borrow().wanted.as_ref() == Some(&self.wanted)
+    }
 }
 
 unsafe extern "C" fn on_filter_loaded(
@@ -480,7 +516,7 @@ unsafe extern "C" fn on_filter_loaded(
     result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
-    // SAFETY: `data` is the Box<LoadCtx> leaked in `start_filter_load`.
+    // SAFETY: `data` is the Box<LoadCtx> leaked in `load_filter`.
     let ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
     let mut error = std::ptr::null_mut();
     // SAFETY: valid store and result from GIO.
@@ -491,12 +527,13 @@ unsafe extern "C" fn on_filter_loaded(
     }
     if filter.is_null() {
         // Not cached yet (first run or a new list): compile and save it.
-        compile_filter(*ctx);
+        if ctx.is_current() {
+            compile_filter(*ctx);
+        }
         return;
     }
     tracing::debug!("content filter loaded from cache");
-    install_filter(&ctx.state, Filter(filter));
-    remove_stale_filters(&ctx.store, &ctx.identifier);
+    install_filter(&ctx, Filter(filter));
 }
 
 thread_local! {
@@ -510,7 +547,7 @@ thread_local! {
 }
 
 fn compile_filter(ctx: LoadCtx) {
-    let rules = ctx.rules;
+    let rules = ctx.rules.clone();
     let id = NEXT_LOAD_ID.with(|n| {
         let cur = n.get();
         n.set(cur.wrapping_add(1).max(1));
@@ -521,28 +558,29 @@ fn compile_filter(ctx: LoadCtx) {
     });
     let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
         let started = std::time::Instant::now();
-        let json = adblock::content_blocker_json(rules);
+        let json = rules.to_json();
         tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
         glib::MainContext::default().invoke(move || {
-            let ctx = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id));
-            if let Some(ctx) = ctx {
-                save_compiled_filter(ctx, &json);
+            let Some(ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
+            if !ctx.is_current() {
+                return;
+            }
+            match json {
+                Some(json) => save_compiled_filter(ctx, json),
+                // Every list is off: nothing to block.
+                None => ctx.state.borrow_mut().replace(None),
             }
         });
     });
-    if spawned.is_err()
-        && let Some(ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id))
-    {
-        let started = std::time::Instant::now();
-        let json = adblock::content_blocker_json(rules);
-        tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
-        save_compiled_filter(ctx, &json);
+    if let Err(e) = spawned {
+        tracing::error!("the content blocker could not be prepared: {e}");
+        PENDING_LOADS.with(|m| m.borrow_mut().remove(&id));
     }
 }
 
-fn save_compiled_filter(ctx: LoadCtx, json: &str) {
-    // SAFETY: g_bytes_new copies the buffer.
-    let bytes = unsafe { glib::ffi::g_bytes_new(json.as_ptr().cast(), json.len()) };
+fn save_compiled_filter(ctx: LoadCtx, json: String) {
+    use glib::translate::IntoGlibPtr;
+    let bytes: *mut glib::ffi::GBytes = glib::Bytes::from_owned(json).into_glib_ptr();
     let store = ctx.store.0;
     let identifier = ctx.identifier.as_ptr();
     let data = Box::into_raw(Box::new(ctx));
@@ -579,18 +617,24 @@ unsafe extern "C" fn on_filter_saved(
         unsafe { glib::ffi::g_error_free(error) };
     }
     if filter.is_null() {
+        // One bad downloaded list must not leave the blocker without the built-in rules.
+        if ctx.is_current()
+            && let Some(rules) = ctx.rules.without_lists()
+        {
+            load_filter(Rc::clone(&ctx.store), Rc::clone(&ctx.state), rules, ctx.wanted.clone());
+        }
         return;
     }
     tracing::info!("content blocker compiled and cached");
-    install_filter(&ctx.state, Filter(filter));
-    remove_stale_filters(&ctx.store, &ctx.identifier);
+    install_filter(&ctx, Filter(filter));
 }
 
-fn install_filter(state: &SharedFilter, filter: Filter) {
-    let mut s = state.borrow_mut();
-    s.filter = Some(filter);
-    s.prune();
-    s.apply_all();
+fn install_filter(ctx: &LoadCtx, filter: Filter) {
+    if !ctx.is_current() {
+        return;
+    }
+    ctx.state.borrow_mut().replace(Some(filter));
+    remove_stale_filters(&ctx.store, &ctx.identifier);
 }
 
 struct StaleCtx {
@@ -652,7 +696,7 @@ unsafe extern "C" fn on_identifiers(
     unsafe { glib::ffi::g_strfreev(ids) };
 }
 
-fn start_filter_load(filters_dir: &Path, state: SharedFilter) {
+fn start_filter_load(filters_dir: &Path, state: SharedFilter, rules: NativeFilter) {
     if let Err(e) = std::fs::create_dir_all(filters_dir) {
         tracing::warn!("could not create {}: {e}", filters_dir.display());
     }
@@ -663,9 +707,13 @@ fn start_filter_load(filters_dir: &Path, state: SharedFilter) {
         tracing::error!("could not create the content filter store");
         return;
     }
-    let rules = adblock::BUILTIN_RULES;
-    let Ok(identifier) = CString::new(adblock::fingerprint(rules)) else { return };
-    let ctx = Box::new(LoadCtx { store: Rc::new(FilterStore(store)), state, identifier, rules });
+    let wanted = rules.identifier.clone();
+    load_filter(Rc::new(FilterStore(store)), state, rules, wanted);
+}
+
+fn load_filter(store: Rc<FilterStore>, state: SharedFilter, rules: NativeFilter, wanted: String) {
+    let Ok(identifier) = CString::new(rules.identifier.as_str()) else { return };
+    let ctx = Box::new(LoadCtx { store, state, identifier, rules, wanted });
     let store_ptr = ctx.store.0;
     let id_ptr = ctx.identifier.as_ptr();
     // SAFETY: the context (owning store and identifier) lives until the callback.
@@ -699,13 +747,13 @@ pub struct Engine {
     context: Option<webkit2gtk::WebContext>,
     filter: SharedFilter,
     filters_dir: PathBuf,
-    filter_started: Cell<bool>,
+    rules: NativeFilterFn,
 }
 
 impl Engine {
     /// Per-window engine setup. `chrome` is the top bar (its context is the
     /// shared profile context).
-    pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks) -> Self {
+    pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
         let chrome_wv = chrome.webview();
         apply_hw_accel_policy(&chrome_wv);
         let context = chrome_wv.context();
@@ -715,16 +763,22 @@ impl Engine {
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter: Rc::default(), filters_dir: paths.filters_dir(), filter_started: Cell::new(false) }
+        Self { context, filter: Rc::default(), filters_dir: paths.filters_dir(), rules }
     }
 
     /// No-op on Linux (window signals come from [`install_window_hooks`]).
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 
+    /// Load the filter for the current settings and lists, unless it is the one in use.
     fn ensure_filter_loaded(&self) {
-        if !self.filter_started.replace(true) {
-            start_filter_load(&self.filters_dir, Rc::clone(&self.filter));
+        let Some(rules) = (self.rules)() else { return };
+        let mut state = self.filter.borrow_mut();
+        if state.wanted.as_ref() == Some(&rules.identifier) {
+            return;
         }
+        state.wanted = Some(rules.identifier.clone());
+        drop(state);
+        start_filter_load(&self.filters_dir, Rc::clone(&self.filter), rules);
     }
 
     /// Install native hooks on a website tab.
@@ -859,24 +913,16 @@ impl Engine {
         wv.connect_create(move |wv, action| on_create(wv, action, &signal));
     }
 
-    /// Re-evaluate the content filter on every tab (blocker switched on/off,
-    /// or a site paused/resumed).
+    /// Re-evaluate the content filter on every tab (blocker switched on/off, a
+    /// site paused/resumed, or other rules).
     pub fn refresh_filters(&self) {
-        let need_load = {
+        let wanted = {
             let mut state = self.filter.borrow_mut();
             state.prune();
-            if state.filter.is_some() {
-                state.apply_all();
-                false
-            } else {
-                !self.filter_started.get()
-                    && state.tabs.iter().any(|entry| {
-                        let url = entry.view.upgrade().and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
-                        (entry.filter_active)("") || (entry.filter_active)(&url)
-                    })
-            }
+            state.apply_all();
+            state.tabs.iter().any(TabEntry::wants_filter)
         };
-        if need_load {
+        if wanted {
             self.ensure_filter_loaded();
         }
     }

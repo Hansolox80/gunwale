@@ -12,9 +12,9 @@
 //!   `WebResourceRequested`; [`AdBlocker::check`] runs the Rust matcher (Brave's
 //!   `adblock` crate) and blocked requests get an empty response before the
 //!   network is touched.
-//! * **Linux (WebKitGTK) and macOS (WKWebView)**: active network rules are
-//!   converted into WebKit's native content-blocker JSON
-//!   ([`content_blocker_json`]).
+//! * **Linux (WebKitGTK) and macOS (WKWebView)**: the same rules (downloaded
+//!   lists, toggles and custom rules) are converted into WebKit's native
+//!   content-blocker JSON ([`NativeFilter`]).
 //!
 //! Top-level navigations are never blocked (the user chose to go there).
 //! Empty, `about:blank`, or non-http(s) `source_url` values are treated as
@@ -675,6 +675,46 @@ fn count_builtin_rules_for_config(cfg: &AdBlockConfig) -> usize {
     total
 }
 
+/// Whether the switches in Settings leave a downloaded list on. The lists that mix ads and
+/// trackers count as ads.
+fn source_enabled(cfg: &AdBlockConfig, id: &str) -> bool {
+    match id {
+        "easylist" | "peter-lowe" | "ublock-filters" => cfg.block_ads,
+        "easyprivacy" => cfg.block_trackers,
+        _ => true,
+    }
+}
+
+/// The downloaded lists that are switched on. Text outside the source markers is kept.
+fn enabled_sources(cfg: &AdBlockConfig, merged: String) -> String {
+    if cfg.block_ads && cfg.block_trackers {
+        return merged;
+    }
+    let mut out = String::with_capacity(merged.len());
+    let mut skipping = false;
+    for line in merged.split_inclusive('\n') {
+        if let Some(id) = line.strip_prefix(SOURCE_START_PREFIX) {
+            skipping = !source_enabled(cfg, id.trim_end().trim_end_matches(SOURCE_MARKER_SUFFIX).trim());
+        } else if line.starts_with(SOURCE_END_PREFIX) {
+            skipping = false;
+        } else if !skipping {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Reads downloaded rules, unless the file is missing, too big or not a filter list.
+fn read_rules_file(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > MAX_MERGED_RULES_BYTES {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    validate_filter_list(&text).ok()?;
+    Some(text)
+}
+
 /// Builds the combined Adblock Plus rule text for the given configuration.
 pub fn rules_for_config(cfg: &AdBlockConfig) -> String {
     rules_for_config_with_override(cfg, None)
@@ -978,16 +1018,147 @@ impl ContentFilter for RuleEngine {
     }
 }
 
-/// The rules in WebKit content-blocker format (used on Linux and macOS).
-pub fn content_blocker_json(rules: &str) -> String {
+/// WebKit refuses a whole list that has more rules than this.
+const MAX_NATIVE_RULES: usize = 150_000;
+
+/// Changes when the conversion below does, so filters compiled by older versions are rebuilt.
+const NATIVE_FILTER_VERSION: u32 = 1;
+
+/// Images, styles, fonts and media of the visited site itself are only blocked by the user's
+/// own rules, like in [`RuleEngine::should_block`]. Placed after the lists and before them.
+const FIRST_PARTY_GUARD: &str = r#"{"action":{"type":"ignore-previous-rules"},"trigger":{"url-filter":".*","load-type":["first-party"],"resource-type":["image","style-sheet","font","media"]}}"#;
+
+/// What WebKit has to compile for the current settings (Linux and macOS). Making one reads no
+/// rules, so the UI thread can compare [`identifier`](Self::identifier) with the filter in use
+/// and leave [`to_json`](Self::to_json) to another thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeFilter {
+    /// Same settings and lists, same identifier.
+    pub identifier: String,
+    config: AdBlockConfig,
+    lists: Option<PathBuf>,
+}
+
+impl NativeFilter {
+    fn new(config: AdBlockConfig, lists: Option<PathBuf>) -> Self {
+        let lists = lists.and_then(|path| {
+            let meta = fs::metadata(&path).ok().filter(|m| m.len() <= MAX_MERGED_RULES_BYTES)?;
+            Some((path, meta.len(), meta.modified().ok()))
+        });
+        let mut h = DefaultHasher::new();
+        NATIVE_FILTER_VERSION.hash(&mut h);
+        rules_for_config(&config).hash(&mut h);
+        lists.hash(&mut h);
+        Self { identifier: format!("mb-{:016x}", h.finish()), config, lists: lists.map(|(path, ..)| path) }
+    }
+
+    /// The same settings without the downloaded lists, for when WebKit refuses to compile them.
+    pub fn without_lists(&self) -> Option<Self> {
+        self.lists.is_some().then(|| Self::new(self.config.clone(), None))
+    }
+
+    /// The rules in WebKit content-blocker format, or `None` when there is nothing to block.
+    /// Slow with the full lists: not for the UI thread.
+    pub fn to_json(&self) -> Option<String> {
+        let lists = self.lists.as_deref().and_then(read_rules_file);
+        let lists = lists.map(|text| enabled_sources(&self.config, text));
+        let base = build_rules_parts(&self.config, lists.as_deref());
+        let custom = if self.config.enabled { clamp_custom_rules(&self.config.custom_rules) } else { "" };
+        content_blocker_json(&base, custom)
+    }
+}
+
+/// Converts Adblock Plus rules to WebKit's format. Blocking rules come first and exceptions
+/// last, because WebKit goes by order. `None` when no rule can be converted.
+pub fn content_blocker_json(rules: &str, custom_rules: &str) -> Option<String> {
     public_suffix::install();
-    let mut set = adblock::lists::FilterSet::new(true);
-    let opts =
-        adblock::lists::ParseOptions { rule_types: adblock::lists::RuleTypes::NetworkOnly, ..Default::default() };
-    set.add_filter_list(rules.to_string(), opts);
-    match set.into_content_blocking() {
-        Ok((rules, _)) => serde_json::to_string(&rules).unwrap_or_else(|_| "[]".into()),
-        Err(()) => "[]".into(),
+    let exceptions = |text: &str| text.lines().filter(|l| l.trim_start().starts_with("@@")).count();
+    // A rule becomes two at most. Room is kept for everything but the blocking rules of the
+    // lists, which are the ones cut when there are too many.
+    let reserved = 2 * (exceptions(rules) + custom_rules.lines().count() + 1);
+    let mut json = String::from("[");
+    let mut allow = String::new();
+    let blocking = push_native_rules(rules, MAX_NATIVE_RULES.saturating_sub(reserved), &mut json, &mut allow);
+    if blocking > 0 {
+        json.push_str(FIRST_PARTY_GUARD);
+        json.push(',');
+    }
+    if blocking + push_native_rules(custom_rules, usize::MAX, &mut json, &mut allow) == 0 {
+        return None;
+    }
+    json.push_str(&allow);
+    let own_pages = serde_json::to_string(&adblock::content_blocking::ignore_previous_fp_documents()).ok()?;
+    json.push_str(&own_pages);
+    json.push(']');
+    Some(json)
+}
+
+/// Appends the converted rules, each followed by a comma, and returns how many block something.
+fn push_native_rules(rules: &str, max: usize, block: &mut String, allow: &mut String) -> usize {
+    use adblock::content_blocking::{CbRuleEquivalent, CbType};
+    use adblock::lists::{ParseOptions, ParsedLine, RuleTypes, parse_filter};
+
+    let options = ParseOptions { rule_types: RuleTypes::NetworkOnly, ..Default::default() };
+    // WebKit only takes ASCII.
+    let parse = |line| match parse_filter(line, true, options) {
+        Ok(ParsedLine::Network(filter)) if line.is_ascii() => Some(filter),
+        _ => None,
+    };
+    let disabled: HashSet<_> = rules
+        .lines()
+        .filter(|l| l.contains("badfilter"))
+        .filter_map(parse)
+        .filter(|f| f.is_badfilter())
+        .map(|f| f.get_id())
+        .collect();
+    let mut count = 0;
+    let mut dropped = 0usize;
+    for line in rules.lines() {
+        let Some(filter) = parse(line).filter(|f| !f.is_badfilter() && !disabled.contains(&f.get_id())) else {
+            continue;
+        };
+        let Ok(converted) = CbRuleEquivalent::try_from(filter) else { continue };
+        for mut rule in converted {
+            fix_separators(line, &mut rule.trigger.url_filter);
+            // One rule that WebKit does not accept would cost the whole list.
+            if rule.trigger.url_filter.is_empty() {
+                continue;
+            }
+            let out = match rule.action.typ {
+                CbType::IgnorePreviousRules => &mut *allow,
+                _ if count == max => {
+                    dropped += 1;
+                    continue;
+                }
+                _ => {
+                    count += 1;
+                    &mut *block
+                }
+            };
+            if let Ok(text) = serde_json::to_string(&rule) {
+                out.push_str(&text);
+                out.push(',');
+            }
+        }
+    }
+    if dropped > 0 {
+        tracing::warn!("the filter lists have {dropped} rules more than the engine accepts");
+    }
+    count
+}
+
+/// The conversion drops the `^` that ends a pattern, so `||t.co^` would also block `t.com`, and
+/// keeps the ones in the middle as plain text, which no address has.
+fn fix_separators(rule: &str, url_filter: &mut String) {
+    if url_filter.contains("\\^") {
+        *url_filter = url_filter.replace("\\^", "[^a-zA-Z0-9_.%-]");
+    }
+    let pattern = rule.trim().trim_start_matches("@@");
+    let pattern = pattern.split_once('$').map_or(pattern, |(pattern, _)| pattern);
+    if let Some(host) = pattern.strip_prefix("||").and_then(|p| p.strip_suffix('^'))
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        url_filter.push_str("[/:]");
     }
 }
 
@@ -1701,10 +1872,9 @@ impl AdBlocker {
         let mut total = count_builtin_rules_for_config(&cfg);
         if current_stamp.is_some()
             && let Some(ref path) = override_path
-            && let Ok(text) = fs::read_to_string(path)
-            && validate_filter_list(&text).is_ok()
+            && let Some(text) = read_rules_file(path)
         {
-            total += count_rules_in_str(&text);
+            total += count_rules_in_str(&enabled_sources(&cfg, text));
         }
 
         self.cached_rule_count.set(Some(CachedRuleCount { count: total, override_stamp: current_stamp }));
@@ -1817,14 +1987,14 @@ impl AdBlocker {
     }
 
     fn read_override_rules(&self) -> Option<String> {
-        let path = self.override_rules_path.borrow().clone()?;
-        let meta = fs::metadata(&path).ok()?;
-        if meta.len() > MAX_MERGED_RULES_BYTES {
-            return None;
-        }
-        let text = fs::read_to_string(&path).ok()?;
-        validate_filter_list(&text).ok()?;
-        Some(text)
+        let text = read_rules_file(self.override_rules_path.borrow().as_deref()?)?;
+        Some(enabled_sources(&self.config.borrow(), text))
+    }
+
+    /// The filter WebKit should be using now, or `None` when the blocker is off.
+    pub fn native_filter(&self) -> Option<NativeFilter> {
+        let config = self.config.borrow().clone();
+        config.enabled.then(|| NativeFilter::new(config, self.override_rules_path.borrow().clone()))
     }
 
     fn build_backend(&self) -> FilterBackend {
@@ -2288,13 +2458,106 @@ mod tests {
 
     #[test]
     fn webkit_content_blocker_json_is_generated() {
-        let json = content_blocker_json(BUILTIN_RULES);
+        let json = content_blocker_json(BUILTIN_RULES, "").unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let rules = v.as_array().unwrap();
         assert!(rules.len() > 200, "{} rules", rules.len());
         assert!(rules.iter().any(|r| r["action"]["type"] == "block"));
         assert!(rules.iter().any(|r| r["action"]["type"] == "ignore-previous-rules"), "exceptions are kept");
         assert!(json.contains("doubleclick"));
+    }
+
+    fn native_rules(filter: &NativeFilter) -> Vec<serde_json::Value> {
+        filter.to_json().map_or_else(Vec::new, |json| serde_json::from_str(&json).unwrap())
+    }
+
+    /// Whether some blocking rule is about `host`.
+    fn natively_blocks(rules: &[serde_json::Value], host: &str) -> bool {
+        let escaped = host.replace('.', "\\.");
+        rules.iter().any(|r| {
+            r["action"]["type"] == "block" && r["trigger"]["url-filter"].as_str().unwrap().contains(&escaped)
+        })
+    }
+
+    #[test]
+    fn native_filter_follows_the_settings_and_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let lists = dir.path().join("adblock-standard.txt");
+        let write = |ad: &str| {
+            let text = format!(
+                "{SOURCE_START_PREFIX}easylist{SOURCE_MARKER_SUFFIX}\n||{ad}^\n{SOURCE_END_PREFIX}easylist{SOURCE_MARKER_SUFFIX}\n\
+                 {SOURCE_START_PREFIX}easyprivacy{SOURCE_MARKER_SUFFIX}\n||listed-tracker.test^$third-party\n{SOURCE_END_PREFIX}easyprivacy{SOURCE_MARKER_SUFFIX}\n"
+            );
+            fs::write(&lists, text).unwrap();
+        };
+        write("listed-ad.test");
+        let blocker = AdBlocker::new(true, &[]);
+        blocker.set_override_rules_path(lists.clone());
+        let with = |change: fn(&mut AdBlockConfig)| {
+            let mut cfg = AdBlockConfig::default();
+            change(&mut cfg);
+            blocker.configure(&cfg, &[]);
+            blocker.native_filter()
+        };
+
+        let all = with(|_| {}).unwrap();
+        let rules = native_rules(&all);
+        for host in ["googlesyndication.com", "hotjar.com", "listed-ad.test", "listed-tracker.test"] {
+            assert!(natively_blocks(&rules, host), "{host}");
+        }
+        assert_eq!(all, with(|_| {}).unwrap(), "same settings, same filter");
+
+        let no_ads = with(|c| c.block_ads = false).unwrap();
+        let rules = native_rules(&no_ads);
+        assert!(!natively_blocks(&rules, "googlesyndication.com") && !natively_blocks(&rules, "listed-ad.test"));
+        assert!(natively_blocks(&rules, "hotjar.com") && natively_blocks(&rules, "listed-tracker.test"));
+        // The counter agrees with what the engine really blocks.
+        assert!(!blocker.check("https://listed-ad.test/a.js", PAGE, ResourceType::Script));
+        assert!(blocker.check("https://listed-tracker.test/a.js", PAGE, ResourceType::Script));
+
+        let no_trackers = with(|c| c.block_trackers = false).unwrap();
+        let rules = native_rules(&no_trackers);
+        assert!(natively_blocks(&rules, "listed-ad.test") && !natively_blocks(&rules, "listed-tracker.test"));
+
+        let custom = with(|c| c.custom_rules = "||my-rule.test^".into()).unwrap();
+        assert!(natively_blocks(&native_rules(&custom), "my-rule.test"));
+
+        let compact = with(|c| c.tier = AdBlockTier::Compact).unwrap();
+        let ids = [&all, &no_ads, &no_trackers, &custom, &compact].map(|f| f.identifier.clone());
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
+
+        write("another-listed-ad.test");
+        assert_ne!(with(|_| {}).unwrap().identifier, all.identifier, "a list update is a new filter");
+        assert!(!natively_blocks(&native_rules(&all.without_lists().unwrap()), "listed-tracker.test"));
+
+        let nothing = with(|c| (c.block_ads, c.block_trackers) = (false, false)).unwrap().without_lists().unwrap();
+        assert_eq!(nothing.to_json(), None);
+        assert!(with(|c| c.enabled = false).is_none());
+    }
+
+    #[test]
+    fn native_rules_match_whole_hosts_and_separators() {
+        let filter_of = |rule: &str| {
+            let rules: Vec<serde_json::Value> = serde_json::from_str(&content_blocker_json(rule, "").unwrap()).unwrap();
+            rules[0]["trigger"]["url-filter"].as_str().unwrap().to_string()
+        };
+        assert!(filter_of("||t.co^").ends_with("t\\.co[/:]"), "must not block t.com");
+        assert!(filter_of("||t.co^$third-party").ends_with("t\\.co[/:]"));
+        assert!(filter_of("||ads.example/x^$script").ends_with("example/x"));
+        assert!(!filter_of("||ads.example^*/banner").contains("\\^"));
+    }
+
+    #[test]
+    fn native_rules_keep_exceptions_and_custom_rules_within_the_limit() {
+        let mut lists: String = (0..MAX_NATIVE_RULES + 500).map(|i| format!("||h{i}.test^\n")).collect();
+        lists.push_str("@@||allowed.test^\n||é.test^\n||gone.test^\n||gone.test^$badfilter\n");
+        let json = content_blocker_json(&lists, "||my-rule.test^").unwrap();
+        let rules: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        assert!(rules.len() <= MAX_NATIVE_RULES, "{}", rules.len());
+        assert!(natively_blocks(&rules, "my-rule.test") && !natively_blocks(&rules, "gone.test"));
+        let at = |text: &str| rules.iter().position(|r| r.to_string().contains(text)).unwrap();
+        assert!(at("first-party") < at("my-rule"), "own rules also apply to the visited site");
+        assert!(at("my-rule") < at("allowed"), "exceptions come last");
     }
 
     #[test]

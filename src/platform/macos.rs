@@ -4,8 +4,8 @@
 //! * **Window appearance**: `NSWindow` appearance switches dynamically between
 //!   `NSAppearanceNameDarkAqua` and `NSAppearanceNameAqua` when the theme
 //!   changes.
-//! * **Content blocker**: the built-in rule list is converted to WebKit's JSON
-//!   format (`adblock::content_blocker_json`), compiled and cached lazily via
+//! * **Content blocker**: the active rules are converted to WebKit's JSON
+//!   format (`adblock::NativeFilter`), compiled and cached lazily via
 //!   `WKContentRuleListStore::defaultStore()`, and attached/detached on each
 //!   tab's `WKUserContentController` (respecting per-site pauses).
 //! * **Private windows**: `with_incognito(true)` uses a non-persistent
@@ -14,16 +14,18 @@
 //!   audio state need private WebKit API and are not available.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSWindow,
 };
-use objc2_foundation::{NSError, NSString};
+use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
@@ -31,10 +33,10 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, SystemPower, TabHooks, TitlebarMetrics, WindowEventSignal,
-    WindowThemeColors,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TitlebarMetrics,
+    WindowEventSignal, WindowThemeColors,
 };
-use crate::adblock;
+use crate::adblock::NativeFilter;
 use crate::config::Paths;
 
 pub const NATIVE_POPUPS: bool = false;
@@ -226,7 +228,8 @@ struct MacTabEntry {
 #[derive(Default)]
 struct MacFilterState {
     rule_list: Option<Retained<WKContentRuleList>>,
-    loading: bool,
+    /// Identifier of the list in use or being prepared.
+    wanted: Option<String>,
     tabs: Vec<MacTabEntry>,
 }
 
@@ -258,6 +261,23 @@ impl MacFilterState {
         entry.attached.set(want);
     }
 
+    /// Swap the list on every tab.
+    fn replace(&mut self, list: Option<Retained<WKContentRuleList>>) {
+        self.prune();
+        if let Some(old) = self.rule_list.take() {
+            for entry in &self.tabs {
+                if entry.attached.replace(false)
+                    && let Some(manager) = entry.manager.load()
+                {
+                    // SAFETY: `manager` and `old` are live main-thread Objective-C objects.
+                    unsafe { manager.removeContentRuleList(&old) };
+                }
+            }
+        }
+        self.rule_list = list;
+        self.apply_all();
+    }
+
     fn apply_all(&self) {
         for entry in &self.tabs {
             let url = entry.view.load().map(|v| Self::current_url(&v)).unwrap_or_default();
@@ -266,15 +286,123 @@ impl MacFilterState {
     }
 }
 
-fn install_rule_list(state: &Rc<RefCell<MacFilterState>>, list: Retained<WKContentRuleList>) {
-    let mut s = state.borrow_mut();
-    s.rule_list = Some(list);
-    s.loading = false;
-    s.prune();
-    s.apply_all();
+type SharedState = Rc<RefCell<MacFilterState>>;
+
+/// One load, from the lookup in WebKit's store to the compiled list.
+struct RuleLoad {
+    state: SharedState,
+    store: Retained<WKContentRuleListStore>,
+    rules: NativeFilter,
+    /// What was asked for: differs from `rules.identifier` after a fallback.
+    wanted: String,
 }
 
-fn start_filter_load(state: Rc<RefCell<MacFilterState>>) {
+thread_local! {
+    /// Loads whose rules are being converted on another thread.
+    static PENDING_LOADS: RefCell<HashMap<u64, RuleLoad>> = RefCell::default();
+    static NEXT_LOAD_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+impl RuleLoad {
+    /// False once other settings or lists replaced these.
+    fn is_current(&self) -> bool {
+        self.state.borrow().wanted.as_ref() == Some(&self.wanted)
+    }
+
+    fn install(&self, list: Option<Retained<WKContentRuleList>>) {
+        if self.is_current() {
+            let installed = list.is_some();
+            self.state.borrow_mut().replace(list);
+            if installed {
+                remove_stale_lists(&self.store, &self.rules.identifier);
+            }
+        }
+    }
+
+    /// Convert the rules on a disposable thread (the full lists take a while), then compile.
+    fn convert(self) {
+        let rules = self.rules.clone();
+        let id = NEXT_LOAD_ID.with(|n| n.replace(n.get().wrapping_add(1)));
+        PENDING_LOADS.with(|m| m.borrow_mut().insert(id, self));
+        let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
+            let started = std::time::Instant::now();
+            let json = rules.to_json();
+            tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+            DispatchQueue::main().exec_async(move || {
+                let Some(load) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
+                match json {
+                    Some(json) if load.is_current() => load.compile(&json),
+                    Some(_) => {}
+                    // Every list is off: nothing to block.
+                    None => load.install(None),
+                }
+            });
+        });
+        if let Err(e) = spawned {
+            tracing::error!("the content blocker could not be prepared: {e}");
+            PENDING_LOADS.with(|m| m.borrow_mut().remove(&id));
+        }
+    }
+
+    fn compile(self, json: &str) {
+        let identifier = NSString::from_str(&self.rules.identifier);
+        let encoded = NSString::from_str(json);
+        let store = self.store.clone();
+        let handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
+            RcBlock::new(move |compiled: *mut WKContentRuleList, err: *mut NSError| {
+                // SAFETY: WebKit invokes this completion block on the main thread.
+                if !compiled.is_null()
+                    && let Some(retained) = unsafe { Retained::retain(compiled) }
+                {
+                    tracing::info!("content rule list compiled and cached");
+                    self.install(Some(retained));
+                    return;
+                }
+                // SAFETY: `err` is either null or a valid `NSError*` for the
+                // duration of the completion handler.
+                if let Some(err_ref) = unsafe { err.as_ref() } {
+                    tracing::error!("the content blocker could not be compiled: {}", err_ref.localizedDescription());
+                } else {
+                    tracing::error!("the content blocker could not be compiled");
+                }
+                // One bad downloaded list must not leave the blocker without the built-in rules.
+                if self.is_current()
+                    && let Some(rules) = self.rules.without_lists()
+                {
+                    start_filter_load(Rc::clone(&self.state), rules, self.wanted.clone());
+                }
+            });
+        // SAFETY: valid store, identifier, JSON string and heap block on the main thread.
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&identifier),
+                Some(&encoded),
+                Some(&*handler),
+            );
+        }
+    }
+}
+
+/// Delete the lists compiled from older rules.
+fn remove_stale_lists(store: &Retained<WKContentRuleListStore>, keep: &str) {
+    let keep = keep.to_string();
+    let owner = store.clone();
+    let handler: RcBlock<dyn Fn(*mut NSArray<NSString>)> = RcBlock::new(move |ids: *mut NSArray<NSString>| {
+        // SAFETY: WebKit passes a valid array (or null) for the duration of the block.
+        let Some(ids) = (unsafe { ids.as_ref() }) else { return };
+        for id in ids {
+            if id.to_string() != keep {
+                let done: RcBlock<dyn Fn(*mut NSError)> = RcBlock::new(|_err: *mut NSError| {});
+                // SAFETY: valid store, identifier and heap block on the main thread.
+                unsafe { owner.removeContentRuleListForIdentifier_completionHandler(Some(&id), Some(&*done)) };
+            }
+        }
+    });
+    // SAFETY: valid store and heap block on the main thread.
+    unsafe { store.getAvailableContentRuleListIdentifiers(Some(&*handler)) };
+}
+
+fn start_filter_load(state: SharedState, rules: NativeFilter, wanted: String) {
     let Some(mtm) = MainThreadMarker::new() else {
         tracing::warn!("content rule list load skipped: not on main thread");
         return;
@@ -284,60 +412,21 @@ fn start_filter_load(state: Rc<RefCell<MacFilterState>>) {
         tracing::warn!("WKContentRuleListStore::defaultStore returned nil");
         return;
     };
-    state.borrow_mut().loading = true;
-
-    let id_str = adblock::fingerprint(adblock::BUILTIN_RULES);
-    let identifier = NSString::from_str(&id_str);
-    let state_lookup = Rc::clone(&state);
-    let store_compile = store.clone();
-    let id_compile = identifier.clone();
-
+    let identifier = NSString::from_str(&rules.identifier);
+    let load = Cell::new(Some(RuleLoad { state, store: store.clone(), rules, wanted }));
     let lookup_handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
         RcBlock::new(move |list: *mut WKContentRuleList, _err: *mut NSError| {
+            let Some(load) = load.take() else { return };
             // SAFETY: WebKit invokes this completion block on the main thread
             // with an autoreleased (non-owning) `WKContentRuleList*` or null.
             if !list.is_null()
                 && let Some(retained) = unsafe { Retained::retain(list) }
             {
                 tracing::debug!("content rule list loaded from cache");
-                install_rule_list(&state_lookup, retained);
-                return;
-            }
-            // Cache miss (first run or updated rule list): convert and compile.
-            let started = std::time::Instant::now();
-            let json = adblock::content_blocker_json(adblock::BUILTIN_RULES);
-            tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
-            let encoded = NSString::from_str(&json);
-            let state_compile = Rc::clone(&state_lookup);
-            let compile_handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
-                RcBlock::new(move |compiled: *mut WKContentRuleList, err: *mut NSError| {
-                    // SAFETY: WebKit invokes this completion block on the main thread.
-                    if !compiled.is_null()
-                        && let Some(retained) = unsafe { Retained::retain(compiled) }
-                    {
-                        tracing::info!("content rule list compiled and cached");
-                        install_rule_list(&state_compile, retained);
-                    } else {
-                        // SAFETY: `err` is either null or a valid `NSError*` for the
-                        // duration of the completion handler.
-                        if let Some(err_ref) = unsafe { err.as_ref() } {
-                            tracing::error!(
-                                "the content blocker could not be compiled: {}",
-                                err_ref.localizedDescription()
-                            );
-                        } else {
-                            tracing::error!("the content blocker could not be compiled");
-                        }
-                        state_compile.borrow_mut().loading = false;
-                    }
-                });
-            // SAFETY: valid store, identifier, JSON string and heap block on the main thread.
-            unsafe {
-                store_compile.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                    Some(&id_compile),
-                    Some(&encoded),
-                    Some(&*compile_handler),
-                );
+                load.install(Some(retained));
+            } else if load.is_current() {
+                // Cache miss (first run or updated rule list): convert and compile.
+                load.convert();
             }
         });
 
@@ -348,12 +437,26 @@ fn start_filter_load(state: Rc<RefCell<MacFilterState>>) {
 }
 
 pub struct Engine {
-    filter: Rc<RefCell<MacFilterState>>,
+    filter: SharedState,
+    rules: NativeFilterFn,
 }
 
 impl Engine {
-    pub fn new(_chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks) -> Self {
-        Self { filter: Rc::default() }
+    pub fn new(_chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
+        Self { filter: Rc::default(), rules }
+    }
+
+    /// Load the list for the current settings, unless it is the one in use.
+    fn ensure_filter_loaded(&self) {
+        let Some(rules) = (self.rules)() else { return };
+        let mut state = self.filter.borrow_mut();
+        if state.wanted.as_ref() == Some(&rules.identifier) {
+            return;
+        }
+        let wanted = rules.identifier.clone();
+        state.wanted = Some(wanted.clone());
+        drop(state);
+        start_filter_load(Rc::clone(&self.filter), rules, wanted);
     }
 
     /// No-op on macOS (window signals come from tao / JS shortcut listeners).
@@ -370,39 +473,31 @@ impl Engine {
             filter_active: Rc::clone(&hooks.filter_active),
             attached: Cell::new(false),
         };
-        let need_load = {
+        {
             let mut state = self.filter.borrow_mut();
             state.prune();
             state.tabs.push(entry);
             if let Some(entry) = state.tabs.last() {
                 state.apply(entry, &initial_url);
             }
-            state.rule_list.is_none()
-                && !state.loading
-                && ((hooks.filter_active)("") || (hooks.filter_active)(&initial_url))
-        };
-        if need_load {
-            start_filter_load(Rc::clone(&self.filter));
+        }
+        if (hooks.filter_active)("") || (hooks.filter_active)(&initial_url) {
+            self.ensure_filter_loaded();
         }
     }
 
     pub fn refresh_filters(&self) {
-        let need_load = {
+        let wanted = {
             let mut state = self.filter.borrow_mut();
             state.prune();
-            if state.rule_list.is_some() {
-                state.apply_all();
-                false
-            } else {
-                !state.loading
-                    && state.tabs.iter().any(|entry| {
-                        let url = entry.view.load().map(|v| MacFilterState::current_url(&v)).unwrap_or_default();
-                        (entry.filter_active)("") || (entry.filter_active)(&url)
-                    })
-            }
+            state.apply_all();
+            state.tabs.iter().any(|entry| {
+                let url = entry.view.load().map(|v| MacFilterState::current_url(&v)).unwrap_or_default();
+                (entry.filter_active)("") || (entry.filter_active)(&url)
+            })
         };
-        if need_load {
-            start_filter_load(Rc::clone(&self.filter));
+        if wanted {
+            self.ensure_filter_loaded();
         }
     }
 
