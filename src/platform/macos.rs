@@ -24,7 +24,8 @@ use dispatch2::DispatchQueue;
 use objc2::MainThreadMarker;
 use objc2::rc::{Retained, Weak};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSWindow,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSPasteboard,
+    NSPasteboardTypeString, NSWindow,
 };
 use objc2_foundation::{NSArray, NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
@@ -166,6 +167,18 @@ pub fn open_devtools(_view: &WebView) {}
 pub fn edit(_view: &WebView, _command: &str) -> bool {
     false
 }
+
+pub fn copy_text(_window: &Window, text: &str) -> bool {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    pasteboard.clearContents();
+    // SAFETY: a constant of AppKit.
+    pasteboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
+}
+
+/// Pages show the engine's own menu here, which copies images by itself.
+pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {}
+
+pub fn close_page_menu() {}
 
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;

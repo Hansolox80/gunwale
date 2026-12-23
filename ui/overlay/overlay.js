@@ -943,6 +943,7 @@
     bookmarkTab: "star",
     copyUrl: "link",
     copyLink: "link",
+    copyImage: "copy",
     copyImageUrl: "link",
     closeTab: "close",
     groupClose: "trash",

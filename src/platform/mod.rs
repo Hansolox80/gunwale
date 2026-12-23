@@ -26,6 +26,9 @@
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
+//! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
+//!   their page has the keyboard, which the top bar never has when a menu closes.
+//! * [`close_page_menu`] — the menu opened for [`TabSignal::ContextMenu`] is gone.
 //! * [`set_background`] — hint the engine that a tab is hidden.
 //! * [`Engine`] — per-window engine state: content blocker, per-tab hooks
 //!   (audio, blocked requests, Ctrl+Scroll, popups), downloads, mute,
@@ -48,9 +51,13 @@ mod keyring;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod linux_copy;
+#[cfg(target_os = "linux")]
 pub use keyring::keyring;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(target_os = "linux")]
+pub use linux_copy::{close_page_menu, copy_image, copy_text};
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -120,6 +127,8 @@ pub struct WebContextMenuInfo {
     pub y: f64,
     pub link_url: Option<String>,
     pub image_url: Option<String>,
+    /// [`copy_image`] works for it.
+    pub can_copy_image: bool,
     pub selection_text: Option<String>,
     pub is_editable: bool,
 }

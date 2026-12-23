@@ -891,6 +891,7 @@ impl Engine {
                 y,
                 link_url: hit.link_uri().map(String::from),
                 image_url: hit.image_uri().map(String::from),
+                can_copy_image: true,
                 // From `linux_extension.c`.
                 selection_text: menu
                     .user_data()

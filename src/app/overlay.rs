@@ -115,6 +115,9 @@ impl Browser {
         if prev_kind != Some(kind) {
             // Hide the previous panel until the new one reports its size.
             self.views.hide_overlay();
+            if prev_kind == Some(PanelKind::ContextMenu) {
+                crate::platform::close_page_menu();
+            }
         }
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
@@ -310,6 +313,7 @@ impl Browser {
             PanelKind::Downloads | PanelKind::Shield | PanelKind::Bookmark => {
                 self.chrome_dirty = true;
             }
+            PanelKind::ContextMenu => crate::platform::close_page_menu(),
             _ => {}
         }
     }

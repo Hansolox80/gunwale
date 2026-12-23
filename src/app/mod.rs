@@ -3384,7 +3384,10 @@ impl Browser {
     }
 
     fn show_web_context_menu(&mut self, tab_id: TabId, info: WebContextMenuInfo) {
-        let Some(tab) = self.tabs.get(tab_id) else { return };
+        let Some(tab) = self.tabs.get(tab_id) else {
+            platform::close_page_menu();
+            return;
+        };
         let lang = self.config.language.as_str();
         let tab_url = tab.url.clone();
         let can_back = tab.can_go_back || !tab.back_stack.is_empty();
@@ -3421,24 +3424,7 @@ impl Browser {
         }
 
         if let Some(img) = info.image_url.as_deref().filter(|u| !u.is_empty()) {
-            let img_web = is_web(img);
-            items.push(serde_json::json!({
-                "label": i18n::t(lang, "contextMenu.openImageNewTab"),
-                "action": "openImageNewTab",
-                "url": img,
-                "disabled": !img_web,
-            }));
-            items.push(serde_json::json!({
-                "label": i18n::t(lang, "contextMenu.saveImageAs"),
-                "action": "saveImageAs",
-                "url": img,
-                "disabled": !img_web,
-            }));
-            items.push(serde_json::json!({
-                "label": i18n::t(lang, "contextMenu.copyImageUrl"),
-                "action": "copyImageUrl",
-                "url": img,
-            }));
+            items.extend(image_menu(lang, img, info.can_copy_image));
             items.push(serde_json::json!({ "type": "separator" }));
         }
 
@@ -3627,11 +3613,9 @@ impl Browser {
     }
 
     fn copy_text_to_clipboard(&self, text: &str) {
-        let text_json = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
-        let js = format!(
-            "(function(){{try{{if(navigator.clipboard&&navigator.clipboard.writeText){{navigator.clipboard.writeText({text_json}).catch(function(){{}});}}}}catch(_){{}}}})();"
-        );
-        self.views.eval_chrome(&js);
+        if !platform::copy_text(&self.views.window, text) {
+            tracing::warn!("could not write to the clipboard");
+        }
     }
 
     fn handle_context_menu_action(
@@ -3642,6 +3626,14 @@ impl Browser {
         value: Option<String>,
         url: Option<String>,
     ) {
+        // The engine acts when the menu it is waiting for closes.
+        if action == "copyImage"
+            && let Some(tab) = self.tabs.active()
+            && let Some(view) = self.views.view(tab.id)
+            && let Some(image) = url.as_deref()
+        {
+            platform::copy_image(view, image, &tab.url);
+        }
         self.hide_overlay();
         // The menu had the keyboard: give it back before the action, which may move it elsewhere.
         self.focus_active();
@@ -4521,6 +4513,25 @@ fn toolbar_button_mut<'a>(tb: &'a mut ToolbarButtons, key: &str) -> Option<&'a m
     }
 }
 
+/// What the page menu offers for an image.
+fn image_menu(lang: &str, url: &str, can_copy: bool) -> [serde_json::Value; 4] {
+    let web = is_web(url);
+    [
+        ("openImageNewTab", web),
+        ("saveImageAs", web),
+        ("copyImage", can_copy),
+        ("copyImageUrl", true),
+    ]
+    .map(|(action, enabled)| {
+        serde_json::json!({
+            "label": i18n::t(lang, &format!("contextMenu.{action}")),
+            "action": action,
+            "url": url,
+            "disabled": !enabled,
+        })
+    })
+}
+
 fn truncate_selection_preview(text: &str, max_chars: usize) -> String {
     let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = String::new();
@@ -4597,6 +4608,22 @@ fn page_cap(page: InternalPage) -> Option<Capability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn images_can_be_copied_and_so_can_their_address() {
+        let enabled = |url: &str, can_copy| {
+            image_menu("en", url, can_copy)
+                .into_iter()
+                .filter(|item| item["disabled"] == false && item["url"] == url)
+                .map(|item| item["action"].as_str().unwrap_or_default().to_string())
+                .collect::<Vec<_>>()
+        };
+        let all = ["openImageNewTab", "saveImageAs", "copyImage", "copyImageUrl"];
+        assert_eq!(enabled("https://a.example/p.png", true), all);
+        assert_eq!(enabled("data:image/png;base64,AA==", true), all[2..]);
+        assert_eq!(enabled("https://a.example/p.png", false), ["openImageNewTab", "saveImageAs", "copyImageUrl"]);
+        assert_eq!(image_menu("pt-BR", "https://a.example/p.png", true)[2]["label"], "Copiar imagem");
+    }
 
     #[test]
     fn web_fonts_script_is_none_by_default_and_sanitizes_custom_fonts() {

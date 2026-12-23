@@ -52,7 +52,10 @@ windows = { version = "0.62", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
@@ -71,7 +74,7 @@ block2 = "0.6"
 # Back to the main thread after converting the filter lists (already in the tree through `tao`).
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSPasteboard", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKPreferences", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 

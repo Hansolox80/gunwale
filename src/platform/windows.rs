@@ -34,7 +34,9 @@ use webview2_com::{
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
     ZoomFactorChangedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_SUCCESS, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
@@ -43,6 +45,9 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::MARGINS;
@@ -799,6 +804,101 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
 /// WebView2 has no editing commands: the page's script runs them.
 pub fn edit(_view: &WebView, _command: &str) -> bool {
     false
+}
+
+pub fn copy_text(window: &Window, text: &str) -> bool {
+    let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the HWND belongs to our live window. The memory is filled while it is locked and
+    // belongs to the system once `SetClipboardData` takes it.
+    unsafe {
+        // Another program can be using the clipboard for an instant.
+        let owner = Some(HWND(window.hwnd() as _));
+        if !(0..5).any(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            OpenClipboard(owner).is_ok()
+        }) {
+            return false;
+        }
+        let copied = EmptyClipboard().is_ok()
+            && GlobalAlloc(GMEM_MOVEABLE, text.len() * 2).is_ok_and(|memory| {
+                let target = GlobalLock(memory).cast::<u16>();
+                if !target.is_null() {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), target, text.len());
+                    let _ = GlobalUnlock(memory);
+                    if SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(memory.0))).is_ok() {
+                        return true;
+                    }
+                }
+                let _ = GlobalFree(Some(memory));
+                false
+            });
+        let _ = CloseClipboard();
+        copied
+    }
+}
+
+/// The page menu that is open. WebView2 waits for `deferral`, and runs then the command
+/// chosen in `args`: it copies the image it shows, whatever its format or address.
+struct PageMenu {
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+    copy_image: i32,
+}
+
+thread_local! {
+    static PAGE_MENU: RefCell<Option<PageMenu>> = const { RefCell::new(None) };
+}
+
+/// Copy the image the open page menu was asked for.
+pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {
+    PAGE_MENU.with_borrow(|menu| {
+        // SAFETY: live COM object, on the UI thread.
+        if let Some(menu) = menu
+            && let Err(e) = unsafe { menu.args.SetSelectedCommandId(menu.copy_image) }
+        {
+            tracing::warn!("could not copy the image: {e}");
+        }
+    });
+    close_page_menu();
+}
+
+pub fn close_page_menu() {
+    if let Some(menu) = PAGE_MENU.take() {
+        // SAFETY: live COM object, on the UI thread, completed once.
+        let _ = unsafe { menu.deferral.Complete() };
+    }
+}
+
+/// Keep WebView2 waiting for the choice in our menu, if it can copy this image.
+///
+/// # Safety
+/// `args` belongs to the event being handled, on the UI thread.
+unsafe fn wait_for_image_copy(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> bool {
+    // SAFETY: see above.
+    let menu = unsafe {
+        (|| {
+            let items = args.MenuItems()?;
+            let mut count = 0;
+            items.Count(&mut count)?;
+            for i in 0..count {
+                let item = items.GetValueAtIndex(i)?;
+                let mut name = PWSTR::null();
+                item.Name(&mut name)?;
+                if take_pwstr(name) == "copyImage" {
+                    let mut copy_image = -1;
+                    item.CommandId(&mut copy_image)?;
+                    return Ok(Some(PageMenu { args: args.clone(), deferral: args.GetDeferral()?, copy_image }));
+                }
+            }
+            windows::core::Result::Ok(None)
+        })()
+    };
+    let menu = menu.unwrap_or_default();
+    let can_copy = menu.is_some();
+    PAGE_MENU.set(menu);
+    can_copy
 }
 
 pub fn open_devtools(view: &WebView) {
@@ -1979,6 +2079,7 @@ fn attach(
                 &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
                     let _ = args.SetHandled(true);
+                    close_page_menu();
                     let mut loc = POINT::default();
                     let _ = args.Location(&mut loc);
                     let scale = (f64::from(dpi_for(view_hwnd)) / 96.0).max(0.5);
@@ -2032,11 +2133,13 @@ fn attach(
                         }
                     }
 
+                    let can_copy_image = image_url.is_some() && wait_for_image_copy(&args);
                     signal(TabSignal::ContextMenu(WebContextMenuInfo {
                         x,
                         y,
                         link_url,
                         image_url,
+                        can_copy_image,
                         selection_text,
                         is_editable,
                     }));
