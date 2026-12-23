@@ -196,16 +196,10 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
+    # One job for both architectures: hosted macOS runners are scarce, and a job
+    # that waits too long for one is cancelled, which blocks the release.
+    name: Build macOS (arm64 + x86_64)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: arm64
-          - target: x86_64-apple-darwin
-            arch: x86_64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -213,12 +207,12 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: release-macos-${{ matrix.arch }}
+          key: release-macos
 
       - name: Resolve release version
         run: |
@@ -233,26 +227,39 @@ jobs:
           echo "VERSION=${VER}" >> "${GITHUB_ENV}"
           echo "Release version: ${VER}"
 
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Build release binary (arm64)
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Build release binary (x86_64)
+        run: cargo build --release --target x86_64-apple-darwin
 
       - name: Package macOS .app (.zip and .dmg)
         run: |
-          mkdir -p dist
-          bash packaging/macos/build_app.sh \
-            --binary "target/${{ matrix.target }}/release/gunwale" \
-            --version "${VERSION}" \
-            --arch "${{ matrix.arch }}" \
-            --out-dir dist \
-            --dmg
-          # Upload archives (.zip / .dmg) rather than the loose .app bundle directory
-          rm -rf dist/Gunwale.app
+          package() {
+            bash packaging/macos/build_app.sh \
+              --binary "target/$1/release/gunwale" \
+              --version "${VERSION}" \
+              --arch "$2" \
+              --out-dir "dist/$2" \
+              --dmg
+            # Upload archives (.zip / .dmg) rather than the loose .app bundle directory
+            rm -rf "dist/$2/Gunwale.app"
+          }
+          package aarch64-apple-darwin arm64
+          package x86_64-apple-darwin x86_64
 
-      - name: Upload macOS artifacts
+      - name: Upload macOS artifacts (arm64)
         uses: actions/upload-artifact@v4
         with:
-          name: artifacts-macos-${{ matrix.arch }}
-          path: dist/*
+          name: artifacts-macos-arm64
+          path: dist/arm64/*
+          if-no-files-found: error
+
+      - name: Upload macOS artifacts (x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifacts-macos-x86_64
+          path: dist/x86_64/*
           if-no-files-found: error
 
   release:
