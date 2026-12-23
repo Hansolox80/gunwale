@@ -367,7 +367,8 @@ mod tests {
         use crate::branding;
         let (title, text) = include_str!("../packaging/release-notes.md").split_once('\n').expect("a title and a text");
         let name = format!("{} {}", branding::APP_NAME, branding::display_version());
-        assert_eq!(title, format!("# {name} — {} ({})", branding::CODENAME, branding::channel_name()));
+        // Git checks the file out with CRLF on Windows.
+        assert_eq!(title.trim_end(), format!("# {name} — {} ({})", branding::CODENAME, branding::channel_name()));
         assert!(
             text.contains(&format!("{}-windows-x64-setup.exe", branding::APP_VERSION)),
             "the files are of another version"
