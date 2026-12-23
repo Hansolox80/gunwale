@@ -197,10 +197,21 @@ pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
 }
 
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
-    // Dark/light GTK variant: affects the title bar (CSD) and native menus.
+    // Dark/light GTK variant: affects the title bar (CSD), the lists of drop-down
+    // fields and the system's dialogs.
     if let Some(settings) = gtk::Settings::default() {
+        settings.reset_property("gtk-theme-name");
         settings.set_gtk_application_prefer_dark_theme(colors.dark);
+        // Many themes come in one variant only: use GTK's own instead, which has both.
+        if gtk_theme_is_dark().is_some_and(|dark| dark != colors.dark) {
+            settings.set_gtk_theme_name(Some("Adwaita"));
+        }
     }
+}
+
+fn gtk_theme_is_dark() -> Option<bool> {
+    let background = gtk::Menu::new().style_context().lookup_color("theme_bg_color")?;
+    Some((background.red() + background.green() + background.blue()) / 3.0 < 0.5)
 }
 
 pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) -> WebViewBuilder<'_> {
@@ -363,10 +374,18 @@ pub fn system_prefers_dark() -> bool {
     let Some(settings) = gtk::Settings::default() else {
         return true;
     };
-    if settings.is_gtk_application_prefer_dark_theme() {
-        return true;
+    // `apply_window_theme` changes both for the theme of the browser: ask for the system's own.
+    let (ours, our_name) = (settings.is_gtk_application_prefer_dark_theme(), settings.gtk_theme_name());
+    settings.reset_property("gtk-application-prefer-dark-theme");
+    settings.reset_property("gtk-theme-name");
+    let name = settings.gtk_theme_name();
+    let dark = settings.is_gtk_application_prefer_dark_theme()
+        || name.as_ref().is_none_or(|name| name.to_ascii_lowercase().contains("dark"));
+    settings.set_gtk_application_prefer_dark_theme(ours);
+    if name != our_name {
+        settings.set_gtk_theme_name(our_name.as_deref());
     }
-    settings.gtk_theme_name().is_none_or(|name| name.to_ascii_lowercase().contains("dark"))
+    dark
 }
 
 /// Open the system folder chooser parented to `window`.
