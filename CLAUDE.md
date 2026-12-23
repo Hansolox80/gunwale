@@ -4,7 +4,7 @@ Guidance for anyone (human or AI) working on this repository.
 
 ## What this is
 
-A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b2 — Keel**, `1.0.0-beta.2`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
+A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b3 — Keel**, `1.0.0-beta.3`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
 
 1. **Low memory use.** Drastically less RAM than Chrome/Edge/Brave. Every change
    must keep memory low: no background preloading, no speculative work, no

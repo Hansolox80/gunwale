@@ -1,6 +1,6 @@
 [package]
 name = "gunwale"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 edition = "2024"
 rust-version = "1.89"
 description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
