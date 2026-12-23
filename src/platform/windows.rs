@@ -921,6 +921,82 @@ pub fn close_page_menu() {
     }
 }
 
+/// Suppress the engine's menu in a page and report what was under the pointer, for the
+/// browser's own menu.
+pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
+    let Ok(w11) = view.webview().cast::<ICoreWebView2_11>() else { return };
+    let view_hwnd: HWND = view.hwnd();
+    let mut token = 0;
+    // SAFETY: live COM objects on the UI thread; the strings are freed by `take_pwstr`.
+    unsafe {
+        let _ = w11.add_ContextMenuRequested(
+            &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let _ = args.SetHandled(true);
+                close_page_menu();
+                let mut loc = POINT::default();
+                let _ = args.Location(&mut loc);
+                let scale = (f64::from(dpi_for(view_hwnd)) / 96.0).max(0.5);
+                let x = f64::from(loc.x) / scale;
+                let y = f64::from(loc.y) / scale;
+
+                let mut link_url = None;
+                let mut image_url = None;
+                let mut selection_text = None;
+                let mut is_editable = false;
+
+                if let Ok(target) = args.ContextMenuTarget() {
+                    let mut has_link = BOOL::default();
+                    let mut raw = PWSTR::null();
+                    if target.HasLinkUri(&mut has_link).is_ok()
+                        && has_link.as_bool()
+                        && target.LinkUri(&mut raw).is_ok()
+                    {
+                        link_url = Some(take_pwstr(raw)).filter(|s| !s.is_empty());
+                    }
+                    // `HasSourceUri` says no for images that have an address (WebView2 159): ask
+                    // for the address itself.
+                    let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+                    let mut raw = PWSTR::null();
+                    if target.Kind(&mut kind).is_ok()
+                        && kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE
+                        && target.SourceUri(&mut raw).is_ok()
+                    {
+                        image_url = Some(take_pwstr(raw)).filter(|s| !s.is_empty());
+                    }
+                    let mut has_sel = BOOL::default();
+                    if target.HasSelection(&mut has_sel).is_ok() && has_sel.as_bool() {
+                        let mut raw = PWSTR::null();
+                        if target.SelectionText(&mut raw).is_ok() {
+                            let s = take_pwstr(raw);
+                            if !s.trim().is_empty() {
+                                selection_text = Some(s);
+                            }
+                        }
+                    }
+                    let mut editable = BOOL::default();
+                    if target.IsEditable(&mut editable).is_ok() {
+                        is_editable = editable.as_bool();
+                    }
+                }
+
+                let can_copy_image = image_url.is_some() && wait_for_image_copy(&args);
+                signal(TabSignal::ContextMenu(WebContextMenuInfo {
+                    x,
+                    y,
+                    link_url,
+                    image_url,
+                    can_copy_image,
+                    selection_text,
+                    is_editable,
+                }));
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
 /// Keep WebView2 waiting for the choice in our menu, if it can copy this image.
 ///
 /// # Safety
@@ -2178,84 +2254,7 @@ fn attach(
             &mut token,
         )?;
 
-        // Native Gunwale context menu: suppress Edge/Chromium's built-in menu
-        // and forward the hit-tested target to our single overlay WebView.
-        if let Ok(w11) = webview.cast::<ICoreWebView2_11>() {
-            let signal = Rc::clone(&hooks.signal);
-            let view_hwnd: HWND = view.hwnd();
-            let _ = w11.add_ContextMenuRequested(
-                &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
-                    let Some(args) = args else { return Ok(()) };
-                    let _ = args.SetHandled(true);
-                    close_page_menu();
-                    let mut loc = POINT::default();
-                    let _ = args.Location(&mut loc);
-                    let scale = (f64::from(dpi_for(view_hwnd)) / 96.0).max(0.5);
-                    let x = f64::from(loc.x) / scale;
-                    let y = f64::from(loc.y) / scale;
-
-                    let mut link_url = None;
-                    let mut image_url = None;
-                    let mut selection_text = None;
-                    let mut is_editable = false;
-
-                    if let Ok(target) = args.ContextMenuTarget() {
-                        let mut has_link = BOOL::default();
-                        if target.HasLinkUri(&mut has_link).is_ok() && has_link.as_bool() {
-                            let mut raw = PWSTR::null();
-                            if target.LinkUri(&mut raw).is_ok() {
-                                let s = take_pwstr(raw);
-                                if !s.is_empty() {
-                                    link_url = Some(s);
-                                }
-                            }
-                        }
-                        let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
-                        let mut has_src = BOOL::default();
-                        if target.Kind(&mut kind).is_ok()
-                            && kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE
-                            && target.HasSourceUri(&mut has_src).is_ok()
-                            && has_src.as_bool()
-                        {
-                            let mut raw = PWSTR::null();
-                            if target.SourceUri(&mut raw).is_ok() {
-                                let s = take_pwstr(raw);
-                                if !s.is_empty() {
-                                    image_url = Some(s);
-                                }
-                            }
-                        }
-                        let mut has_sel = BOOL::default();
-                        if target.HasSelection(&mut has_sel).is_ok() && has_sel.as_bool() {
-                            let mut raw = PWSTR::null();
-                            if target.SelectionText(&mut raw).is_ok() {
-                                let s = take_pwstr(raw);
-                                if !s.trim().is_empty() {
-                                    selection_text = Some(s);
-                                }
-                            }
-                        }
-                        let mut editable = BOOL::default();
-                        if target.IsEditable(&mut editable).is_ok() {
-                            is_editable = editable.as_bool();
-                        }
-                    }
-
-                    let can_copy_image = image_url.is_some() && wait_for_image_copy(&args);
-                    signal(TabSignal::ContextMenu(WebContextMenuInfo {
-                        x,
-                        y,
-                        link_url,
-                        image_url,
-                        can_copy_image,
-                        selection_text,
-                        is_editable,
-                    }));
-                    Ok(())
-                })),
-                &mut token,
-            );
-        }
+        attach_page_menu(view, Rc::clone(&hooks.signal));
 
         // window.close() from the page.
         let signal = Rc::clone(&hooks.signal);

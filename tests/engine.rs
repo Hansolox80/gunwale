@@ -14,8 +14,8 @@ use wry::{WebContext, WebView, WebViewBuilder};
 
 /// Taller than the window, with an image in its middle and no colour scheme of its own.
 const PAGE: &str = r#"<!doctype html><body style="margin:0;height:5000px">
-<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="position:fixed;left:25%;top:25%;width:50%;height:50%">"#;
-const IMAGE: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="position:fixed;left:25%;top:25%;width:50%;height:50%">"#;
+const IMAGE: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const BAR_WIDTH: &str = "innerWidth - document.documentElement.clientWidth";
 const DARK: &str = "matchMedia('(prefers-color-scheme: dark)').matches";
 
@@ -179,8 +179,67 @@ fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
     page_menu(view, check);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn page_menu(_: &WebView, _: &mut dyn FnMut(&str, &str, &str) -> i32) {}
+
+/// Right-click an image and choose "Copy image".
+#[cfg(windows)]
+fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gunwale::platform::TabSignal;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    use windows::Win32::System::Ole::CF_DIB;
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+    use windows::core::{HSTRING, w};
+    use wry::WebViewExtWindows;
+
+    /// Let the engine work until `done`, 5 seconds at most.
+    fn wait(done: impl Fn() -> bool) {
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !done() && Instant::now() < limit {
+            let mut message = MSG::default();
+            // SAFETY: the usual message loop, on the thread of the window.
+            unsafe {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let menu = Rc::new(RefCell::new(None));
+    let seen = Rc::clone(&menu);
+    platform::attach_page_menu(
+        view,
+        Rc::new(move |signal| {
+            if let TabSignal::ContextMenu(info) = signal {
+                *seen.borrow_mut() = Some(info);
+            }
+        }),
+    );
+    for kind in ["mousePressed", "mouseReleased"] {
+        let event = format!(r#"{{"type":"{kind}","button":"right","clickCount":1,"x":300,"y":200}}"#);
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: a live web view, on its thread.
+        unsafe {
+            view.webview().CallDevToolsProtocolMethod(w!("Input.dispatchMouseEvent"), &HSTRING::from(event), &done)
+        }
+        .expect("a click");
+    }
+    wait(|| menu.borrow().is_some());
+    let info = menu.take();
+    check("the menu knows the image", info.as_ref().and_then(|i| i.image_url.as_deref()).unwrap_or("no image"), IMAGE);
+    check("and can copy it", &info.is_some_and(|i| i.can_copy_image).to_string(), "true");
+    platform::copy_image(view, IMAGE, "");
+    // SAFETY: no preconditions.
+    let copied = || unsafe { IsClipboardFormatAvailable(CF_DIB.0.into()) }.is_ok();
+    wait(copied);
+    check("the image reaches the clipboard", &copied().to_string(), "true");
+}
 
 /// Open the menu of an image as AppKit does and choose "Copy image address".
 #[cfg(target_os = "macos")]
