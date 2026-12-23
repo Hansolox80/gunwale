@@ -293,6 +293,8 @@ impl Browser {
     }
 
     pub(super) fn hide_overlay(&mut self) {
+        // An answer still on its way must not open the list again, maybe over another tab.
+        self.overlay.suggest_text.clear();
         let Some(kind) = self.overlay.panel.take() else { return };
         self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.opened_at = None;
@@ -303,7 +305,6 @@ impl Browser {
         match kind {
             PanelKind::Find => self.close_find_highlights(),
             PanelKind::Suggestions => {
-                self.overlay.suggest_text.clear();
                 self.views.eval_chrome("window.mb && window.mb.suggestionsClosed();");
             }
             PanelKind::TabSearch => {
@@ -324,10 +325,10 @@ impl Browser {
 
     pub(super) fn suggest(&mut self, text: String, x: f64, y: f64, width: f64) {
         if text.trim().is_empty() || text.len() > SUGGEST_LIMIT {
+            self.overlay.suggest_text.clear();
             if self.overlay.panel == Some(PanelKind::Suggestions) {
                 self.hide_overlay();
             }
-            self.overlay.suggest_text.clear();
             return;
         }
         let (w, h) = self.views.window_size();

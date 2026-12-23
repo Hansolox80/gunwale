@@ -102,6 +102,7 @@
   // Address bar suggestions (list owned by Rust, highlighted index here).
   var suggestions = [];
   var selected = -1;
+  var listAsked = false; // Rust shows the list, or is about to
   var blurTimer = null;
   // The tab the address bar shows, and what was typed there and not opened yet (null: nothing,
   // so the bar shows the tab's address). Rust keeps the drafts of the other tabs.
@@ -1458,6 +1459,7 @@
   function requestSuggestions() {
     var text = els.address.value;
     if (text.length > SUGGEST_LIMIT) text = "";
+    listAsked = !!text.trim();
     var r = els.omnibox.getBoundingClientRect();
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width });
   }
@@ -1474,7 +1476,9 @@
 
   function closeSuggestions() {
     clearTimeout(suggestTimer);
-    if (suggestions.length) MB.send({ cmd: "closeOverlay" });
+    // Asking for nothing closes the list, also one that is still on its way.
+    if (listAsked) MB.send({ cmd: "suggest", text: "", x: 0, y: 0, width: 0 });
+    listAsked = false;
     suggestions = [];
     selected = -1;
   }
@@ -1523,6 +1527,7 @@
         closeSuggestions();
         return;
       }
+      closeSuggestions();
       setDraft(null);
       els.address.value = state ? addressText(state.url, false) : "";
       els.address.blur();
@@ -1660,7 +1665,10 @@
       els.address.blur();
     },
     setSuggestions: function (items) {
-      if (document.activeElement !== els.address) return;
+      if (!hasKeyboard()) {
+        closeSuggestions();
+        return;
+      }
       suggestions = Array.isArray(items) ? items : [];
       selected = suggestions.length ? 0 : -1;
     },

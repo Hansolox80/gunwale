@@ -309,6 +309,13 @@ pub fn focus_view(view: &WebView) {
     glib::idle_add_local_once(move || wv.grab_focus());
 }
 
+/// GTK remembers which view had the keyboard and gives it back by itself, before the click that
+/// may have activated the window. Any other request would take the keyboard from that click.
+/// Returns false when no view had it.
+pub fn refocus(window: &Window) -> bool {
+    window.gtk_window().focused_widget().is_some_and(|w| w.is::<webkit2gtk::WebView>() && w.is_mapped())
+}
+
 /// Open a downloaded file with its default application.
 pub fn open_path(path: &Path) -> bool {
     spawn_detached("xdg-open", &[path.as_os_str()])

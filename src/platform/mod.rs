@@ -26,6 +26,7 @@
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
+//! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
 //!   their page has the keyboard, which the top bar never has when a menu closes.
 //! * [`close_page_menu`] — the menu opened for [`TabSignal::ContextMenu`] is gone.

@@ -225,3 +225,31 @@ fn the_search_box_keeps_a_draft_for_each_tab() {
         same([QUERY.value, last().text, messages("navigate").pop().input], ["", null, "milk"], "Enter");
     "#);
 }
+
+#[test]
+fn the_suggestion_list_follows_the_keyboard() {
+    run(&format!(
+        r#"{TWO}
+        var asked = function () {{ return messages("suggest").map(function (m) {{ return m.text; }}); }};
+        ADDRESS.focus(); wait(1); type("ca"); wait(100);
+        // Escape before the answer arrives: the list must not open afterwards.
+        press("Escape"); same(asked(), ["ca", ""], "cancelled while it was on its way");
+
+        ADDRESS.focus(); wait(1); type("ca"); wait(100); mb.setSuggestions([{{ url: B }}, {{ url: A }}]);
+        press("ArrowDown"); same(ADDRESS.value, A, "the arrows show the address");
+        press("Escape"); same([ADDRESS.value, asked().pop()], ["ca", ""], "Escape closes the list, the text stays");
+        type("m"); wait(100); mb.setSuggestions([{{ url: B }}]); same(asked().pop(), "cam", "typing brings it back");
+
+        // A click on the page, or another window.
+        leave(); wait(500); same(asked().pop(), "", "no list without the keyboard");
+        enter(); wait(1); same([ADDRESS.value, ADDRESS.selected], ["cam", ""], "the text and the caret are still there");
+        type("era"); wait(100); same([ADDRESS.value, asked().pop()], ["camera", "camera"], "and the list opens again");
+        // The answer arrives when the page already has the keyboard.
+        sent.length = 0; leave(); mb.setSuggestions([{{ url: B }}]); same(asked(), [""], "a late list closes");
+
+        // Moving to a suggestion and leaving: the bar and Enter agree.
+        enter(); type("!"); wait(100); mb.setSuggestions([{{ url: B }}, {{ url: A }}]); press("ArrowDown");
+        mb.suggestionsClosed(); show(1, A); same(ADDRESS.value, A, "what was chosen stays");
+    "#
+    ));
+}

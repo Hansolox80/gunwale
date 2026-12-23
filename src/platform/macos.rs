@@ -210,6 +210,14 @@ pub fn focus_view(view: &WebView) {
     let _ = view.focus();
 }
 
+/// AppKit remembers which view had the keyboard and gives it back by itself.
+/// Returns false when no view had it.
+pub fn refocus(window: &Window) -> bool {
+    // SAFETY: `ns_window` is the live NSWindow of our tao window, on the main thread.
+    let ns_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
+    ns_window.firstResponder().is_some_and(|first| !std::ptr::addr_eq(&*first, ns_window))
+}
+
 pub fn reveal_path(path: &Path) -> bool {
     std::process::Command::new("open").arg("-R").arg(path).spawn().is_ok()
 }

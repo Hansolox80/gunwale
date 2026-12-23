@@ -28,7 +28,7 @@ use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler,
-    ContextMenuRequestedEventHandler, DownloadStartingEventHandler, GetCookiesCompletedHandler,
+    ContextMenuRequestedEventHandler, DownloadStartingEventHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
@@ -53,8 +53,8 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
-    VK_F6, VK_F11, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
+    VK_F6, VK_F11, VK_LBUTTON, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS,
     VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
 };
 use windows::Win32::UI::Shell::{
@@ -63,14 +63,15 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
+    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, GA_ROOT, GWL_STYLE, GWLP_WNDPROC, GetAncestor,
+    GetClientRect, GetCursorPos, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, WM_ACTIVATE,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_SIZE, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
-    WS_THICKFRAME, XBUTTON1, XBUTTON2,
+    WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -691,6 +692,7 @@ pub fn attach_chrome_hooks(chrome: &WebView, on_signal: Rc<dyn Fn(WindowEventSig
     if let Err(e) = install_accelerator_hook(&chrome.controller(), slot) {
         tracing::warn!("could not install chrome accelerator hook: {e}");
     }
+    track_focus(chrome);
 }
 
 pub fn minimize_window(window: &Window) {
@@ -964,6 +966,61 @@ pub fn focus_view(view: &WebView) {
     }
 }
 
+thread_local! {
+    /// The view of each window that had the keyboard last. Windows gives it to the window itself
+    /// when it is active again.
+    static LAST_FOCUS: RefCell<HashMap<isize, ICoreWebView2Controller>> = RefCell::default();
+}
+
+/// Remember when `view` gets the keyboard, from us or from a click.
+fn track_focus(view: &WebView) {
+    let mut token = 0i64;
+    // SAFETY: live COM controller and window, on the UI thread.
+    let tracked = unsafe {
+        let window = GetAncestor(view.hwnd(), GA_ROOT).0 as isize;
+        view.controller().add_GotFocus(
+            &FocusChangedEventHandler::create(Box::new(move |controller, _| {
+                if let Some(controller) = controller {
+                    LAST_FOCUS.with_borrow_mut(|last| last.insert(window, controller));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    };
+    if let Err(e) = tracked {
+        tracing::warn!("could not follow the keyboard focus: {e}");
+    }
+}
+
+/// Give the keyboard back to the view that had it when the window was last active.
+/// Returns false when no view had it, or it is gone.
+pub fn refocus(window: &Window) -> bool {
+    let hwnd = HWND(window.hwnd() as _);
+    // SAFETY: plain queries about the pointer and our live window.
+    let clicked_a_view = unsafe {
+        let mut at = POINT::default();
+        GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 && GetCursorPos(&mut at).is_ok() && {
+            let under = WindowFromPoint(at);
+            under != hwnd && GetAncestor(under, GA_ROOT) == hwnd
+        }
+    };
+    // The click that activated the window decides, and arrives on its own.
+    if clicked_a_view {
+        return true;
+    }
+    let last = LAST_FOCUS.with_borrow(|last| last.get(&(hwnd.0 as isize)).cloned());
+    last.is_some_and(|controller| {
+        let mut visible = BOOL::default();
+        // SAFETY: a closed controller answers with an error.
+        unsafe {
+            controller.IsVisible(&mut visible).is_ok()
+                && visible.as_bool()
+                && controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC).is_ok()
+        }
+    })
+}
+
 pub fn open_path(path: &Path) -> bool {
     std::process::Command::new("explorer").arg(path).spawn().is_ok()
 }
@@ -1175,7 +1232,9 @@ impl Engine {
     }
 
     /// Internal pages keep the engine's menu, which follows the language of the system.
-    pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
+    pub fn attach_menu(&self, view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {
+        track_focus(view);
+    }
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         if let Some(block_3p) = LAST_BLOCK_3P_COOKIES.with(Cell::take) {
@@ -1195,6 +1254,7 @@ impl Engine {
         }
         // External websites expect a white default canvas when omitting `body { background-color }`.
         set_default_background(view, (255, 255, 255, 255));
+        track_focus(view);
         if let Err(e) = attach(view, hooks, Rc::clone(&self.window_signal), self.downloads.clone()) {
             tracing::warn!("could not install tab hooks: {e}");
         }

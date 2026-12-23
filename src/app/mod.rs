@@ -1071,7 +1071,7 @@ impl Browser {
                 .is_some_and(|p| !matches!(p, overlay::PanelKind::Suggestions | overlay::PanelKind::HoverCard))
         {
             self.views.focus_overlay();
-        } else {
+        } else if !platform::refocus(&self.views.window) {
             self.focus_active();
         }
     }
