@@ -528,6 +528,16 @@ fn categorize_error_code(code: &str) -> &'static str {
     }
 }
 
+fn request_policy(p: &PrivacySettings) -> PrivacyRequestPolicy {
+    PrivacyRequestPolicy {
+        gpc: p.global_privacy_control,
+        dnt: p.do_not_track,
+        strict_referrer: p.strict_referrer,
+        clipboard_permissions_guard: p.clipboard_permissions_guard,
+        block_beacon_ping: p.block_beacon_ping,
+    }
+}
+
 impl Browser {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -707,6 +717,7 @@ impl Browser {
             },
         )?;
         win_cell.set(Some(views.window_id()));
+        views.engine().set_privacy_policy(request_policy(&config.privacy));
 
         let now = Instant::now();
         // Lazy userscripts: 0 allocation if userscripts.json doesn't exist; disabled in private windows.
@@ -1130,16 +1141,7 @@ impl Browser {
             }),
             block: Rc::new(move |url, page, kind| blocker.check(url, page, kind)),
             filter_active: Rc::new(move |page| !filter.is_inactive_on(page)),
-            privacy_policy: Rc::new(move || {
-                let p = priv_ref.borrow();
-                PrivacyRequestPolicy {
-                    gpc: p.global_privacy_control,
-                    dnt: p.do_not_track,
-                    strict_referrer: p.strict_referrer,
-                    clipboard_permissions_guard: p.clipboard_permissions_guard,
-                    block_beacon_ping: p.block_beacon_ping,
-                }
-            }),
+            privacy_policy: Rc::new(move || request_policy(&priv_ref.borrow())),
         }
     }
 
@@ -4114,6 +4116,7 @@ impl Browser {
         self.adblock.set_override_rules_path(tier_rules);
         self.adblock.configure(&next.adblock, &next.privacy.paused_sites);
         *self.shared_privacy.borrow_mut() = next.privacy.clone();
+        self.views.engine().set_privacy_policy(request_policy(&next.privacy));
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.ask_before_download.set(next.downloads.ask_before_download);

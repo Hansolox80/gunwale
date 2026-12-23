@@ -11,6 +11,7 @@ fn main() {
 
     asset_minify::build_all();
     suffix_table::build();
+    web_extension::build();
 
     #[cfg(windows)]
     windows_rc::embed_resources();
@@ -20,6 +21,40 @@ fn main() {
 mod minify;
 #[path = "build/suffix_hash.rs"]
 mod suffix_hash;
+
+/// The library WebKitGTK loads into its web processes (Linux only). Compiled with the C
+/// compiler that Rust already links with; WebKit's headers come with its development package.
+mod web_extension {
+    use std::env;
+    use std::path::Path;
+    use std::process::Command;
+
+    const SOURCE: &str = "src/platform/linux_extension.c";
+
+    pub fn build() {
+        println!("cargo:rerun-if-changed={SOURCE}");
+        println!("cargo:rerun-if-env-changed=CC");
+        if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+            return;
+        }
+        let flags = Command::new("pkg-config")
+            .args(["--cflags", "webkit2gtk-web-extension-4.1"])
+            .output()
+            .unwrap_or_else(|e| panic!("could not run pkg-config: {e}"));
+        assert!(flags.status.success(), "{}", String::from_utf8_lossy(&flags.stderr));
+        let out = Path::new(&env::var("OUT_DIR").unwrap_or_default()).join("web_extension.so");
+        let compiler = env::var("CC").unwrap_or_else(|_| "cc".into());
+        let mut words = compiler.split_whitespace();
+        let status = Command::new(words.next().unwrap_or("cc"))
+            .args(words)
+            .args(["-shared", "-fPIC", "-Os", "-s", "-Wall", SOURCE, "-o"])
+            .arg(&out)
+            .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+            .status()
+            .unwrap_or_else(|e| panic!("could not run {compiler}: {e}"));
+        assert!(status.success(), "could not compile {SOURCE}");
+    }
+}
 
 /// Compact lookup table for `src/public_suffix.rs` (layout documented there).
 mod suffix_table {

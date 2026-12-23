@@ -33,8 +33,8 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TitlebarMetrics,
-    WindowEventSignal, WindowThemeColors,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks,
+    TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
@@ -498,6 +498,9 @@ impl Engine {
             self.ensure_filter_loaded();
         }
     }
+
+    /// WKWebView has no API to change the headers of the requests a page makes.
+    pub fn set_privacy_policy(&self, _policy: PrivacyRequestPolicy) {}
 
     pub fn refresh_filters(&self) {
         let wanted = {

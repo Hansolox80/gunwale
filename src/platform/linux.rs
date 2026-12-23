@@ -32,14 +32,14 @@ use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
     NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
     PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
-    UserContentManagerExt, WebContextExt,
+    UserContentManagerExt, UserMessage, WebContextExt,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TabSignal, TitlebarMetrics, WindowEventSignal,
-    WindowThemeColors,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
+    TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
@@ -766,6 +766,8 @@ pub struct Engine {
     filter: SharedFilter,
     filters_dir: PathBuf,
     rules: NativeFilterFn,
+    /// See [`header_flags`]. Web processes get it when they start.
+    header_flags: Rc<Cell<u32>>,
 }
 
 impl Engine {
@@ -776,13 +778,25 @@ impl Engine {
         apply_hw_accel_policy(&chrome_wv);
         let context = chrome_wv.context();
         let filter: Rc<RefCell<FilterState>> = Rc::default();
+        let header_flags: Rc<Cell<u32>> = Rc::default();
         if let Some(ctx) = &context {
+            connect_web_extension(ctx, paths.data_dir.join("web-extension"), Rc::clone(&header_flags));
             ctx.set_cache_model(cache_model());
             connect_downloads(ctx, downloads, Rc::clone(&filter));
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter, filters_dir: paths.filters_dir(), rules }
+        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags }
+    }
+
+    /// Use these request headers from now on, also in the pages that are open.
+    pub fn set_privacy_policy(&self, policy: PrivacyRequestPolicy) {
+        let flags = header_flags(policy);
+        if self.header_flags.replace(flags) != flags
+            && let Some(context) = &self.context
+        {
+            context.send_message_to_all_extensions(&UserMessage::new("policy", Some(&flags.to_variant())));
+        }
     }
 
     /// No-op on Linux (window signals come from [`install_window_hooks`]).
@@ -1197,6 +1211,36 @@ fn disconnect_destination_handlers(download: &webkit2gtk::Download) {
             );
         }
     }
+}
+
+/// Compiled from `linux_extension.c` by `build.rs`.
+const WEB_EXTENSION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/web_extension.so"));
+
+/// The headers to send, as the extension reads them.
+fn header_flags(policy: PrivacyRequestPolicy) -> u32 {
+    u32::from(policy.gpc) | u32::from(policy.dnt) << 1 | u32::from(policy.strict_referrer) << 2
+}
+
+/// WebKit loads extensions from a folder: put ours in one of its own.
+fn install_web_extension(dir: &Path) -> std::io::Result<()> {
+    let file = dir.join("privacy.so");
+    if std::fs::read(&file).is_ok_and(|current| current == WEB_EXTENSION) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    crate::config::write_atomic(&file, WEB_EXTENSION)
+}
+
+/// Privacy headers on every request: only code in the web processes can change them.
+fn connect_web_extension(context: &webkit2gtk::WebContext, dir: PathBuf, flags: Rc<Cell<u32>>) {
+    context.connect_initialize_web_extensions(move |context| {
+        if let Err(e) = install_web_extension(&dir) {
+            tracing::warn!("no privacy headers: {e}");
+            return;
+        }
+        context.set_web_extensions_directory(&dir.to_string_lossy());
+        context.set_web_extensions_initialization_user_data(&flags.get().to_variant());
+    });
 }
 
 fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks, tabs: Rc<RefCell<FilterState>>) {

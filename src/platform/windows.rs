@@ -72,8 +72,8 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, SystemPower, TabHooks, TabSignal, TitlebarMetrics,
-    WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
+    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::ResourceType;
 use crate::config::Paths;
@@ -1080,6 +1080,9 @@ impl Engine {
             tracing::warn!("could not install tab hooks: {e}");
         }
     }
+
+    /// Every request asks for the policy in effect; nothing to send.
+    pub fn set_privacy_policy(&self, _policy: PrivacyRequestPolicy) {}
 
     /// The blocker decides per request; nothing to refresh.
     pub fn refresh_filters(&self) {}
