@@ -67,6 +67,19 @@ impl WebViewHost {
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
 
+/// Text printed by the command line already reaches the terminal.
+pub fn attach_console() {}
+
+/// macOS needs no proof to bring the window to the front.
+pub fn activation_token() -> Option<String> {
+    None
+}
+
+pub fn raise_window(window: &Window, _activation: Option<&str>) {
+    window.set_minimized(false);
+    window.set_focus();
+}
+
 /// Configure an integrated transparent titlebar with native traffic lights.
 pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)

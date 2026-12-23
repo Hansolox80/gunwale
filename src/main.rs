@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use gunwale::app::{Browser, UserEvent};
-use gunwale::config::{self, Paths, Session};
-use gunwale::favicons::{self, Fetcher};
+use gunwale::config::{self, Config, Paths, Session};
+use gunwale::favicons::{self, Fetcher, SharedFavicons};
+use gunwale::launch::{self, Launch, LaunchRequest};
 use gunwale::private_mode;
-use gunwale::storage::{self, StorageHandle};
+use gunwale::storage::{self, StorageHandle, StorageThread};
 use gunwale::{branding, platform};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use gunwale::webview::ViewError;
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::WindowId;
 
 fn init_logging() {
@@ -42,12 +44,145 @@ fn install_menu_handler(proxy: EventLoopProxy<UserEvent>) {
     })));
 }
 
+/// What normal windows share. The storage thread (SQLite + atomic file writes)
+/// starts with the first of them: a private launch never touches the disk.
+struct Profile {
+    paths: Paths,
+    proxy: EventLoopProxy<UserEvent>,
+    favicons: SharedFavicons,
+    storage: Option<StorageThread>,
+}
+
+impl Profile {
+    fn new(paths: Paths, proxy: EventLoopProxy<UserEvent>) -> Self {
+        Self { paths, proxy, favicons: favicons::shared_cache(), storage: None }
+    }
+
+    fn open_window(
+        &mut self,
+        target: &EventLoopWindowTarget<UserEvent>,
+        config: Config,
+        urls: &[String],
+    ) -> Result<Browser, ViewError> {
+        let session: Session = if config.performance.restore_tabs {
+            config::load_json_or_default(&self.paths.session_file())
+        } else {
+            Session::default()
+        };
+        let storage = self
+            .storage
+            .get_or_insert_with(|| spawn_storage(&self.paths, self.favicons.clone(), self.proxy.clone()))
+            .handle
+            .clone();
+        let (proxy, paths) = (self.proxy.clone(), self.paths.clone());
+        Browser::new(target, proxy, paths, config, session, urls, storage, self.favicons.clone())
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(mut storage) = self.storage.take() {
+            storage.shutdown();
+        }
+    }
+}
+
+/// The favicon downloader is only started the first time an icon actually needs fetching.
+fn spawn_storage(paths: &Paths, favicons: SharedFavicons, proxy: EventLoopProxy<UserEvent>) -> StorageThread {
+    let fetch_handle: Arc<OnceLock<StorageHandle>> = Arc::new(OnceLock::new());
+    let storage_handle = Arc::clone(&fetch_handle);
+    let fetcher: Mutex<Option<Fetcher>> = Mutex::new(None);
+    let thread = storage::spawn(
+        paths.storage_file(),
+        favicons,
+        move |event| {
+            let _ = proxy.send_event(UserEvent::Storage(event));
+        },
+        move |origin, url| {
+            let Ok(mut slot) = fetcher.lock() else { return };
+            if slot.is_none() {
+                let Some(handle) = fetch_handle.get() else { return };
+                *slot = Some(favicons::spawn_fetcher(handle.clone()));
+            }
+            if let Some(f) = slot.as_ref() {
+                f.fetch(origin, url);
+            }
+        },
+    );
+    let _ = storage_handle.set(thread.handle.clone());
+    thread
+}
+
+/// Links go to the open normal window. A window is only created when there is none (or for private ones).
+fn open_request(
+    target: &EventLoopWindowTarget<UserEvent>,
+    profile: &mut Profile,
+    windows: &mut HashMap<WindowId, Browser>,
+    primary: &mut Option<WindowId>,
+    focused: &mut WindowId,
+    LaunchRequest { urls, private, activation }: LaunchRequest,
+) {
+    let normal = primary.filter(|id| windows.contains_key(id));
+    if !private
+        && let Some(b) = normal.and_then(|id| windows.get_mut(&id))
+    {
+        b.open_links(&urls);
+        b.raise(activation.as_deref());
+        return;
+    }
+    let saved_config = || config::load_config(&profile.paths.config_file());
+    let opened = if private {
+        let config = windows.get(&normal.unwrap_or(*focused)).map_or_else(saved_config, |b| b.config().clone());
+        Browser::new_private(target, profile.proxy.clone(), profile.paths.clone(), &config, &urls)
+    } else {
+        let config = saved_config();
+        profile.open_window(target, config, &urls)
+    };
+    match opened {
+        Ok(b) => {
+            if activation.is_some() {
+                b.raise(activation.as_deref());
+            }
+            let id = b.window_id();
+            *focused = id;
+            if !private {
+                *primary = Some(id);
+            }
+            windows.insert(id, b);
+        }
+        Err(e) => tracing::error!("could not open a window: {e}"),
+    }
+}
+
 fn main() {
+    let dir = std::env::current_dir().unwrap_or_default();
+    let (command, unknown) = launch::parse_args(std::env::args_os().skip(1), &dir);
+    let mut request = match command {
+        launch::Command::Open(request) => request,
+        info => {
+            platform::attach_console();
+            let text = if info == launch::Command::Help {
+                launch::help_text(&launch::language())
+            } else {
+                launch::version_text()
+            };
+            println!("{text}");
+            return;
+        }
+    };
+
     // Read the hardware acceleration preference before anything else so the
     // platform layer can adjust the process environment while still single-threaded.
     let Some(paths) = Paths::resolve() else {
         eprintln!("{}: could not determine the user configuration directory", branding::APP_NAME);
         std::process::exit(1);
+    };
+    request.activation = platform::activation_token();
+    let mut instance = match launch::start(&paths.data_dir, &request) {
+        Launch::First(instance) => instance,
+        Launch::HandedOver => return,
+        Launch::NotResponding => {
+            eprintln!("{}: already running, but not responding", branding::APP_NAME);
+            std::process::exit(1);
+        }
     };
     let config = config::load_config(&paths.config_file());
     platform::prepare_environment(config.performance.hardware_acceleration);
@@ -55,72 +190,37 @@ fn main() {
     init_logging();
     tracing::info!("{} {} starting", branding::APP_NAME, branding::APP_VERSION);
 
-    let launch_args: Vec<String> = std::env::args().skip(1).collect();
-    let launch_private = launch_args.iter().any(|a| a == "--private");
-    if launch_args.iter().any(|a| a == "--autostart") {
-        tracing::info!("launched via OS autostart (--autostart)");
+    if !unknown.is_empty() {
+        tracing::warn!("ignored arguments: {}", unknown.join(" "));
     }
-
-    let session: Session = if !launch_private && config.performance.restore_tabs {
-        config::load_json_or_default(&paths.session_file())
-    } else {
-        Session::default()
-    };
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     install_menu_handler(event_loop.create_proxy());
+    let launch_proxy = Mutex::new(event_loop.create_proxy());
+    instance.listen(move |request, handled| {
+        if let Ok(proxy) = launch_proxy.lock() {
+            let _ = proxy.send_event(UserEvent::Launch { request, handled });
+        }
+    });
 
-    // Storage thread (SQLite + atomic file writes). The favicon downloader is
-    // only started the first time an icon actually needs fetching.
-    let favicon_cache = favicons::shared_cache();
-    let storage_handle: Arc<OnceLock<StorageHandle>> = Arc::new(OnceLock::new());
-    let fetcher: Mutex<Option<Fetcher>> = Mutex::new(None);
-    let sink_proxy = event_loop.create_proxy();
-    let fetch_handle = Arc::clone(&storage_handle);
-    let mut storage_thread = if launch_private {
-        None
+    let mut profile = Profile::new(paths.clone(), event_loop.create_proxy());
+    let first_window = if request.private {
+        Browser::new_private(&event_loop, event_loop.create_proxy(), paths.clone(), &config, &request.urls)
     } else {
-        let st = storage::spawn(
-            paths.storage_file(),
-            favicon_cache.clone(),
-            move |event| {
-                let _ = sink_proxy.send_event(UserEvent::Storage(event));
-            },
-            move |origin, url| {
-                let Ok(mut slot) = fetcher.lock() else { return };
-                if slot.is_none() {
-                    let Some(handle) = fetch_handle.get() else { return };
-                    *slot = Some(favicons::spawn_fetcher(handle.clone()));
-                }
-                if let Some(f) = slot.as_ref() {
-                    f.fetch(origin, url);
-                }
-            },
-        );
-        let _ = storage_handle.set(st.handle.clone());
-        Some(st)
-    };
-
-    let first_window = if launch_private {
-        Browser::new_private(&event_loop, event_loop.create_proxy(), paths.clone(), &config)
-    } else {
-        let handle = storage_thread.as_ref().map_or_else(StorageHandle::disconnected, |s| s.handle.clone());
-        Browser::new(&event_loop, event_loop.create_proxy(), paths.clone(), config.clone(), session, handle, favicon_cache)
+        profile.open_window(&event_loop, config.clone(), &request.urls)
     };
     let first_window = match first_window {
         Ok(b) => b,
         Err(e) => {
             tracing::error!("{e}");
             eprintln!("{}: {e}", branding::APP_NAME);
-            if let Some(mut st) = storage_thread.take() {
-                st.shutdown();
-            }
+            profile.shutdown();
             std::process::exit(1);
         }
     };
 
     let mut windows: HashMap<WindowId, Browser> = HashMap::new();
-    let mut primary_window_id: Option<WindowId> = (!launch_private).then_some(first_window.window_id());
+    let mut primary_window_id: Option<WindowId> = (!request.private).then_some(first_window.window_id());
     let mut focused_window: WindowId = first_window.window_id();
     windows.insert(first_window.window_id(), first_window);
 
@@ -132,7 +232,6 @@ fn main() {
         }
     });
 
-    let proxy = event_loop.create_proxy();
     let close_window = |windows: &mut HashMap<WindowId, Browser>,
                         primary: &mut Option<WindowId>,
                         id: WindowId| {
@@ -152,6 +251,11 @@ fn main() {
 
     event_loop.run(move |event, target, control_flow| {
         match event {
+            Event::Opened { urls } => {
+                let urls = urls.into_iter().map(Into::into).collect();
+                let request = LaunchRequest { urls, ..Default::default() };
+                open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
+            }
             Event::WindowEvent { window_id, event, .. } => match event {
                 WindowEvent::CloseRequested => {
                     close_window(&mut windows, &mut primary_window_id, window_id);
@@ -180,20 +284,13 @@ fn main() {
                 _ => {}
             },
             Event::UserEvent(user_event) => match user_event {
-                UserEvent::OpenPrivateWindow => {
-                    let base_cfg = primary_window_id
-                        .and_then(|id| windows.get(&id))
-                        .or_else(|| windows.get(&focused_window))
-                        .map(|b| b.config().clone())
-                        .unwrap_or_else(|| config.clone());
-                    match Browser::new_private(target, proxy.clone(), paths.clone(), &base_cfg) {
-                        Ok(priv_win) => {
-                            let id = priv_win.window_id();
-                            focused_window = id;
-                            windows.insert(id, priv_win);
-                        }
-                        Err(e) => tracing::error!("could not open private window: {e}"),
-                    }
+                UserEvent::OpenPrivateWindow { urls } => {
+                    let request = LaunchRequest { urls, private: true, activation: None };
+                    open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
+                }
+                UserEvent::Launch { request, handled } => {
+                    open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
+                    let _ = handled.send(());
                 }
                 UserEvent::Storage(ev) => {
                     if let Some(id) = primary_window_id
@@ -230,9 +327,7 @@ fn main() {
         }
 
         if windows.is_empty() {
-            if let Some(mut st) = storage_thread.take() {
-                st.shutdown();
-            }
+            profile.shutdown();
             private_mode::finish_cleanup();
             *control_flow = ControlFlow::Exit;
             return;
@@ -266,6 +361,9 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::DiagnosticsReady { window, .. }
         | UserEvent::DeferredNavigationAbort { window, .. }
         | UserEvent::WindowSignal { window, .. } => Some(*window),
-        UserEvent::Storage(_) | UserEvent::Menu(_) | UserEvent::OpenPrivateWindow => None,
+        UserEvent::Storage(_)
+        | UserEvent::Menu(_)
+        | UserEvent::OpenPrivateWindow { .. }
+        | UserEvent::Launch { .. } => None,
     }
 }

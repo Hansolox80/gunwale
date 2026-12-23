@@ -26,6 +26,7 @@ A lightweight, open-source (MIT) desktop web browser written in Rust named **Gun
 ```
 src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
+  launch.rs        command line (addresses, `--private`, `--help`, `--version`) and single instance per profile: lock file + hand-over to the running copy
   lib.rs           module list (everything is testable as a library)
   autofill.rs      autofill preferences, strict origin matching (no HTTPS->HTTP downgrade), smart login/signup form detector
   assets.rs        embedded UI files: deflated by build.rs, inflated when served (nothing kept in memory)
@@ -62,7 +63,7 @@ src/
   downloads.rs     download model, speed/ETA/segments state, "name (1).ext" naming, Content-Disposition parsing
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
-  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView)
+  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe)
 build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
 .cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)

@@ -1168,5 +1168,11 @@
     "searchesLabel": "Pesquisas",
     "engineCustom": "Personalizado",
     "tabsNow": "Abas neste momento"
+  },
+  "cli": {
+    "usage": "Uso: {command} [opções] [endereço ou arquivo]…",
+    "private": "Abrir uma janela privada",
+    "version": "Mostrar a versão",
+    "help": "Mostrar esta ajuda"
   }
 }

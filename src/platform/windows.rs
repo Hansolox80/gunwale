@@ -42,6 +42,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::MARGINS;
@@ -57,7 +58,7 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
+    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
@@ -144,6 +145,24 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// Show text in the terminal that started us (a windowed program has no console).
+pub fn attach_console() {
+    // SAFETY: no preconditions; it fails when there is no terminal.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Windows has no token: the process the user started lets the running one take the focus.
+pub fn activation_token() -> Option<String> {
+    // SAFETY: no preconditions; without the permission the taskbar button flashes instead.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    None
+}
+
+pub fn raise_window(window: &Window, _activation: Option<&str>) {
+    window.set_minimized(false);
+    window.set_focus();
+}
 
 /// Prepare the window builder for a native frameless frame while keeping
 /// `WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU`

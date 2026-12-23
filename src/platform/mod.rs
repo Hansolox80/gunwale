@@ -5,6 +5,9 @@
 //!
 //! * [`WebViewHost`] — creates child web views inside the window.
 //! * [`prepare_environment`] — process-level setup before the event loop.
+//! * [`attach_console`], [`activation_token`], [`raise_window`] and
+//!   [`InstanceListener`] — command line output and handing a launch over to
+//!   the copy that is already running.
 //! * [`apply_window_theme`] — dark native window frame.
 //! * [`configure_window_builder`] — native frameless / titlebar window setup.
 //! * [`install_window_hooks`] / [`set_titlebar_metrics`] — window frame hooks,
@@ -33,6 +36,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::adblock::{NativeFilter, ResourceType};
+
+mod instance;
+pub use instance::*;
 
 #[cfg(target_os = "linux")]
 mod linux;

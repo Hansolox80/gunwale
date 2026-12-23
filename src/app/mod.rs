@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -45,6 +46,7 @@ use crate::energy::{self, EnergySaverMode, PowerStatus};
 use crate::favicons::{self, SharedFavicons};
 use crate::i18n;
 use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
+use crate::launch::LaunchRequest;
 use crate::memory::{self, SleepAfter};
 use crate::migration::{
     AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
@@ -79,11 +81,6 @@ const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
-
-thread_local! {
-    /// Optional URL queued for the next Private Browsing window ("Open link in private window").
-    static PENDING_PRIVATE_URL: RefCell<Option<String>> = const { RefCell::new(None) };
-}
 
 /// Which script result is coming back from a tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,8 +219,16 @@ pub enum UserEvent {
         ok: bool,
     },
     Menu(String),
-    /// Open a new isolated Private Browsing window inside the event loop.
-    OpenPrivateWindow,
+    /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
+    OpenPrivateWindow {
+        urls: Vec<String>,
+    },
+    /// Another copy of the browser was started and hands over what it was asked to open.
+    Launch {
+        request: LaunchRequest,
+        /// Tells the other copy that it can exit.
+        handled: Sender<()>,
+    },
     /// Lightweight update check finished.
     UpdateChecked {
         window: WindowId,
@@ -520,16 +525,18 @@ fn categorize_error_code(code: &str) -> &'static str {
 }
 
 impl Browser {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         target: &EventLoopWindowTarget<UserEvent>,
         proxy: EventLoopProxy<UserEvent>,
         paths: Paths,
         config: Config,
         session: Session,
+        launch_urls: &[String],
         storage: StorageHandle,
         favicons: SharedFavicons,
     ) -> Result<Self, ViewError> {
-        Self::build(target, proxy, paths, config, session, storage, favicons, StoragePolicy::Persistent, None)
+        Self::build(target, proxy, paths, config, session, launch_urls, storage, favicons, StoragePolicy::Persistent, None)
     }
 
     /// Launch an isolated Private Browsing window with its own ephemeral profile,
@@ -539,6 +546,7 @@ impl Browser {
         proxy: EventLoopProxy<UserEvent>,
         paths: Paths,
         base_config: &Config,
+        launch_urls: &[String],
     ) -> Result<Self, ViewError> {
         let profile = PrivateProfile::create().map_err(|e| {
             tracing::error!("could not create private profile directory: {e}");
@@ -547,14 +555,14 @@ impl Browser {
         let mut config = base_config.clone();
         config.privacy = PrivacySettings::private_window_defaults();
         config.performance.restore_tabs = false;
-        let pending_url = PENDING_PRIVATE_URL.with(|slot| slot.borrow_mut().take());
-        config.home_page = pending_url.unwrap_or_else(|| InternalPage::NewTab.display_url());
+        config.home_page = InternalPage::NewTab.display_url();
         Self::build(
             target,
             proxy,
             paths,
             config,
             Session::default(),
+            launch_urls,
             StorageHandle::disconnected(),
             favicons::shared_cache(),
             StoragePolicy::Ephemeral,
@@ -569,6 +577,7 @@ impl Browser {
         paths: Paths,
         config: Config,
         session: Session,
+        launch_urls: &[String],
         storage: StorageHandle,
         favicons: SharedFavicons,
         storage_policy: StoragePolicy,
@@ -798,7 +807,7 @@ impl Browser {
             shut_down: false,
         };
         browser.sync_titlebar_metrics();
-        browser.restore_session(session);
+        browser.open_first_tabs(session, launch_urls);
         if !is_private {
             browser.query(QueryTarget::Startup, Query::ZoomLevels);
             browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
@@ -920,13 +929,39 @@ impl Browser {
         self.private_profile.take()
     }
 
-    /// Restore saved tabs as *sleeping* (no web view, almost no memory); only
-    /// the previously active tab is loaded. Shows `gunwale://welcome` on first launch.
-    fn restore_session(&mut self, session: Session) {
+    /// Open what the window starts with: the pages it was launched for, else the
+    /// tab that was active in the restored session, else the home page.
+    fn open_first_tabs(&mut self, session: Session, launch_urls: &[String]) {
+        let restored = self.restore_session(session);
+        if !launch_urls.is_empty() {
+            self.open_links(launch_urls);
+        } else if let Some(id) = restored {
+            self.activate_tab(id);
+        } else {
+            let home = self.config.home_page.clone();
+            self.open_tab(&home, Placement::End);
+        }
+    }
+
+    /// Open pages requested by another program, each in its own tab.
+    pub fn open_links(&mut self, urls: &[String]) {
+        for url in urls {
+            self.open_tab(url, Placement::End);
+        }
+    }
+
+    /// Bring the window to the front (`activation` comes from the program that asked for it).
+    pub fn raise(&self, activation: Option<&str>) {
+        platform::raise_window(&self.views.window, activation);
+    }
+
+    /// Restore saved tabs as *sleeping* (no web view, almost no memory) and return
+    /// the one to load. It is `gunwale://welcome` on first launch.
+    fn restore_session(&mut self, session: Session) -> Option<TabId> {
         let now = Instant::now();
         if !self.is_private() && !self.config.onboarding_completed {
-            self.open_tab(&InternalPage::Welcome.display_url(), Placement::End);
-            return;
+            let welcome = InternalPage::Welcome.display_url();
+            return Some(self.tabs.open(&welcome, "", Placement::End, false, true, now));
         }
         if !self.is_private() {
             match self.config.startup_behavior {
@@ -939,10 +974,7 @@ impl Browser {
                         }
                         ids.push(id);
                     }
-                    if let Some(&id) = ids.get(session.active_index.min(ids.len().saturating_sub(1))) {
-                        self.activate_tab(id);
-                        return;
-                    }
+                    return ids.get(session.active_index.min(ids.len().saturating_sub(1))).copied();
                 }
                 StartupBehavior::Pages if !self.config.startup_pages.is_empty() => {
                     let pages = self.config.startup_pages.clone();
@@ -953,16 +985,12 @@ impl Browser {
                             first = Some(id);
                         }
                     }
-                    if let Some(id) = first {
-                        self.activate_tab(id);
-                        return;
-                    }
+                    return first;
                 }
                 _ => {}
             }
         }
-        let home = self.config.home_page.clone();
-        self.open_tab(&home, Placement::End);
+        None
     }
 
     fn layout(&self) -> Layout {
@@ -1702,7 +1730,7 @@ impl Browser {
                 self.focus_address_bar();
             }
             Shortcut::NewPrivateWindow => {
-                let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow);
+                let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
             }
             Shortcut::CloseTab => {
                 if let Some(id) = active {
@@ -1908,7 +1936,7 @@ impl Browser {
                 }
                 WindowEventSignal::Activated => self.on_window_focused(),
             },
-            UserEvent::OpenPrivateWindow => {}
+            UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } => {}
         }
     }
 
@@ -2405,7 +2433,7 @@ impl Browser {
                 self.open_tab(&url, Placement::End);
             }
             IpcMessage::NewPrivateWindow => {
-                let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow);
+                let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
             }
             IpcMessage::OpenUpdateRelease => self.open_update_release(),
             IpcMessage::DismissUpdate { version } | IpcMessage::SkipUpdateVersion { version } => {
@@ -3644,8 +3672,7 @@ impl Browser {
             }
             "openLinkPrivate" => {
                 if let Some(target) = url.filter(|u| is_web(u)) {
-                    PENDING_PRIVATE_URL.with(|slot| *slot.borrow_mut() = Some(target));
-                    let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow);
+                    let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: vec![target] });
                 }
             }
             "openLinkSplit" => {

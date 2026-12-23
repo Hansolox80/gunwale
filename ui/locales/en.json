@@ -1168,5 +1168,11 @@
     "searchesLabel": "Searches",
     "engineCustom": "Custom",
     "tabsNow": "Tabs right now"
+  },
+  "cli": {
+    "usage": "Usage: {command} [options] [address or file]…",
+    "private": "Open a private window",
+    "version": "Show the version",
+    "help": "Show this help"
   }
 }

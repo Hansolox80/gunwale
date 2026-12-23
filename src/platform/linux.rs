@@ -95,6 +95,23 @@ pub fn prepare_environment(hardware_acceleration: bool) {
     }
 }
 
+/// Text printed by the command line already reaches the terminal.
+pub fn attach_console() {}
+
+/// What the desktop gave this launch to prove that the user asked for it.
+pub fn activation_token() -> Option<String> {
+    ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].iter().find_map(|name| std::env::var(name).ok())
+}
+
+/// Bring the window to the front. Desktops that prevent focus stealing need the launch's token.
+pub fn raise_window(window: &Window, activation: Option<&str>) {
+    let gtk_window = window.gtk_window();
+    if let Some(token) = activation {
+        gtk_window.set_startup_id(token);
+    }
+    gtk_window.present();
+}
+
 /// Configure the window builder for a frameless window with custom controls.
 pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_decorations(false)

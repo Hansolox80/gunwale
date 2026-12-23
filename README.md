@@ -204,6 +204,7 @@ cd gunwale
 cargo run                 # debug build (DevTools enabled)
 cargo run --release       # optimized build
 cargo run -- --private    # launch straight into a Private window
+cargo run -- example.com  # open an address (in the running window, if there is one)
 ```
 
 Set `RUST_LOG=debug` for verbose logs.

@@ -15,6 +15,7 @@ pub mod energy;
 pub mod favicons;
 pub mod i18n;
 pub mod ipc;
+pub mod launch;
 pub mod memory;
 pub mod migration;
 pub mod navigation;
