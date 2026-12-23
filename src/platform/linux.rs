@@ -436,9 +436,10 @@ impl Drop for FilterStore {
     }
 }
 
-/// A tab registered with the engine (for filter updates).
+/// A tab registered with the engine (for filter updates and downloads).
 struct TabEntry {
     view: glib::WeakRef<webkit2gtk::WebView>,
+    signal: Rc<dyn Fn(TabSignal)>,
     filter_active: Rc<dyn Fn(&str) -> bool>,
     /// Whether our filter is currently attached to its content manager.
     attached: Cell<bool>,
@@ -774,13 +775,14 @@ impl Engine {
         let chrome_wv = chrome.webview();
         apply_hw_accel_policy(&chrome_wv);
         let context = chrome_wv.context();
+        let filter: Rc<RefCell<FilterState>> = Rc::default();
         if let Some(ctx) = &context {
             ctx.set_cache_model(cache_model());
-            connect_downloads(ctx, downloads);
+            connect_downloads(ctx, downloads, Rc::clone(&filter));
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter: Rc::default(), filters_dir: paths.filters_dir(), rules }
+        Self { context, filter, filters_dir: paths.filters_dir(), rules }
     }
 
     /// No-op on Linux (window signals come from [`install_window_hooks`]).
@@ -819,6 +821,7 @@ impl Engine {
         let initial_url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
         let entry = TabEntry {
             view: wv.downgrade(),
+            signal: Rc::clone(&hooks.signal),
             filter_active: Rc::clone(&hooks.filter_active),
             attached: Cell::new(false),
         };
@@ -1194,7 +1197,7 @@ fn disconnect_destination_handlers(download: &webkit2gtk::Download) {
     }
 }
 
-fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
+fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks, tabs: Rc<RefCell<FilterState>>) {
     context.connect_download_started(move |_, download| {
         let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let failed = Rc::new(Cell::new(false));
@@ -1207,6 +1210,7 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
         let place = {
             let id = Rc::clone(&id);
             let hooks = hooks.clone();
+            let tabs = Rc::clone(&tabs);
             let asking = Cell::new(false);
             move |download: &webkit2gtk::Download, suggested: &str| -> bool {
                 // The save dialog runs its own loop: the engine may ask again meanwhile.
@@ -1228,6 +1232,12 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
                         download.set_destination(&path.to_string_lossy());
                     }
                     None => download.cancel(),
+                }
+                // Not sooner: closing the web view before the download has a place on disk cancels it.
+                if let Some(view) = download.web_view()
+                    && let Some(tab) = tabs.borrow().tabs.iter().find(|t| t.view.upgrade().as_ref() == Some(&view))
+                {
+                    (tab.signal)(TabSignal::BecameDownload);
                 }
                 true
             }

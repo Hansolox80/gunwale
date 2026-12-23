@@ -214,6 +214,13 @@ impl Tab {
         Some(prev)
     }
 
+    /// Forget the current address, which showed nothing, and return the one before it.
+    pub fn drop_current(&mut self) -> Option<String> {
+        let prev = self.back_stack.pop();
+        self.back_url = self.back_stack.last().cloned();
+        prev
+    }
+
     /// Pop the next destination for Forward, pushing `self.url` onto Back.
     pub fn pop_forward(&mut self) -> Option<String> {
         let next = self.forward_stack.pop()?;
@@ -1507,5 +1514,16 @@ mod tests {
         assert!(m.tabs.capacity() <= 16, "tabs capacity not shrunk: {}", m.tabs.capacity());
         assert!(m.mru.capacity() <= 16, "mru capacity not shrunk: {}", m.mru.capacity());
         assert_eq!(m.mru, vec![anchor]);
+    }
+
+    #[test]
+    fn dropping_the_current_address_leaves_no_trace_of_it() {
+        let mut m = TabManager::new();
+        let id = m.open("https://a.test/file.zip", "", Placement::End, false, true, Instant::now());
+        let t = m.get_mut(id).unwrap();
+        assert_eq!(t.drop_current(), None);
+        t.push_history("https://a.test/", "https://a.test/file.zip");
+        assert_eq!(t.drop_current().as_deref(), Some("https://a.test/"));
+        assert!(t.back_stack.is_empty() && t.forward_stack.is_empty() && t.back_url.is_none());
     }
 }

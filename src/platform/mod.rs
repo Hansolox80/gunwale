@@ -147,6 +147,8 @@ pub enum TabSignal {
         url: String,
         code: String,
     },
+    /// The address opened in the tab was a file, now handled by the engine's own downloads.
+    BecameDownload,
     /// An HTTP(S) download was intercepted natively and handed off to the Rust downloader.
     DownloadRequested {
         url: String,

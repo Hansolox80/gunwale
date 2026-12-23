@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -37,7 +38,8 @@ use crate::config::Paths;
 use crate::favicons::SharedFavicons;
 use crate::ipc::Source;
 use crate::platform::{
-    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, TabHooks, WebViewHost, WindowThemeColors,
+    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, TabHooks, TabSignal, WebViewHost,
+    WindowThemeColors,
 };
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
@@ -589,7 +591,7 @@ impl Views {
                     });
                 }
                 if !platform::NATIVE_DOWNLOADS {
-                    builder = with_portable_downloads(builder, &self.downloads);
+                    builder = with_portable_downloads(builder, &self.downloads, hooks.signal.clone());
                 }
                 builder
             }
@@ -989,7 +991,11 @@ fn with_protocol<'a>(
 }
 
 /// wry's portable download handlers (Windows, macOS).
-fn with_portable_downloads<'a>(builder: WebViewBuilder<'a>, hooks: &DownloadHooks) -> WebViewBuilder<'a> {
+fn with_portable_downloads<'a>(
+    builder: WebViewBuilder<'a>,
+    hooks: &DownloadHooks,
+    signal: Rc<dyn Fn(TabSignal)>,
+) -> WebViewBuilder<'a> {
     let start = hooks.clone();
     let done = hooks.clone();
     builder
@@ -998,6 +1004,7 @@ fn with_portable_downloads<'a>(builder: WebViewBuilder<'a>, hooks: &DownloadHook
             match (start.start)(&url, &suggested) {
                 Some((_, dest)) => {
                     *path = dest;
+                    signal(TabSignal::BecameDownload);
                     true
                 }
                 None => false,

@@ -343,6 +343,8 @@ pub struct Browser {
     tab_errors: HashMap<TabId, TabErrorInfo>,
     /// Tabs whose next "finished" event belongs to a page that another navigation cut short.
     replaced_loads: HashSet<TabId>,
+    /// Tabs whose web view has not shown any page yet.
+    blank_views: HashSet<TabId>,
     downloads: Rc<RefCell<Downloads>>,
     download_folder: Rc<RefCell<String>>,
     ask_before_download: Rc<std::cell::Cell<bool>>,
@@ -755,6 +757,7 @@ impl Browser {
             https_upgraded: HashMap::new(),
             tab_errors: HashMap::new(),
             replaced_loads: HashSet::new(),
+            blank_views: HashSet::new(),
             downloads,
             download_folder,
             ask_before_download,
@@ -1177,6 +1180,9 @@ impl Browser {
             tracing::error!("could not load tab {id}: {e}");
             return false;
         }
+        if self.views.kind(id) == Some(ViewKind::Web) {
+            self.blank_views.insert(id);
+        }
         self.tabs.set_loading(id, true);
         self.apply_site_zoom(id, url, true);
         if self.tabs.get(id).is_some_and(|t| t.muted) {
@@ -1385,6 +1391,7 @@ impl Browser {
         self.https_upgraded.remove(&id);
         self.tab_errors.remove(&id);
         self.replaced_loads.remove(&id);
+        self.blank_views.remove(&id);
         self.tab_has_saved_passwords.remove(&id);
         self.recent_download_tabs.remove(&id);
         self.pending_aborts.remove(&id);
@@ -1999,6 +2006,9 @@ impl Browser {
         let has_page = !display.is_empty() && display != "about:blank";
         if has_page && !is_error_page {
             self.show_address(tab, &display);
+            if !finished {
+                self.blank_views.remove(&tab);
+            }
         }
         if let Some(view) = self.views.view(tab) {
             let back = view.can_go_back().unwrap_or(false);
@@ -2149,6 +2159,7 @@ impl Browser {
             TabSignal::LoadReplaced => {
                 self.replaced_loads.insert(id);
             }
+            TabSignal::BecameDownload => self.leave_download(id),
             TabSignal::HttpsUpgradeFailed(failed_url) => {
                 if let Some((orig_http, upgraded)) = self.https_upgraded.remove(&id)
                     && (failed_url == upgraded || navigation::host_of(&failed_url) == navigation::host_of(&upgraded))
@@ -2187,6 +2198,7 @@ impl Browser {
                         self.close_tab(id);
                     }
                 }
+                self.leave_download(id);
             }
             TabSignal::BlobDownloadAskPath { token, suggested_name } => {
                 self.pending_aborts.remove(&id);
@@ -2194,6 +2206,24 @@ impl Browser {
                 self.on_blob_download_ask_path(token, suggested_name);
             }
         }
+    }
+
+    /// The tab was opened at a file and never showed a page. Keeping that address would
+    /// download the file again whenever the tab wakes up or the session is restored.
+    fn leave_download(&mut self, id: TabId) {
+        if !self.blank_views.contains(&id) {
+            return;
+        }
+        let only_tab = self.tabs.len() == 1;
+        let Some(tab) = self.tabs.get_mut(id) else { return };
+        if tab.back_stack.is_empty() && !tab.pinned && !only_tab {
+            self.close_tab(id);
+        } else {
+            let previous = tab.drop_current().unwrap_or_else(|| InternalPage::NewTab.display_url());
+            self.load_in_tab_inner(Some(id), &previous, false);
+        }
+        // The address may be on disk already: a crash now would download the file again.
+        self.save_session(Instant::now());
     }
 
     fn on_navigation_failed(&mut self, id: TabId, url: String, code: String) {
