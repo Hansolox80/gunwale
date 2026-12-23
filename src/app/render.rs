@@ -239,7 +239,11 @@ impl Browser {
                 .collect(),
             active_id: self.tabs.active_id(),
             url,
-            security: navigation::security_of(url),
+            security: match self.tabs.active_id() {
+                // Nothing was loaded from the address, so there is no secure connection.
+                Some(id) if self.tab_errors.contains_key(&id) => Security::Insecure,
+                _ => navigation::security_of(url),
+            },
             loading: active.is_some_and(|t| t.loading),
             can_go_back: active.is_some_and(|t| t.can_go_back || !t.back_stack.is_empty()),
             can_go_forward: active.is_some_and(|t| t.can_go_forward || !t.forward_stack.is_empty()),
