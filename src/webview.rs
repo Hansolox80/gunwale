@@ -658,6 +658,19 @@ impl Views {
         }
     }
 
+    /// Show a tab under the `leaving` ones. Its place has to be right before it shows: raising the
+    /// others afterwards lets it flash.
+    pub fn show_tab_under(&self, id: TabId, leaving: &[TabId]) {
+        let Some(t) = self.tabs.get(&id) else { return };
+        platform::raise(&t.view);
+        self.cover_with(leaving);
+        platform::set_background(&t.view, false, false);
+        if let Err(e) = t.view.set_visible(true) {
+            tracing::warn!("set_visible failed for tab {id}: {e}");
+        }
+        platform::focus_view(&t.view);
+    }
+
     /// Keep `ids` over the other tabs, the first one on top.
     pub fn cover_with(&self, ids: &[TabId]) {
         for t in ids.iter().rev().filter_map(|id| self.tabs.get(id)) {

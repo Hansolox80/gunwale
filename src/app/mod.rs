@@ -1284,19 +1284,22 @@ impl Browser {
             .filter(|&prev| self.views.has_view(prev) && !(stay_in_split && self.tabs.is_in_split(prev)));
         let url = self.tabs.get(act.current).map(|t| t.url.clone()).unwrap_or_default();
         // The next tab shows before the previous one goes, or the window behind them would flash.
-        let mut covered = is_new_tab(&url);
-        if self.views.has_view(act.current) {
-            self.views.set_tab_visible(act.current, true, false);
-            covered = platform::SHOWS_BEFORE_DRAWING
-                && !stay_in_split
-                && self.views.eval_tab_with_result(act.current, "0", ScriptKind::Awake);
-        } else if !is_new_tab(&url) {
+        let has_view = self.views.has_view(act.current);
+        let wait = if has_view { platform::SHOWS_BEFORE_DRAWING && !stay_in_split } else { is_new_tab(&url) };
+        let mut gone = self.leaving.switch(previous, act.current, wait, Instant::now());
+        if has_view {
+            self.views.show_tab_under(act.current, &self.leaving.tabs);
+            if wait && !self.views.eval_tab_with_result(act.current, "0", ScriptKind::Awake) {
+                gone.extend(self.leaving.take());
+            }
+        } else if is_new_tab(&url) {
+            self.views.cover_with(&self.leaving.tabs);
+        } else {
             self.create_view(act.current, &url, true);
         }
-        for tid in self.leaving.switch(previous, act.current, covered, Instant::now()) {
+        for tid in gone {
             self.put_away(tid);
         }
-        self.views.cover_with(&self.leaving.tabs);
         if stay_in_split {
             self.sync_split_views();
         } else {
@@ -2904,7 +2907,11 @@ impl Browser {
             IpcMessage::SaveDraft { id, field, text } => self.tabs.set_draft(id, field, text.as_deref()),
             IpcMessage::NewTabShown { id } => {
                 if self.tabs.active_id() == Some(id) {
-                    self.finish_leaving();
+                    if platform::SHOWS_BEFORE_DRAWING {
+                        self.leaving.hurry(Instant::now() + FIRST_FRAME);
+                    } else {
+                        self.finish_leaving();
+                    }
                 }
             }
             IpcMessage::SuggestSelect { index } => {
