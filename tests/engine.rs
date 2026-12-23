@@ -14,7 +14,8 @@ use wry::{WebContext, WebView, WebViewBuilder};
 
 /// Taller than the window, with an image in its middle and no colour scheme of its own.
 const PAGE: &str = r#"<!doctype html><body style="margin:0;height:5000px">
-<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="position:fixed;left:25%;top:25%;width:50%;height:50%">"#;
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="position:fixed;left:25%;top:25%;width:50%;height:50%">
+<textarea style="position:fixed;left:0;top:0;width:20%;height:20%"></textarea>"#;
 const IMAGE: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const BAR_WIDTH: &str = "innerWidth - document.documentElement.clientWidth";
 const DARK: &str = "matchMedia('(prefers-color-scheme: dark)').matches";
@@ -176,19 +177,20 @@ fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
     check("something copied later stays", &pasted(), "https://a.example/?a=1&b=2");
     platform::clear_copied_text(window, "https://a.example/?a=1&b=2");
     check("a password does not", &pasted(), "");
-    page_menu(view, check);
+    page_menu(window, view, check);
 }
 
 #[cfg(target_os = "linux")]
-fn page_menu(_: &WebView, _: &mut dyn FnMut(&str, &str, &str) -> i32) {}
+fn page_menu(_: &Window, _: &WebView, _: &mut dyn FnMut(&str, &str, &str) -> i32) {}
 
-/// Right-click an image and choose "Copy image".
+/// Right-click an image and choose "Copy image", then a field and choose "Paste".
 #[cfg(windows)]
-fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
-    use std::{cell::RefCell, rc::Rc};
+fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
-    use gunwale::platform::TabSignal;
-    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use gunwale::platform::{TabSignal, WebContextMenuInfo};
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
     use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
     use windows::Win32::System::Ole::CF_DIB;
     use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
@@ -221,17 +223,20 @@ fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
             }
         }),
     );
-    for kind in ["mousePressed", "mouseReleased"] {
-        let event = format!(r#"{{"type":"{kind}","button":"right","clickCount":1,"x":300,"y":200}}"#);
-        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-        // SAFETY: a live web view, on its thread.
-        unsafe {
-            view.webview().CallDevToolsProtocolMethod(w!("Input.dispatchMouseEvent"), &HSTRING::from(event), &done)
+    let right_click = |x: u32, y: u32| -> Option<WebContextMenuInfo> {
+        for kind in ["mousePressed", "mouseReleased"] {
+            let event = format!(r#"{{"type":"{kind}","button":"right","clickCount":1,"x":{x},"y":{y}}}"#);
+            let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+            // SAFETY: a live web view, on its thread.
+            unsafe {
+                view.webview().CallDevToolsProtocolMethod(w!("Input.dispatchMouseEvent"), &HSTRING::from(event), &done)
+            }
+            .expect("a click");
         }
-        .expect("a click");
-    }
-    wait(|| menu.borrow().is_some());
-    let info = menu.take();
+        wait(|| menu.borrow().is_some());
+        menu.take()
+    };
+    let info = right_click(300, 200);
     check("the menu knows the image", info.as_ref().and_then(|i| i.image_url.as_deref()).unwrap_or("no image"), IMAGE);
     check("and can copy it", &info.is_some_and(|i| i.can_copy_image).to_string(), "true");
     platform::copy_image(view, IMAGE, "");
@@ -239,11 +244,32 @@ fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     let copied = || unsafe { IsClipboardFormatAvailable(CF_DIB.0.into()) }.is_ok();
     wait(copied);
     check("the image reaches the clipboard", &copied().to_string(), "true");
+
+    assert!(platform::copy_text(window, "pasted"));
+    let info = right_click(40, 30);
+    check("the menu knows a field", &info.is_some_and(|i| i.is_editable).to_string(), "true");
+    check("and can paste there", &platform::paste_from_menu(view).to_string(), "true");
+    let text = Rc::new(RefCell::new(String::new()));
+    let limit = Instant::now() + Duration::from_secs(5);
+    while text.borrow().as_str() != "\"pasted\"" && Instant::now() < limit {
+        let (answered, answer) = (Rc::new(Cell::new(false)), Rc::clone(&text));
+        let done = Rc::clone(&answered);
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, value| {
+            *answer.borrow_mut() = value;
+            done.set(true);
+            Ok(())
+        }));
+        // SAFETY: a live web view, on its thread.
+        unsafe { view.webview().ExecuteScript(w!("document.querySelector('textarea').value"), &handler) }
+            .expect("the page runs scripts");
+        wait(|| answered.get());
+    }
+    check("the text reaches the page without a question", &text.borrow(), "\"pasted\"");
 }
 
 /// Open the menu of an image as AppKit does and choose "Copy image address".
 #[cfg(target_os = "macos")]
-fn page_menu(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+fn page_menu(_: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     use objc2::{MainThreadOnly, msg_send};
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
     use objc2_app_kit::{NSUserInterfaceItemIdentification, NSView};

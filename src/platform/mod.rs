@@ -31,6 +31,7 @@
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
 //!   their page has the keyboard, which the top bar never has when a menu closes.
 //! * [`clear_copied_text`] — empties it again, unless something else was copied since.
+//! * [`paste_from_menu`] — the engine's own paste, which asks the site for no permission.
 //! * [`close_page_menu`] — the menu opened for [`TabSignal::ContextMenu`] is gone.
 //! * [`set_background`] — hint the engine that a tab is hidden.
 //! * [`Engine`] — per-window engine state: content blocker, per-tab hooks

@@ -890,28 +890,41 @@ pub fn clear_copied_text(window: &Window, text: &str) {
 }
 
 /// The page menu that is open. WebView2 waits for `deferral`, and runs then the command
-/// chosen in `args`: it copies the image it shows, whatever its format or address.
+/// chosen in `args`: it copies the image it shows, whatever its format or address, and pastes
+/// without the permission a script needs.
 struct PageMenu {
     args: ICoreWebView2ContextMenuRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
-    copy_image: i32,
+    copy_image: Option<i32>,
+    paste: Option<i32>,
 }
 
 thread_local! {
     static PAGE_MENU: RefCell<Option<PageMenu>> = const { RefCell::new(None) };
 }
 
-/// Copy the image the open page menu was asked for.
-pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {
-    PAGE_MENU.with_borrow(|menu| {
-        // SAFETY: live COM object, on the UI thread.
-        if let Some(menu) = menu
-            && let Err(e) = unsafe { menu.args.SetSelectedCommandId(menu.copy_image) }
-        {
-            tracing::warn!("could not copy the image: {e}");
-        }
+/// Run a command of the open page menu. Returns false if it has none.
+fn choose_in_page_menu(command: fn(&PageMenu) -> Option<i32>) -> bool {
+    let chosen = PAGE_MENU.with_borrow(|menu| {
+        menu.as_ref().and_then(|menu| {
+            // SAFETY: live COM object, on the UI thread.
+            let chosen = unsafe { menu.args.SetSelectedCommandId(command(menu)?) };
+            chosen.inspect_err(|e| tracing::warn!("the page menu refused a command: {e}")).ok()
+        })
     });
     close_page_menu();
+    chosen.is_some()
+}
+
+/// Copy the image the open page menu was asked for.
+pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {
+    choose_in_page_menu(|menu| menu.copy_image);
+}
+
+/// Paste where the open page menu was asked for. Returns false if the engine offers no such thing.
+pub fn paste_from_menu(view: &WebView) -> bool {
+    focus_view(view);
+    choose_in_page_menu(|menu| menu.paste)
 }
 
 pub fn close_page_menu() {
@@ -980,7 +993,7 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
                     }
                 }
 
-                let can_copy_image = image_url.is_some() && wait_for_image_copy(&args);
+                let can_copy_image = wait_for_choice(&args) && image_url.is_some();
                 signal(TabSignal::ContextMenu(WebContextMenuInfo {
                     x,
                     y,
@@ -997,11 +1010,13 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
     }
 }
 
-/// Keep WebView2 waiting for the choice in our menu, if it can copy this image.
+/// Keep WebView2 waiting for the choice in our menu, if that can be a command of the engine.
+/// Returns whether it can copy an image.
 ///
 /// # Safety
 /// `args` belongs to the event being handled, on the UI thread.
-unsafe fn wait_for_image_copy(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> bool {
+unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> bool {
+    let (mut copy_image, mut paste) = (None, None);
     // SAFETY: see above.
     let menu = unsafe {
         (|| {
@@ -1012,19 +1027,30 @@ unsafe fn wait_for_image_copy(args: &ICoreWebView2ContextMenuRequestedEventArgs)
                 let item = items.GetValueAtIndex(i)?;
                 let mut name = PWSTR::null();
                 item.Name(&mut name)?;
-                if take_pwstr(name) == "copyImage" {
-                    let mut copy_image = -1;
-                    item.CommandId(&mut copy_image)?;
-                    return Ok(Some(PageMenu { args: args.clone(), deferral: args.GetDeferral()?, copy_image }));
-                }
+                let command = match take_pwstr(name).as_str() {
+                    "copyImage" => &mut copy_image,
+                    "paste" => &mut paste,
+                    _ => continue,
+                };
+                let mut id = -1;
+                item.CommandId(&mut id)?;
+                *command = Some(id);
             }
-            windows::core::Result::Ok(None)
+            if copy_image.is_none() && paste.is_none() {
+                return Ok(None);
+            }
+            windows::core::Result::Ok(Some(PageMenu {
+                args: args.clone(),
+                deferral: args.GetDeferral()?,
+                copy_image,
+                paste,
+            }))
         })()
     };
     let menu = menu.unwrap_or_default();
-    let can_copy = menu.is_some();
+    let can_copy_image = menu.as_ref().is_some_and(|menu| menu.copy_image.is_some());
     PAGE_MENU.set(menu);
-    can_copy
+    can_copy_image
 }
 
 pub fn open_devtools(view: &WebView) {

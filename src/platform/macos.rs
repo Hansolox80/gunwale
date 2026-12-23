@@ -200,6 +200,11 @@ fn write_text(text: &str) -> bool {
 /// The engine's own menu, which pages show here, copies images by itself.
 pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {}
 
+/// The engine's own menu pastes by itself.
+pub fn paste_from_menu(_view: &WebView) -> bool {
+    false
+}
+
 pub fn close_page_menu() {}
 
 pub type MenuText = Rc<dyn Fn(&str) -> String>;

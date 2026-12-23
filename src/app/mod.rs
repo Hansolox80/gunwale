@@ -3708,6 +3708,8 @@ impl Browser {
         {
             platform::copy_image(view, image, &tab.url);
         }
+        let pasted = action == "paste"
+            && self.tabs.active_id().and_then(|id| self.views.view(id)).is_some_and(platform::paste_from_menu);
         self.hide_overlay();
         // The menu had the keyboard: give it back before the action, which may move it elsewhere.
         self.focus_active();
@@ -3916,6 +3918,7 @@ impl Browser {
                     self.views.edit(id, "Cut", "try{document.execCommand('cut');}catch(_){}");
                 }
             }
+            "paste" if pasted => {}
             "paste" => {
                 if let Some(id) = self.tabs.active_id() {
                     self.views.edit(
