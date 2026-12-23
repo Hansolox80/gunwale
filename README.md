@@ -9,18 +9,18 @@
   1.0-b2 &bull; Keel (Open Sea) &middot; MIT &middot; <a href="https://github.com/Hansolox80/gunwale/releases">Releases</a> &middot; <a href="VERSIONING.md">Versioning</a> &middot; <a href="design.md">Design</a>
 </p>
 
-Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, edition 2024). Instead of bundling Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK 4.1 on Linux, WKWebView on macOS) behind a frameless interface made of plain embedded HTML, CSS, and JavaScript. The Windows release binary is **7.69 MB** (`opt-level = "s"`, `lto = "fat"`, stripped) with no Electron, Node.js, React, bundler, telemetry, or background update daemon.
+Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, edition 2024). Instead of bundling Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK 4.1 on Linux, WKWebView on macOS) behind a frameless interface made of plain embedded HTML, CSS, and JavaScript. The Windows release binary is about **5.3 MB** (`lto = "fat"`, stripped, no executable packer) with no Electron, Node.js, React, bundler, telemetry, or background update daemon.
 
 ![Gunwale New Tab](docs/screenshots/newtab.png)
 
 ## Highlights
 
-- **Multi-part accelerated Rust downloader (`src/downloader.rs`):** splits byte-range downloads into parallel workers (up to 16 connections, fixed 64 KiB buffer per worker) with dynamic work-stealing, manual redirect resilience (up to 10 hops) for CDNs, same-origin cookie isolation, transparent single-stream fallback, and zero-CPU `Condvar` pause/resume. Includes a native 368 px Downloads popover with caret, active toolbar highlight, pure-vector ship mark, 4 header icons (open folder, inline search, more menu, close), retry/pause-all/clear controls, and double-click **Open when done** (with toast & inline pill).
-- **Open-canvas native error page (`gunwale://error`):** replaces engine built-in error pages completely (zero Edge branding) with a 64 px vector icon, bold host subtitle, actionable tips with expandable proxy/DNS settings panel, split `Retry` / `Run diagnostics` row, plain error code, real on-demand Rust network diagnostics (internet reachability, DNS resolution, TCP connect latency), and smart ad/tracker click-redirect clean target extraction.
+- **Multi-part accelerated Rust downloader (`src/downloader.rs`):** splits byte-range downloads into parallel workers (up to 16 connections, fixed 64 KiB buffer per worker) with dynamic work-stealing, manual redirect resilience (up to 10 hops) for CDNs, same-origin cookie isolation, transparent single-stream fallback, and zero-CPU `Condvar` pause/resume. Includes a native 368 px Downloads popover with open folder, inline search, retry, pause all, clear and double-click **Open when done**.
+- **Open-canvas native error page (`gunwale://error`):** replaces engine built-in error pages completely (zero Edge branding) with a plain explanation, tips you can act on, the engine's error code, real on-demand Rust network diagnostics (internet reachability, DNS resolution, TCP connect latency), and smart ad/tracker click-redirect clean target extraction.
 - **Local statistics (`gunwale://stats`):** 100% local SQLite schema v4 dashboard (`Today`, `7d`, `30d`, `All`) with zero chart libraries, zero telemetry, live Rust RAM readout, blocked/visited domain breakdowns, daily activity, time-of-day distribution, and download stats. Private Browsing is never recorded.
 - **Native styled context menus:** rendered in the shared `overlay` view (zero extra WebViews) across tabs, tab groups, web pages, New Tab, and toolbar icons — right-click optional toolbar icons (Downloads, Private Window, Statistics, etc.) to hide or restore them directly from the bar or Settings.
 - **Public AdBlock lists (`src/adblock.rs`):** Peter Lowe's Ad and Tracking Server List, EasyList, EasyPrivacy, uBlock Origin Filters, EasyList Cookie, and Fanboy's Annoyances in 3 selectable sizes (**Compact**, **Standard**, **Full**). Lazy-loaded binary snapshots keep idle RAM at zero, paired with a strict same-site first-party guard, domain-only cosmetic CSS, weekly `ETag`/`304` updates, custom rules, and per-site exceptions.
-- **Clean New Tab & deep customization:** corner-free default New Tab (`hideCustomizeTrigger: true`), sticky 2-column **Live New Tab Mini-Preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,074 keys**, exact parity tested).
+- **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,082 keys**, exact parity tested).
 - **Encrypted local vault & smart login popup (`src/vault.rs`, `src/autofill.rs`):** lazy AES-256-GCM vault (DPAPI on Windows / `0600` key file on Unix) for passwords, payment methods (never stores CVV), addresses, and documents, paired with a top-right save/update and 1-click autofill popup reusing the shared `overlay` view. Strict origin matching never downgrades HTTPS to HTTP; disabled in Private Browsing; CSV import/export and dedicated `gunwale://passwords`.
 - **In-app uninstaller (`src/uninstaller.rs`):** remove Gunwale right from Settings with an explicit choice between **Keep my data** and **Delete all personal data** (Windows NSIS `/REMOVE_DATA=0|1` or detached cleanup helper for portable/Unix).
 
@@ -123,11 +123,29 @@ Get-FileHash .\gunwale-v1.0.0-beta.2-windows-x64-setup.exe -Algorithm SHA256
 
 ## Benchmarks (Windows)
 
-### `1.0-b2` Release Benchmark (`benchmarks/deep_bench.ps1`)
+### `1.0-b2` finish pass
+
+Same Windows laptop (i7-11800H, WebView2 `159.0.4402.72`), before and after builds measured in turns, medians. Memory is the private working set of the whole process tree. After the Windows run, a few fixes went in that change the binary by about 3 KB.
+
+| Metric | Before | After | Change |
+|---|---:|---:|---|
+| **Release binary (Windows)** | `7.70 MB` | **`5.31 MB`** | `−31%` |
+| **Release binary (Linux)** | `8.43 MB` | **`6.18 MB`** | `−27%` |
+| **0 tabs, after 6 s / 30 s** | `116.5 / 109.5 MB` | **`109.2 / 98.4 MB`** | `−7 / −11 MB` |
+| **5 tabs** | `239.7 MB` | **`237.4 MB`** | `−2 MB` |
+| **10 tabs** | `355.1 MB` | **`354.0 MB`** | no real change |
+| **10 tabs, 15 s after *Sleep now*** | `148.9 MB` | **`149.3 MB`** | no change |
+| **30 s after opening and closing 50 tabs** | `127.7 MB` | **`117.9 MB`** | `−10 MB` |
+| **Cold start (window / top bar)** | `230 / 1296 ms` | **`234 / 1284 ms`** | no real change |
+| **Ad-block check, Linux (engine / blocker)** | `1.43 / 1.34 µs` | **`1.32 / 1.25 µs`** | `−8% / −7%` |
+
+With pages open, almost all the memory belongs to WebView2 and the pages themselves, so the interface can only save so much. Raw data: [`unslop-opt-before.json`](benchmarks/results/unslop-opt-before.json), [`unslop-opt-after.json`](benchmarks/results/unslop-opt-after.json).
+
+### Earlier `1.0-b2` build (`benchmarks/deep_bench.ps1`)
 
 Measured on the same Windows host with clean isolated profiles, identical local pages (`benchmarks/pages/simple.html`, `heavy.html`, `tab1..5.html`), 5 cold-start runs after 1 warm-up (`top_bar_ms` = median), and `updates.autoCheck = false`. Memory values are summed across the full process tree (Rust browser + all WebView2 child processes). Idle CPU/GPU sampling windows were `21.88 s` (baseline) and `23.98 s` (`1.0-b2` final).
 
-| Metric | Baseline (`deep-opt-before`) | **`1.0-b2` Final (`deep-opt-v10b2-after`)** | Change |
+| Metric | Baseline (`deep-opt-before`) | **Earlier `1.0-b2` build (`deep-opt-v10b2-after`)** | Change |
 |---|---:|---:|---|
 | **Release binary** | `9.84 MB` | **`7.57 MB`** | `−2.27 MB` (`−23.1%`) |
 | **Cold start — window / top bar** | `246 / 1515 ms` | **`272 / 1422 ms`** | `−93 ms` to painted bar |
@@ -178,7 +196,7 @@ Raw JSON: [`benchmarks/results/browser-comparison-windows.json`](benchmarks/resu
 | Linux | WebKitGTK 4.1. Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`. Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel`. |
 | macOS | macOS 11 or newer (`WKWebView` is built in). |
 
-Requires [Rust](https://rustup.rs) 1.85 or newer.
+Requires [Rust](https://rustup.rs) 1.89 or newer.
 
 ```sh
 git clone https://github.com/Hansolox80/gunwale.git
@@ -275,7 +293,7 @@ src/
   favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en.json & pt-BR.json (1,074 keys, exact parity tested)
+  locales/             en.json & pt-BR.json (1,082 keys, exact parity tested)
   shared/              tokens.css, motion.css, common.js, shortcuts.js
   chrome/              Frameless top bar, vertical sidebar, Tab Groups, Split View, clean NTP
   overlay/             Shared overlay: popovers, 368px Downloads popover, native context menus, login popups

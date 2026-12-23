@@ -94,6 +94,8 @@ pub enum ScriptKind {
     /// Resources referenced by the page (blocked counter, see
     /// `platform::BLOCK_COUNT_PROBE`).
     BlockProbe,
+    /// How many elements the ad-hiding style sheet matched.
+    CosmeticHidden,
 }
 
 /// Metadata for an HTTP(S) download intercepted natively and queued for the Rust downloader.
@@ -386,6 +388,9 @@ pub struct Browser {
     download_peak_speed: HashMap<u64, u64>,
     /// Whether the optional side panel is currently open.
     side_panel_open: bool,
+    /// Bar between two split tabs: under the pointer, and being dragged.
+    split_bar_hover: bool,
+    split_bar_drag: bool,
     /// Scheduled clipboard auto-clear for copied vault secrets (None when idle).
     pending_clipboard_clear: Option<(Instant, String)>,
     fullscreen: bool,
@@ -626,6 +631,7 @@ impl Browser {
             let (m_finish, p_finish, w_finish) = (Rc::clone(&downloads), proxy.clone(), Rc::clone(&win_cell));
             let m_url = Rc::clone(&downloads);
             let ask_flag = Rc::clone(&ask_before_download);
+            let f_folder = Rc::clone(&download_folder);
             DownloadHooks {
                 start: Rc::new(move |url, suggested| {
                     let dir = downloads::download_dir(&f_start.borrow());
@@ -648,11 +654,12 @@ impl Browser {
                     id
                 }),
                 progress: Rc::new(move |id, received, total| {
-                    m_progress.borrow_mut().progress(id, received, total);
+                    let wanted = m_progress.borrow_mut().progress(id, received, total);
                     if let Some(window) = w_progress.get() {
                         let _ = p_progress
                             .send_event(UserEvent::Download { window, notice: DownloadNotice::Progress(id) });
                     }
+                    wanted
                 }),
                 finish: Rc::new(move |id, success, path| {
                     m_finish.borrow_mut().finish(id, success, path);
@@ -663,6 +670,7 @@ impl Browser {
                 }),
                 by_url: Rc::new(move |url| m_url.borrow().running_for_url(url)),
                 ask_before_download: Rc::new(move || ask_flag.get()),
+                folder: Rc::new(move || downloads::download_dir(&f_folder.borrow())),
             }
         };
 
@@ -762,6 +770,8 @@ impl Browser {
             last_energy_tick: now,
             download_peak_speed: HashMap::new(),
             side_panel_open: false,
+            split_bar_hover: false,
+            split_bar_drag: false,
             pending_clipboard_clear: None,
             fullscreen: false,
             maximized,
@@ -1100,6 +1110,10 @@ impl Browser {
         if is_new_tab(url) {
             return false;
         }
+        // An error belongs to the view that shows it.
+        if protocol::page_of(url) != Some(InternalPage::Error) {
+            self.tab_errors.remove(&id);
+        }
         let hooks = self.tab_hooks(id);
         let layout = self.layout();
         let host = navigation::host_of(url);
@@ -1251,6 +1265,8 @@ impl Browser {
             }
         }
         self.relayout();
+        // The keyboard may have been in the page that was just hidden.
+        self.focus_active();
         self.mark_changed();
     }
 
@@ -1259,6 +1275,34 @@ impl Browser {
             self.views.set_split(self.tabs.split_view());
             self.relayout();
             self.mark_changed();
+        }
+    }
+
+    /// The window gets the mouse only where no web view covers it: on the split bar.
+    pub fn on_pointer_moved(&mut self) {
+        if self.tabs.split_view().is_none() && !self.split_bar_hover {
+            return;
+        }
+        if self.split_bar_drag {
+            if let Some(ratio) = self.views.split_ratio_at_pointer(self.layout()) {
+                self.set_split_ratio(ratio);
+            }
+            return;
+        }
+        let on_bar = self.views.pointer_on_split_bar(self.layout());
+        if on_bar != self.split_bar_hover {
+            self.split_bar_hover = on_bar;
+            self.views.set_split_cursor(on_bar);
+        }
+    }
+
+    pub fn on_primary_button(&mut self, pressed: bool) {
+        if pressed {
+            self.split_bar_drag = self.views.pointer_on_split_bar(self.layout());
+        } else if std::mem::take(&mut self.split_bar_drag) {
+            self.mark_changed();
+            // A click on the window itself takes the keyboard away from the page.
+            self.focus_active();
         }
     }
 
@@ -1897,17 +1941,20 @@ impl Browser {
         let display = protocol::to_display_url(url);
         let is_error_page =
             protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
+        // The view with the failed load is gone, but its last events can still arrive (with the
+        // failed address, the previous page's or none): they say nothing about the error page.
+        if self.tab_errors.contains_key(&tab) && !is_error_page {
+            return;
+        }
         self.tabs.set_loading(tab, !finished);
-        if !display.is_empty() && display != "about:blank" && !is_error_page {
+        let has_page = !display.is_empty() && display != "about:blank";
+        if has_page && !is_error_page {
             let origin_changed =
                 self.tabs.get(tab).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(&display));
             self.tabs.set_url(tab, &display);
             if origin_changed {
                 self.refresh_favicon(tab);
             }
-        }
-        if finished && !is_error_page && self.tab_errors.remove(&tab).is_some() {
-            maybe_shrink_map(&mut self.tab_errors);
         }
         if let Some(view) = self.views.view(tab) {
             let back = view.can_go_back().unwrap_or(false);
@@ -1916,12 +1963,9 @@ impl Browser {
         }
         if !finished {
             if let Some(t) = self.tabs.get_mut(tab) {
-                t.blocked = 0;
                 t.playing_audio = false;
             }
-            self.blocked_urls.remove(&tab);
-            self.blocked_network_by_tab.remove(&tab);
-            self.blocked_cosmetic_by_tab.remove(&tab);
+            self.clear_block_counts(tab);
             self.tab_has_saved_passwords.remove(&tab);
             if self.find.tab == Some(tab) {
                 self.close_find();
@@ -1931,7 +1975,8 @@ impl Browser {
             let url = t.url.clone();
             let title = t.title.clone();
             let scroll = t.scroll;
-            if is_web(&url) {
+            // While an error shows, the tab keeps the address that failed: nothing was visited.
+            if is_web(&url) && !self.tab_errors.contains_key(&tab) {
                 // HTTPS upgrade succeeded cleanly.
                 if url.starts_with("https://") {
                     self.https_upgraded.remove(&tab);
@@ -1939,19 +1984,10 @@ impl Browser {
                 self.stats.record_page_visit(&url);
                 self.probe_blocked(tab);
                 // Domain-specific lightweight cosmetic element hiding (pure CSS, zero scripts).
-                if let Some((css, count)) = self.adblock.cosmetic_rules_for(&url) {
-                    let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into());
-                    let js = format!(
-                        "(function(){{var s=document.getElementById('mb-cosmetic');if(!s){{s=document.createElement('style');s.id='mb-cosmetic';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}})();"
-                    );
-                    self.views.eval_tab(tab, &js);
-                    let c = u32::try_from(count).unwrap_or(u32::MAX);
-                    self.adblock.record_cosmetic_hidden(count as u64);
-                    self.stats.record_cosmetic_hidden(count as u64);
-                    self.blocked_cosmetic_by_tab.insert(tab, c);
-                    if let Some(t_mut) = self.tabs.get_mut(tab) {
-                        t_mut.blocked = t_mut.blocked.saturating_add(c);
-                    }
+                // Counted by the elements it hides, not by the rules sent.
+                if let Some(css) = self.adblock.cosmetic_css_for(&url) {
+                    let js = page_scripts::cosmetic_hide(&css);
+                    self.views.eval_tab_with_result(tab, &js, ScriptKind::CosmeticHidden);
                 }
                 if self.storage_policy.allows_history_write() {
                     self.storage.send(Job::RecordVisit { url: url.clone(), title });
@@ -2204,6 +2240,7 @@ impl Browser {
                 is_ad_redirect,
             },
         );
+        self.clear_block_counts(id);
         // Keep the failing URL visible in the omnibox while loading `gunwale://error` internally.
         self.tabs.set_url(id, &url);
         self.tabs.set_loading(id, false);
@@ -2239,6 +2276,7 @@ impl Browser {
             }
             ScriptKind::Find => self.on_find_result(tab, result),
             ScriptKind::BlockProbe => self.on_block_probe(tab, result),
+            ScriptKind::CosmeticHidden => self.on_cosmetic_hidden(tab, result),
         }
     }
 
@@ -2248,6 +2286,33 @@ impl Browser {
         match self.tabs.active_id() {
             Some(id) if self.views.has_view(id) => self.views.focus_tab(id),
             _ => self.views.focus_chrome(),
+        }
+    }
+
+    fn clear_block_counts(&mut self, tab: TabId) {
+        if let Some(t) = self.tabs.get_mut(tab) {
+            t.blocked = 0;
+        }
+        self.blocked_urls.remove(&tab);
+        self.blocked_network_by_tab.remove(&tab);
+        self.blocked_cosmetic_by_tab.remove(&tab);
+    }
+
+    fn on_cosmetic_hidden(&mut self, tab: TabId, result: &str) {
+        let count = page_scripts::parse_cosmetic_hidden(result);
+        if count == 0 || self.tab_errors.contains_key(&tab) {
+            return;
+        }
+        let Some(t) = self.tabs.get_mut(tab) else { return };
+        let before = self.blocked_cosmetic_by_tab.insert(tab, count).unwrap_or(0);
+        t.blocked = t.blocked.saturating_sub(before).saturating_add(count);
+        self.adblock.record_cosmetic_hidden(u64::from(count));
+        self.stats.record_cosmetic_hidden(u64::from(count));
+        if self.tabs.active_id() == Some(tab) {
+            self.chrome_dirty = true;
+            if self.overlay.panel == Some(overlay::PanelKind::Shield) {
+                self.overlay.refresh_pending = true;
+            }
         }
     }
 
@@ -2285,8 +2350,9 @@ impl Browser {
             self.stats.record_ad_blocked(dom.as_deref(), false);
         }
         if let Some(t) = self.tabs.get_mut(tab) {
-            t.blocked = count;
+            t.blocked = count.saturating_add(self.blocked_cosmetic_by_tab.get(&tab).copied().unwrap_or(0));
         }
+        self.blocked_network_by_tab.insert(tab, count);
         if self.tabs.active_id() == Some(tab) {
             self.chrome_dirty = true;
             if self.overlay.panel == Some(overlay::PanelKind::Shield) {
@@ -3096,7 +3162,6 @@ impl Browser {
             "action": "closeTab",
             "tabId": id,
             "shortcut": "Ctrl+W",
-            "danger": true,
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.closeOtherTabs"),
@@ -3425,6 +3490,8 @@ impl Browser {
         url: Option<String>,
     ) {
         self.hide_overlay();
+        // The menu had the keyboard: give it back before the action, which may move it elsewhere.
+        self.focus_active();
         match action {
             "newTabRight" => {
                 let placement = tab_id.map_or(Placement::AfterActive, Placement::After);
@@ -3534,6 +3601,7 @@ impl Browser {
             }
             "groupRename" => {
                 if let Some(gid) = group_id {
+                    self.views.focus_chrome();
                     self.views.eval_chrome(&format!(
                         "window.mb && window.mb.renameGroup && window.mb.renameGroup({gid});"
                     ));

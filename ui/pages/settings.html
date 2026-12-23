@@ -8,1631 +8,620 @@
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
   <link rel="stylesheet" href="/shared/pages.css">
+  <link rel="stylesheet" href="/settings.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/settings.js" defer></script>
 </head>
 <body>
+  <!--
+    Each section stays in an inert <template> until it is first opened.
+    settings.js then expands this shorthand (see "Markup shorthand" there):
+      data-title / data-note     heading and intro of a .group
+      data-label / data-hint     text of a .setting or .choice row
+      data-switch="path"         on/off switch bound to a config path
+      data-segmented="path"      segmented control; data-select="path" a dropdown,
+      data-options="value=key …" with these options
+      data-choice="path=value"   radio row
+  -->
   <div class="settings">
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <span class="sidebar-logo ship-mark" aria-hidden="true"></span>
+        <span class="sidebar-logo ship-mark small" aria-hidden="true"></span>
         <h1 data-i18n="settings.title"></h1>
       </div>
       <nav>
-        <a href="#appearance" data-section="appearance">
+        <a href="#appearance">
           <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M8 5.2l3.8-1.5M8 8l5.2-1.8M8 10.8l3.8-1.3"/></svg>
           <span data-i18n="settings.nav.appearance"></span>
         </a>
-        <a href="#toolbar" data-section="toolbar">
+        <a href="#toolbar">
           <svg class="icon" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6.5h12M6 3v3.5"/></svg>
           <span data-i18n="settings.nav.toolbarTabs"></span>
         </a>
-        <a href="#newtab" data-section="newtab">
+        <a href="#newtab">
           <svg class="icon" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3"/></svg>
-          <span data-i18n="settings.appearance.newTabSection"></span>
+          <span data-i18n="settings.nav.newTab"></span>
         </a>
-        <a href="#startup" data-section="startup">
+        <a href="#startup">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v5"/><path d="M4.8 4.4a5.2 5.2 0 1 0 6.4 0"/></svg>
           <span data-i18n="settings.nav.startup"></span>
         </a>
-        <a href="#performance" data-section="performance">
+        <a href="#performance">
           <svg class="icon" viewBox="0 0 16 16"><path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/></svg>
           <span data-i18n="settings.nav.performance"></span>
         </a>
-        <a href="#privacy" data-section="privacy">
+        <a href="#privacy">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5 3.5 4.3v3.4c0 2.9 1.9 5 4.5 5.8 2.6-.8 4.5-2.9 4.5-5.8V4.3Z"/></svg>
           <span data-i18n="settings.nav.privacy"></span>
         </a>
-        <a href="#autofill" data-section="autofill">
+        <a href="#autofill">
           <svg class="icon" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="6.5" rx="1.5"/><path d="M5.5 7V5.3a2.5 2.5 0 0 1 5 0V7"/></svg>
           <span data-i18n="settings.nav.autofill"></span>
         </a>
-        <a href="#downloads" data-section="downloads">
+        <a href="#downloads">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M3 13h10"/></svg>
           <span data-i18n="settings.nav.downloads"></span>
         </a>
-        <a href="#userscripts" data-section="userscripts">
+        <a href="#userscripts">
           <svg class="icon" viewBox="0 0 16 16"><path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5 13.5 8l-3 3.5M9 3.5 7 12.5"/></svg>
           <span data-i18n="settings.nav.scripts"></span>
         </a>
-        <a href="#migration" data-section="migration">
+        <a href="#migration">
           <svg class="icon" viewBox="0 0 16 16"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>
           <span data-i18n="settings.nav.migration"></span>
         </a>
-        <a href="#about" data-section="about">
+        <a href="#about">
           <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.3v3.5M8 5.2v.01"/></svg>
           <span data-i18n="settings.nav.about"></span>
         </a>
       </nav>
     </aside>
 
-    <main class="content">
+    <main class="content" id="content">
       <!-- 1. Appearance -->
-      <section class="section" id="appearance" hidden>
-        <header>
-          <h2 data-i18n="settings.nav.appearance"></h2>
-          <p data-i18n="settings.appearance.description"></p>
-        </header>
+      <section class="section" id="appearance" hidden><template>
+        <header><h2 data-i18n="settings.nav.appearance"></h2></header>
 
-        <div class="group-title" data-i18n="settings.appearance.theme"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.colorMode"></div>
-              <div class="hint" data-i18n="settings.appearance.colorModeHint"></div>
+        <div class="group" data-title="settings.appearance.theme">
+          <div class="card">
+            <div class="setting" data-segmented="appearance.colorMode" data-label="settings.appearance.colorMode" data-options="dark=settings.appearance.colorDark light=settings.appearance.colorLight system=settings.appearance.colorSystem"></div>
+            <div class="setting stack" data-label="settings.appearance.colorTheme">
+              <div class="theme-grid" id="theme-grid" role="radiogroup"></div>
             </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.colorMode" value="dark"><span data-i18n="settings.appearance.colorDark"></span></label>
-              <label><input type="radio" name="appearance.colorMode" value="light"><span data-i18n="settings.appearance.colorLight"></span></label>
-              <label><input type="radio" name="appearance.colorMode" value="system"><span data-i18n="settings.appearance.colorSystem"></span></label>
+            <div class="setting" data-label="settings.appearance.accent" data-hint="settings.appearance.accentHint">
+              <div class="swatches" id="swatches" role="group">
+                <label class="color-picker" id="custom-color-wrap" data-i18n-title="settings.appearance.customColor">
+                  <input type="color" id="custom-color">
+                </label>
+              </div>
             </div>
-          </div>
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.colorTheme"></div>
-              <div class="hint" data-i18n="settings.appearance.colorThemeHint"></div>
-            </div>
-            <div class="theme-grid" id="theme-grid" role="radiogroup">
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="default-dark">
-                <span class="theme-preview" data-theme-preview="default-dark" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.default-dark"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="oled-black">
-                <span class="theme-preview" data-theme-preview="oled-black" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.oled-black"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="graphite">
-                <span class="theme-preview" data-theme-preview="graphite" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.graphite"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="midnight">
-                <span class="theme-preview" data-theme-preview="midnight" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.midnight"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="nord-dark">
-                <span class="theme-preview" data-theme-preview="nord-dark" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.nord-dark"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="clean-light">
-                <span class="theme-preview" data-theme-preview="clean-light" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.clean-light"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="catppuccin-mocha">
-                <span class="theme-preview" data-theme-preview="catppuccin-mocha" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.catppuccin-mocha"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="tokyo-night">
-                <span class="theme-preview" data-theme-preview="tokyo-night" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.tokyo-night"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="rose-pine">
-                <span class="theme-preview" data-theme-preview="rose-pine" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.rose-pine"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="warm-charcoal">
-                <span class="theme-preview" data-theme-preview="warm-charcoal" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.warm-charcoal"></span>
-              </button>
-              <button type="button" class="theme-card" role="radio" aria-checked="false" data-theme-id="custom">
-                <span class="theme-preview" data-theme-preview="custom" aria-hidden="true">
-                  <span class="tp-tabs"><span class="tp-dots"><i></i><i></i><i></i></span><span class="tp-tab"><span class="tp-tab-icon"></span><span class="tp-tab-bar"></span><span class="tp-tab-x"></span></span><span class="tp-plus"></span></span>
-                  <span class="tp-nav"><span class="tp-arrows"><i></i><i></i></span><span class="tp-omni"></span><span class="tp-tools"><i></i><i></i></span></span>
-                </span>
-                <span class="theme-name" data-i18n="settings.appearance.themes.custom"></span>
-              </button>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.accent"></div>
-              <div class="hint" data-i18n="settings.appearance.accentHint"></div>
-            </div>
-            <div class="swatches" id="swatches">
-              <label class="color-picker" id="custom-color-wrap" data-i18n-title="settings.appearance.customColor">
-                <input type="color" id="custom-color">
-              </label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.corners"></div>
-              <div class="hint" data-i18n="settings.appearance.cornersHint"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.cornerStyle" value="sharp"><span data-i18n="settings.appearance.sharp"></span></label>
-              <label><input type="radio" name="appearance.cornerStyle" value="balanced"><span data-i18n="settings.appearance.balanced"></span></label>
-              <label><input type="radio" name="appearance.cornerStyle" value="rounded"><span data-i18n="settings.appearance.rounded"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.customTheme.borders"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.borderIntensity" value="none"><span data-i18n="settings.customTheme.borderNone"></span></label>
-              <label><input type="radio" name="appearance.borderIntensity" value="subtle"><span data-i18n="settings.customTheme.borderSubtle"></span></label>
-              <label><input type="radio" name="appearance.borderIntensity" value="crisp"><span data-i18n="settings.customTheme.borderCrisp"></span></label>
-            </div>
+            <div class="setting" data-segmented="appearance.cornerStyle" data-label="settings.appearance.corners" data-options="sharp=settings.appearance.sharp balanced=settings.appearance.balanced rounded=settings.appearance.rounded"></div>
+            <div class="setting" id="border-row" data-segmented="appearance.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp"></div>
           </div>
         </div>
 
-        <!-- Custom Theme Studio (only shown when theme === "custom") -->
-        <div id="custom-theme-card-wrap" hidden>
-          <div class="group-title" data-i18n="settings.customTheme.title"></div>
+        <!-- Shown only while the Custom theme is selected -->
+        <div class="group" id="custom-theme-card-wrap" data-title="settings.customTheme.title" hidden>
           <div class="card">
-            <div class="setting stack">
-              <div class="custom-theme-grid">
-                <label class="color-field">
-                  <span class="color-field-label" data-i18n="settings.customTheme.baseColor"></span>
-                  <span class="color-input-wrap">
-                    <input type="color" id="ct-base">
-                    <span class="color-hex" id="ct-base-hex"></span>
-                  </span>
-                </label>
-                <label class="color-field">
-                  <span class="color-field-label" data-i18n="settings.customTheme.surfaceColor"></span>
-                  <span class="color-input-wrap">
-                    <input type="color" id="ct-surface">
-                    <span class="color-hex" id="ct-surface-hex"></span>
-                  </span>
-                </label>
-                <label class="color-field">
-                  <span class="color-field-label" data-i18n="settings.customTheme.accentColor"></span>
-                  <span class="color-input-wrap">
-                    <input type="color" id="ct-accent">
-                    <span class="color-hex" id="ct-accent-hex"></span>
-                  </span>
-                </label>
-              </div>
+            <div class="setting" data-label="settings.customTheme.baseColor" data-hint="settings.customTheme.baseColorHint">
+              <label class="color-input"><span class="color-hex" id="ct-base-hex"></span><input type="color" id="ct-base"></label>
             </div>
-            <div class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.customTheme.borders"></div>
-              </div>
-              <div class="segmented" role="radiogroup">
-                <label><input type="radio" name="appearance.customTheme.borderIntensity" value="none"><span data-i18n="settings.customTheme.borderNone"></span></label>
-                <label><input type="radio" name="appearance.customTheme.borderIntensity" value="subtle"><span data-i18n="settings.customTheme.borderSubtle"></span></label>
-                <label><input type="radio" name="appearance.customTheme.borderIntensity" value="crisp"><span data-i18n="settings.customTheme.borderCrisp"></span></label>
-              </div>
+            <div class="setting" data-label="settings.customTheme.surfaceColor" data-hint="settings.customTheme.surfaceColorHint">
+              <label class="color-input"><span class="color-hex" id="ct-surface-hex"></span><input type="color" id="ct-surface"></label>
             </div>
+            <div class="setting" data-label="settings.customTheme.accentColor">
+              <label class="color-input"><span class="color-hex" id="ct-accent-hex"></span><input type="color" id="ct-accent"></label>
+            </div>
+            <div class="setting" data-segmented="appearance.customTheme.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp"></div>
             <div class="setting">
-              <span class="contrast-badge good" id="ct-contrast"></span>
+              <span class="contrast" id="ct-contrast" role="status"></span>
               <div class="btn-row">
-                <button class="btn" id="ct-export" type="button" data-i18n="settings.customTheme.exportTheme"></button>
                 <button class="btn" id="ct-import" type="button" data-i18n="settings.customTheme.importTheme"></button>
                 <input type="file" id="ct-import-file" accept=".json" hidden>
+                <button class="btn" id="ct-export" type="button" data-i18n="settings.customTheme.exportTheme"></button>
                 <button class="btn ghost" id="ct-reset" type="button" data-i18n="settings.customTheme.resetTheme"></button>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.appearance.uiFont"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.uiFont"></div>
+        <div class="group" data-title="settings.appearance.interfaceGroup">
+          <div class="card">
+            <div class="setting" data-label="settings.appearance.language" data-hint="settings.appearance.languageHint">
+              <select class="field" id="language-select"></select>
             </div>
-            <select class="field" data-bind="appearance.uiFont">
-              <option value="system" data-i18n="settings.appearance.fontSystem"></option>
-              <option value="sans" data-i18n="settings.appearance.fontSans"></option>
-              <option value="geometric" data-i18n="settings.appearance.fontGeometric"></option>
-              <option value="mono" data-i18n="settings.appearance.fontMono"></option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.uiScale"></div>
-            </div>
-            <select class="field" data-bind="appearance.uiScale" data-type="number">
-              <option value="90">90%</option>
-              <option value="95">95%</option>
-              <option value="100">100%</option>
-              <option value="105">105%</option>
-              <option value="110">110%</option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.motion"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.motion" value="smooth"><span data-i18n="settings.appearance.motionSmooth"></span></label>
-              <label><input type="radio" name="appearance.motion" value="snappy"><span data-i18n="settings.appearance.motionSnappy"></span></label>
-              <label><input type="radio" name="appearance.motion" value="reduced"><span data-i18n="settings.appearance.motionReduced"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.defaultZoom"></div>
-            </div>
-            <div class="range-row">
-              <input type="range" class="range-field mb-range" id="default-zoom" min="50" max="200" step="5">
-              <span class="range-value" id="default-zoom-val">100%</span>
-            </div>
+            <div class="setting" data-select="appearance.uiFont" data-label="settings.appearance.uiFont" data-options="system=settings.appearance.fontSystem sans=settings.appearance.fontSans geometric=settings.appearance.fontGeometric mono=settings.appearance.fontMono"></div>
+            <div class="setting" data-select="appearance.uiScale" data-number data-label="settings.appearance.uiScale" data-options="90=90% 95=95% 100=100% 105=105% 110=110%"></div>
+            <div class="setting" data-segmented="appearance.motion" data-label="settings.appearance.motion" data-options="smooth=settings.appearance.motionSmooth snappy=settings.appearance.motionSnappy reduced=settings.appearance.motionReduced"></div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.appearance.webFontsGroup"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.webFontSize"></div>
-              <div class="hint" data-i18n="settings.appearance.webFontsHint"></div>
+        <div class="group" data-title="settings.appearance.webFontsGroup" data-note="settings.appearance.webFontsHint">
+          <div class="card">
+            <div class="setting" data-label="settings.appearance.defaultZoom">
+              <div class="range-row">
+                <input type="range" class="mb-range" id="default-zoom" min="50" max="200" step="5">
+                <span class="range-value" id="default-zoom-val"></span>
+              </div>
             </div>
-            <select class="field" data-bind="appearance.webFontSize">
-              <option value="verySmall" data-i18n="settings.appearance.fontVerySmall"></option>
-              <option value="small" data-i18n="settings.appearance.fontSmall"></option>
-              <option value="medium" data-i18n="settings.appearance.fontMedium"></option>
-              <option value="large" data-i18n="settings.appearance.fontLarge"></option>
-              <option value="veryLarge" data-i18n="settings.appearance.fontVeryLarge"></option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.webFontStandard"></div></div>
-            <select class="field" data-bind="appearance.webFonts.standard">
-              <option value="" data-i18n="settings.appearance.webFontDefault"></option>
-              <option value="Segoe UI">Segoe UI</option>
-              <option value="Inter">Inter</option>
-              <option value="Arial">Arial</option>
-              <option value="Helvetica Neue">Helvetica Neue</option>
-              <option value="Georgia">Georgia</option>
-              <option value="Verdana">Verdana</option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.webFontSerif"></div></div>
-            <select class="field" data-bind="appearance.webFonts.serif">
-              <option value="" data-i18n="settings.appearance.webFontDefault"></option>
-              <option value="Georgia">Georgia</option>
-              <option value="Times New Roman">Times New Roman</option>
-              <option value="Cambria">Cambria</option>
-              <option value="Palatino">Palatino</option>
-              <option value="Garamond">Garamond</option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.webFontSans"></div></div>
-            <select class="field" data-bind="appearance.webFonts.sans">
-              <option value="" data-i18n="settings.appearance.webFontDefault"></option>
-              <option value="Segoe UI">Segoe UI</option>
-              <option value="Arial">Arial</option>
-              <option value="Helvetica Neue">Helvetica Neue</option>
-              <option value="Verdana">Verdana</option>
-              <option value="Tahoma">Tahoma</option>
-              <option value="Trebuchet MS">Trebuchet MS</option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.webFontMono"></div></div>
-            <select class="field" data-bind="appearance.webFonts.mono">
-              <option value="" data-i18n="settings.appearance.webFontDefault"></option>
-              <option value="Cascadia Mono">Cascadia Mono</option>
-              <option value="Consolas">Consolas</option>
-              <option value="SF Mono">SF Mono</option>
-              <option value="Menlo">Menlo</option>
-              <option value="Courier New">Courier New</option>
-            </select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.webFontMinSize"></div></div>
-            <div class="range-row">
-              <input type="range" class="range-field mb-range" id="web-font-min-size" min="0" max="24" step="1">
-              <span class="range-value" id="web-font-min-size-val">0px</span>
+            <div class="setting" data-select="appearance.webFontSize" data-label="settings.appearance.webFontSize" data-options="verySmall=settings.appearance.fontVerySmall small=settings.appearance.fontSmall medium=settings.appearance.fontMedium large=settings.appearance.fontLarge veryLarge=settings.appearance.fontVeryLarge"></div>
+            <div class="setting" data-label="settings.appearance.webFontMinSize">
+              <div class="range-row">
+                <input type="range" class="mb-range" id="web-font-min-size" min="0" max="24" step="1">
+                <span class="range-value" id="web-font-min-size-val"></span>
+              </div>
+            </div>
+            <div class="setting" data-label="settings.appearance.webFontStandard">
+              <select class="field" data-bind="appearance.webFonts.standard">
+                <option value="" data-i18n="settings.appearance.webFontDefault"></option>
+                <option>Segoe UI</option><option>Inter</option><option>Arial</option><option>Helvetica Neue</option><option>Georgia</option><option>Verdana</option>
+              </select>
+            </div>
+            <div class="setting" data-label="settings.appearance.webFontSerif">
+              <select class="field" data-bind="appearance.webFonts.serif">
+                <option value="" data-i18n="settings.appearance.webFontDefault"></option>
+                <option>Georgia</option><option>Times New Roman</option><option>Cambria</option><option>Palatino</option><option>Garamond</option>
+              </select>
+            </div>
+            <div class="setting" data-label="settings.appearance.webFontSans">
+              <select class="field" data-bind="appearance.webFonts.sans">
+                <option value="" data-i18n="settings.appearance.webFontDefault"></option>
+                <option>Segoe UI</option><option>Arial</option><option>Helvetica Neue</option><option>Verdana</option><option>Tahoma</option><option>Trebuchet MS</option>
+              </select>
+            </div>
+            <div class="setting" data-label="settings.appearance.webFontMono">
+              <select class="field" data-bind="appearance.webFonts.mono">
+                <option value="" data-i18n="settings.appearance.webFontDefault"></option>
+                <option>Cascadia Mono</option><option>Consolas</option><option>SF Mono</option><option>Menlo</option><option>Courier New</option>
+              </select>
             </div>
           </div>
         </div>
+      </template></section>
 
-        <div class="group-title" data-i18n="settings.appearance.language"></div>
-        <div class="card">
-          <div class="setting" id="appearance-language">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.language"></div>
-              <div class="hint" data-i18n="settings.appearance.languageHint"></div>
-            </div>
-            <select class="field" id="language-select"></select>
-          </div>
-        </div>
-      </section>
+      <!-- 2. Toolbar & tabs -->
+      <section class="section" id="toolbar" hidden><template>
+        <header><h2 data-i18n="settings.nav.toolbarTabs"></h2></header>
 
-      <!-- 2. Toolbar & Tabs -->
-      <section class="section" id="toolbar" hidden>
-        <header>
-          <h2 data-i18n="settings.nav.toolbarTabs"></h2>
-        </header>
-
-        <div class="group-title" data-i18n="settings.appearance.layout"></div>
-        <div class="card">
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.layoutMode"></div>
-              <div class="hint" data-i18n="settings.appearance.layoutHint"></div>
-            </div>
-            <div class="segmented wrap" role="radiogroup">
-              <label><input type="radio" name="appearance.layout" value="standard"><span data-i18n="settings.appearance.standard"></span></label>
-              <label><input type="radio" name="appearance.layout" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
-              <label><input type="radio" name="appearance.layout" value="sidebarLeft"><span data-i18n="settings.appearance.sidebarLeft"></span></label>
-              <label><input type="radio" name="appearance.layout" value="sidebarRight"><span data-i18n="settings.appearance.sidebarRight"></span></label>
-            </div>
-          </div>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.hoverExpandSidebar"></div>
-              <div class="hint" data-i18n="settings.appearance.hoverExpandSidebarHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="appearance.hoverExpandSidebar">
-          </label>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.sidePanelPosition"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.sidePanelPosition" value="left"><span data-i18n="settings.appearance.sideLeft"></span></label>
-              <label><input type="radio" name="appearance.sidePanelPosition" value="right"><span data-i18n="settings.appearance.sideRight"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.density"></div>
-              <div class="hint" data-i18n="settings.appearance.densityHint"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.density" value="comfortable"><span data-i18n="settings.appearance.comfortable"></span></label>
-              <label><input type="radio" name="appearance.density" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
-            </div>
+        <div class="group" data-title="settings.appearance.layout">
+          <div class="card">
+            <div class="setting stack" data-segmented="appearance.layout" data-label="settings.appearance.layoutMode" data-hint="settings.appearance.layoutHint" data-options="standard=settings.appearance.standard compact=settings.appearance.compact sidebarLeft=settings.appearance.sidebarLeft sidebarRight=settings.appearance.sidebarRight"></div>
+            <label class="setting" data-switch="appearance.hoverExpandSidebar" data-label="settings.appearance.hoverExpandSidebar" data-hint="settings.appearance.hoverExpandSidebarHint"></label>
+            <div class="setting" data-segmented="appearance.sidePanelPosition" data-label="settings.appearance.sidePanelPosition" data-options="left=settings.appearance.sideLeft right=settings.appearance.sideRight"></div>
+            <div class="setting" data-segmented="appearance.density" data-label="settings.appearance.density" data-hint="settings.appearance.densityHint" data-options="comfortable=settings.appearance.comfortable compact=settings.appearance.compact"></div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.appearance.tabsGroup"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.tabStyle"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.tabStyle" value="pills"><span data-i18n="settings.appearance.tabStylePills"></span></label>
-              <label><input type="radio" name="appearance.tabStyle" value="attached"><span data-i18n="settings.appearance.tabStyleAttached"></span></label>
-              <label><input type="radio" name="appearance.tabStyle" value="underline"><span data-i18n="settings.appearance.tabStyleUnderline"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.tabWidth"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.tabWidth" value="dynamic"><span data-i18n="settings.appearance.tabWidthDynamic"></span></label>
-              <label><input type="radio" name="appearance.tabWidth" value="compact"><span data-i18n="settings.appearance.tabWidthCompact"></span></label>
-              <label><input type="radio" name="appearance.tabWidth" value="wide"><span data-i18n="settings.appearance.tabWidthWide"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.tabOverflow"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.tabOverflow" value="shrink"><span data-i18n="settings.appearance.tabOverflowShrink"></span></label>
-              <label><input type="radio" name="appearance.tabOverflow" value="scroll"><span data-i18n="settings.appearance.tabOverflowScroll"></span></label>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.closeBtn"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.closeButtonMode" value="always"><span data-i18n="settings.appearance.closeBtnAlways"></span></label>
-              <label><input type="radio" name="appearance.closeButtonMode" value="hover"><span data-i18n="settings.appearance.closeBtnHover"></span></label>
-              <label><input type="radio" name="appearance.closeButtonMode" value="active"><span data-i18n="settings.appearance.closeBtnActive"></span></label>
-            </div>
-          </div>
-          <label class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.showTabGroupsInBookmarks"></div></div>
-            <input type="checkbox" class="switch" data-bind="appearance.showTabGroupsInBookmarks">
-          </label>
-          <label class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.autoPinTabGroups"></div></div>
-            <input type="checkbox" class="switch" data-bind="appearance.autoPinTabGroups">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.mruCtrlTab"></div>
-              <div class="hint" data-i18n="settings.appearance.mruCtrlTabHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="tabs.mruCtrlTab">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.allowDragSplit"></div>
-              <div class="hint" data-i18n="settings.appearance.allowDragSplitHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="appearance.allowDragSplit">
-          </label>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.placement"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="tabs.placement" value="next"><span data-i18n="settings.appearance.placementNext"></span></label>
-              <label><input type="radio" name="tabs.placement" value="end"><span data-i18n="settings.appearance.placementEnd"></span></label>
-            </div>
-          </div>
-          <label class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.focusNewTab"></div></div>
-            <input type="checkbox" class="switch" data-bind="tabs.focusNewTab">
-          </label>
-          <label class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.confirmCloseMultiple"></div></div>
-            <input type="checkbox" class="switch" data-bind="tabs.confirmCloseMultiple">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.closeWindow"></div>
-              <div class="hint" data-i18n="settings.performance.closeWindowHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="tabs.closeWindowWithLastTab">
-          </label>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.doubleClick"></div></div>
-            <select class="field" data-bind="tabs.doubleClick">
-              <option value="none" data-i18n="settings.appearance.dcNone"></option>
-              <option value="close" data-i18n="settings.appearance.dcClose"></option>
-              <option value="pin" data-i18n="settings.appearance.dcPin"></option>
-              <option value="duplicate" data-i18n="settings.appearance.dcDuplicate"></option>
-              <option value="sleep" data-i18n="settings.appearance.dcSleep"></option>
-            </select>
+        <div class="group" data-title="settings.appearance.tabsGroup">
+          <div class="card">
+            <div class="setting" data-segmented="appearance.tabStyle" data-label="settings.appearance.tabStyle" data-options="pills=settings.appearance.tabStylePills attached=settings.appearance.tabStyleAttached underline=settings.appearance.tabStyleUnderline"></div>
+            <div class="setting" data-segmented="appearance.tabWidth" data-label="settings.appearance.tabWidth" data-options="dynamic=settings.appearance.tabWidthDynamic compact=settings.appearance.tabWidthCompact wide=settings.appearance.tabWidthWide"></div>
+            <div class="setting" data-segmented="appearance.tabOverflow" data-label="settings.appearance.tabOverflow" data-options="shrink=settings.appearance.tabOverflowShrink scroll=settings.appearance.tabOverflowScroll"></div>
+            <div class="setting" data-segmented="appearance.closeButtonMode" data-label="settings.appearance.closeBtn" data-options="always=settings.appearance.closeBtnAlways hover=settings.appearance.closeBtnHover active=settings.appearance.closeBtnActive"></div>
+            <div class="setting" data-segmented="tabs.placement" data-label="settings.appearance.placement" data-options="next=settings.appearance.placementNext end=settings.appearance.placementEnd"></div>
+            <div class="setting" data-select="tabs.doubleClick" data-label="settings.appearance.doubleClick" data-options="none=settings.appearance.dcNone close=settings.appearance.dcClose pin=settings.appearance.dcPin duplicate=settings.appearance.dcDuplicate sleep=settings.appearance.dcSleep"></div>
+            <label class="setting" data-switch="tabs.focusNewTab" data-label="settings.appearance.focusNewTab"></label>
+            <label class="setting" data-switch="tabs.mruCtrlTab" data-label="settings.appearance.mruCtrlTab" data-hint="settings.appearance.mruCtrlTabHint"></label>
+            <label class="setting" data-switch="appearance.allowDragSplit" data-label="settings.appearance.allowDragSplit" data-hint="settings.appearance.allowDragSplitHint"></label>
+            <label class="setting" data-switch="tabs.confirmCloseMultiple" data-label="settings.appearance.confirmCloseMultiple"></label>
+            <label class="setting" data-switch="tabs.closeWindowWithLastTab" data-label="settings.performance.closeWindow" data-hint="settings.performance.closeWindowHint"></label>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.appearance.hoverCardGroup"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.hoverCardEnabled"></div></div>
-            <input type="checkbox" class="switch" data-bind="appearance.hoverCard.enabled">
-          </label>
-          <label class="setting" data-requires="appearance.hoverCard.enabled">
-            <div class="text"><div class="label" data-i18n="settings.appearance.hoverCardMemory"></div></div>
-            <input type="checkbox" class="switch" data-bind="appearance.hoverCard.showMemory">
-          </label>
-          <label class="setting" data-requires="appearance.hoverCard.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.hoverCardPreview"></div>
-              <div class="hint" data-i18n="settings.appearance.hoverCardPreviewHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="appearance.hoverCard.showPreview">
-          </label>
+        <div class="group" data-title="settings.appearance.hoverCardGroup">
+          <div class="card">
+            <label class="setting" data-switch="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardEnabled"></label>
+            <label class="setting" data-switch="appearance.hoverCard.showMemory" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardMemory"></label>
+            <label class="setting" data-switch="appearance.hoverCard.showPreview" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardPreview" data-hint="settings.appearance.hoverCardPreviewHint"></label>
+          </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.appearance.toolbar"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.omniboxStyle"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.omniboxStyle" value="full"><span data-i18n="settings.appearance.omniboxFull"></span></label>
-              <label><input type="radio" name="appearance.omniboxStyle" value="centered"><span data-i18n="settings.appearance.omniboxCentered"></span></label>
-            </div>
+        <div class="group" data-title="settings.appearance.addressBarGroup">
+          <div class="card">
+            <div class="setting" data-segmented="appearance.omniboxStyle" data-label="settings.appearance.omniboxStyle" data-options="full=settings.appearance.omniboxFull centered=settings.appearance.omniboxCentered"></div>
+            <div class="setting" data-segmented="appearance.omniboxAlign" data-label="settings.appearance.omniboxAlign" data-options="left=settings.appearance.omniboxAlignLeft center=settings.appearance.omniboxAlignCenter"></div>
+            <label class="setting" data-switch="appearance.showFullUrl" data-label="settings.appearance.showFullUrl" data-hint="settings.appearance.showFullUrlHint"></label>
           </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.appearance.omniboxAlign"></div></div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.omniboxAlign" value="left"><span data-i18n="settings.appearance.omniboxAlignLeft"></span></label>
-              <label><input type="radio" name="appearance.omniboxAlign" value="center"><span data-i18n="settings.appearance.omniboxAlignCenter"></span></label>
-            </div>
+        </div>
+
+        <div class="group" data-title="settings.appearance.bookmarksBarMode">
+          <div class="card">
+            <div class="setting" data-segmented="appearance.bookmarksBarMode" data-label="settings.appearance.showBookmarksBar" data-options="always=settings.appearance.bmAlways newTab=settings.appearance.bmNewTab never=settings.appearance.bmNever"></div>
+            <label class="setting" data-switch="appearance.showTabGroupsInBookmarks" data-label="settings.appearance.showTabGroupsInBookmarks"></label>
+            <label class="setting" data-switch="appearance.autoPinTabGroups" data-label="settings.appearance.autoPinTabGroups"></label>
           </div>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.showFullUrl"></div>
-              <div class="hint" data-i18n="settings.appearance.showFullUrlHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="appearance.showFullUrl">
-          </label>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.bookmarksBarMode"></div>
-              <div class="hint" data-i18n="settings.appearance.showBookmarksBarHint"></div>
-            </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="appearance.bookmarksBarMode" value="always"><span data-i18n="settings.appearance.bmAlways"></span></label>
-              <label><input type="radio" name="appearance.bookmarksBarMode" value="newTab"><span data-i18n="settings.appearance.bmNewTab"></span></label>
-              <label><input type="radio" name="appearance.bookmarksBarMode" value="never"><span data-i18n="settings.appearance.bmNever"></span></label>
-            </div>
-          </div>
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.appearance.toolbarButtons"></div>
-            </div>
-            <div class="toolbar-grid">
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.backForward"><span data-i18n="settings.appearance.btnBackForward"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.reload"><span data-i18n="settings.appearance.btnReload"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.home"><span data-i18n="settings.appearance.btnHome"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.tabSearch"><span data-i18n="settings.appearance.tabSearchBtn"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.downloads"><span data-i18n="settings.appearance.btnDownloads"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.privateWindow"><span data-i18n="settings.appearance.btnPrivate"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.stats"><span data-i18n="settings.appearance.btnStats"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.shield"><span data-i18n="settings.appearance.btnShield"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.star"><span data-i18n="settings.appearance.btnStar"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.sleepIndicator"><span data-i18n="settings.appearance.btnSleep"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.energyIndicator"><span data-i18n="settings.appearance.energyIndicatorBtn"></span></label>
-              <label><input type="checkbox" class="check" data-bind="appearance.toolbarButtons.sidePanel"><span data-i18n="settings.appearance.sidePanelBtn"></span></label>
+        </div>
+
+        <div class="group" data-title="settings.appearance.toolbarButtons" data-note="settings.appearance.toolbarButtonsHint">
+          <div class="card">
+            <div class="setting">
+              <div class="checks" id="toolbar-buttons"></div>
             </div>
           </div>
         </div>
-      </section>
+      </template></section>
 
-      <!-- 3. New Tab -->
-      <section class="section" id="newtab" hidden>
-        <header>
-          <h2 data-i18n="settings.appearance.newTabSection"></h2>
-        </header>
+      <!-- 3. New Tab page -->
+      <section class="section" id="newtab" hidden><template>
+        <header><h2 data-i18n="settings.nav.newTab"></h2></header>
 
-        <div class="ntp-settings-grid">
-          <div class="ntp-settings-controls">
-            <div class="group-title" data-i18n="newtab.presetsLabel"></div>
-            <div class="card">
-              <div class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.presetsLabel"></div></div>
-                <div class="preset-row">
-                  <button class="btn" id="nt-preset-minimal" type="button" data-i18n="newtab.presetMinimal"></button>
-                  <button class="btn" id="nt-preset-focus" type="button" data-i18n="newtab.presetFocus"></button>
-                  <button class="btn" id="nt-preset-dashboard" type="button" data-i18n="newtab.presetDashboard"></button>
-                </div>
+        <div class="nt-layout">
+          <div class="nt-controls">
+            <div class="group" data-title="settings.newtab.presets" data-note="settings.newtab.presetsHint">
+              <div class="btn-row">
+                <button class="btn" id="nt-preset-minimal" type="button" data-i18n="newtab.presetMinimal"></button>
+                <button class="btn" id="nt-preset-focus" type="button" data-i18n="newtab.presetFocus"></button>
+                <button class="btn" id="nt-preset-dashboard" type="button" data-i18n="newtab.presetDashboard"></button>
               </div>
             </div>
 
-            <div class="group-title" data-i18n="newtab.background"></div>
-            <div class="card">
-              <div class="setting">
-                <div class="text">
-                  <div class="label" data-i18n="newtab.background"></div>
+            <div class="group" data-title="newtab.background">
+              <div class="card">
+                <div class="setting" data-segmented="newTab.backgroundMode" data-label="settings.newtab.backgroundType" data-options="solid=newtab.bgSolid gradient=newtab.bgGradient image=newtab.bgImage"></div>
+                <div class="setting" id="nt-gradient-row" hidden>
+                  <div class="gradient-grid" id="nt-gradient-grid" role="radiogroup" data-i18n-title="newtab.bgGradient"></div>
                 </div>
-                <div class="segmented" role="radiogroup">
-                  <label><input type="radio" name="newTab.backgroundMode" value="solid"><span data-i18n="newtab.bgSolid"></span></label>
-                  <label><input type="radio" name="newTab.backgroundMode" value="gradient"><span data-i18n="newtab.bgGradient"></span></label>
-                  <label><input type="radio" name="newTab.backgroundMode" value="image"><span data-i18n="newtab.bgImage"></span></label>
-                </div>
-              </div>
-              <div class="setting stack" id="nt-gradient-row" hidden>
-                <div class="gradient-grid" id="nt-gradient-grid" role="radiogroup">
-                  <button type="button" class="gradient-swatch" data-gradient="0" role="radio" aria-checked="false" aria-label="1"></button>
-                  <button type="button" class="gradient-swatch" data-gradient="1" role="radio" aria-checked="false" aria-label="2"></button>
-                  <button type="button" class="gradient-swatch" data-gradient="2" role="radio" aria-checked="false" aria-label="3"></button>
-                  <button type="button" class="gradient-swatch" data-gradient="3" role="radio" aria-checked="false" aria-label="4"></button>
-                </div>
-              </div>
-              <div class="setting stack" id="nt-image-row" hidden>
-                <div class="wallpaper-preview-box" id="nt-wallpaper-preview" hidden>
-                  <div class="wallpaper-preview-dim" id="nt-wallpaper-dim-overlay"></div>
-                </div>
-                <div class="btn-row">
-                  <button class="btn" id="nt-upload-image" type="button" data-i18n="newtab.chooseImage"></button>
-                  <input type="file" id="nt-image-file" accept="image/*" hidden>
-                  <button class="btn ghost danger" id="nt-clear-image" type="button" data-i18n="newtab.clearImage" hidden></button>
-                </div>
-                <div class="setting setting-sub">
-                  <div class="text">
-                    <div class="label" data-i18n="newtab.imageDim"></div>
+                <div class="setting" id="nt-image-row" data-label="settings.newtab.picture" data-hint="settings.newtab.pictureHint" hidden>
+                  <div class="btn-row">
+                    <button class="btn ghost" id="nt-clear-image" type="button" data-i18n="newtab.remove" hidden></button>
+                    <button class="btn" id="nt-upload-image" type="button" data-i18n="newtab.chooseImage"></button>
+                    <input type="file" id="nt-image-file" accept="image/*" hidden>
                   </div>
+                </div>
+                <div class="setting" id="nt-dim-row" data-label="newtab.imageDim" hidden>
                   <div class="range-row">
-                    <input type="range" class="range-field mb-range" id="nt-image-dim" min="0" max="85" step="5">
-                    <span class="range-value" id="nt-image-dim-val">45%</span>
+                    <input type="range" class="mb-range" id="nt-image-dim" min="0" max="85" step="5">
+                    <span class="range-value" id="nt-image-dim-val"></span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div class="group-title" data-i18n="newtab.title"></div>
-            <div class="card">
-              <label class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.showClock"></div></div>
-                <input type="checkbox" class="switch" data-bind="newTab.showClock">
-              </label>
-              <label class="setting" data-requires="newTab.showClock">
-                <div class="text"><div class="label" data-i18n="newtab.clock24h"></div></div>
-                <input type="checkbox" class="switch" data-bind="newTab.clock24h">
-              </label>
-              <label class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.showGreeting"></div></div>
-                <input type="checkbox" class="switch" data-bind="newTab.showGreeting">
-              </label>
-              <div class="setting stack" data-requires="newTab.showGreeting">
-                <input class="field" id="nt-greeting-text" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder">
-              </div>
-              <label class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.showSearch"></div></div>
-                <input type="checkbox" class="switch" data-bind="newTab.showSearch">
-              </label>
-              <div class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.linksColumns"></div></div>
-                <div class="segmented" role="radiogroup">
-                  <label><input type="radio" name="newTab.linksColumns" value="4" data-type="number"><span>4</span></label>
-                  <label><input type="radio" name="newTab.linksColumns" value="6" data-type="number"><span>6</span></label>
-                  <label><input type="radio" name="newTab.linksColumns" value="8" data-type="number"><span>8</span></label>
+            <div class="group" data-title="settings.newtab.content">
+              <div class="card">
+                <label class="setting" data-switch="newTab.showClock" data-label="newtab.showClock"></label>
+                <label class="setting" data-switch="newTab.clock24h" data-requires="newTab.showClock" data-label="newtab.clock24h"></label>
+                <label class="setting" data-switch="newTab.showGreeting" data-label="newtab.showGreeting"></label>
+                <div class="setting" data-requires="newTab.showGreeting" data-label="settings.newtab.greetingName">
+                  <input class="field" id="nt-greeting-text" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder">
                 </div>
+                <label class="setting" data-switch="newTab.showSearch" data-label="newtab.showSearch"></label>
+                <div class="setting" data-segmented="newTab.linksColumns" data-number data-label="newtab.linksColumns" data-options="4=4 6=6 8=8"></div>
+                <div class="setting" data-segmented="newTab.linksShape" data-label="newtab.linksShape" data-options="rounded=newtab.shapeRounded square=newtab.shapeSquare circle=newtab.shapeCircle"></div>
+                <label class="setting" data-switch="newTab.showNotes" data-label="newtab.showNotes"></label>
+                <label class="setting" data-switch="newTab.hideCustomizeTrigger" data-label="newtab.customizeTriggerHide" data-hint="settings.newtab.cornerButtonHint"></label>
               </div>
-              <div class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.linksShape"></div></div>
-                <div class="segmented" role="radiogroup">
-                  <label><input type="radio" name="newTab.linksShape" value="rounded"><span data-i18n="newtab.shapeRounded"></span></label>
-                  <label><input type="radio" name="newTab.linksShape" value="square"><span data-i18n="newtab.shapeSquare"></span></label>
-                  <label><input type="radio" name="newTab.linksShape" value="circle"><span data-i18n="newtab.shapeCircle"></span></label>
-                </div>
-              </div>
-              <label class="setting">
-                <div class="text"><div class="label" data-i18n="newtab.showNotes"></div></div>
-                <input type="checkbox" class="switch" data-bind="newTab.showNotes">
-              </label>
-              <label class="setting">
-                <div class="text">
-                  <div class="label" data-i18n="newtab.customizeTriggerHide"></div>
-                  <div class="hint" data-i18n="newtab.customizeTriggerHideHint"></div>
-                </div>
-                <input type="checkbox" class="switch" data-bind="newTab.hideCustomizeTrigger">
-              </label>
             </div>
           </div>
 
-          <aside class="ntp-settings-preview-col" aria-live="polite">
-            <div class="ntp-preview-card">
-              <div class="ntp-preview-head">
-                <div class="ntp-preview-title" data-i18n="newtab.previewTitle"></div>
-                <div class="ntp-preview-subtitle" data-i18n="newtab.previewSubtitle"></div>
-              </div>
-              <div class="ntp-preview-body">
-                <div class="ntp-preview-stage" id="nt-preview-stage" data-bg="solid" data-grad="0" aria-hidden="true">
-                  <div class="ntp-pv-chrome">
-                    <span class="ntp-pv-dots"><i></i><i></i><i></i></span>
-                    <span class="ntp-pv-tab"></span>
-                    <span class="ntp-pv-omnibox"></span>
-                  </div>
-                  <div class="ntp-pv-viewport">
-                    <div class="ntp-pv-bg" id="nt-pv-bg"></div>
-                    <div class="ntp-pv-dim" id="nt-pv-dim"></div>
-                    <div class="ntp-pv-content">
-                      <div class="ntp-pv-brand">
-                        <span class="ship-mark ntp-pv-logo" aria-hidden="true"></span>
-                        <span class="ntp-pv-wordmark" id="nt-pv-wordmark"></span>
-                        <span class="ntp-pv-ver" id="nt-pv-ver" hidden></span>
-                      </div>
-                      <div class="ntp-pv-clock" id="nt-pv-clock" hidden></div>
-                      <div class="ntp-pv-greeting" id="nt-pv-greeting" hidden></div>
-                      <div class="ntp-pv-search" id="nt-pv-search">
-                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 13.5 13.5"/></svg>
-                        <span class="ntp-pv-search-text" data-i18n="newtab.searchPlaceholder"></span>
-                      </div>
-                      <div class="ntp-pv-links" id="nt-pv-links" data-cols="4" data-shape="rounded">
-                        <div class="ntp-pv-link">
-                          <span class="ntp-pv-icon"><img src="/assets/ql/wikipedia.svg" alt=""></span>
-                          <span class="ntp-pv-link-name">Wikipedia</span>
-                        </div>
-                        <div class="ntp-pv-link">
-                          <span class="ntp-pv-icon"><img src="/assets/ql/github.svg" alt=""></span>
-                          <span class="ntp-pv-link-name">GitHub</span>
-                        </div>
-                        <div class="ntp-pv-link">
-                          <span class="ntp-pv-icon"><img src="/assets/ql/youtube.svg" alt=""></span>
-                          <span class="ntp-pv-link-name">YouTube</span>
-                        </div>
-                        <div class="ntp-pv-link">
-                          <span class="ntp-pv-icon"><img src="/assets/ql/hackernews.svg" alt=""></span>
-                          <span class="ntp-pv-link-name">Hacker News</span>
-                        </div>
-                        <div class="ntp-pv-link ntp-pv-add">
-                          <span class="ntp-pv-icon">+</span>
-                          <span class="ntp-pv-link-name" data-i18n="newtab.addLink"></span>
-                        </div>
-                      </div>
-                      <div class="ntp-pv-notes" id="nt-pv-notes" hidden>
-                        <div class="ntp-pv-notes-title" data-i18n="newtab.notesTitle"></div>
-                        <div class="ntp-pv-notes-line"></div>
-                        <div class="ntp-pv-notes-line short"></div>
-                      </div>
-                    </div>
-                  </div>
+          <div class="nt-side">
+            <div class="nt-stage" id="nt-preview-stage" data-bg="solid" aria-hidden="true">
+              <div class="nt-stage-bg" id="nt-pv-bg"></div>
+              <div class="nt-stage-dim" id="nt-pv-dim"></div>
+              <div class="nt-stage-page">
+                <div class="nt-pv-clock" id="nt-pv-clock" hidden></div>
+                <div class="nt-pv-greeting" id="nt-pv-greeting" hidden></div>
+                <div class="nt-pv-brand" id="nt-pv-brand"><span class="ship-mark small"></span><span id="nt-pv-wordmark"></span></div>
+                <div class="nt-pv-search" id="nt-pv-search">
+                  <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+                  <span data-i18n="newtab.searchPlaceholder"></span>
                 </div>
-              </div>
-              <div class="ntp-preview-foot">
-                <button type="button" class="btn ghost" id="nt-open-newtab" data-i18n="newtab.openNewTab"></button>
+                <div class="nt-pv-shortcuts" id="nt-pv-shortcuts">
+                  <div class="nt-pv-heading" data-i18n="newtab.quickLinks"></div>
+                  <div class="nt-pv-links" id="nt-pv-links"></div>
+                </div>
+                <div class="nt-pv-notes" id="nt-pv-notes" hidden><div class="nt-pv-heading" data-i18n="newtab.notesTitle"></div><div class="nt-pv-note"></div></div>
               </div>
             </div>
-          </aside>
+            <button type="button" class="btn" id="nt-open-newtab" data-i18n="newtab.openNewTab"></button>
+          </div>
         </div>
-      </section>
+      </template></section>
 
-      <!-- 4. On Startup -->
-      <section class="section" id="startup" hidden>
-        <header>
-          <h2 data-i18n="settings.startup.title"></h2>
-          <p data-i18n="settings.startup.subtitle"></p>
-        </header>
+      <!-- 4. On startup -->
+      <section class="section" id="startup" hidden><template>
+        <header><h2 data-i18n="settings.nav.startup"></h2></header>
 
-        <div class="card">
-          <div class="setting stack">
-            <div class="radio-card-list" id="startup-mode-list" role="radiogroup">
-              <label class="radio-card" data-startup-card="newTab">
-                <input type="radio" name="startupBehavior" value="newTab">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.startup.modeNewTab"></span>
-                </span>
-              </label>
-              <label class="radio-card" data-startup-card="restore">
-                <input type="radio" name="startupBehavior" value="restore">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.startup.modeRestore"></span>
-                  <span class="radio-card-desc" data-i18n="settings.startup.modeRestoreHint"></span>
-                </span>
-              </label>
-              <label class="radio-card" data-startup-card="pages">
-                <input type="radio" name="startupBehavior" value="pages">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.startup.modePages"></span>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <div class="setting stack" id="startup-pages-panel" hidden>
-            <div class="startup-pages-list" id="startup-pages-list"></div>
-            <div class="startup-add-row">
-              <input class="field" id="startup-page-input" type="url" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.startup.addPagePlaceholder">
-              <button class="btn primary" id="startup-page-add" type="button" data-i18n="settings.startup.addPage"></button>
-            </div>
-            <div class="btn-row">
-              <button class="btn" id="startup-use-open" type="button" data-i18n="settings.startup.useOpenPages"></button>
+        <div class="group" data-title="settings.startup.openGroup">
+          <div class="card" role="radiogroup">
+            <label class="choice" data-choice="startupBehavior=newTab" data-label="settings.startup.modeNewTab"></label>
+            <label class="choice" data-choice="startupBehavior=restore" data-label="settings.startup.modeRestore" data-hint="settings.startup.modeRestoreHint"></label>
+            <label class="choice" data-choice="startupBehavior=pages" data-label="settings.startup.modePages"></label>
+            <div class="choice-panel" id="startup-pages-panel" hidden>
+              <div class="startup-pages" id="startup-pages-list"></div>
+              <div class="field-row">
+                <input class="field" id="startup-page-input" type="url" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.startup.addPagePlaceholder">
+                <button class="btn" id="startup-page-add" type="button" data-i18n="settings.startup.addPage"></button>
+                <button class="btn ghost" id="startup-use-open" type="button" data-i18n="settings.startup.useOpenPages"></button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.startup.systemGroup"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.startup.startWithOs"></div>
-              <div class="hint" id="start-with-os-hint" data-i18n="settings.startup.startWithOsHint"></div>
-            </div>
-            <input type="checkbox" class="switch" id="start-with-os">
-          </label>
-        </div>
-      </section>
-
-      <!-- 5. Performance & Memory -->
-      <section class="section" id="performance" hidden>
-        <header>
-          <h2 data-i18n="settings.nav.performance"></h2>
-          <p data-i18n="settings.performance.description"></p>
-        </header>
-
-        <div class="group-title" data-i18n="settings.performance.memory"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.memorySaver"></div>
-              <div class="hint" data-i18n="settings.performance.memorySaverHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="performance.memorySaver">
-          </label>
-          <div class="setting" data-requires="performance.memorySaver">
-            <div class="text"><div class="label" data-i18n="settings.performance.sleepAfter"></div></div>
-            <select class="field" data-bind="performance.sleepAfter">
-              <option value="5m" data-i18n="settings.performance.options.5m"></option>
-              <option value="10m" data-i18n="settings.performance.options.10m"></option>
-              <option value="15m" data-i18n="settings.performance.options.15m"></option>
-              <option value="30m" data-i18n="settings.performance.options.30m"></option>
-              <option value="1h" data-i18n="settings.performance.options.1h"></option>
-              <option value="never" data-i18n="settings.performance.options.never"></option>
-            </select>
+        <div class="group" data-title="settings.startup.systemGroup">
+          <div class="card">
+            <label class="setting" data-label="settings.startup.startWithOs">
+              <div class="hint warn" id="start-with-os-hint" hidden></div>
+              <input type="checkbox" class="switch" id="start-with-os">
+            </label>
           </div>
-          <label class="setting" data-requires="performance.memorySaver">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.keepPinned"></div>
-              <div class="hint" data-i18n="settings.performance.keepPinnedHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="performance.keepPinnedAwake">
-          </label>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.sleepNow"></div>
+        </div>
+      </template></section>
+
+      <!-- 5. Performance & memory -->
+      <section class="section" id="performance" hidden><template>
+        <header><h2 data-i18n="settings.nav.performance"></h2></header>
+
+        <div class="group" data-title="settings.performance.memorySaver" data-note="settings.performance.memorySaverHint">
+          <div class="card">
+            <label class="setting" data-switch="performance.memorySaver" data-label="settings.performance.memorySaverToggle"></label>
+            <div class="setting" data-select="performance.sleepAfter" data-requires="performance.memorySaver" data-label="settings.performance.sleepAfter" data-options="5m=settings.performance.options.5m 10m=settings.performance.options.10m 15m=settings.performance.options.15m 30m=settings.performance.options.30m 1h=settings.performance.options.1h never=settings.performance.options.never"></div>
+            <label class="setting" data-switch="performance.keepPinnedAwake" data-requires="performance.memorySaver" data-label="settings.performance.keepPinned"></label>
+            <div class="setting" data-label="settings.performance.sleepNow">
               <div class="hint" id="tab-status"></div>
-            </div>
-            <button class="btn" id="sleep-now" type="button" data-i18n="settings.performance.sleepNowButton"></button>
-          </div>
-        </div>
-
-        <div class="group-title" data-i18n="settings.performance.energyGroup"></div>
-        <div class="card">
-          <div class="setting stack">
-            <div class="status-pill-row">
-              <div class="text">
-                <div class="label" data-i18n="settings.performance.energyTitle"></div>
-                <div class="hint" data-i18n="settings.performance.energyDesc"></div>
-              </div>
-              <span class="status-pill idle" id="energy-status-pill">
-                <span class="status-pill-dot" aria-hidden="true"></span>
-                <span id="energy-status-text"></span>
-              </span>
-            </div>
-            <div class="radio-card-list" id="energy-mode-list" role="radiogroup"></div>
-          </div>
-        </div>
-
-        <div class="group-title" data-i18n="settings.performance.preloadGroup"></div>
-        <div class="card">
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.preloadTitle"></div>
-              <div class="hint" data-i18n="settings.performance.preloadDesc"></div>
-            </div>
-            <div class="radio-card-list" id="preload-mode-list" role="radiogroup">
-              <label class="radio-card">
-                <input type="radio" name="performance.preload.mode" value="off">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.performance.preloadOff"></span>
-                  <span class="preload-details">
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadWhatLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadOffWhat"></span>
-                    </span>
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadConsiderLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadOffConsider"></span>
-                    </span>
-                  </span>
-                </span>
-              </label>
-              <label class="radio-card">
-                <input type="radio" name="performance.preload.mode" value="standard">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.performance.preloadStandard"></span>
-                  <span class="preload-details">
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadWhatLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadStandardWhat"></span>
-                    </span>
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadConsiderLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadStandardConsider"></span>
-                    </span>
-                  </span>
-                </span>
-              </label>
-              <label class="radio-card">
-                <input type="radio" name="performance.preload.mode" value="extended">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.performance.preloadExtended"></span>
-                  <span class="preload-details">
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadWhatLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadExtendedWhat"></span>
-                    </span>
-                    <span class="preload-block">
-                      <span class="preload-block-label" data-i18n="settings.performance.preloadConsiderLabel"></span>
-                      <span class="preload-block-text" data-i18n="settings.performance.preloadExtendedConsider"></span>
-                    </span>
-                  </span>
-                </span>
-              </label>
+              <button class="btn" id="sleep-now" type="button" data-i18n="settings.performance.sleepNowButton"></button>
             </div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.performance.system"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.performance.hardware"></div>
-              <div class="hint" data-i18n="settings.performance.hardwareHint"></div>
+        <div class="group" data-title="settings.performance.energyGroup" data-note="settings.performance.energyDesc">
+          <div class="card" role="radiogroup" id="energy-mode-list">
+            <div class="setting" id="energy-status" role="status"></div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.performance.preloadGroup" data-note="settings.performance.preloadDesc">
+          <div class="card" role="radiogroup">
+            <label class="choice" data-choice="performance.preload.mode=off" data-label="settings.performance.preloadOff" data-hint="settings.performance.preloadOffWhat"></label>
+            <label class="choice" data-choice="performance.preload.mode=standard" data-label="settings.performance.preloadStandard" data-hint="settings.performance.preloadStandardWhat"></label>
+            <label class="choice" data-choice="performance.preload.mode=extended" data-label="settings.performance.preloadExtended" data-hint="settings.performance.preloadExtendedWhat"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.performance.graphicsGroup">
+          <div class="card">
+            <label class="setting" data-switch="performance.hardwareAcceleration" data-label="settings.performance.hardware" data-hint="settings.performance.hardwareHint">
               <div class="hint warn" id="restart-hint" data-i18n="settings.performance.restartRequired" hidden></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="performance.hardwareAcceleration">
-          </label>
-        </div>
-      </section>
-
-      <!-- 6. Search & Privacy -->
-      <section class="section" id="privacy" hidden>
-        <header>
-          <h2 data-i18n="settings.nav.privacy"></h2>
-          <p data-i18n="settings.privacy.description"></p>
-        </header>
-
-        <div class="group-title" data-i18n="settings.privacy.search"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.searchEngine"></div>
-              <div class="hint" data-i18n="settings.privacy.searchEngineHint"></div>
-            </div>
-            <select class="field" id="engine">
-              <option value="duckDuckGo" data-i18n="settings.privacy.engines.duckDuckGo"></option>
-              <option value="google" data-i18n="settings.privacy.engines.google"></option>
-              <option value="brave" data-i18n="settings.privacy.engines.brave"></option>
-              <option value="startpage" data-i18n="settings.privacy.engines.startpage"></option>
-              <option value="custom" data-i18n="settings.privacy.engines.custom"></option>
-            </select>
-          </div>
-          <div class="setting stack" id="custom-engine" hidden>
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.customUrl"></div>
-              <div class="hint" id="custom-hint" data-i18n="settings.privacy.customUrlHint"></div>
-            </div>
-            <input class="field" id="custom-url" type="text" spellcheck="false" placeholder="https://">
+            </label>
           </div>
         </div>
+      </template></section>
 
-        <div class="group-title" data-i18n="settings.privacy.protection"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.profile"></div>
-              <div class="hint" data-i18n="settings.privacy.profileHint"></div>
+      <!-- 6. Search & privacy -->
+      <section class="section" id="privacy" hidden><template>
+        <header><h2 data-i18n="settings.nav.privacy"></h2></header>
+
+        <div class="group" data-title="settings.privacy.search">
+          <div class="card">
+            <div class="setting" data-label="settings.privacy.searchEngine" data-hint="settings.privacy.searchEngineHint">
+              <select class="field" id="engine">
+                <option value="duckDuckGo" data-i18n="settings.privacy.engines.duckDuckGo"></option>
+                <option value="google" data-i18n="settings.privacy.engines.google"></option>
+                <option value="brave" data-i18n="settings.privacy.engines.brave"></option>
+                <option value="startpage" data-i18n="settings.privacy.engines.startpage"></option>
+                <option value="custom" data-i18n="settings.privacy.engines.custom"></option>
+              </select>
             </div>
-            <div class="segmented" role="radiogroup">
-              <label><input type="radio" name="privacy.profile" value="standard"><span data-i18n="settings.privacy.profiles.standard"></span></label>
-              <label><input type="radio" name="privacy.profile" value="strict"><span data-i18n="settings.privacy.profiles.strict"></span></label>
-              <label><input type="radio" name="privacy.profile" value="custom"><span data-i18n="settings.privacy.profiles.custom"></span></label>
+            <div class="setting stack" id="custom-engine" data-label="settings.privacy.customUrl" hidden>
+              <div class="hint" id="custom-hint"></div>
+              <input class="field" id="custom-url" type="text" spellcheck="false" placeholder="https://">
             </div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.adblock.group"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.adBlocker"></div>
-              <div class="hint" data-i18n="settings.privacy.adBlockerHint"></div>
+        <div class="group" data-title="settings.privacy.profile" data-note="settings.privacy.profileHint">
+          <div class="card" role="radiogroup">
+            <label class="choice" data-choice="privacy.profile=standard" data-label="settings.privacy.profiles.standard" data-hint="settings.privacy.profileHints.standard"></label>
+            <label class="choice" data-choice="privacy.profile=strict" data-label="settings.privacy.profiles.strict" data-hint="settings.privacy.profileHints.strict"></label>
+            <label class="choice" data-choice="privacy.profile=custom" data-label="settings.privacy.profiles.custom" data-hint="settings.privacy.profileHints.custom"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.adblock.group">
+          <div class="card">
+            <label class="setting" data-switch="adblock.enabled" data-label="settings.privacy.adBlockerToggle">
               <div class="hint" id="blocked-count"></div>
+            </label>
+            <label class="setting" data-switch="adblock.blockAds" data-requires="adblock.enabled" data-label="settings.adblock.blockAds" data-hint="settings.adblock.blockAdsHint"></label>
+            <label class="setting" data-switch="adblock.blockTrackers" data-requires="adblock.enabled" data-label="settings.adblock.blockTrackers" data-hint="settings.adblock.blockTrackersHint"></label>
+            <label class="setting" data-switch="adblock.blockAnnoyances" data-requires="adblock.enabled" data-label="settings.adblock.blockAnnoyances" data-hint="settings.adblock.blockAnnoyancesHint"></label>
+            <label class="setting" data-switch="adblock.cosmeticHiding" data-requires="adblock.enabled" data-label="settings.adblock.cosmeticHiding" data-hint="settings.adblock.cosmeticHidingHint"></label>
+            <div class="setting stack" data-label="settings.adblock.allowedSites">
+              <div class="hint" id="paused-sites-hint"></div>
+              <ul class="site-list" id="paused-sites"></ul>
             </div>
-            <input type="checkbox" class="switch" data-bind="adblock.enabled">
-          </label>
-          <div class="setting stack" id="adblock-tier-row" data-requires="adblock.enabled">
-            <div class="status-pill-row">
-              <div class="text">
-                <div class="label" data-i18n="settings.adblock.tierTitle"></div>
-                <div class="hint" data-i18n="settings.adblock.tierHint"></div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.adblock.listsGroup" data-note="settings.adblock.tierHint">
+          <div class="card">
+            <div id="adblock-tier-row" role="radiogroup" data-requires="adblock.enabled">
+              <label class="choice" data-choice="adblock.tier=compact" data-label="settings.adblock.tierCompact" data-hint="settings.adblock.tierCompactDesc"></label>
+              <label class="choice" data-choice="adblock.tier=standard" data-label="settings.adblock.tierStandard" data-hint="settings.adblock.tierStandardDesc"></label>
+              <label class="choice" data-choice="adblock.tier=full" data-label="settings.adblock.tierFull" data-hint="settings.adblock.tierFullDesc"></label>
+            </div>
+            <label class="setting" data-switch="adblock.autoUpdateLists" data-requires="adblock.enabled" data-label="settings.adblock.autoUpdate" data-hint="settings.adblock.autoUpdateHint"></label>
+            <div class="setting" data-label="settings.adblock.inUse">
+              <div class="hint" id="adblock-in-use"></div>
+              <div class="hint" id="adblock-update-status" role="status" hidden></div>
+              <button class="btn" id="update-adblock-lists" type="button" data-i18n="settings.adblock.updateNow"></button>
+            </div>
+            <div class="setting stack" data-label="settings.adblock.customRules" data-hint="settings.adblock.customRulesHint">
+              <textarea class="field code-field" id="adblock-custom-rules" spellcheck="false" placeholder="||ads.example.com^"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.privacy.fingerprintingGroup" data-note="settings.privacy.fingerprintingNote">
+          <div class="card">
+            <label class="setting" data-switch="privacy.resistFingerprinting" data-label="settings.privacy.resistFingerprinting" data-hint="settings.privacy.resistFingerprintingHint"></label>
+            <label class="setting" data-switch="privacy.blockWebgl" data-label="settings.privacy.blockWebgl" data-hint="settings.privacy.blockWebglHint"></label>
+            <label class="setting" data-switch="privacy.blockWebgpu" data-label="settings.privacy.blockWebgpu" data-hint="settings.privacy.blockWebgpuHint"></label>
+            <label class="setting" data-switch="privacy.webrtcIpProtection" data-label="settings.privacy.webrtcProtection" data-hint="settings.privacy.webrtcProtectionHint"></label>
+            <label class="setting" data-switch="privacy.blockHardwareSensors" data-label="settings.privacy.blockSensors" data-hint="settings.privacy.blockSensorsHint"></label>
+            <label class="setting" data-switch="privacy.clipboardPermissionsGuard" data-label="settings.privacy.clipboardGuard" data-hint="settings.privacy.clipboardGuardHint"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.privacy.networkGroup">
+          <div class="card">
+            <label class="setting" data-switch="privacy.httpsOnly" data-label="settings.privacy.httpsOnly" data-hint="settings.privacy.httpsOnlyHint"></label>
+            <label class="setting" data-switch="privacy.blockThirdPartyCookies" data-label="settings.privacy.blockThirdPartyCookies" data-hint="settings.privacy.blockThirdPartyCookiesHint"></label>
+            <label class="setting" data-switch="privacy.stripTrackingParams" data-label="settings.privacy.stripTracking" data-hint="settings.privacy.stripTrackingHint"></label>
+            <label class="setting" data-switch="privacy.strictReferrer" data-label="settings.privacy.strictReferrer" data-hint="settings.privacy.strictReferrerHint"></label>
+            <label class="setting" data-switch="privacy.blockBeaconPing" data-label="settings.privacy.blockBeacons" data-hint="settings.privacy.blockBeaconsHint"></label>
+            <label class="setting" data-switch="privacy.globalPrivacyControl" data-label="settings.privacy.gpc" data-hint="settings.privacy.gpcHint"></label>
+            <label class="setting" data-switch="privacy.doNotTrack" data-label="settings.privacy.dnt" data-hint="settings.privacy.dntHint"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.privacy.data">
+          <div class="card">
+            <div class="setting" data-label="settings.privacy.timeRange">
+              <select class="field" id="clear-range">
+                <option value="1h" data-i18n="settings.privacy.ranges.1h"></option>
+                <option value="24h" data-i18n="settings.privacy.ranges.24h"></option>
+                <option value="7d" data-i18n="settings.privacy.ranges.7d"></option>
+                <option value="all" data-i18n="settings.privacy.ranges.all" selected></option>
+              </select>
+            </div>
+            <div class="setting stack" data-label="settings.privacy.clearWhat">
+              <div class="hint" id="clear-hint"></div>
+              <div class="checks" id="clear-kinds">
+                <label><input type="checkbox" class="check" value="history" checked><span data-i18n="settings.privacy.clearHistory"></span></label>
+                <label><input type="checkbox" class="check" value="cache" checked><span data-i18n="settings.privacy.clearCache"></span></label>
+                <label><input type="checkbox" class="check" value="cookies"><span data-i18n="settings.privacy.clearCookies"></span></label>
+                <label><input type="checkbox" class="check" value="downloads"><span data-i18n="settings.privacy.clearDownloads"></span></label>
+                <label><input type="checkbox" class="check" value="favicons"><span data-i18n="settings.privacy.clearFavicons"></span></label>
+                <label><input type="checkbox" class="check" value="sitePrefs"><span data-i18n="settings.privacy.clearSitePrefs"></span></label>
               </div>
-              <span class="status-pill" id="adblock-rule-count" hidden></span>
             </div>
-            <div class="tier-card-grid" id="adblock-tier-grid" role="radiogroup">
-              <label class="radio-card tier-card" data-tier="compact">
-                <input type="radio" name="adblock.tier" value="compact">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.adblock.tierCompact"></span>
-                  <span class="radio-card-desc" data-i18n="settings.adblock.tierCompactDesc"></span>
-                  <span class="tier-card-meta" data-i18n="settings.adblock.tierCompactMeta"></span>
-                </span>
-              </label>
-              <label class="radio-card tier-card selected" data-tier="standard">
-                <input type="radio" name="adblock.tier" value="standard" checked>
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.adblock.tierStandard"></span>
-                  <span class="radio-card-desc" data-i18n="settings.adblock.tierStandardDesc"></span>
-                  <span class="tier-card-meta" data-i18n="settings.adblock.tierStandardMeta"></span>
-                </span>
-              </label>
-              <label class="radio-card tier-card" data-tier="full">
-                <input type="radio" name="adblock.tier" value="full">
-                <span class="radio-card-meta">
-                  <span class="radio-card-title" data-i18n="settings.adblock.tierFull"></span>
-                  <span class="radio-card-desc" data-i18n="settings.adblock.tierFullDesc"></span>
-                  <span class="tier-card-meta" data-i18n="settings.adblock.tierFullMeta"></span>
-                </span>
-              </label>
-            </div>
-            <div class="adblock-sources-wrap" id="adblock-sources-wrap" hidden>
-              <span class="adblock-sources-label" data-i18n="settings.adblock.sourcesLabel"></span>
-              <div class="adblock-sources-pills" id="adblock-sources-list"></div>
-            </div>
-          </div>
-          <label class="setting" data-requires="adblock.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.blockAds"></div>
-              <div class="hint" data-i18n="settings.adblock.blockAdsHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="adblock.blockAds">
-          </label>
-          <label class="setting" data-requires="adblock.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.blockTrackers"></div>
-              <div class="hint" data-i18n="settings.adblock.blockTrackersHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="adblock.blockTrackers">
-          </label>
-          <label class="setting" data-requires="adblock.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.blockAnnoyances"></div>
-              <div class="hint" data-i18n="settings.adblock.blockAnnoyancesHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="adblock.blockAnnoyances">
-          </label>
-          <label class="setting" data-requires="adblock.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.cosmeticHiding"></div>
-              <div class="hint" data-i18n="settings.adblock.cosmeticHidingHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="adblock.cosmeticHiding">
-          </label>
-          <label class="setting" data-requires="adblock.enabled">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.autoUpdate"></div>
-              <div class="hint" data-i18n="settings.adblock.autoUpdateHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="adblock.autoUpdateLists">
-          </label>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.updateNow"></div>
-              <div class="hint" id="adblock-update-status" hidden></div>
-            </div>
-            <button class="btn" id="update-adblock-lists" type="button" data-i18n="settings.adblock.updateNow"></button>
-          </div>
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.customRules"></div>
-              <div class="hint" data-i18n="settings.adblock.customRulesHint"></div>
-            </div>
-            <textarea class="field code-field" id="adblock-custom-rules" spellcheck="false" placeholder="||ads.example.com^"></textarea>
-          </div>
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.adblock.allowedSites"></div>
-              <div class="hint" data-i18n="settings.privacy.pausedSitesHint"></div>
-            </div>
-            <ul class="chips" id="paused-sites"></ul>
-          </div>
-        </div>
-
-        <div class="group-title" data-i18n="settings.privacy.fingerprintingGroup"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.resistFingerprinting"></div>
-              <div class="hint" data-i18n="settings.privacy.resistFingerprintingHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.resistFingerprinting">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.blockWebgl"></div>
-              <div class="hint" data-i18n="settings.privacy.blockWebglHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.blockWebgl">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.blockWebgpu"></div>
-              <div class="hint" data-i18n="settings.privacy.blockWebgpuHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.blockWebgpu">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.webrtcProtection"></div>
-              <div class="hint" data-i18n="settings.privacy.webrtcProtectionHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.webrtcIpProtection">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.blockSensors"></div>
-              <div class="hint" data-i18n="settings.privacy.blockSensorsHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.blockHardwareSensors">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.blockBeacons"></div>
-              <div class="hint" data-i18n="settings.privacy.blockBeaconsHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.blockBeaconPing">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.clipboardGuard"></div>
-              <div class="hint" data-i18n="settings.privacy.clipboardGuardHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.clipboardPermissionsGuard">
-          </label>
-        </div>
-
-        <div class="group-title" data-i18n="settings.privacy.networkGroup"></div>
-        <div class="card">
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.httpsOnly"></div>
-              <div class="hint" data-i18n="settings.privacy.httpsOnlyHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.httpsOnly">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.stripTracking"></div>
-              <div class="hint" data-i18n="settings.privacy.stripTrackingHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.stripTrackingParams">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.strictReferrer"></div>
-              <div class="hint" data-i18n="settings.privacy.strictReferrerHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.strictReferrer">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.gpc"></div>
-              <div class="hint" data-i18n="settings.privacy.gpcHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.globalPrivacyControl">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.dnt"></div>
-              <div class="hint" data-i18n="settings.privacy.dntHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.doNotTrack">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.blockThirdPartyCookies"></div>
-              <div class="hint" data-i18n="settings.privacy.blockThirdPartyCookiesHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="privacy.blockThirdPartyCookies">
-          </label>
-        </div>
-
-        <div class="group-title" data-i18n="settings.privacy.data"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.timeRange"></div>
-            </div>
-            <select class="field" id="clear-range">
-              <option value="1h" data-i18n="settings.privacy.ranges.1h"></option>
-              <option value="24h" data-i18n="settings.privacy.ranges.24h"></option>
-              <option value="7d" data-i18n="settings.privacy.ranges.7d"></option>
-              <option value="all" data-i18n="settings.privacy.ranges.all" selected></option>
-            </select>
-          </div>
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.clearData"></div>
-              <div class="hint" id="clear-hint" data-i18n="settings.privacy.clearDataHint"></div>
-            </div>
-            <div class="checks" id="clear-kinds">
-              <label><input type="checkbox" class="check" value="history" checked><span data-i18n="settings.privacy.clearHistory"></span></label>
-              <label><input type="checkbox" class="check" value="cache" checked><span data-i18n="settings.privacy.clearCache"></span></label>
-              <label><input type="checkbox" class="check" value="cookies"><span data-i18n="settings.privacy.clearCookies"></span></label>
-              <label><input type="checkbox" class="check" value="downloads"><span data-i18n="settings.privacy.clearDownloads"></span></label>
-              <label><input type="checkbox" class="check" value="favicons"><span data-i18n="settings.privacy.clearFavicons"></span></label>
-              <label><input type="checkbox" class="check" value="sitePrefs"><span data-i18n="settings.privacy.clearSitePrefs"></span></label>
-            </div>
-            <div class="actions-row">
-              <button class="btn danger" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
+            <div class="setting end">
+              <button class="btn" id="clear-data" type="button" data-i18n="settings.privacy.clearButton"></button>
             </div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.privacy.dangerZone"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.deleteAllBookmarks"></div>
-              <div class="hint" data-i18n="settings.privacy.deleteAllBookmarksHint"></div>
+        <div class="group" data-title="settings.privacy.eraseGroup" data-note="settings.privacy.eraseNote">
+          <div class="card">
+            <div class="setting" data-label="settings.privacy.deleteAllBookmarks" data-hint="settings.privacy.deleteAllBookmarksHint">
+              <button class="btn" id="delete-all-bookmarks" type="button" data-i18n="settings.privacy.deleteAllBookmarksButton"></button>
             </div>
-            <button class="btn danger" id="delete-all-bookmarks" type="button" data-i18n="settings.privacy.deleteAllBookmarksButton"></button>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.privacy.factoryReset"></div>
-              <div class="hint" data-i18n="settings.privacy.factoryResetHint"></div>
+            <div class="setting" data-label="settings.privacy.factoryReset" data-hint="settings.privacy.factoryResetHint">
+              <button class="btn" id="factory-reset" type="button" data-i18n="settings.privacy.factoryResetButton"></button>
             </div>
-            <button class="btn danger" id="factory-reset" type="button" data-i18n="settings.privacy.factoryResetButton"></button>
           </div>
         </div>
-      </section>
+      </template></section>
 
-      <!-- 7. Autofill & Vault -->
-      <section class="section" id="autofill" hidden>
-        <header class="section-header-row">
+      <!-- 7. Autofill & vault (forms and lists are built per tab in settings.js) -->
+      <section class="section" id="autofill" hidden><template>
+        <header class="with-action">
           <div>
-            <h2 data-i18n="settings.autofill.title"></h2>
+            <h2 data-i18n="settings.nav.autofill"></h2>
             <p data-i18n="settings.autofill.subtitle"></p>
           </div>
           <button class="btn" id="vault-open-dedicated" type="button" data-i18n="settings.autofill.openDedicated"></button>
         </header>
 
-        <div class="notice-box vault-private-banner" id="vault-private-notice" data-i18n="settings.autofill.privateNotice" hidden></div>
+        <p class="private-note" id="vault-private-notice" data-i18n="settings.autofill.privateNotice" hidden></p>
 
-        <div class="subtabs" role="tablist" id="vault-subtabs">
-          <button type="button" class="subtab active" role="tab" aria-selected="true" data-vault-tab="passwords">
-            <span data-i18n="settings.autofill.tabPasswords"></span>
-            <span class="subtab-count" id="vault-count-passwords">0</span>
-          </button>
-          <button type="button" class="subtab" role="tab" aria-selected="false" data-vault-tab="payments">
-            <span data-i18n="settings.autofill.tabPayments"></span>
-            <span class="subtab-count" id="vault-count-payments">0</span>
-          </button>
-          <button type="button" class="subtab" role="tab" aria-selected="false" data-vault-tab="contacts">
-            <span data-i18n="settings.autofill.tabContacts"></span>
-            <span class="subtab-count" id="vault-count-contacts">0</span>
-          </button>
-          <button type="button" class="subtab" role="tab" aria-selected="false" data-vault-tab="documents">
-            <span data-i18n="settings.autofill.tabDocuments"></span>
-            <span class="subtab-count" id="vault-count-documents">0</span>
-          </button>
-          <button type="button" class="subtab" role="tab" aria-selected="false" data-vault-tab="rules">
-            <span data-i18n="settings.autofill.tabSettings"></span>
-          </button>
+        <div class="tabs" role="tablist" id="vault-subtabs">
+          <button type="button" class="tab" role="tab" data-tab="passwords"><span data-i18n="settings.autofill.tabPasswords"></span><span class="tab-count" id="vault-count-passwords"></span></button>
+          <button type="button" class="tab" role="tab" data-tab="payments"><span data-i18n="settings.autofill.tabPayments"></span><span class="tab-count" id="vault-count-payments"></span></button>
+          <button type="button" class="tab" role="tab" data-tab="contacts"><span data-i18n="settings.autofill.tabContacts"></span><span class="tab-count" id="vault-count-contacts"></span></button>
+          <button type="button" class="tab" role="tab" data-tab="documents"><span data-i18n="settings.autofill.tabDocuments"></span><span class="tab-count" id="vault-count-documents"></span></button>
+          <button type="button" class="tab" role="tab" data-tab="rules"><span data-i18n="settings.autofill.tabSettings"></span></button>
         </div>
 
-        <!-- Vault Sub-tab: Passwords -->
-        <div id="vault-pane-passwords">
-          <div class="vault-toolbar">
-            <label class="list-search">
-              <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
-              <input id="vp-search" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.autofill.searchPlaceholder">
-            </label>
-            <button class="btn primary" id="vp-add-btn" type="button" data-i18n="settings.autofill.addEntry"></button>
-          </div>
-
-          <div class="card vault-form" id="vp-form" hidden>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vp-origin" data-i18n="settings.autofill.siteUrl"></label>
-                <input class="field" id="vp-origin" type="text" spellcheck="false" autocomplete="off" placeholder="https://example.com">
-              </div>
-              <div class="field-group">
-                <label for="vp-username" data-i18n="settings.autofill.username"></label>
-                <input class="field" id="vp-username" type="text" spellcheck="false" autocomplete="off">
-              </div>
-            </div>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vp-password" data-i18n="settings.autofill.password"></label>
-                <div class="vault-password-input-row">
-                  <input class="field" id="vp-password" type="password" spellcheck="false" autocomplete="new-password">
-                  <button class="btn ghost" id="vp-password-toggle" type="button" data-i18n="settings.autofill.reveal"></button>
-                </div>
-              </div>
-              <div class="field-group">
-                <label for="vp-note" data-i18n="settings.autofill.note"></label>
-                <input class="field" id="vp-note" type="text" autocomplete="off">
-              </div>
-            </div>
-            <div class="actions-row btn-row">
-              <button class="btn ghost" id="vp-cancel" type="button" data-i18n="settings.autofill.cancel"></button>
-              <button class="btn primary" id="vp-save" type="button" data-i18n="settings.autofill.save"></button>
-            </div>
-          </div>
-
-          <div class="card vault-list" id="vp-list"></div>
-
-          <div class="vault-footer-bar">
-            <div class="btn-row">
-              <button class="btn" id="vp-import-csv" type="button" data-i18n="settings.autofill.importCsv"></button>
-              <input type="file" id="vp-import-csv-file" accept=".csv,text/csv" hidden>
-              <button class="btn" id="vp-export-csv" type="button" data-i18n="settings.autofill.exportCsv"></button>
-            </div>
-            <button class="btn danger" id="vp-clear-all" type="button" data-i18n="settings.autofill.clearPasswords"></button>
+        <div id="vault-pane-passwords" role="tabpanel" hidden>
+          <div class="vault-footer">
+            <button class="btn" id="vp-import-csv" type="button" data-i18n="settings.autofill.importCsv"></button>
+            <input type="file" id="vp-import-csv-file" accept=".csv,text/csv" hidden>
+            <button class="btn" id="vp-export-csv" type="button" data-i18n="settings.autofill.exportCsv"></button>
+            <button class="btn ghost" id="vp-clear-all" type="button" data-i18n="settings.autofill.clearPasswords"></button>
           </div>
         </div>
-
-        <!-- Vault Sub-tab: Payment methods -->
-        <div id="vault-pane-payments" hidden>
-          <div class="vault-toolbar">
-            <label class="list-search">
-              <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
-              <input id="vpay-search" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.autofill.searchPlaceholder">
-            </label>
-            <button class="btn primary" id="vpay-add-btn" type="button" data-i18n="settings.autofill.addEntry"></button>
-          </div>
-
-          <div class="card vault-form" id="vpay-form" hidden>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vpay-nickname" data-i18n="settings.autofill.cardNickname"></label>
-                <input class="field" id="vpay-nickname" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vpay-holder" data-i18n="settings.autofill.cardholder"></label>
-                <input class="field" id="vpay-holder" type="text" autocomplete="off">
-              </div>
-            </div>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vpay-number" data-i18n="settings.autofill.cardNumber"></label>
-                <input class="field" id="vpay-number" type="text" inputmode="numeric" spellcheck="false" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vpay-expiry" data-i18n="settings.autofill.cardExpiry"></label>
-                <input class="field" id="vpay-expiry" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="MM/YY">
-              </div>
-            </div>
-            <div class="actions-row btn-row">
-              <button class="btn ghost" id="vpay-cancel" type="button" data-i18n="settings.autofill.cancel"></button>
-              <button class="btn primary" id="vpay-save" type="button" data-i18n="settings.autofill.save"></button>
+        <div id="vault-pane-payments" role="tabpanel" hidden></div>
+        <div id="vault-pane-contacts" role="tabpanel" hidden></div>
+        <div id="vault-pane-documents" role="tabpanel" hidden></div>
+        <div id="vault-pane-rules" role="tabpanel" hidden>
+          <div class="group" data-title="settings.autofill.fillGroup">
+            <div class="card">
+              <label class="setting" data-switch="autofill.passwordsEnabled" data-label="settings.autofill.passwordsEnabled"></label>
+              <label class="setting" data-switch="autofill.offerSavePasswords" data-requires="autofill.passwordsEnabled" data-label="settings.autofill.offerSave"></label>
+              <label class="setting" data-switch="autofill.paymentsEnabled" data-label="settings.autofill.paymentsEnabled"></label>
+              <label class="setting" data-switch="autofill.contactsEnabled" data-label="settings.autofill.contactsEnabled"></label>
+              <label class="setting" data-switch="autofill.documentsEnabled" data-label="settings.autofill.documentsEnabled"></label>
             </div>
           </div>
-
-          <div class="card vault-list" id="vpay-list"></div>
-        </div>
-
-        <!-- Vault Sub-tab: Addresses & contact -->
-        <div id="vault-pane-contacts" hidden>
-          <div class="vault-toolbar">
-            <label class="list-search">
-              <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
-              <input id="vcon-search" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.autofill.searchPlaceholder">
-            </label>
-            <button class="btn primary" id="vcon-add-btn" type="button" data-i18n="settings.autofill.addEntry"></button>
-          </div>
-
-          <div class="card vault-form" id="vcon-form" hidden>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vcon-label" data-i18n="settings.autofill.contactLabel"></label>
-                <input class="field" id="vcon-label" type="text" autocomplete="off">
+          <div class="group" data-title="settings.autofill.safetyGroup">
+            <div class="card">
+              <label class="setting" data-switch="autofill.fillOnlyOnClick" data-label="settings.autofill.fillOnlyOnClick" data-hint="settings.autofill.fillOnlyOnClickHint"></label>
+              <div class="setting" data-label="settings.autofill.clipboardClear">
+                <select class="field" id="autofill-clipboard-clear" data-bind="autofill.clipboardClearSecs" data-number></select>
               </div>
-              <div class="field-group">
-                <label for="vcon-fullname" data-i18n="settings.autofill.fullName"></label>
-                <input class="field" id="vcon-fullname" type="text" autocomplete="off">
+              <div class="setting" data-label="settings.autofill.wipeVault" data-hint="settings.autofill.wipeVaultHint">
+                <button class="btn" id="vault-wipe-all" type="button" data-i18n="settings.autofill.wipeVaultButton"></button>
               </div>
-              <div class="field-group">
-                <label for="vcon-email" data-i18n="settings.autofill.email"></label>
-                <input class="field" id="vcon-email" type="email" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vcon-phone" data-i18n="settings.autofill.phone"></label>
-                <input class="field" id="vcon-phone" type="tel" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vcon-street" data-i18n="settings.autofill.street"></label>
-                <input class="field" id="vcon-street" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vcon-city" data-i18n="settings.autofill.city"></label>
-                <input class="field" id="vcon-city" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vcon-postal" data-i18n="settings.autofill.postalCode"></label>
-                <input class="field" id="vcon-postal" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vcon-country" data-i18n="settings.autofill.country"></label>
-                <input class="field" id="vcon-country" type="text" autocomplete="off">
-              </div>
-            </div>
-            <div class="actions-row btn-row">
-              <button class="btn ghost" id="vcon-cancel" type="button" data-i18n="settings.autofill.cancel"></button>
-              <button class="btn primary" id="vcon-save" type="button" data-i18n="settings.autofill.save"></button>
-            </div>
-          </div>
-
-          <div class="card vault-list" id="vcon-list"></div>
-        </div>
-
-        <!-- Vault Sub-tab: Documents & travel -->
-        <div id="vault-pane-documents" hidden>
-          <div class="vault-toolbar">
-            <label class="list-search">
-              <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
-              <input id="vdoc-search" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.autofill.searchPlaceholder">
-            </label>
-            <button class="btn primary" id="vdoc-add-btn" type="button" data-i18n="settings.autofill.addEntry"></button>
-          </div>
-
-          <div class="card vault-form" id="vdoc-form" hidden>
-            <div class="vault-form-grid">
-              <div class="field-group">
-                <label for="vdoc-label" data-i18n="settings.autofill.docLabel"></label>
-                <input class="field" id="vdoc-label" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vdoc-type" data-i18n="settings.autofill.docType"></label>
-                <input class="field" id="vdoc-type" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vdoc-number" data-i18n="settings.autofill.docNumber"></label>
-                <input class="field" id="vdoc-number" type="text" spellcheck="false" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vdoc-country" data-i18n="settings.autofill.country"></label>
-                <input class="field" id="vdoc-country" type="text" autocomplete="off">
-              </div>
-              <div class="field-group">
-                <label for="vdoc-issued" data-i18n="settings.autofill.docIssued"></label>
-                <input class="field" id="vdoc-issued" type="text" autocomplete="off" placeholder="YYYY-MM-DD">
-              </div>
-              <div class="field-group">
-                <label for="vdoc-expires" data-i18n="settings.autofill.docExpires"></label>
-                <input class="field" id="vdoc-expires" type="text" autocomplete="off" placeholder="YYYY-MM-DD">
-              </div>
-            </div>
-            <div class="field-group">
-              <label for="vdoc-notes" data-i18n="settings.autofill.note"></label>
-              <input class="field" id="vdoc-notes" type="text" autocomplete="off">
-            </div>
-            <div class="actions-row btn-row">
-              <button class="btn ghost" id="vdoc-cancel" type="button" data-i18n="settings.autofill.cancel"></button>
-              <button class="btn primary" id="vdoc-save" type="button" data-i18n="settings.autofill.save"></button>
-            </div>
-          </div>
-
-          <div class="card vault-list" id="vdoc-list"></div>
-        </div>
-
-        <!-- Vault Sub-tab: Autofill rules -->
-        <div id="vault-pane-rules" hidden>
-          <div class="card">
-            <label class="setting">
-              <div class="text"><div class="label" data-i18n="settings.autofill.passwordsEnabled"></div></div>
-              <input type="checkbox" class="switch" data-bind="autofill.passwordsEnabled">
-            </label>
-            <label class="setting" data-requires="autofill.passwordsEnabled">
-              <div class="text"><div class="label" data-i18n="settings.autofill.offerSave"></div></div>
-              <input type="checkbox" class="switch" data-bind="autofill.offerSavePasswords">
-            </label>
-            <label class="setting">
-              <div class="text"><div class="label" data-i18n="settings.autofill.paymentsEnabled"></div></div>
-              <input type="checkbox" class="switch" data-bind="autofill.paymentsEnabled">
-            </label>
-            <label class="setting">
-              <div class="text"><div class="label" data-i18n="settings.autofill.contactsEnabled"></div></div>
-              <input type="checkbox" class="switch" data-bind="autofill.contactsEnabled">
-            </label>
-            <label class="setting">
-              <div class="text"><div class="label" data-i18n="settings.autofill.documentsEnabled"></div></div>
-              <input type="checkbox" class="switch" data-bind="autofill.documentsEnabled">
-            </label>
-            <label class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.autofill.fillOnlyOnClick"></div>
-                <div class="hint" data-i18n="settings.autofill.fillOnlyOnClickHint"></div>
-              </div>
-              <input type="checkbox" class="switch" data-bind="autofill.fillOnlyOnClick">
-            </label>
-            <div class="setting">
-              <div class="text"><div class="label" data-i18n="settings.autofill.clipboardClear"></div></div>
-              <select class="field" id="autofill-clipboard-clear" data-bind="autofill.clipboardClearSecs" data-type="number">
-                <option value="0" id="clip-opt-0"></option>
-                <option value="15" id="clip-opt-15"></option>
-                <option value="30" id="clip-opt-30"></option>
-                <option value="60" id="clip-opt-60"></option>
-              </select>
-            </div>
-          </div>
-
-          <div class="card spaced">
-            <div class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.autofill.wipeVault"></div>
-              </div>
-              <button class="btn danger" id="vault-wipe-all" type="button" data-i18n="settings.autofill.wipeVault"></button>
             </div>
           </div>
         </div>
-      </section>
+      </template></section>
 
       <!-- 8. Downloads -->
-      <section class="section" id="downloads" hidden>
-        <header>
-          <h2 data-i18n="settings.downloads.title"></h2>
-          <p data-i18n="settings.downloads.subtitle"></p>
-        </header>
+      <section class="section" id="downloads" hidden><template>
+        <header><h2 data-i18n="settings.nav.downloads"></h2></header>
 
-        <div class="card">
-          <div class="setting stack">
-            <div class="text">
-              <div class="label" data-i18n="settings.downloads.folderLabel"></div>
-              <div class="hint" id="folder-hint" data-i18n="settings.downloads.folderHint"></div>
+        <div class="group" data-title="settings.downloads.savingGroup">
+          <div class="card">
+            <div class="setting stack" data-label="settings.downloads.folderLabel">
+              <div class="hint" id="folder-hint"></div>
+              <div class="field-row">
+                <input class="field" id="download-folder" type="text" spellcheck="false" autocomplete="off">
+                <button class="btn" id="pick-download-folder" type="button" data-i18n="settings.downloads.changeFolder"></button>
+                <button class="btn ghost" id="reset-download-folder" type="button" data-i18n="settings.downloads.resetFolder"></button>
+              </div>
             </div>
-            <div class="folder-control-row">
-              <input class="field" id="download-folder" type="text" spellcheck="false" autocomplete="off">
-              <button class="btn" id="pick-download-folder" type="button" data-i18n="settings.downloads.changeFolder"></button>
-              <button class="btn ghost" id="reset-download-folder" type="button" data-i18n="settings.downloads.resetFolder"></button>
-            </div>
-          </div>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.downloads.askBefore"></div>
-              <div class="hint" data-i18n="settings.downloads.askBeforeHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="downloads.askBeforeDownload">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.downloads.showPanel"></div>
-              <div class="hint" data-i18n="settings.downloads.showPanelHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="downloads.showPanelOnComplete">
-          </label>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.downloads.accelTitle"></div>
-              <div class="hint" data-i18n="settings.downloads.accelHint"></div>
-            </div>
-            <input type="checkbox" class="switch" data-bind="downloads.accelerated">
-          </label>
-          <div class="setting" data-requires="downloads.accelerated">
-            <div class="text">
-              <div class="label" data-i18n="settings.downloads.accelConnections"></div>
-            </div>
-            <select class="field" id="download-accel-connections" data-bind="downloads.accelConnections">
-              <option value="auto" data-i18n="settings.downloads.accelConnAuto"></option>
-              <option value="four" data-i18n="settings.downloads.accelConn4"></option>
-              <option value="eight" data-i18n="settings.downloads.accelConn8"></option>
-              <option value="sixteen" data-i18n="settings.downloads.accelConn16"></option>
-            </select>
+            <label class="setting" data-switch="downloads.askBeforeDownload" data-label="settings.downloads.askBefore"></label>
+            <label class="setting" data-switch="downloads.showPanelOnComplete" data-label="settings.downloads.showPanel"></label>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.downloads.history"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="btn-row">
-              <button class="btn" id="open-downloads-page" type="button" data-i18n="settings.downloads.openPage"></button>
-              <button class="btn danger" id="clear-downloads-history" type="button" data-i18n="settings.downloads.clearHistory"></button>
-            </div>
-          </div>
-          <div class="setting">
-            <div class="links-row" id="page-links"></div>
+        <div class="group" data-title="settings.downloads.speedGroup">
+          <div class="card">
+            <label class="setting" data-switch="downloads.accelerated" data-label="settings.downloads.accelTitle" data-hint="settings.downloads.accelHint"></label>
+            <div class="setting" data-select="downloads.accelConnections" data-requires="downloads.accelerated" data-label="settings.downloads.accelConnections" data-options="auto=settings.downloads.accelConnAuto four=settings.downloads.accelConn4 eight=settings.downloads.accelConn8 sixteen=settings.downloads.accelConn16"></div>
           </div>
         </div>
-      </section>
 
-      <!-- 9. Site Scripts & Styles -->
-      <section class="section" id="userscripts" hidden>
-        <header>
-          <h2 data-i18n="settings.scripts.title"></h2>
-          <p data-i18n="settings.scripts.description"></p>
-        </header>
+        <div class="group" data-title="settings.downloads.history">
+          <div class="card">
+            <div class="setting" data-label="settings.downloads.openDownloads">
+              <div class="btn-row">
+                <button class="btn ghost" id="clear-downloads-history" type="button" data-i18n="settings.downloads.clearHistory"></button>
+                <button class="btn" id="open-downloads-page" type="button" data-i18n="settings.downloads.open"></button>
+              </div>
+            </div>
+            <div class="setting" data-label="settings.downloads.openHistory"><a class="btn" data-page="history" data-i18n="settings.downloads.open"></a></div>
+            <div class="setting" data-label="settings.downloads.openBookmarks"><a class="btn" data-page="bookmarks" data-i18n="settings.downloads.open"></a></div>
+          </div>
+        </div>
+      </template></section>
 
-        <div class="notice-box" data-i18n="settings.scripts.securityNotice"></div>
-
-        <div class="section-toolbar">
+      <!-- 9. Site scripts & styles -->
+      <section class="section" id="userscripts" hidden><template>
+        <header class="with-action">
+          <div>
+            <h2 data-i18n="settings.nav.scripts"></h2>
+            <p data-i18n="settings.scripts.description"></p>
+          </div>
           <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
-        </div>
+        </header>
 
-        <div class="card rule-editor" id="script-editor" hidden>
-          <div class="rule-fields">
+        <div class="card form" id="script-editor" hidden>
+          <div class="form-grid">
             <div class="field-group">
               <label for="rule-name" data-i18n="settings.scripts.nameLabel"></label>
               <input class="field" id="rule-name" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.scripts.namePlaceholder">
@@ -1650,323 +639,230 @@
             <label for="rule-js" data-i18n="settings.scripts.jsLabel"></label>
             <textarea class="field code-field" id="rule-js" spellcheck="false"></textarea>
           </div>
-          <div class="actions-row btn-row">
+          <div class="form-actions">
             <button class="btn ghost" id="rule-cancel" type="button" data-i18n="settings.scripts.cancel"></button>
             <button class="btn primary" id="rule-save" type="button" data-i18n="settings.scripts.saveRule"></button>
           </div>
         </div>
 
-        <div class="rule-list" id="script-list"></div>
-      </section>
+        <div class="card" id="script-list"></div>
+        <p class="footnote" data-i18n="settings.scripts.securityNotice"></p>
+      </template></section>
 
-      <!-- 10. Migration & Data (3-Step Wizard) -->
-      <section class="section" id="migration" hidden>
+      <!-- 10. Import & export -->
+      <section class="section" id="migration" hidden><template>
         <header>
-          <h2 data-i18n="settings.migration.title"></h2>
+          <h2 data-i18n="settings.nav.migration"></h2>
           <p data-i18n="settings.migration.description"></p>
         </header>
 
-        <div class="undo-bar" id="undo-import-bar" hidden>
-          <div class="undo-bar-text" id="undo-import-text"></div>
-          <button class="btn danger" id="undo-import-btn" type="button" data-i18n="settings.migration.undoLast"></button>
-        </div>
-
-        <div class="wizard-tabs" role="tablist">
-          <button type="button" class="wizard-tab active" role="tab" aria-selected="true" id="mig-tab-browsers" data-i18n="settings.migration.tabBrowsers"></button>
-          <button type="button" class="wizard-tab" role="tab" aria-selected="false" id="mig-tab-files" data-i18n="settings.migration.tabFiles"></button>
-        </div>
-
-        <!-- Mode: From another browser -->
-        <div id="mig-pane-browsers">
-          <div class="wizard-steps">
-            <div class="wizard-step active" id="wiz-step-ind-1" data-i18n="settings.migration.step1"></div>
-            <div class="wizard-step" id="wiz-step-ind-2" data-i18n="settings.migration.step2"></div>
-            <div class="wizard-step" id="wiz-step-ind-3" data-i18n="settings.migration.step3"></div>
+        <div class="card" id="undo-import-bar" hidden>
+          <div class="setting">
+            <div class="text">
+              <div class="label" id="undo-import-name"></div>
+              <div class="hint" id="undo-import-text"></div>
+            </div>
+            <button class="btn" id="undo-import-btn" type="button"></button>
           </div>
+        </div>
 
-          <!-- Step 1: Choose source -->
+        <div class="tabs" role="tablist" id="migration-tabs">
+          <button type="button" class="tab" role="tab" data-tab="browsers" id="mig-tab-browsers" data-i18n="settings.migration.tabBrowsers"></button>
+          <button type="button" class="tab" role="tab" data-tab="files" id="mig-tab-files" data-i18n="settings.migration.tabFiles"></button>
+        </div>
+
+        <div id="mig-pane-browsers" role="tabpanel">
+          <ol class="steps">
+            <li id="wiz-step-ind-1" data-i18n="settings.migration.step1"></li>
+            <li id="wiz-step-ind-2" data-i18n="settings.migration.step2"></li>
+            <li id="wiz-step-ind-3" data-i18n="settings.migration.step3"></li>
+          </ol>
+
           <div class="card" id="wiz-step-1">
-            <div class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.migration.sourceBrowser"></div>
-                <div class="hint" id="browsers-hint"></div>
-              </div>
+            <div class="setting" data-label="settings.migration.sourceBrowser">
+              <div class="hint" id="browsers-hint" role="status"></div>
               <button class="btn" id="scan-browsers" type="button" data-i18n="settings.migration.detectButton"></button>
             </div>
-            <div class="setting stack" id="browser-cards-wrap" hidden>
-              <div class="browser-cards" id="browser-cards" role="radiogroup"></div>
-            </div>
-            <div class="setting stack">
-              <div class="wizard-note" data-i18n="settings.migration.passwordsNote"></div>
-              <div class="wizard-actions">
-                <span></span>
-                <button class="btn primary" id="wiz-next-1" type="button" data-i18n="welcome.next" disabled></button>
-              </div>
+            <div id="browser-cards" role="radiogroup" data-i18n-title="settings.migration.sourceBrowser" hidden></div>
+            <div class="setting end">
+              <button class="btn primary" id="wiz-next-1" type="button" data-i18n="welcome.next" disabled></button>
             </div>
           </div>
 
-          <!-- Step 2: Preview & Select data -->
           <div class="card" id="wiz-step-2" hidden>
             <div class="setting stack">
               <div class="text">
                 <div class="label" id="wiz-selected-name"></div>
-                <div class="hint" id="wiz-preview-hint"></div>
+                <div class="hint" id="wiz-preview-hint" role="status"></div>
               </div>
-              <div class="preview-grid" id="wiz-preview-grid"></div>
-            </div>
-            <div class="setting stack">
-              <div class="checks" id="import-kinds">
-                <label><input type="checkbox" class="check" id="imp-bookmarks" checked><span data-i18n="settings.migration.importBookmarks"></span></label>
-                <label><input type="checkbox" class="check" id="imp-preserve-folders" checked><span data-i18n="settings.migration.preserveFolders"></span></label>
-                <label><input type="checkbox" class="check" id="imp-history"><span data-i18n="settings.migration.importHistory"></span></label>
-                <label><input type="checkbox" class="check" id="imp-quicklinks"><span data-i18n="settings.migration.importQuickLinks"></span></label>
-                <label><input type="checkbox" class="check" id="imp-search-engines"><span data-i18n="settings.migration.importSearchEngines"></span></label>
+              <div class="import-kinds" id="import-kinds">
+                <label><input type="checkbox" class="check" id="imp-bookmarks" checked><span data-i18n="settings.migration.importBookmarks"></span><span class="count" data-count="bookmarksCount"></span></label>
+                <label class="sub"><input type="checkbox" class="check" id="imp-preserve-folders" checked><span data-i18n="settings.migration.preserveFolders"></span><span class="count" data-count="foldersCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-history"><span data-i18n="settings.migration.importHistory"></span><span class="count" data-count="historyCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-quicklinks"><span data-i18n="settings.migration.importQuickLinks"></span><span class="count" data-count="quickLinksCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-search-engines"><span data-i18n="settings.migration.importSearchEngines"></span><span class="count" data-count="searchEnginesCount"></span></label>
               </div>
             </div>
-            <div class="setting">
-              <div class="text"><div class="label" data-i18n="settings.migration.historyRange"></div></div>
+            <div class="setting" data-label="settings.migration.historyRange">
               <select class="field" id="imp-history-range">
                 <option value="days30" data-i18n="settings.migration.range30d"></option>
                 <option value="days90" data-i18n="settings.migration.range90d" selected></option>
                 <option value="all" data-i18n="settings.migration.rangeAll"></option>
               </select>
             </div>
-            <div class="setting">
-              <div class="text"><div class="label" data-i18n="settings.migration.duplicatePolicy"></div></div>
-              <div class="segmented" role="radiogroup">
-                <label><input type="radio" name="imp-dup" value="skip" checked><span data-i18n="settings.migration.dupSkip"></span></label>
-                <label><input type="radio" name="imp-dup" value="merge"><span data-i18n="settings.migration.dupMerge"></span></label>
-              </div>
-            </div>
-            <div class="setting stack">
-              <div class="wizard-note" data-i18n="settings.migration.passwordsNote"></div>
-              <div class="wizard-actions">
-                <button class="btn ghost" id="wiz-back-2" type="button" data-i18n="welcome.back"></button>
-                <button class="btn primary" id="import-browser" type="button" data-i18n="settings.migration.importButton" disabled></button>
-              </div>
+            <div class="setting" data-segmented="imp-dup" data-label="settings.migration.duplicatePolicy" data-options="skip=settings.migration.dupSkip merge=settings.migration.dupMerge"></div>
+            <div class="setting between">
+              <button class="btn ghost" id="wiz-back-2" type="button" data-i18n="welcome.back"></button>
+              <button class="btn primary" id="import-browser" type="button" data-i18n="settings.migration.importButton" disabled></button>
             </div>
           </div>
 
-          <!-- Step 3: Progress & Result Summary -->
           <div class="card" id="wiz-step-3" hidden>
             <div class="setting stack" id="wiz-progress-area">
-              <div class="text">
-                <div class="label" id="wiz-progress-label" data-i18n="settings.migration.progressReading"></div>
-                <div class="hint" id="wiz-progress-pct">0%</div>
-              </div>
-              <div class="progress wizard-progress"><span id="wiz-progress-bar"></span></div>
+              <div class="progress-label" role="status"><span id="wiz-progress-label"></span><span id="wiz-progress-pct"></span></div>
+              <div class="progress"><span id="wiz-progress-bar"></span></div>
             </div>
-            <div class="setting stack" id="wiz-result-area" hidden>
-              <div class="text">
-                <div class="label" data-i18n="settings.migration.summaryTitle"></div>
-                <div class="hint" id="import-status"></div>
-              </div>
-              <div class="preview-grid" id="wiz-result-grid"></div>
-              <div class="wizard-actions">
-                <button class="btn ghost" id="wiz-restart" type="button" data-i18n="welcome.back"></button>
-                <span></span>
-              </div>
+            <div class="setting stack" id="wiz-result-area" data-label="settings.migration.summaryTitle" hidden>
+              <div class="hint" id="import-status" role="status"></div>
+              <dl class="result-list" id="wiz-result-grid"></dl>
+              <div class="btn-row"><button class="btn" id="wiz-restart" type="button" data-i18n="settings.migration.importAnother"></button></div>
             </div>
           </div>
+          <p class="footnote" data-i18n="settings.migration.passwordsNote"></p>
         </div>
 
-        <!-- Mode: From file -->
-        <div id="mig-pane-files" hidden>
+        <div id="mig-pane-files" role="tabpanel" hidden>
           <div class="dropzone" id="mig-dropzone" role="button" tabindex="0">
             <svg class="icon" viewBox="0 0 16 16"><path d="M8 10.5V2.5M5 5.5 8 2.5l3 3M2.5 11v1.5A1 1 0 0 0 3.5 13.5h9a1 1 0 0 0 1-1V11"/></svg>
-            <div data-i18n="settings.migration.dropHint"></div>
-            <div class="dropzone-sub">.html · .htm · .json</div>
+            <span data-i18n="settings.migration.dropHint"></span>
             <input type="file" id="mig-drop-file" accept=".html,.htm,.json" hidden>
           </div>
+          <div class="group" data-title="settings.migration.filesGroup">
+            <div class="card">
+              <div class="setting" data-label="settings.migration.netscapeTitle" data-hint="settings.migration.netscapeHint">
+                <div class="btn-row">
+                  <button class="btn" id="import-html" type="button" data-i18n="settings.migration.importHtml"></button>
+                  <input type="file" id="import-html-file" accept=".html,.htm" hidden>
+                  <button class="btn" id="export-html" type="button" data-i18n="settings.migration.exportHtml"></button>
+                </div>
+              </div>
+              <div class="setting" data-label="settings.migration.portableTitle" data-hint="settings.migration.portableHint">
+                <div class="btn-row">
+                  <button class="btn" id="import-json" type="button" data-i18n="settings.migration.importJson"></button>
+                  <input type="file" id="import-json-file" accept=".json" hidden>
+                  <button class="btn" id="export-json" type="button" data-i18n="settings.migration.exportJson"></button>
+                </div>
+              </div>
+            </div>
+            <p class="footnote" id="files-status" role="status" hidden></p>
+          </div>
+        </div>
 
-          <div class="group-title" data-i18n="settings.migration.filesGroup"></div>
+        <div class="group" data-title="settings.about.uninstallGroup">
           <div class="card">
-            <div class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.migration.netscapeTitle"></div>
-                <div class="hint" data-i18n="settings.migration.netscapeHint"></div>
-              </div>
-              <div class="btn-row">
-                <button class="btn" id="export-html" type="button" data-i18n="settings.migration.exportHtml"></button>
-                <button class="btn" id="import-html" type="button" data-i18n="settings.migration.importHtml"></button>
-                <input type="file" id="import-html-file" accept=".html,.htm" hidden>
-              </div>
-            </div>
-            <div class="setting">
-              <div class="text">
-                <div class="label" data-i18n="settings.migration.portableTitle"></div>
-                <div class="hint" data-i18n="settings.migration.portableHint"></div>
-              </div>
-              <div class="btn-row">
-                <button class="btn" id="export-json" type="button" data-i18n="settings.migration.exportJson"></button>
-                <button class="btn" id="import-json" type="button" data-i18n="settings.migration.importJson"></button>
-                <input type="file" id="import-json-file" accept=".json" hidden>
-              </div>
+            <div class="setting" data-label="settings.about.uninstallTitle" data-hint="settings.migration.uninstallHint">
+              <button class="btn" id="btn-open-uninstall-data" type="button" data-i18n="settings.about.uninstallButton"></button>
             </div>
           </div>
-          <p class="status-line" id="files-status" hidden></p>
         </div>
-
-        <div class="card spaced">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.uninstallTitle"></div>
-              <div class="hint" data-i18n="settings.about.uninstallHint"></div>
-            </div>
-            <button class="btn ghost" id="btn-open-uninstall-data" type="button" data-i18n="settings.about.uninstallButton"></button>
-          </div>
-        </div>
-      </section>
+      </template></section>
 
       <!-- 11. About -->
-      <section class="section" id="about" hidden>
-        <header>
-          <h2 data-i18n="settings.nav.about"></h2>
-          <p data-i18n="settings.about.description"></p>
-        </header>
+      <section class="section" id="about" hidden><template>
+        <header><h2 data-i18n="settings.nav.about"></h2></header>
 
-        <div class="card">
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.about.version"></div></div>
-            <span class="kv" id="about-version"></span>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.about.license"></div></div>
-            <span class="kv" data-i18n="settings.about.licenseValue"></span>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" data-i18n="settings.about.repository"></div></div>
-            <a class="kv" id="about-repo"></a>
-          </div>
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.language"></div>
-              <div class="hint" data-i18n="settings.appearance.languageHint"></div>
-            </div>
-            <select class="field" id="language"></select>
-          </div>
-          <div class="setting">
-            <div class="text"><div class="label" id="about-page-label"></div></div>
-            <a class="btn" id="about-page" data-i18n="settings.about.openAbout"></a>
+        <div class="group" data-title="settings.about.browserGroup">
+          <div class="card">
+            <div class="setting" data-label="settings.about.version"><span class="kv" id="about-version"></span></div>
+            <div class="setting" data-label="settings.about.license"><span class="kv" data-i18n="settings.about.licenseValue"></span></div>
+            <div class="setting" data-label="settings.about.repository"><a class="kv" id="about-repo"></a></div>
+            <div class="setting" data-label="settings.about.language"><select class="field" id="language"></select></div>
+            <div class="setting" data-label="about.title"><a class="btn" id="about-page" data-page="about" data-i18n="settings.about.openAbout"></a></div>
           </div>
         </div>
 
-        <div class="group-title" data-i18n="settings.about.updatesGroup"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.updateChannel"></div>
+        <div class="group" data-title="settings.about.updatesGroup">
+          <div class="card">
+            <div class="setting">
+              <div class="text"><div class="label" id="update-status" role="status"></div></div>
+              <button class="btn" id="check-updates" type="button" data-i18n="settings.about.checkUpdatesButton"></button>
             </div>
-            <select class="field" id="update-channel">
-              <option value="stable" data-i18n="settings.about.channelStable"></option>
-              <option value="beta" data-i18n="settings.about.channelBeta"></option>
-            </select>
-          </div>
-          <label class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.autoUpdate"></div>
-              <div class="hint" data-i18n="settings.about.autoUpdateHint"></div>
+            <div class="setting stack" id="update-details" hidden>
+              <div class="update-notes" id="update-notes" tabindex="0" hidden></div>
+              <div class="btn-row">
+                <button class="btn primary" id="update-download" type="button" data-i18n="settings.about.updateDownload"></button>
+                <button class="btn ghost" id="update-skip" type="button" data-i18n="settings.about.updateSkip"></button>
+              </div>
             </div>
-            <input type="checkbox" class="switch" data-bind="updates.autoCheck">
-          </label>
-          <div class="setting">
-            <div class="text">
-              <div class="label" id="update-status"></div>
-            </div>
-            <button class="btn" id="check-updates" type="button" data-i18n="settings.about.checkUpdatesButton"></button>
-          </div>
-          <div class="setting stack" id="update-details" hidden>
-            <div class="update-notes" id="update-notes" hidden></div>
-            <div class="btn-row">
-              <button class="btn primary" id="update-download" type="button" data-i18n="settings.about.updateDownload"></button>
-              <button class="btn ghost" id="update-skip" type="button" data-i18n="settings.about.updateSkip"></button>
+            <label class="setting" data-switch="updates.autoCheck" data-label="settings.about.autoUpdate" data-hint="settings.about.autoUpdateHint"></label>
+            <div class="setting" data-label="settings.about.updateChannel">
+              <select class="field" id="update-channel">
+                <option value="stable" data-i18n="settings.about.channelStable"></option>
+                <option value="beta" data-i18n="settings.about.channelBeta"></option>
+              </select>
             </div>
           </div>
         </div>
 
-        <div class="card spaced">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.reset"></div>
-              <div class="hint" data-i18n="settings.about.resetHint"></div>
+        <div class="group" data-title="settings.about.resetGroup">
+          <div class="card">
+            <div class="setting" data-label="settings.about.reset" data-hint="settings.about.resetHint">
+              <button class="btn" id="reset" type="button" data-i18n="settings.about.resetButton"></button>
             </div>
-            <button class="btn danger" id="reset" type="button" data-i18n="settings.about.resetButton"></button>
+            <div class="setting" data-label="settings.about.uninstallTitle" data-hint="settings.about.uninstallHint">
+              <button class="btn" id="btn-open-uninstall" type="button" data-i18n="settings.about.uninstallButton"></button>
+            </div>
           </div>
         </div>
-
-        <div class="group-title" data-i18n="settings.about.uninstallGroup"></div>
-        <div class="card">
-          <div class="setting">
-            <div class="text">
-              <div class="label" data-i18n="settings.about.uninstallTitle"></div>
-              <div class="hint" data-i18n="settings.about.uninstallHint"></div>
-            </div>
-            <button class="btn" id="btn-open-uninstall" type="button" data-i18n="settings.about.uninstallButton"></button>
-          </div>
-        </div>
-      </section>
+      </template></section>
     </main>
   </div>
 
-  <div class="modal-backdrop mb-fade-enter" id="modal-backdrop" hidden>
-    <div class="modal mb-modal-enter" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
-      <h3 id="modal-title"></h3>
-      <p class="modal-desc" id="modal-desc"></p>
-      <ul class="modal-list" id="modal-list" hidden></ul>
-      <label class="modal-check" id="modal-check-row" hidden>
-        <input type="checkbox" class="check" id="modal-ack">
-        <span id="modal-ack-label"></span>
-      </label>
-      <div class="modal-type" id="modal-type-row" hidden>
-        <label for="modal-type-input" id="modal-type-label"></label>
-        <input class="field" id="modal-type-input" type="text" spellcheck="false" autocomplete="off">
-      </div>
-      <div class="modal-actions">
-        <button class="btn ghost" id="modal-cancel" type="button" data-i18n="modal.cancel"></button>
-        <button class="btn danger confirm" id="modal-confirm" type="button" disabled></button>
-      </div>
-    </div>
-  </div>
-
-  <div class="modal-backdrop mb-fade-enter" id="uninstall-modal" hidden>
-    <div class="modal uninstall-dialog mb-modal-enter" id="uninstall-dialog" role="dialog" aria-modal="true" aria-labelledby="uninstall-title" aria-describedby="uninstall-body">
-      <div class="uninstall-head">
-        <span class="uninstall-icon" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 16 16"><path d="M3 4.5h10M6 4.5V3.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3"/></svg>
-        </span>
-        <div class="uninstall-head-text">
-          <h3 id="uninstall-title" data-i18n="uninstall.title"></h3>
-          <p class="modal-desc" id="uninstall-body" data-i18n="uninstall.body"></p>
-        </div>
-      </div>
-
-      <label class="uninstall-option-card" id="uninstall-option-card" for="uninstall-delete-data">
-        <input type="checkbox" class="check" id="uninstall-delete-data">
-        <span class="uninstall-option-copy">
-          <span class="uninstall-option-title" data-i18n="uninstall.deleteDataLabel"></span>
-          <span class="uninstall-option-desc" data-i18n="uninstall.deleteDataDesc"></span>
-        </span>
-      </label>
-
-      <div class="uninstall-danger-box" id="uninstall-danger-box" hidden>
-        <div class="uninstall-danger-banner" role="alert">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 14 13H2Z"/><path d="M8 6.5v3M8 11.3v.01"/></svg>
-          <span data-i18n="uninstall.deleteDataWarning"></span>
-        </div>
-        <label class="uninstall-confirm-row" for="uninstall-confirm-wipe">
-          <input type="checkbox" class="check" id="uninstall-confirm-wipe">
-          <span data-i18n="uninstall.confirmSecondStep"></span>
+  <!-- Dialogs, mounted the first time one opens -->
+  <template id="dialogs">
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
+        <h3 id="modal-title"></h3>
+        <p class="modal-desc" id="modal-desc"></p>
+        <ul class="modal-items" id="modal-list" hidden></ul>
+        <label class="modal-ack" id="modal-check-row" hidden>
+          <input type="checkbox" class="check" id="modal-ack">
+          <span id="modal-ack-label"></span>
         </label>
-      </div>
-
-      <p class="uninstall-status" id="uninstall-status" role="status" aria-live="polite" hidden></p>
-
-      <div class="modal-actions">
-        <button class="btn ghost" id="btn-uninstall-cancel" type="button" data-i18n="uninstall.cancel"></button>
-        <button class="btn primary" id="btn-uninstall-confirm" type="button" data-i18n="uninstall.confirm"></button>
+        <div class="field-group" id="modal-type-row" hidden>
+          <label for="modal-type-input" id="modal-type-label"></label>
+          <input class="field" id="modal-type-input" type="text" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="modal-cancel" type="button" data-i18n="modal.cancel"></button>
+          <button class="btn" id="modal-confirm" type="button"></button>
+        </div>
       </div>
     </div>
-  </div>
+    <div class="modal-backdrop" id="uninstall-modal" hidden>
+      <div class="modal" id="uninstall-dialog" role="dialog" aria-modal="true" aria-labelledby="uninstall-title" aria-describedby="uninstall-body">
+        <h3 id="uninstall-title" data-i18n="uninstall.title"></h3>
+        <p class="modal-desc" id="uninstall-body" data-i18n="uninstall.body"></p>
+        <label class="modal-ack">
+          <input type="checkbox" class="check" id="uninstall-delete-data" aria-describedby="uninstall-data-desc">
+          <span data-i18n="uninstall.deleteDataLabel"></span>
+        </label>
+        <p class="modal-sub" id="uninstall-data-desc" data-i18n="uninstall.deleteDataDesc"></p>
+        <div class="modal-warning" id="uninstall-danger-box" hidden>
+          <p role="alert" data-i18n="uninstall.deleteDataWarning"></p>
+          <label class="modal-ack">
+            <input type="checkbox" class="check" id="uninstall-confirm-wipe">
+            <span data-i18n="uninstall.confirmSecondStep"></span>
+          </label>
+        </div>
+        <p class="modal-status" id="uninstall-status" role="status" hidden></p>
+        <div class="modal-actions">
+          <button class="btn" id="btn-uninstall-cancel" type="button" data-i18n="uninstall.cancel"></button>
+          <button class="btn confirm" id="btn-uninstall-confirm" type="button" data-i18n="uninstall.confirm"></button>
+        </div>
+      </div>
+    </div>
+  </template>
 
   <div class="toast" id="toast" role="status"></div>
 </body>

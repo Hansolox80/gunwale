@@ -16,19 +16,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
 url = "2.5"
 percent-encoding = { version = "2", default-features = false, features = ["alloc"] }
 # History, bookmarks, downloads, zoom and favicons (bundled: no system SQLite needed).
 rusqlite = { version = "0.44", features = ["bundled"] }
 # Ad & Tracker Blocker engine (Brave's Rust matcher, MPL-2.0).
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "single-thread", "content-blocking"] }
+adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "single-thread", "content-blocking"] }
 # Favicon downloads on the worker thread, using the OS TLS stack (no bundled crypto).
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # Local encrypted vault (AES-256-GCM, pure Rust, opened lazily on demand).
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "getrandom"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+
+# Inflates the embedded interface files (already in the tree through `png` and `flate2`).
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[build-dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -63,11 +69,24 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSStrin
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKPreferences", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
 [dev-dependencies]
+# Reference answers for `src/public_suffix.rs`; not part of the browser.
+addr = { version = "0.15", default-features = false, features = ["psl"] }
 tempfile = "3"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+# The request matcher runs on every resource a page loads. "z" makes it slower
+# and 3 brings no measurable gain over "s", only size.
+[profile.release.package]
+adblock = { opt-level = "s" }
+aho-corasick = { opt-level = "s" }
+flatbuffers = { opt-level = "s" }
+memchr = { opt-level = "s" }
+regex = { opt-level = "s" }
+regex-automata = { opt-level = "s" }
+seahash = { opt-level = "s" }

@@ -150,6 +150,24 @@ pub struct SleepProbe {
     pub playing_media: bool,
 }
 
+/// Hides the ads that the site's cosmetic rules name and answers how many
+/// elements they matched. A page that refuses our style sheet has nothing
+/// hidden, so it answers 0.
+pub fn cosmetic_hide(css: &str) -> String {
+    format!("({COSMETIC_BODY})({})", js_string(css))
+}
+
+const COSMETIC_BODY: &str = "function(css){try{var s=document.getElementById('mb-cosmetic');\
+if(!s){s=document.createElement('style');s.id='mb-cosmetic';(document.head||document.documentElement).appendChild(s);}\
+s.textContent=css;var r=s.sheet&&s.sheet.cssRules[0];\
+return r?document.querySelectorAll(r.selectorText).length:0;}catch(_){return 0;}}";
+
+/// Parse [`cosmetic_hide`]'s answer. The page can only affect its own counter,
+/// so an absurd number is capped instead of trusted.
+pub fn parse_cosmetic_hidden(json: &str) -> u32 {
+    serde_json::from_str::<f64>(json).map_or(0, |n| n.clamp(0.0, 9_999.0) as u32)
+}
+
 /// Lists the resources the page references (scripts, images, frames, styles,
 /// media) as `[url, kind]` pairs. Used where the engine blocks requests
 /// natively without reporting them, to count what was blocked on the page.
@@ -215,6 +233,18 @@ pub fn parse_string(json: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cosmetic_count_comes_from_the_page_and_is_bounded() {
+        let js = cosmetic_hide("a[title=\"x\"], .ad { display: none !important; }");
+        assert!(js.contains(r#"a[title=\"x\"], .ad"#));
+        assert_eq!(parse_cosmetic_hidden("3"), 3);
+        assert_eq!(parse_cosmetic_hidden("3.0"), 3);
+        for bad in ["", "null", "\"7\"", "-4", "{}"] {
+            assert_eq!(parse_cosmetic_hidden(bad), 0, "{bad}");
+        }
+        assert_eq!(parse_cosmetic_hidden("1e300"), 9_999);
+    }
 
     #[test]
     fn find_escapes_the_query() {

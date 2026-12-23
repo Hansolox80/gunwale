@@ -182,8 +182,8 @@ pub struct DownloadHooks {
     pub start: DownloadStartFn,
     /// `(url, explicit destination path)` -> session id (used after Save As dialog).
     pub start_at: DownloadStartAtFn,
-    /// `(id, received bytes, total bytes)`.
-    pub progress: Rc<dyn Fn(u64, u64, Option<u64>)>,
+    /// `(id, received bytes, total bytes)` -> `false` when the user cancelled and the engine must stop.
+    pub progress: Rc<dyn Fn(u64, u64, Option<u64>) -> bool>,
     /// `(id, success, final path)`.
     pub finish: Rc<dyn Fn(u64, bool, Option<PathBuf>)>,
     /// Session id of the running download for a URL (portable handlers only
@@ -191,6 +191,8 @@ pub struct DownloadHooks {
     pub by_url: DownloadLookupFn,
     /// Live preference: whether to ask where to save each file.
     pub ask_before_download: Rc<dyn Fn() -> bool>,
+    /// The folder downloads go to right now.
+    pub folder: Rc<dyn Fn() -> PathBuf>,
 }
 
 /// Signals emitted by the native window frame, mouse back/forward buttons,

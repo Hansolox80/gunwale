@@ -240,7 +240,20 @@ impl Store {
         conn.pragma_update(None, "mmap_size", 0)?;
         let store = Self { conn };
         store.migrate()?;
+        store.sync_local_offset();
         Ok(store)
+    }
+
+    /// SQLite knows the device's time zone; statistics are kept in local days.
+    fn sync_local_offset(&self) {
+        let offset = self.conn.query_row(
+            "SELECT CAST(strftime('%s','now','localtime') AS INTEGER) - CAST(strftime('%s','now') AS INTEGER)",
+            [],
+            |r| r.get::<_, i64>(0),
+        );
+        if let Ok(secs) = offset {
+            crate::stats::set_local_offset(secs);
+        }
     }
 
     fn has_column(&self, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -1338,6 +1351,8 @@ impl Store {
         if day.is_empty() {
             return Ok(());
         }
+        // Follows daylight saving changes and trips across time zones.
+        self.sync_local_offset();
         let to_i64 = |v: u64| v.min(i64::MAX as u64) as i64;
         let tod_activity = to_i64(delta.page_visits.saturating_add(delta.searches));
         let mut tod = [0i64; 4];
@@ -1458,7 +1473,7 @@ impl Store {
     pub fn query_stats(&self, range: crate::stats::StatsRange) -> rusqlite::Result<crate::stats::StatsSnapshot> {
         use crate::stats::{DailyPoint, DomainStat, NamedCount, StatsRange, StatsSnapshot};
 
-        let now = unix_now();
+        let now = crate::stats::local_now_secs();
         let cutoff: Option<String> = match range {
             StatsRange::Today => Some(crate::stats::day_key_offset(now, 0)),
             StatsRange::Days7 => Some(crate::stats::day_key_offset(now, -6)),
@@ -2702,7 +2717,7 @@ mod tests {
         assert_eq!(s.history_count().unwrap(), 1);
 
         // Verify v4 tables exist and accept writes immediately after upgrade.
-        let today = crate::stats::day_key_offset(unix_now(), 0);
+        let today = crate::stats::current_day_key();
         s.record_stats_delta(&crate::stats::StatsDelta {
             day_key: today,
             hour_bucket: 1,
@@ -2721,7 +2736,7 @@ mod tests {
         use crate::stats::{StatsDelta, StatsRange};
 
         let mut s = store();
-        let now = unix_now();
+        let now = crate::stats::local_now_secs();
         let day_today = crate::stats::day_key_offset(now, 0);
         let day_3_ago = crate::stats::day_key_offset(now, -3);
         let day_15_ago = crate::stats::day_key_offset(now, -15);
@@ -2916,7 +2931,7 @@ mod tests {
         );
         let h = worker.handle.clone();
         h.send(Job::FlushStats(crate::stats::StatsDelta {
-            day_key: crate::stats::day_key_offset(unix_now(), 0),
+            day_key: crate::stats::current_day_key(),
             hour_bucket: 2,
             ads_blocked: 12,
             page_visits: 3,

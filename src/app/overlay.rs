@@ -499,7 +499,7 @@ impl Browser {
                     "enabled": self.config.adblock.enabled,
                     "paused": p.paused_sites.contains(&host) || ex.pause_adblock,
                     "blockedPage": active.blocked,
-                    "blockedNetwork": self.blocked_network_by_tab.get(&active.id).copied().unwrap_or(active.blocked),
+                    "blockedNetwork": self.blocked_network_by_tab.get(&active.id).copied().unwrap_or(0),
                     "blockedCosmetic": self.blocked_cosmetic_by_tab.get(&active.id).copied().unwrap_or(0),
                     "blockedTotal": self.adblock.blocked_count(),
                     "protections": {

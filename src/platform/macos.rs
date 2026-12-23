@@ -157,6 +157,13 @@ pub fn open_path(path: &Path) -> bool {
     std::process::Command::new("open").arg(path).spawn().is_ok()
 }
 
+/// Pointer position inside the window, in physical pixels.
+pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
+    let pointer = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    Some((pointer.x - f64::from(origin.x), pointer.y - f64::from(origin.y)))
+}
+
 /// Give a view the keyboard focus.
 pub fn focus_view(view: &WebView) {
     let _ = view.focus();

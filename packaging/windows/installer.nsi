@@ -353,13 +353,27 @@ Section "Uninstall"
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
   ${EndIf}
   remove_userdata:
-    RMDir /r "$APPDATA\Gunwale Project"
-    RMDir /r "$LOCALAPPDATA\Gunwale Project"
+    ; The web engine keeps its files open for a moment after the browser closes, so try for up to
+    ; 5 seconds. An empty base folder would point at the root of the drive: never delete then.
+    StrCpy $2 0
+    ${Do}
+      ${If} $APPDATA != ""
+        RMDir /r "$APPDATA\Gunwale Project"
+      ${EndIf}
+      ${If} $LOCALAPPDATA != ""
+        RMDir /r "$LOCALAPPDATA\Gunwale Project"
+      ${EndIf}
+      ${IfNot} ${FileExists} "$APPDATA\Gunwale Project\*.*"
+      ${AndIfNot} ${FileExists} "$LOCALAPPDATA\Gunwale Project\*.*"
+        ${ExitDo}
+      ${EndIf}
+      IntOp $2 $2 + 1
+      Sleep 500
+    ${LoopUntil} $2 >= 10
   restore_context:
     ${If} $MultiUser.InstallMode == "AllUsers"
       SetShellVarContext all
     ${EndIf}
-  skip_userdata_prompt:
 
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'

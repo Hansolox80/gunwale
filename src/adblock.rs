@@ -36,6 +36,8 @@ use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_enco
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::public_suffix;
+
 const SECTION_ADS_MARKER: &str = "! === SECTION: ADS ===";
 const SECTION_TRACKERS_MARKER: &str = "! === SECTION: TRACKERS ===";
 const SECTION_EXCEPTIONS_MARKER: &str = "! === SECTION: EXCEPTIONS ===";
@@ -419,58 +421,54 @@ fn strip_http_scheme(raw: &str) -> Option<&str> {
 
 /// Zero-allocation host extractor for `http://`, `https://`, `ws://`, `wss://` URLs.
 /// Strips userinfo, port, path/query/fragment, and trailing dots without calling `Url::parse`.
+/// One pass over the authority: this runs up to three times for every request a page makes.
 pub(crate) fn http_host_slice(raw: &str) -> Option<&str> {
     let after_scheme = strip_http_scheme(raw.trim())?;
-    let authority_end = after_scheme
-        .as_bytes()
-        .iter()
-        .position(|&b| matches!(b, b'/' | b'?' | b'#' | b'\\'))
-        .unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..authority_end];
-    if authority.is_empty() {
-        return None;
-    }
-    let host_port = match authority.rfind('@') {
-        Some(at) => &authority[at + 1..],
-        None => authority,
-    };
-    if host_port.is_empty() {
-        return None;
-    }
-    let host = if host_port.starts_with('[') {
-        let close = host_port.find(']')?;
-        if close <= 1 {
-            return None;
-        }
-        let rest = &host_port[close + 1..];
-        if !rest.is_empty() {
-            let port = rest.strip_prefix(':')?;
-            if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
+    let bytes = after_scheme.as_bytes();
+    let (mut start, mut end) = (0, bytes.len());
+    let mut colon = None;
+    let mut colons = 0;
+    let mut has_space = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'/' | b'?' | b'#' | b'\\' => {
+                end = i;
+                break;
             }
+            b'@' => (start, colon, colons, has_space) = (i + 1, None, 0, false),
+            b':' => (colon, colons) = (Some(i), colons + 1),
+            0..=b' ' | 0x7f => has_space = true,
+            _ => {}
         }
-        &host_port[..=close]
-    } else {
-        let bare = match host_port.rfind(':') {
-            Some(colon) => {
-                let port = &host_port[colon + 1..];
-                if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                &host_port[..colon]
-            }
-            None => host_port,
-        };
-        if bare.contains(':') {
-            return None;
-        }
-        bare
-    };
-    let host = host.trim_end_matches('.');
-    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+    }
+    if start == end || has_space {
         return None;
     }
-    Some(host)
+    if bytes[start] == b'[' {
+        return ipv6_host(&after_scheme[start..end]);
+    }
+    if colons > 1 {
+        return None;
+    }
+    let host_end = colon.unwrap_or(end);
+    if colon.is_some_and(|c| !bytes[c + 1..end].iter().all(u8::is_ascii_digit)) {
+        return None;
+    }
+    let host = after_scheme[start..host_end].trim_end_matches('.');
+    (!host.is_empty()).then_some(host)
+}
+
+/// `[::1]` out of `[::1]:8080`.
+fn ipv6_host(host_port: &str) -> Option<&str> {
+    let close = host_port.find(']')?;
+    if close <= 1 {
+        return None;
+    }
+    let rest = &host_port[close + 1..];
+    if !rest.is_empty() && !rest.strip_prefix(':')?.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(&host_port[..=close])
 }
 
 fn parse_page_url(raw: &str) -> Option<Url> {
@@ -522,9 +520,36 @@ fn lowercase_into_stack<'a>(raw: &str, buf: &'a mut [u8; 256]) -> Option<&'a str
     std::str::from_utf8(&buf[..trimmed.len()]).ok()
 }
 
+/// Settles most pairs by comparing them from the end: equal hosts are the same
+/// site, and hosts that share nothing but a top-level domain are not.
+fn same_site_shortcut(host_a: &str, host_b: &str) -> Option<bool> {
+    let (a, b) = (host_a.trim_end_matches('.').as_bytes(), host_b.trim_end_matches('.').as_bytes());
+    if a.is_empty() || b.is_empty() || a[0] == b'[' || b[0] == b'[' {
+        return None;
+    }
+    let mut dots = 0;
+    let mut starts_with_dot = false;
+    let mut shared = 0;
+    for (x, y) in a.iter().rev().zip(b.iter().rev()) {
+        if !x.eq_ignore_ascii_case(y) {
+            break;
+        }
+        shared += 1;
+        starts_with_dot = *x == b'.';
+        dots += usize::from(starts_with_dot);
+    }
+    if shared == a.len() && shared == b.len() {
+        return Some(true);
+    }
+    (dots == usize::from(starts_with_dot)).then_some(false)
+}
+
 /// Zero-allocation same-site comparison for two pre-extracted hosts using
 /// stack buffers (`[u8; 256]`) for ASCII lowercasing and suffix lookup.
 pub(crate) fn same_site_hosts(host_a: &str, host_b: &str) -> bool {
+    if let Some(answer) = same_site_shortcut(host_a, host_b) {
+        return answer;
+    }
     let mut buf_a = [0u8; 256];
     let mut buf_b = [0u8; 256];
     match (lowercase_into_stack(host_a, &mut buf_a), lowercase_into_stack(host_b, &mut buf_b)) {
@@ -571,6 +596,7 @@ fn has_cosmetic_rules(text: &str) -> bool {
 }
 
 fn build_engine(rules: &str, cosmetic_enabled: bool) -> adblock::Engine {
+    public_suffix::install();
     let mut set = adblock::lists::FilterSet::new(false);
     let rule_types =
         if cosmetic_enabled { adblock::lists::RuleTypes::All } else { adblock::lists::RuleTypes::NetworkOnly };
@@ -825,6 +851,7 @@ impl RuleEngine {
         if bytes.len() != total_end {
             return None;
         }
+        public_suffix::install();
         let mut engine = adblock::Engine::default();
         engine.deserialize(&bytes[13..main_end]).ok()?;
         let custom_engine = if custom_len > 0 {
@@ -953,6 +980,7 @@ impl ContentFilter for RuleEngine {
 
 /// The rules in WebKit content-blocker format (used on Linux and macOS).
 pub fn content_blocker_json(rules: &str) -> String {
+    public_suffix::install();
     let mut set = adblock::lists::FilterSet::new(true);
     let opts =
         adblock::lists::ParseOptions { rule_types: adblock::lists::RuleTypes::NetworkOnly, ..Default::default() };
@@ -1930,6 +1958,91 @@ mod tests {
         }
         // Third-party tracking pixel on another site is still blocked.
         assert!(e.should_block("https://c.statcounter.com/t.png", PAGE, ResourceType::Image));
+    }
+
+    /// The straightforward version of `http_host_slice`, kept to check the one-pass one.
+    fn reference_host_slice(raw: &str) -> Option<&str> {
+        let after_scheme = strip_http_scheme(raw.trim())?;
+        let authority_end = after_scheme
+            .as_bytes()
+            .iter()
+            .position(|&b| matches!(b, b'/' | b'?' | b'#' | b'\\'))
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..authority_end];
+        if authority.is_empty() {
+            return None;
+        }
+        let host_port = match authority.rfind('@') {
+            Some(at) => &authority[at + 1..],
+            None => authority,
+        };
+        if host_port.is_empty() {
+            return None;
+        }
+        let host = if host_port.starts_with('[') {
+            let close = host_port.find(']')?;
+            if close <= 1 {
+                return None;
+            }
+            let rest = &host_port[close + 1..];
+            if !rest.is_empty() {
+                let port = rest.strip_prefix(':')?;
+                if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+            }
+            &host_port[..=close]
+        } else {
+            let bare = match host_port.rfind(':') {
+                Some(colon) => {
+                    let port = &host_port[colon + 1..];
+                    if !port.is_empty() && !port.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                    &host_port[..colon]
+                }
+                None => host_port,
+            };
+            if bare.contains(':') {
+                return None;
+            }
+            bare
+        };
+        let host = host.trim_end_matches('.');
+        if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+            return None;
+        }
+        Some(host)
+    }
+
+    #[test]
+    fn one_pass_host_functions_agree_with_the_plain_ones() {
+        // Every combination of up to 6 of these pieces after the scheme.
+        let pieces = ["a", "WWW", ".", ":", "80", "@", "/", "[::1]", " ", "?x", "co.uk"];
+        let mut urls = vec![String::new()];
+        let mut level = urls.clone();
+        for _ in 0..5 {
+            level = level.iter().flat_map(|u| pieces.iter().map(move |p| format!("{u}{p}"))).collect();
+            urls.extend(level.iter().cloned());
+        }
+        for u in &urls {
+            let url = format!("https://{u}");
+            assert_eq!(http_host_slice(&url), reference_host_slice(&url), "{url}");
+        }
+
+        let hosts = [
+            "a.com", "b.com", "www.a.com", "A.COM", "a.com.", "xa.com", "com", "a.co.uk", "b.co.uk", "x.a.co.uk", "co.uk",
+            "localhost", "foo.localhost", "1.2.3.4", "5.2.3.4", "1.2.3.40", "[::1]", "[::2]", "a.b.com.br", "b.com.br",
+            "x.com.br", "uk", "a.uk", ".", "",
+        ];
+        for a in hosts {
+            for b in hosts {
+                let Some(quick) = same_site_shortcut(a, b) else { continue };
+                let (la, lb) = (a.trim_end_matches('.').to_ascii_lowercase(), b.trim_end_matches('.').to_ascii_lowercase());
+                let plain = matches!((registrable_slice(&la), registrable_slice(&lb)), (Some(x), Some(y)) if x == y);
+                assert_eq!(quick, plain, "{a} / {b}");
+            }
+        }
     }
 
     #[test]

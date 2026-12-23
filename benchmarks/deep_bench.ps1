@@ -415,6 +415,19 @@ $HadRoaming = Test-Path $RoamingDir
 $HadLocal   = Test-Path $LocalDir
 $CfgDir     = Join-Path $RoamingDir "Gunwale\config"
 
+# Width of a tab that is not active: the active one never goes below 144 px.
+function Get-IdleTabWidth([double]$Available, [int]$Count) {
+    $even = ($Available - 2.0 * ($Count - 1)) / $Count
+    if ($even -lt 144.0) { $even = ($Available - 144.0 - 2.0 * ($Count - 1)) / ($Count - 1) }
+    return [math]::Min(200.0, [math]::Max(96.0, $even))
+}
+
+# Click position of tab $Index (1-based) while the tab right before it is the active one.
+function Get-NextTabX([int]$Index, [double]$IdleWidth) {
+    $active = [math]::Max(144.0, $IdleWidth)
+    return 8.0 + (($Index - 2) * ($IdleWidth + 2.0)) + $active + 2.0 + ($IdleWidth * 0.4)
+}
+
 function Reset-CleanProfile([hashtable]$ConfigObj, [hashtable]$SessionObj = $null) {
     if (Test-Path $RoamingDir) { Remove-Item -Recurse -Force $RoamingDir -ErrorAction SilentlyContinue }
     if (Test-Path $LocalDir)   { Remove-Item -Recurse -Force $LocalDir -ErrorAction SilentlyContinue }
@@ -588,9 +601,9 @@ try {
         Start-Sleep -Seconds 2
         $lw5 = [DeepBenchWin]::ClientLogicalWidth($pt.hwnd)
         $avail5 = $lw5 - 114.0 - 148.0
-        $tabW5 = [math]::Min(200.0, [math]::Max(96.0, ($avail5 - 8.0) / 5.0))
+        $tabW5 = Get-IdleTabWidth $avail5 5
         for ($k = 2; $k -le 5; $k++) {
-            $tx = 8.0 + (($k - 1) * ($tabW5 + 2.0)) + ($tabW5 * 0.45)
+            $tx = Get-NextTabX $k $tabW5
             [DeepBenchWin]::ClickTopBarLogical($pt.hwnd, $tx, 20.0)
             Start-Sleep -Milliseconds 1300
         }
@@ -652,9 +665,9 @@ try {
         Start-Sleep -Seconds 2
         $lw = [DeepBenchWin]::ClientLogicalWidth($pt.hwnd)
         $avail = $lw - 114.0 - 148.0
-        $tabW = [math]::Min(200.0, [math]::Max(72.0, ($avail - 18.0) / 10.0))
+        $tabW = Get-IdleTabWidth $avail 10
         for ($k = 2; $k -le 10; $k++) {
-            $tx = 8.0 + (($k - 1) * ($tabW + 2.0)) + ($tabW * 0.38)
+            $tx = Get-NextTabX $k $tabW
             [DeepBenchWin]::ClickTopBarLogical($pt.hwnd, $tx, 20.0)
             Start-Sleep -Milliseconds 1100
         }

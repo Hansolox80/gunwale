@@ -13,11 +13,33 @@
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::storage::Store;
+
+/// Waits between the checks that the private profile is really gone.
+const CLEANUP_CHECKS_MS: [u64; 4] = [250, 1_000, 2_500, 5_000];
+
+/// Private profiles whose checks have not finished yet.
+static BEING_CLEANED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Call when the program ends, with every window already closed: the cleanup thread ends with it,
+/// so the last checks happen here. Returns at once when no private window was closed recently.
+pub fn finish_cleanup() {
+    let dirs = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
+    if dirs.is_empty() {
+        return;
+    }
+    for delay_ms in [250, 750] {
+        thread::sleep(Duration::from_millis(delay_ms));
+        for dir in &dirs {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
 
 /// Prefix shared by every ephemeral private browsing profile directory.
 pub const PRIVATE_DIR_PREFIX: &str = "gunwale-private-";
@@ -161,33 +183,29 @@ impl PrivateProfile {
         }
     }
 
-    /// Remove the profile directory immediately if possible; if web-engine
-    /// files are still briefly locked while shutting down, spawn one tiny
-    /// disposable thread that retries after 250ms, 1000ms and 2500ms.
+    /// Remove the profile directory now, then check again from one small disposable thread.
+    ///
+    /// The engine outlives the window for a moment: it can hold files open (Windows), or write the
+    /// visited origins back into a directory that was already removed (WebKitGTK).
     pub fn cleanup_async(mut self) {
         self.cleanup();
-        if self.cleaned || !self.dir.exists() {
-            self.cleaned = true;
-            return;
-        }
-
-        let dir = self.dir.clone();
-        // Prevent `Drop` from running a redundant synchronous retry on the UI thread.
+        // `Drop` must not run a second synchronous removal on the UI thread.
         self.cleaned = true;
-
+        let dir = self.dir.clone();
+        if let Ok(mut pending) = BEING_CLEANED.lock() {
+            pending.push(dir.clone());
+        }
         let _ = thread::Builder::new().name("mb-private-cleanup".to_string()).spawn(move || {
-            for delay_ms in [250_u64, 1_000, 2_500] {
+            for delay_ms in CLEANUP_CHECKS_MS {
                 thread::sleep(Duration::from_millis(delay_ms));
-                if !dir.exists() {
-                    return;
+                if let Err(e) = fs::remove_dir_all(&dir)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    tracing::debug!("private profile cleanup retry failed for {}: {e}", dir.display());
                 }
-                match fs::remove_dir_all(&dir) {
-                    Ok(()) => return,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-                    Err(e) => {
-                        tracing::debug!("private profile cleanup retry failed for {}: {e}", dir.display());
-                    }
-                }
+            }
+            if let Ok(mut pending) = BEING_CLEANED.lock() {
+                pending.retain(|d| d != &dir);
             }
             if dir.exists() {
                 tracing::warn!(
@@ -440,6 +458,23 @@ mod tests {
         fs::write(profile.web_data_dir().join("state.bin"), b"data").unwrap();
         profile.cleanup_async();
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn private_profile_stays_gone_when_the_engine_writes_after_the_window_closed() {
+        let base = tempfile::tempdir().unwrap();
+        let profile = PrivateProfile::create_in(base.path()).unwrap();
+        let dir = profile.dir().to_path_buf();
+        profile.cleanup_async();
+        // What WebKitGTK does while it shuts down.
+        let late = dir.join("web-data").join("storage");
+        fs::create_dir_all(&late).unwrap();
+        fs::write(late.join("origin"), "https://example.org").unwrap();
+        let gone = (0..60).any(|_| {
+            thread::sleep(Duration::from_millis(50));
+            !dir.exists()
+        });
+        assert!(gone, "visited origins were left on disk");
     }
 
     #[test]

@@ -15,14 +15,21 @@ use gunwale::favicons::{self, Fetcher};
 use gunwale::private_mode;
 use gunwale::storage::{self, StorageHandle};
 use gunwale::{branding, platform};
-use tao::event::{Event, WindowEvent};
+use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::WindowId;
 
 fn init_logging() {
-    use tracing_subscriber::EnvFilter;
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+    use tracing_subscriber::prelude::*;
+    // `RUST_LOG=debug`, or per module: `RUST_LOG=info,gunwale::storage=debug`.
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|spec| spec.parse::<Targets>().ok())
+        .unwrap_or_else(|| Targets::new().with_default(LevelFilter::INFO));
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_target(false).with_filter(filter))
+        .init();
 }
 
 /// Forward native menu clicks into the event loop.
@@ -160,6 +167,16 @@ fn main() {
                         b.relayout();
                     }
                 }
+                WindowEvent::CursorMoved { .. } => {
+                    if let Some(b) = windows.get_mut(&window_id) {
+                        b.on_pointer_moved();
+                    }
+                }
+                WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                    if let Some(b) = windows.get_mut(&window_id) {
+                        b.on_primary_button(state == ElementState::Pressed);
+                    }
+                }
                 _ => {}
             },
             Event::UserEvent(user_event) => match user_event {
@@ -216,6 +233,7 @@ fn main() {
             if let Some(mut st) = storage_thread.take() {
                 st.shutdown();
             }
+            private_mode::finish_cleanup();
             *control_flow = ControlFlow::Exit;
             return;
         }

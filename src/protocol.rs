@@ -10,8 +10,10 @@ use std::borrow::Cow;
 
 use wry::http::{Request, Response, StatusCode, header};
 
+use crate::assets::Packed;
 use crate::branding::PROTOCOL_SCHEME;
 use crate::i18n;
+use crate::packed;
 
 /// Pages served by the internal protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -142,7 +144,7 @@ fn split_internal(url: &str) -> Option<(String, String)> {
 /// Host serving cached favicons: `<scheme>://favicon/<key>`.
 pub const FAVICON_HOST: &str = "favicon";
 
-/// Host serving embedded static UI images: `<scheme>://assets/logo-32.png`.
+/// Host serving embedded static UI images: `<scheme>://assets/ship-mark.svg`.
 pub const ASSETS_HOST: &str = "assets";
 
 /// Host serving the optional local New Tab wallpaper image.
@@ -209,54 +211,53 @@ pub fn to_load_url(display: &str) -> String {
 // Embedded assets
 // ---------------------------------------------------------------------------
 
-const TOKENS_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/shared/tokens.css"));
-const MOTION_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/shared/motion.css"));
-const COMMON_JS: &str = include_str!("../ui/shared/common.js");
-const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
-const CHROME_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/chrome/index.html"));
-const CHROME_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/chrome/styles.css"));
-const CHROME_JS: &str = include_str!("../ui/chrome/app.js");
-const PAGES_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/pages.css"));
-const CHROME_NTP_JS: &str = include_str!("../ui/chrome/ntp.js");
-const OVERLAY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/overlay/index.html"));
-const OVERLAY_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/overlay/overlay.css"));
-const OVERLAY_JS: &str = include_str!("../ui/overlay/overlay.js");
-const HISTORY_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/history.html"));
-const HISTORY_JS: &str = include_str!("../ui/pages/history.js");
-const BOOKMARKS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/bookmarks.html"));
-const BOOKMARKS_JS: &str = include_str!("../ui/pages/bookmarks.js");
-const DOWNLOADS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/downloads.html"));
-const DOWNLOADS_JS: &str = include_str!("../ui/pages/downloads.js");
-const LISTS_JS: &str = include_str!("../ui/pages/lists.js");
-const SETTINGS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/settings.html"));
-const SETTINGS_JS: &str = include_str!("../ui/pages/settings.js");
-const ABOUT_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/about.html"));
-const ABOUT_JS: &str = include_str!("../ui/pages/about.js");
-const NOT_FOUND_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/notfound.html"));
-const NOT_FOUND_JS: &str = include_str!("../ui/pages/notfound.js");
-const HTTPS_WARNING_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/https_warning.html"));
-const HTTPS_WARNING_JS: &str = include_str!("../ui/pages/https_warning.js");
-const WELCOME_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/welcome.html"));
-const WELCOME_JS: &str = include_str!("../ui/pages/welcome.js");
-const PASSWORDS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/passwords.html"));
-const PASSWORDS_JS: &str = include_str!("../ui/pages/passwords.js");
-const ERROR_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/error.html"));
-const ERROR_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/error.css"));
-const ERROR_JS: &str = include_str!("../ui/pages/error.js");
-const STATS_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/pages/stats.html"));
-const STATS_JS: &str = include_str!("../ui/pages/stats.js");
+const TOKENS_CSS: Packed = packed!("ui/shared/tokens.css");
+const MOTION_CSS: Packed = packed!("ui/shared/motion.css");
+const COMMON_JS: Packed = packed!("ui/shared/common.js");
+const SHORTCUTS_JS: Packed = packed!("ui/shared/shortcuts.js");
+const CHROME_HTML: Packed = packed!("ui/chrome/index.html");
+const CHROME_CSS: Packed = packed!("ui/chrome/styles.css");
+const CHROME_JS: Packed = packed!("ui/chrome/app.js");
+const PAGES_CSS: Packed = packed!("ui/pages/pages.css");
+const CHROME_NTP_JS: Packed = packed!("ui/chrome/ntp.js");
+const OVERLAY_HTML: Packed = packed!("ui/overlay/index.html");
+const OVERLAY_CSS: Packed = packed!("ui/overlay/overlay.css");
+const OVERLAY_JS: Packed = packed!("ui/overlay/overlay.js");
+const HISTORY_HTML: Packed = packed!("ui/pages/history.html");
+const HISTORY_JS: Packed = packed!("ui/pages/history.js");
+const BOOKMARKS_HTML: Packed = packed!("ui/pages/bookmarks.html");
+const BOOKMARKS_JS: Packed = packed!("ui/pages/bookmarks.js");
+const DOWNLOADS_HTML: Packed = packed!("ui/pages/downloads.html");
+const DOWNLOADS_JS: Packed = packed!("ui/pages/downloads.js");
+const LISTS_JS: Packed = packed!("ui/pages/lists.js");
+const SETTINGS_HTML: Packed = packed!("ui/pages/settings.html");
+const SETTINGS_CSS: Packed = packed!("ui/pages/settings.css");
+const SETTINGS_JS: Packed = packed!("ui/pages/settings.js");
+const ABOUT_HTML: Packed = packed!("ui/pages/about.html");
+const ABOUT_JS: Packed = packed!("ui/pages/about.js");
+const NOT_FOUND_HTML: Packed = packed!("ui/pages/notfound.html");
+const NOT_FOUND_JS: Packed = packed!("ui/pages/notfound.js");
+const HTTPS_WARNING_HTML: Packed = packed!("ui/pages/https_warning.html");
+const HTTPS_WARNING_JS: Packed = packed!("ui/pages/https_warning.js");
+const WELCOME_HTML: Packed = packed!("ui/pages/welcome.html");
+const WELCOME_CSS: Packed = packed!("ui/pages/welcome.css");
+const WELCOME_JS: Packed = packed!("ui/pages/welcome.js");
+const PASSWORDS_HTML: Packed = packed!("ui/pages/passwords.html");
+const PASSWORDS_JS: Packed = packed!("ui/pages/passwords.js");
+const ERROR_HTML: Packed = packed!("ui/pages/error.html");
+const ERROR_CSS: Packed = packed!("ui/pages/error.css");
+const ERROR_JS: Packed = packed!("ui/pages/error.js");
+const STATS_HTML: Packed = packed!("ui/pages/stats.html");
+const STATS_CSS: Packed = packed!("ui/pages/stats.css");
+const STATS_JS: Packed = packed!("ui/pages/stats.js");
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
-const PNG: &str = "image/png";
 const SVG: &str = "image/svg+xml";
 
-const LOGO_32_PNG: &[u8] = include_bytes!("../assets/icons/logo-32.png");
-const LOGO_64_PNG: &[u8] = include_bytes!("../assets/icons/logo-64.png");
-const SHIP_MARK_32_PNG: &[u8] = include_bytes!("../assets/icons/ship-mark-32.png");
-const SHIP_MARK_64_PNG: &[u8] = include_bytes!("../assets/icons/ship-mark-64.png");
 const SHIP_MARK_SVG: &[u8] = include_bytes!("../assets/icons/ship-mark.svg");
+const SHIP_MARK_SMALL_SVG: &[u8] = include_bytes!("../assets/icons/ship-mark-small.svg");
 const QL_WIKIPEDIA_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/wikipedia.svg");
 const QL_GITHUB_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/github.svg");
 const QL_YOUTUBE_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/youtube.svg");
@@ -264,11 +265,8 @@ const QL_HACKERNEWS_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/hack
 
 fn static_asset(path: &str) -> Option<(&'static [u8], &'static str, bool)> {
     match path {
-        "/assets/logo-32.png" | "/logo-32.png" => Some((LOGO_32_PNG, PNG, false)),
-        "/assets/logo-64.png" | "/logo-64.png" => Some((LOGO_64_PNG, PNG, false)),
-        "/assets/ship-mark-32.png" | "/ship-mark-32.png" => Some((SHIP_MARK_32_PNG, PNG, false)),
-        "/assets/ship-mark-64.png" | "/ship-mark-64.png" => Some((SHIP_MARK_64_PNG, PNG, false)),
         "/assets/ship-mark.svg" | "/ship-mark.svg" => Some((SHIP_MARK_SVG, SVG, true)),
+        "/assets/ship-mark-small.svg" => Some((SHIP_MARK_SMALL_SVG, SVG, true)),
         "/assets/ql/wikipedia.svg" | "/ql/wikipedia.svg" => Some((QL_WIKIPEDIA_SVG, SVG, true)),
         "/assets/ql/github.svg" | "/ql/github.svg" => Some((QL_GITHUB_SVG, SVG, true)),
         "/assets/ql/youtube.svg" | "/ql/youtube.svg" => Some((QL_YOUTUBE_SVG, SVG, true)),
@@ -318,22 +316,24 @@ const FAVICON_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbo
 /// host (including unknown ones, so the "not found" page can be translated).
 fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'static, str>, &'static str)> {
     let path = path.split(['?', '#']).next().unwrap_or("/");
+    if path == "/i18n.js" {
+        return Some((Cow::Borrowed(i18n::script_for_page(lang, page)), JS));
+    }
     let shared = match path {
-        "/shared/pages.css" => Some((Cow::Borrowed(PAGES_CSS), CSS)),
-        "/shared/notfound.js" => Some((Cow::Borrowed(NOT_FOUND_JS), JS)),
-        "/shared/tokens.css" => Some((Cow::Borrowed(TOKENS_CSS), CSS)),
-        "/shared/motion.css" => Some((Cow::Borrowed(MOTION_CSS), CSS)),
-        "/shared/common.js" => Some((Cow::Borrowed(COMMON_JS), JS)),
-        "/shared/shortcuts.js" => Some((Cow::Borrowed(SHORTCUTS_JS), JS)),
-        "/shared/lists.js" => Some((Cow::Borrowed(LISTS_JS), JS)),
-        "/i18n.js" => Some((Cow::Borrowed(i18n::script_for_page(lang, page)), JS)),
+        "/shared/pages.css" => Some((PAGES_CSS, CSS)),
+        "/shared/notfound.js" => Some((NOT_FOUND_JS, JS)),
+        "/shared/tokens.css" => Some((TOKENS_CSS, CSS)),
+        "/shared/motion.css" => Some((MOTION_CSS, CSS)),
+        "/shared/common.js" => Some((COMMON_JS, JS)),
+        "/shared/shortcuts.js" => Some((SHORTCUTS_JS, JS)),
+        "/shared/lists.js" => Some((LISTS_JS, JS)),
         _ => None,
     };
-    if shared.is_some() {
-        return shared;
+    if let Some((file, mime)) = shared {
+        return Some((file.text(), mime));
     }
     let page = page?;
-    let found: Option<(&'static str, &'static str)> = match (page, path) {
+    let found = match (page, path) {
         (InternalPage::Chrome, "/" | "/index.html") => Some((CHROME_HTML, HTML)),
         (InternalPage::Chrome, "/styles.css") => Some((CHROME_CSS, CSS)),
         (InternalPage::Chrome, "/app.js") => Some((CHROME_JS, JS)),
@@ -342,6 +342,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Overlay, "/overlay.css") => Some((OVERLAY_CSS, CSS)),
         (InternalPage::Overlay, "/overlay.js") => Some((OVERLAY_JS, JS)),
         (InternalPage::Settings, "/" | "/index.html") => Some((SETTINGS_HTML, HTML)),
+        (InternalPage::Settings, "/settings.css") => Some((SETTINGS_CSS, CSS)),
         (InternalPage::Settings, "/settings.js") => Some((SETTINGS_JS, JS)),
         (InternalPage::History, "/" | "/index.html") => Some((HISTORY_HTML, HTML)),
         (InternalPage::History, "/history.js") => Some((HISTORY_JS, JS)),
@@ -354,6 +355,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::HttpsWarning, "/" | "/index.html") => Some((HTTPS_WARNING_HTML, HTML)),
         (InternalPage::HttpsWarning, "/https-warning.js") => Some((HTTPS_WARNING_JS, JS)),
         (InternalPage::Welcome, "/" | "/index.html") => Some((WELCOME_HTML, HTML)),
+        (InternalPage::Welcome, "/welcome.css") => Some((WELCOME_CSS, CSS)),
         (InternalPage::Welcome, "/welcome.js") => Some((WELCOME_JS, JS)),
         (InternalPage::Passwords, "/" | "/index.html") => Some((PASSWORDS_HTML, HTML)),
         (InternalPage::Passwords, "/passwords.js") => Some((PASSWORDS_JS, JS)),
@@ -361,10 +363,11 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Error, "/error.css") => Some((ERROR_CSS, CSS)),
         (InternalPage::Error, "/error.js") => Some((ERROR_JS, JS)),
         (InternalPage::Stats, "/" | "/index.html") => Some((STATS_HTML, HTML)),
+        (InternalPage::Stats, "/stats.css") => Some((STATS_CSS, CSS)),
         (InternalPage::Stats, "/stats.js") => Some((STATS_JS, JS)),
         _ => None,
     };
-    found.map(|(body, mime)| (Cow::Borrowed(body), mime))
+    found.map(|(file, mime)| (file.text(), mime))
 }
 
 fn respond(status: StatusCode, mime: &str, body: Cow<'static, str>) -> Response<Cow<'static, [u8]>> {
@@ -392,7 +395,7 @@ fn respond(status: StatusCode, mime: &str, body: Cow<'static, str>) -> Response<
 pub fn handle(request: &Request<Vec<u8>>, lang: &str) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri().to_string();
     let Some((host, path)) = split_internal(&uri) else {
-        return respond(StatusCode::BAD_REQUEST, HTML, Cow::Borrowed(NOT_FOUND_HTML));
+        return respond(StatusCode::BAD_REQUEST, HTML, NOT_FOUND_HTML.text());
     };
     let clean_path = path.split(['?', '#']).next().unwrap_or("/");
     if host == ASSETS_HOST {
@@ -408,7 +411,7 @@ pub fn handle(request: &Request<Vec<u8>>, lang: &str) -> Response<Cow<'static, [
     }
     match asset(InternalPage::from_host(&host), &path, lang) {
         Some((body, mime)) => respond(StatusCode::OK, mime, body),
-        None => respond(StatusCode::NOT_FOUND, HTML, Cow::Borrowed(NOT_FOUND_HTML)),
+        None => respond(StatusCode::NOT_FOUND, HTML, NOT_FOUND_HTML.text()),
     }
 }
 
@@ -522,28 +525,18 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], CSS);
         assert_eq!(get(&load_url_for("settings", "/error.css")).status(), StatusCode::NOT_FOUND);
+        for page in ["settings", "stats", "welcome"] {
+            let res = get(&load_url_for(page, &format!("/{page}.css")));
+            assert_eq!(res.status(), StatusCode::OK, "{page}.css");
+            assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/css"));
+        }
+        assert_eq!(get(&load_url_for("about", "/settings.css")).status(), StatusCode::NOT_FOUND);
         let res = get(&load_url_for("about", "/i18n.js"));
         assert!(String::from_utf8_lossy(res.body()).contains("MB_I18N"));
         // Chrome assets are not reachable from a tab page host and vice versa.
         assert_eq!(get(&load_url_for("settings", "/app.js")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("chrome", "/settings.js")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("history", "/overlay.js")).status(), StatusCode::NOT_FOUND);
-        // Embedded brand icons are served immutably via both assets host and /assets/*.
-        for url in [
-            load_url_for(ASSETS_HOST, "/logo-32.png"),
-            load_url_for("about", "/assets/logo-64.png"),
-            load_url_for(ASSETS_HOST, "/ship-mark-32.png"),
-            load_url_for("chrome", "/assets/ship-mark-32.png"),
-            load_url_for(ASSETS_HOST, "/ship-mark-64.png"),
-            load_url_for("about", "/assets/ship-mark-64.png"),
-        ] {
-            let res = get(&url);
-            assert_eq!(res.status(), StatusCode::OK, "{url}");
-            assert_eq!(res.headers()[header::CONTENT_TYPE], PNG);
-            assert_eq!(res.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
-            assert_eq!(res.headers()["X-Content-Type-Options"], "nosniff");
-            assert!(!res.body().is_empty());
-        }
         // Embedded quick-link SVGs are served immutably with sandboxed CSP.
         for url in [
             load_url_for(ASSETS_HOST, "/ql/wikipedia.svg"),
@@ -565,6 +558,7 @@ mod tests {
             load_url_for(ASSETS_HOST, "/ship-mark.svg"),
             load_url_for("chrome", "/assets/ship-mark.svg"),
             load_url_for("about", "/assets/ship-mark.svg"),
+            load_url_for("settings", "/assets/ship-mark-small.svg"),
             load_url_for("chrome", "/ship-mark.svg"),
         ] {
             let res = get(&url);
@@ -576,7 +570,7 @@ mod tests {
             assert!(String::from_utf8_lossy(res.body()).contains("<svg"));
         }
         assert_eq!(get(&load_url_for(ASSETS_HOST, "/nope.png")).status(), StatusCode::NOT_FOUND);
-        assert!(!loads_in_internal_view(&s("://assets/logo-32.png")));
+        assert!(!loads_in_internal_view(&s("://assets/ship-mark.svg")));
         // The New Tab page is drawn by the top bar: nothing to load in a tab.
         assert_eq!(get(&load_url_for("newtab", "/")).status(), StatusCode::NOT_FOUND);
         assert_eq!(get(&load_url_for("nope", "/")).status(), StatusCode::NOT_FOUND);
@@ -618,6 +612,7 @@ mod tests {
             ("pages/stats.html", STATS_HTML),
             ("pages/stats.js", STATS_JS),
         ] {
+            let body = body.text();
             assert!(!body.contains(crate::branding::APP_NAME), "{name} hardcodes the product name");
             assert!(!body.contains(&s("://")), "{name} hardcodes the internal scheme");
         }
@@ -653,6 +648,7 @@ mod tests {
             ERROR_HTML,
             STATS_HTML,
         ] {
+            let body = body.text();
             for (i, _) in body.match_indices("<script") {
                 let tag_end = body[i..].find('>').unwrap() + i;
                 assert!(body[i..tag_end].contains("src="), "inline <script> would be blocked by the CSP");

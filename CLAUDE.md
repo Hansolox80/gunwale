@@ -28,6 +28,7 @@ src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
   lib.rs           module list (everything is testable as a library)
   autofill.rs      autofill preferences, strict origin matching (no HTTPS->HTTP downgrade), smart login/signup form detector
+  assets.rs        embedded UI files: deflated by build.rs, inflated when served (nothing kept in memory)
   branding.rs      ONLY place with product name / scheme / IDs / GitHub repo
   app/             Browser: central state + command dispatch
     mod.rs         IPC, events, zero-idle-CPU timers, tab/webview/split lifecycle, HTTPS-Only, error recovery, login popups, stats recorder
@@ -39,16 +40,17 @@ src/
   energy.rs        Energy Saver policy (battery vs desktop detection, sleep cap, UI motion suppression)
   preload.rs       opt-in privacy-respecting preconnect / single-slot prefetch (off by default, blocked in Private/Energy/AdBlock)
   startup.rs       startup URL sanitization & cross-platform OS autostart (Win32 Run + StartupApproved check, `--autostart`, Linux .desktop, macOS LaunchAgent)
-  stats.rs         100% local SQLite v4 statistics engine (debounced recorder, zero Private Mode tracking, live Rust RAM reader)
+  stats.rs         100% local SQLite v4 statistics engine (local days and hours, debounced recorder, zero Private Mode tracking, live Rust RAM reader)
   tabs.rs          tab model: order, pinning, sleeping, closed stack, unified history, Tab Groups + drag-and-drop, MRU Ctrl+Tab, Split View, Tab Search
   uninstaller.rs   in-app uninstaller (NSIS `/REMOVE_DATA=1|0` or detached portable/Unix cleanup helper)
   vault.rs         lazy AES-256-GCM local encrypted vault (Win32 DPAPI / Unix 0600 key, SQLite, CSV import/export, zero-disk Private guard)
   memory.rs        Memory Saver decisions (which tabs sleep, when; audio never sleeps)
   navigation.rs    omnibox: URL vs search, normalisation, security indicator
   webview.rs       frameless window (native icon + hooks) + web views (wry): layout, sidebar insets, white web canvas, MoveFocus, DevTools, live locale
+  public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned locale loading (`en`, `pt-BR`), live locale metadata, 100% key-parity tests (1,074 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,082 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
@@ -61,6 +63,8 @@ src/
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
   platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView)
+build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
+.cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)
 packaging/         Windows NSIS (`/REMOVE_DATA=1|0`) + portable zip, Linux .desktop/.deb/AppImage, macOS .app/.dmg
 .github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds)
@@ -68,8 +72,8 @@ ui/
   locales/         en.json + pt-BR.json (100% key parity)
   shared/          tokens.css (10 themes + custom + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, shortcuts.js
   chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), redesigned Tab Groups with drag-and-drop, Split View, window controls (`− □ ×`), clean NTP + hover-reveal drawer
-  overlay/         shared child view for popovers (368px Downloads popover w/ caret, search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
-  pages/           settings (11 sections + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open-canvas + error.css + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
+  overlay/         shared child view for popovers (368px Downloads popover w/ search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
+  pages/           pages.css (shared) + settings.css / stats.css / welcome.css / error.css (page-only); settings (11 sections + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open canvas + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
 ```
 
 ### Window model
@@ -126,10 +130,10 @@ ui/
   switching via `MB.setLocale()` without restarting. Never hard-code
   user-visible text in HTML/JS/Rust; add a key to all locales instead.
 - **Tone:** clear, familiar browser terms (Hardware Acceleration, Memory Saver,
-  Sleep Inactive Tabs, Ad & Tracker Blocker, Default Search Engine, Compact
-  Mode, Clear Cache & Cookies). No engineering jargon in the UI (no allocator
+  Sleep inactive tabs, Ad and tracker blocker, Default search engine, Compact
+  mode, Clear browsing data). Sentence case; only feature names keep capitals. No engineering jargon in the UI (no allocator
   names, engine flags, "IPC", "heap", unexplained acronyms).
-- **Design:** use the tokens in `ui/shared/tokens.css`. Transitions are short
+- **Design:** follow `design.md` (update it with the code). Use the tokens in `ui/shared/tokens.css`. Transitions are short
   (`120ms ease`) and only on `opacity`, `background-color`, `border-color`
   (plus `transform` for the progress bar/switch knob). No `backdrop-filter`
   blur, no heavy shadows, no web fonts.
@@ -140,6 +144,19 @@ ui/
   must deserialize (`#[serde(default)]`); repair values in `Config::sanitize`.
 - **Keep logic pure.** Decision logic (tabs, memory, navigation, ipc, protocol,
   config) must not depend on `wry` types so it stays unit-testable.
+
+## Git, commits and releases (standing rule from the maintainer)
+
+- Work on `main`. Never create a separate branch and never open a pull request.
+- `git commit`, `git push`, tags and releases happen **only after the maintainer
+  authorises them explicitly**. Finish, test, report, then wait.
+- Never `git add -A`. Add files by name, and never touch or include `website/`,
+  `benchmarks/capture_ui.ps1`, `benchmarks/capture_v10b2.ps1`, downloads used in
+  tests, logs or scratch files.
+- After authorisation: push to `main`, wait for `ci.yml` to be green on the 3
+  systems (stop there if it fails), create the annotated SemVer tag, wait for
+  `release.yml`, check every file, and give the release the same title and
+  description format as the previous ones (pre-release for Open Sea).
 
 ## Commands
 
@@ -197,13 +214,13 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 
 ## Phase 3 notes
 
-- **Zero-idle-CPU event loop & aggressive performance.** `Browser::tick()` returns `Option<Instant>`: when no background awake tabs, pending sleeps, idle overlays, dirty sessions, or scheduled checks exist, `main.rs` sleeps in `ControlFlow::Wait` (0 wakeups, 0.0% Rust CPU). SQLite uses `temp_store=FILE`, `cache_size=-256`, `mmap_size=0`, `PRAGMA shrink_memory`, v4 schema (`stats_daily`, `stats_domains`, `stats_counters`), v2 indexes (`downloads_state`, `favicons_fetched_at`), and batched favicon lookups (no N+1). Chrome/Overlay JS memoizes appearance updates, caches per-tab DOM refs, batches title-fade layout reads before writes, debounces omnibox suggestions, and patches Shield/Downloads popovers in place.
+- **Zero-idle-CPU event loop & aggressive performance.** `Browser::tick()` returns `Option<Instant>`: when no background awake tabs, pending sleeps, idle overlays, dirty sessions, or scheduled checks exist, `main.rs` sleeps in `ControlFlow::Wait` (0 wakeups, 0.0% Rust CPU). SQLite uses `temp_store=FILE`, `cache_size=-256`, `mmap_size=0`, `PRAGMA shrink_memory`, v4 schema (`stats_daily`, `stats_domains`, `stats_counters`), v2 indexes (`downloads_state`, `favicons_fetched_at`), and batched favicon lookups (no N+1). Chrome/Overlay JS memoizes appearance updates, caches per-tab DOM refs, debounces omnibox suggestions, and patches Shield/Downloads popovers in place.
 - **Background tab throttling.** Hidden non-audio tabs immediately drop to `MemoryUsageLevel::Low` + `ICoreWebView2_3::TrySuspend` on Windows (and `Resume()` instantaneously on focus).
 - **Linux cold-start fix & macOS content blocking.** Linux defers `UserContentFilterStore` loading until the first web tab with adblock enabled, offloads `content_blocker_json` conversion to a disposable background thread, and uses `HardwareAccelerationPolicy::OnDemand`. macOS now wires native `WKContentRuleListStore` + `WKUserContentController` via `objc2-web-kit` (`CONTENT_BLOCKING = true`).
 - **Lightweight Privacy Suite (`src/privacy.rs`).** Profiles (`Standard`, `Strict`, `Custom`), per-site exceptions in the Shield popover, URL tracking-parameter stripping, HTTPS-Only Mode with `gunwale://https-warning` interstitial, native GPC/DNT/strict-Referer headers and permission guard (Windows/Linux), and dynamically compiled JS protection scripts (Canvas/Audio/Hardware/WebGL/WebGPU/WebRTC/Sensors/Beacons/Clipboard) injecting **zero bytes** when disabled.
 - **Isolated Private Browsing (`src/private_mode.rs`).** `Ctrl+Shift+N`, toolbar button, or `--private` launches an in-process Private Window with an ephemeral `PrivateProfile` directory + `.with_incognito(true)`, `StorageHandle::disconnected()`, `StoragePolicy::Ephemeral` (zero writes to `storage.sqlite3` or `session.json`), hardened privacy defaults, async cleanup after `WebContext` drop, and startup orphan cleanup.
 - **Migration, Double-Confirmed Deletion, Updater & Userscripts.** Multi-browser auto-detect (Chrome, Edge, Brave, Opera/GX, Vivaldi, Chromium, Firefox, LibreWolf, Waterfox, Zen) with safe temp-copy read-only SQLite reads; Netscape HTML & portable JSON import/export; 2-step confirmation modals for Clear Browsing Data (with time range), Delete All Bookmarks (`DELETE`), Reset Settings (`RESET`), and Factory Reset (`RESET`); ETag/`304` 24h-throttled GitHub Releases update checker (15s deferred, no daemon); zero-overhead per-site Custom CSS & isolated JS manager (`src/userscripts.rs`) with zero IPC access.
-- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,074 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
+- **Themes, i18n, Icons, Packaging & CI.** 10 curated themes + Custom Theme Studio syncing native OS window chrome (DWM/GTK/NSAppearance); full `pt-BR` translation with live switching (1,082 keys, 100% parity); minimalist dark icons in `assets/icons/` embedded via `build.rs` + `tao::window::Icon`; Windows MUI2 NSIS (EN/PT-BR, CurrentUser/AllUsers, safe uninstaller) + portable zip, Linux `.desktop`/`.deb`/AppImage (MIME + hicolor icons), macOS `.app`/`.dmg` recipes in `packaging/`; CI & release workflows in `.github/workflows/`.
 
 ## v1.0.0-beta.2 notes
 
@@ -213,10 +230,19 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Deep customization & clean New Tab.** 10 curated palettes + Custom Theme Studio (WCAG contrast indicator, import/export/reset JSON), border intensity, `standard`/`compact`/`sidebarLeft`/`sidebarRight` (`Ctrl+B`, collapsible, resizable, zero extra WebView), tab style/width/close-button modes, omnibox style/align, bookmarks bar modes (`always`/`newTab`/`never`), modular toolbar toggles, UI font/scale/default zoom/motion, tab/startup behaviors, and a clean New Tab (Memory Saver pill removed) with a live customization drawer (solid, 4 ambient gradients, downscaled local wallpaper + dim, clock 12/24h, greeting, search toggle, links 4/6/8 + shape + drag-reorder, local notes in `notes.txt`).
 - **Onboarding & Migration v3 (`storage.rs` schema v3).** First launch opens the 5-step `gunwale://welcome` wizard (`onboardingCompleted: false`). `storage.rs` v3 adds `bookmark_folders`, `import_batches`, `folder_id`, and `import_batch_id` (lossless v2→v3 migration) powering full folder hierarchies in `gunwale://bookmarks` and one-click Undo. `migration.rs` detects multi-profile Chromium (`Local State`/`Preferences`, including Arc on Windows) and Gecko (`profiles.ini`), scans preview counts, imports folders, filtered history (`days30`/`days90`/`all`), `Top Sites`, and `Web Data` search engines with `Skip`/`Merge`, progress updates, favicon pre-warming, and drag-and-drop Netscape HTML/JSON.
 - **UI/UX Polish, Motion System, Updater Fix & Full Settings Expansion.** Added compositor-only `ui/shared/motion.css` (`transform`/`opacity`, `0%` GPU idle, auto-disabled under Reduced Motion & Energy Saver), unified sans-serif typography, precision custom sliders/switches, wallpaper vignette contrast, hover-reveal New Tab customize trigger + context menu + 332px drawer with Quick Presets; fixed GitHub Releases updater `404` on pre-release-only repos via `/releases?per_page=10` fallback + Stable/Beta channel selector + human error classification; added `energy.rs` (OS battery/AC detection), `preload.rs` (opt-in off-by-default preconnect / single-slot prefetch), `startup.rs` (OS autostart), `vault.rs` + `autofill.rs` (lazy AES-256-GCM local vault with DPAPI/0600 key & CSV import/export + `gunwale://passwords`), Tab Groups, MRU `Ctrl+Tab`, Split View (reusing existing WebViews), Tab Search (`Ctrl+Shift+A`), Tab Hover Card, 11-section Settings, and 100% `en`/`pt-BR` locale key parity.
-- **Visual Precision & Deep Optimization Pass.** Upgraded Default Dark surfaces (`#0e1116` chrome, `#0b0e13` page + static `--bg-ambient-glow`, `#13171f` cards, `#1b2029` elevated), transparent white ship mark (`/assets/ship-mark.svg` via CSS mask `.ship-mark`, auto-inverted in light themes), preloaded default Quick Link SVGs (`/assets/ql/*.svg`) + zero-network cached favicon lookup for user shortcuts, inline SVG language flags in Welcome, pure-CSS mini-browser theme previews in Settings, interactive `Memory Saver` toggle + update check in About; partitioned `/i18n.js` by `InternalPage` (`OnceLock` cached, Chrome payload < 7 KB), lazy-mounted hidden New Tab DOM subtrees, added compile-time CSS/HTML/JSON minification in `build.rs`, zero-allocation `AdBlock` hot path (`http_host_slice` + stack `same_site` + fast-path first-party skip), periodic `shrink_to_fit` on per-tab collections, SQLite `cache_size=-256` + clean-shutdown WAL checkpoint/optimize, background orphan profile cleanup, and `opt-level = "s"` + `lto = "fat"` release builds.
+- **Visual Precision & Deep Optimization Pass.** Upgraded Default Dark surfaces (`#0e1116` chrome, `#0b0e13` page, `#13171f` cards, `#1b2029` elevated), transparent white ship mark (`/assets/ship-mark.svg` via CSS mask `.ship-mark`, auto-inverted in light themes), preloaded default Quick Link SVGs (`/assets/ql/*.svg`) + zero-network cached favicon lookup for user shortcuts, inline SVG language flags in Welcome, pure-CSS mini-browser theme previews in Settings, interactive `Memory Saver` toggle + update check in About; partitioned `/i18n.js` by `InternalPage` (`OnceLock` cached, Chrome payload < 7 KB), lazy-mounted hidden New Tab DOM subtrees, added compile-time CSS/HTML/JSON minification in `build.rs`, zero-allocation `AdBlock` hot path (`http_host_slice` + stack `same_site` + fast-path first-party skip), periodic `shrink_to_fit` on per-tab collections, SQLite `cache_size=-256` + clean-shutdown WAL checkpoint/optimize, background orphan profile cleanup, and `lto = "fat"` release builds (`opt-level`: see the finish pass below).
 - **`1.0-b2` Final UI & IPC Invariants.**
-  - **Open-canvas native error page (`ui/pages/error.css`, `gunwale://error`):** no card box; `64px` vector icon, bold host subtitle, tips + expandable proxy/DNS panel, split `Retry` / `Run diagnostics` row, plain `11.5px` error code, and on-demand Rust network/DNS/TCP diagnostics (`DiagnosticsReady` / `runDiagnostics`).
-  - **Native Downloads popover (`368px`, `src/app/overlay.rs`):** caret aligned via `--caret-right`, active toolbar button highlight, vector `.ship-mark.dl-logo` + 4 header icons, inline search/more menu, double-click `"Open when done"` toast + inline pill, IPC commands `ToggleOpenWhenDone`, `RetryDownload`, `OpenDownloadsFolder`, and `PauseAllDownloads` (`Capability::Overlay` and `Capability::Downloads`).
+  - **Open-canvas native error page (`ui/pages/error.css`, `gunwale://error`):** no card box; line icon, title, one sentence with the host in bold, tips with the proxy/DNS steps, `Try again` + `Check the connection` side by side, plain error code, and on-demand Rust network/DNS/TCP diagnostics (`DiagnosticsReady` / `runDiagnostics`).
+  - **Native Downloads popover (`368px`, `src/app/overlay.rs`):** accent mark aligned with its button via `--caret-right`, active toolbar button highlight, vector `.ship-mark.dl-logo` + 4 header icons, inline search/more menu, double-click `"Open when done"` with a check line on the row, IPC commands `ToggleOpenWhenDone`, `RetryDownload`, `OpenDownloadsFolder`, and `PauseAllDownloads` (`Capability::Overlay` and `Capability::Downloads`).
   - **Toolbar right-click hide/restore & `ToolbarButtons.stats`:** `ToolbarContextMenu` is `Capability::Chrome`-only (`button: Option<String>`, `x`, `y`); optional icons including `stats` can be toggled right from the toolbar or Settings.
   - **Clean default New Tab & 2-column Live Mini-Preview:** `NewTabPrefs::default()` sets `hide_customize_trigger: true`; `Settings → New Tab page` hosts the sticky `16:10` live preview (`.ntp-settings-grid` / `.ntp-preview-stage`).
   - **Keyboard shortcuts (`ui/shared/shortcuts.js`):** Split View is `Ctrl+Alt+S` (`Cmd+Alt+S` on macOS); `F6` and `Ctrl+L` focus the address bar; `Ctrl+K` focuses the New Tab search box.
+- **Finish and size pass (`1.0-b2`).**
+  - **UI:** every screen was rewritten to `design.md` (flat surfaces, sentence case, no pills, glows, nested cards or caption labels). A full-window radial gradient costs about 10 MB in WebView2's GPU process, so page backgrounds stay flat; gradients are only the New Tab ones people pick.
+  - **Binary:** UI files and locales are minified and deflated at build time (`src/assets.rs`, `i18n::Packed`), the `adblock` crate is built without its embedded resolver (we use `public_suffix.rs`), SQLite is trimmed, and the release profile is `opt-level = "z"` with the matcher crates at `"s"`. Our own code on the ad-block hot path (`http_host_slice`, `same_site_hosts`, `public_suffix.rs`) must therefore be written as single passes over bytes: iterator chains are not inlined at `"z"` and cost 20% per request on Windows. Check with `cargo test --release --test adblock_bench -- --ignored --nocapture`. No packers.
+  - **Downloads on Linux:** WebKit downloads by default (one connection, no pause); our own engine runs on retry and "ask where to save". `wry` installs its own `decide-destination` handler, which writes to the current directory: `platform::linux` disconnects it. A `progress` callback that returns `false` cancels the engine's download. Offer Pause only when `can_pause` is set.
+  - **Load errors:** `tab_errors` has an entry exactly while the tab's view shows `gunwale://error`; `create_view` clears it. The destroyed view can still deliver events (with the failed address, the previous page's or none), so `on_page_load` ignores everything but the error page meanwhile. On Linux, cancelled loads and loads turned into downloads are not errors.
+  - **Private windows:** WebKit's network process can recreate the profile folder after the window closes, so `private_mode::cleanup_async` checks again for 5 s and `finish_cleanup()` runs before exit.
+  - **Split View:** the 6px bar between the pages is draggable in every layout (window events in Rust; `app.js` when the sidebar covers it).
+  - **Block counters:** the shield counts elements the cosmetic rules really matched (`page_scripts::cosmetic_hide`), never the number of rules; a failed load counts nothing and is not a visit.
+  - **Measuring:** wait at least 15 s after "Sleep now" before reading memory; the engine releases it slowly.

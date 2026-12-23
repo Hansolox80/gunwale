@@ -1,4 +1,4 @@
-// 5-step onboarding wizard. Calm, zero telemetry, live theme & locale updates.
+// First-run setup in 5 steps, with live theme and language changes.
 (function () {
   "use strict";
 
@@ -101,20 +101,6 @@
     blockThirdPartyCookies: true,
   };
 
-  var BROWSER_COLORS = {
-    chrome: 210,
-    edge: 196,
-    brave: 18,
-    firefox: 28,
-    zen: 260,
-    arc: 335,
-    opera: 0,
-    vivaldi: 352,
-    chromium: 215,
-    librewolf: 192,
-    waterfox: 205,
-  };
-
   function saveConfig() {
     if (!config) return;
     MB.send({ cmd: "saveConfig", config: config });
@@ -134,29 +120,26 @@
 
   function setStep(next) {
     step = Math.max(1, Math.min(TOTAL_STEPS, next));
-    for (var i = 1; i <= TOTAL_STEPS; i++) {
-      var sec = $("w-step-" + i);
-      var show = i === step;
-      sec.hidden = !show;
-      if (show) {
-        sec.classList.remove("mb-section-enter");
-        void sec.offsetWidth;
-        sec.classList.add("mb-section-enter");
-      }
-    }
-    document.querySelectorAll("[data-step-dot]").forEach(function (dot) {
-      var n = Number(dot.dataset.stepDot);
-      dot.classList.toggle("active", n === step);
-      dot.classList.toggle("done", n < step);
-    });
+    for (var i = 1; i <= TOTAL_STEPS; i++) $("w-step-" + i).hidden = i !== step;
+    $("welcome-scroll").scrollTop = 0;
+    renderSteps();
     $("welcome-skip").hidden = step === TOTAL_STEPS;
-    $("w-back").disabled = step === 1;
+    $("w-back").hidden = step === 1;
     $("w-next").hidden = step === TOTAL_STEPS;
     $("w-finish").hidden = step !== TOTAL_STEPS;
+    if (step === 4 && !browsersScanned) scanBrowsers();
+  }
 
-    if (step === 4 && !browsersScanned) {
-      scanBrowsers();
-    }
+  function renderSteps() {
+    $("welcome-dots").setAttribute("aria-label", MB.t("welcome.progress"));
+    document.querySelectorAll("[data-step-dot]").forEach(function (dot) {
+      var n = Number(dot.dataset.stepDot);
+      dot.classList.toggle("done", n < step);
+      if (n === step) dot.setAttribute("aria-current", "step");
+      else dot.removeAttribute("aria-current");
+      dot.title = MB.t("welcome.stepOf", { n: n, total: TOTAL_STEPS });
+      dot.setAttribute("aria-label", dot.title);
+    });
   }
 
   // ------------------------------------------------------------------
@@ -233,17 +216,17 @@
 
   function createCheckSvg() {
     var svg = svgEl("svg", {
-      class: "welcome-lang-check",
+      class: "choice-check",
       viewBox: "0 0 16 16",
-      width: 15,
-      height: 15,
+      width: 16,
+      height: 16,
       "aria-hidden": "true",
     });
     svg.appendChild(svgEl("path", {
-      d: "M3.2 8.4 6.4 11.6 12.8 4.8",
+      d: "M3.2 8.4 6.5 11.7 12.8 4.6",
       fill: "none",
       stroke: "currentColor",
-      "stroke-width": "2",
+      "stroke-width": "1.5",
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
     }));
@@ -258,16 +241,16 @@
       var btn = document.createElement("button");
       btn.type = "button";
       var on = item.code === current;
-      btn.className = "welcome-choice welcome-lang-card" + (on ? " selected" : "");
+      btn.className = "choice choice-lang" + (on ? " selected" : "");
       btn.setAttribute("role", "radio");
       btn.setAttribute("aria-checked", on ? "true" : "false");
 
       var main = document.createElement("span");
-      main.className = "welcome-lang-main";
+      main.className = "choice-lang-main";
       main.appendChild(createFlagSvg(item.code));
 
       var title = document.createElement("span");
-      title.className = "welcome-choice-title";
+      title.className = "choice-title";
       title.textContent = item.name;
       main.appendChild(title);
 
@@ -454,15 +437,10 @@
     renderPrivacyAndPerf();
     saveConfig();
   });
-  document.querySelectorAll("#w-adblock-tier .welcome-tier-card").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      if (!config || config.adblock.enabled === false) return;
-      var tier = btn.dataset.tier;
-      if (tier !== "compact" && tier !== "standard" && tier !== "full") return;
-      config.adblock.tier = tier;
-      renderPrivacyAndPerf();
-      saveConfig();
-    });
+  $("w-adblock-tier").addEventListener("change", function (e) {
+    if (!config) return;
+    config.adblock.tier = e.target.value;
+    saveConfig();
   });
   $("w-dl-accel").addEventListener("change", function (e) {
     if (!config) return;
@@ -484,7 +462,6 @@
 
   function renderEnergyOptions() {
     var sel = $("w-energy-mode");
-    if (!sel) return;
     var modes = (powerStatus && powerStatus.hasBattery)
       ? (Array.isArray(availableEnergyModes) && availableEnergyModes.length ? availableEnergyModes : ["off", "below20", "onBattery", "always"])
       : ["off", "always"];
@@ -511,16 +488,12 @@
     var adblockOn = config.adblock.enabled !== false;
     $("w-adblock").checked = adblockOn;
     var tier = config.adblock.tier || "standard";
-    var tierWrap = $("w-adblock-tier-wrap");
-    if (tierWrap) tierWrap.classList.toggle("disabled", !adblockOn);
-    document.querySelectorAll("#w-adblock-tier .welcome-tier-card").forEach(function (btn) {
-      var on = btn.dataset.tier === tier;
-      btn.classList.toggle("selected", on);
-      btn.setAttribute("aria-checked", on ? "true" : "false");
-      btn.disabled = !adblockOn;
+    $("w-adblock-tier-wrap").classList.toggle("is-disabled", !adblockOn);
+    document.querySelectorAll('input[name="w-tier"]').forEach(function (el) {
+      el.checked = el.value === tier;
+      el.disabled = !adblockOn;
     });
-    var dlAccel = $("w-dl-accel");
-    if (dlAccel) dlAccel.checked = !config.downloads || config.downloads.accelerated !== false;
+    $("w-dl-accel").checked = config.downloads.accelerated !== false;
     var sa = config.performance.memorySaver === false ? "never" : (config.performance.sleepAfter || "15m");
     $("w-sleep-after").value = sa === "10m" ? "15m" : sa;
   }
@@ -528,20 +501,6 @@
   // ------------------------------------------------------------------
   // Step 4: Browser Import
   // ------------------------------------------------------------------
-
-  function addStat(container, num, label) {
-    var box = document.createElement("div");
-    box.className = "preview-stat";
-    var v = document.createElement("span");
-    v.className = "preview-stat-num";
-    v.textContent = String(num != null ? num : 0);
-    var l = document.createElement("span");
-    l.className = "preview-stat-label";
-    l.textContent = label;
-    box.appendChild(v);
-    box.appendChild(l);
-    container.appendChild(box);
-  }
 
   function selectedBrowser() {
     for (var i = 0; i < detectedBrowsers.length; i++) {
@@ -566,33 +525,29 @@
     MB.send({ cmd: "previewBrowser", browserId: b.id, historyRange: "days90" });
   }
 
-  function renderPreview() {
-    var grid = $("w-preview-grid");
+  function setHint(key) {
     var hint = $("w-browsers-hint");
-    grid.textContent = "";
-    if (loadingPreview) {
-      grid.hidden = true;
-      hint.textContent = MB.t("settings.migration.previewLoading");
-      return;
-    }
-    if (!currentPreview) {
-      grid.hidden = true;
-      return;
-    }
-    grid.hidden = false;
-    hint.textContent = MB.t("settings.migration.previewSummary", {
-      bookmarks: currentPreview.bookmarksCount || 0,
-      folders: currentPreview.foldersCount || 0,
-      history: currentPreview.historyCount || 0,
-    });
-    addStat(grid, currentPreview.bookmarksCount || 0, MB.t("settings.migration.importBookmarks"));
-    addStat(grid, currentPreview.foldersCount || 0, MB.t("settings.migration.foldersAdded"));
-    addStat(grid, currentPreview.historyCount || 0, MB.t("settings.migration.importHistory"));
+    hint.hidden = !key;
+    hint.textContent = key ? MB.t(key) : "";
+  }
+
+  function number(n) {
+    return (n || 0).toLocaleString(MB.meta.language || "en");
+  }
+
+  function renderPreview() {
+    if (loadingPreview) setHint("settings.migration.previewLoading");
+    var p = currentPreview;
+    $("w-preview-grid").hidden = !p || loadingPreview;
+    if (!p || loadingPreview) return;
+    setHint(null);
+    $("w-count-bookmarks").textContent = number(p.bookmarksCount);
+    $("w-count-folders").textContent = number(p.foldersCount);
+    $("w-count-history").textContent = number(p.historyCount);
   }
 
   function renderBrowsers() {
     var cards = $("w-browser-cards");
-    var hint = $("w-browsers-hint");
     var scanBtn = $("w-scan-browsers");
     var importBtn = $("w-import-btn");
     cards.textContent = "";
@@ -601,14 +556,14 @@
       scanBtn.disabled = true;
       cards.hidden = true;
       importBtn.disabled = true;
-      hint.textContent = MB.t("settings.migration.detecting");
+      setHint("settings.migration.detecting");
       return;
     }
     scanBtn.disabled = false;
     if (!detectedBrowsers.length) {
       cards.hidden = true;
       importBtn.disabled = true;
-      hint.textContent = browsersScanned ? MB.t("settings.migration.noBrowsers") : "";
+      setHint(browsersScanned ? "settings.migration.noBrowsers" : null);
       return;
     }
     if (!selectedBrowser()) {
@@ -616,7 +571,7 @@
     }
     cards.hidden = false;
     importBtn.disabled = importing || !selectedBrowser();
-    if (!loadingPreview && !currentPreview) hint.textContent = "";
+    if (!loadingPreview) setHint(null);
 
     detectedBrowsers.forEach(function (b) {
       var card = document.createElement("button");
@@ -628,9 +583,6 @@
 
       var badge = document.createElement("span");
       badge.className = "browser-badge";
-      var hue = BROWSER_COLORS[(b.iconId || "").toLowerCase()];
-      if (typeof hue !== "number") hue = MB.hueFor(b.name || "B");
-      badge.style.setProperty("--hue", String(hue));
       badge.textContent = (b.name || "?").trim().charAt(0).toUpperCase();
 
       var meta = document.createElement("span");
@@ -667,7 +619,7 @@
     $("w-import-progress-label").textContent = MB.t("settings.migration.progressReading");
     $("w-import-progress-bar").style.transform = "scaleX(0.05)";
     MB.send({
-      cmd: "importFrom" + "BrowserV3",
+      cmd: "importFromBrowserV3",
       browserId: b.id,
       bookmarks: true,
       preserveFolders: true,
@@ -701,6 +653,7 @@
 
   function renderAllText() {
     document.title = MB.t("welcome.title");
+    renderSteps();
     renderLanguages();
     renderAppearance();
     renderPrivacyAndPerf();
@@ -757,15 +710,11 @@
         status.textContent = MB.t("settings.migration.importFailed", { error: msg.error || "" });
       } else {
         status.textContent = MB.t("settings.migration.importDone", {
-          bookmarks: msg.bookmarksImported != null ? msg.bookmarksImported : (msg.bookmarksAdded || 0),
-          history: msg.historyImported != null ? msg.historyImported : (msg.historyAdded || 0),
-          links: msg.quickLinksAdded || 0,
+          bookmarks: number(msg.bookmarksImported != null ? msg.bookmarksImported : msg.bookmarksAdded),
+          history: number(msg.historyImported != null ? msg.historyImported : msg.historyAdded),
+          links: number(msg.quickLinksAdded),
         });
       }
-      return;
-    }
-
-    if (msg.type === "latestImportBatch" || msg.type === "importUndone") {
       return;
     }
 

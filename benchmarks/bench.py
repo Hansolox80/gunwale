@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 PAGES = HERE / "pages"
 
 # Colours from ui/shared/tokens.css.
-BG_SURFACE = (0x16, 0x19, 0x1F)  # omnibox / New Tab search box fill
+BG_SURFACE = (0x14, 0x18, 0x20)  # omnibox / New Tab search box fill
 
 
 # ---------------------------------------------------------------------------

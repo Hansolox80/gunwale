@@ -19,10 +19,16 @@
       <nav id="page-nav" class="page-nav"></nav>
       <div class="list-title-row">
         <h1 data-i18n="downloads.title"></h1>
-        <button id="clear-list" class="btn ghost" type="button" data-i18n="downloads.clearList" hidden></button>
+        <div class="list-actions">
+          <button id="clear-list" class="btn ghost" type="button" data-i18n="downloads.clearList" hidden></button>
+        </div>
       </div>
+      <label class="list-search">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+        <input id="query" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="downloads.search">
+      </label>
     </header>
-    <section id="list" class="list" aria-live="polite"></section>
+    <section id="list" aria-live="polite"></section>
     <p id="empty" class="list-empty" hidden></p>
   </main>
 </body>

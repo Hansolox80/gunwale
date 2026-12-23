@@ -20,20 +20,24 @@
   --border-subtle: rgba(var(--border-rgb), 0.07);
   --border-strong: rgba(var(--border-rgb), 0.14);
 
-  /* Static atmospheric backdrop & hairline card elevation (0% idle GPU) */
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(30, 48, 78, 0.22) 0%, rgba(12, 15, 20, 0) 72%);
+  /* Elevation: a hairline plus one tight shadow. Backdrops are always solid, so
+     the compositor can draw them without rastering full-window tiles. */
   --shadow-panel: 0 0 0 1px var(--border-strong), 0 4px 10px rgba(0, 0, 0, 0.28);
-  --shadow-card: 0 16px 40px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.32);
 
   /* Text */
   --text-primary: #eef1f6;
-  --text-secondary: #8b94a5;
-  --text-tertiary: #60697a;
+  --text-secondary: #99a1b0;
+  --text-tertiary: #828a98;
 
   /* Accent (overridden from settings). --accent-rgb feeds translucent tints. */
   --accent: #5e8bff;
   --accent-rgb: 94, 139, 255;
   --accent-soft: rgba(var(--accent-rgb), 0.16);
+  /* common.js derives these three from the chosen accent and theme so every
+     accent keeps 4.5:1: text on surfaces, solid fills, and text on fills. */
+  --accent-text: #7a9fff;
+  --accent-fill: #4d72d1;
   --accent-contrast: #ffffff;
   --focus-ring: 0 0 0 2px rgba(var(--accent-rgb), 0.55);
 
@@ -41,6 +45,7 @@
   --warning: #e8b45a;
   --danger: #ff6b6b;
   --success: #4cc38a;
+  --danger-fill: #c93c3c;
 
   /* Tab group palette (dark themes) */
   --group-blue: #60a5fa;
@@ -75,12 +80,16 @@
   --radius-pill: 999px;
 
   /* Type */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --font-sans: "Segoe UI Variable Text", system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --text-xs: 11px;
   --text-sm: 12px;
   --text-md: 13px;
   --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --weight-medium: 500;
+  --weight-semibold: 600;
 
   /* Motion: short, cheap, only colour/opacity properties */
   --ease: 120ms ease;
@@ -90,30 +99,6 @@
 }
 
 /* Curated themes (100% CSS custom properties, 0 MB extra RAM) */
-:root[data-theme="default-dark"] {
-  color-scheme: dark;
-  --bg-chrome: #0e1116;
-  --bg-page: #0b0e13;
-  --bg-sidebar: #101318;
-  --bg-surface: #13171f;
-  --bg-input: #141820;
-  --bg-card-inset: #10141b;
-  --bg-elevated: #1b2029;
-  --bg-hover: #1c222d;
-  --bg-active: #242b38;
-  --border-rgb: 255, 255, 255;
-  --border-subtle: rgba(var(--border-rgb), 0.07);
-  --border-strong: rgba(var(--border-rgb), 0.14);
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(30, 48, 78, 0.22) 0%, rgba(12, 15, 20, 0) 72%);
-  --shadow-panel: 0 0 0 1px var(--border-strong), 0 4px 10px rgba(0, 0, 0, 0.28);
-  --shadow-card: 0 16px 40px rgba(0, 0, 0, 0.45);
-  --text-primary: #eef1f6;
-  --text-secondary: #8b94a5;
-  --text-tertiary: #60697a;
-  --warning: #e8b45a;
-  --danger: #ff6b6b;
-  --success: #4cc38a;
-}
 :root[data-theme="oled-black"] {
   color-scheme: dark;
   --bg-chrome: #000000;
@@ -125,12 +110,11 @@
   --bg-elevated: #13151a;
   --bg-hover: #17191f;
   --bg-active: #20232b;
-  --bg-ambient-glow: none;
   --border-subtle: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f2f4f8;
-  --text-secondary: #8e96a4;
-  --text-tertiary: #5d6472;
+  --text-secondary: #9098a6;
+  --text-tertiary: #7b818d;
 }
 
 :root[data-theme="graphite"] {
@@ -144,12 +128,11 @@
   --bg-elevated: #26292d;
   --bg-hover: #2a2d31;
   --bg-active: #34383d;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(255, 255, 255, 0.03) 0%, rgba(20, 21, 23, 0) 72%);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.15);
   --text-primary: #f0f1f3;
-  --text-secondary: #989da6;
-  --text-tertiary: #6a6f78;
+  --text-secondary: #a6aab2;
+  --text-tertiary: #8d9198;
 }
 
 :root[data-theme="midnight"] {
@@ -163,13 +146,12 @@
   --bg-elevated: #172136;
   --bg-hover: #1b253b;
   --bg-active: #24314c;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(44, 78, 140, 0.24) 0%, rgba(8, 13, 23, 0) 72%);
   --border-rgb: 180, 205, 255;
   --border-subtle: rgba(180, 205, 255, 0.09);
   --border-strong: rgba(180, 205, 255, 0.16);
   --text-primary: #edf2fc;
-  --text-secondary: #8c9bb8;
-  --text-tertiary: #5c6b87;
+  --text-secondary: #94a2bd;
+  --text-tertiary: #7f8ba3;
 }
 
 :root[data-theme="nord-dark"] {
@@ -183,15 +165,14 @@
   --bg-elevated: #353c4a;
   --bg-hover: #3b4252;
   --bg-active: #434c5e;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(136, 192, 208, 0.08) 0%, rgba(34, 39, 48, 0) 72%);
   --border-rgb: 216, 222, 233;
   --border-subtle: rgba(216, 222, 233, 0.09);
   --border-strong: rgba(216, 222, 233, 0.17);
   --text-primary: #eceff4;
-  --text-secondary: #a5b1c2;
-  --text-tertiary: #7b88a1;
+  --text-secondary: #bac4d1;
+  --text-tertiary: #9fa9bc;
   --warning: #ebcb8b;
-  --danger: #bf616a;
+  --danger: #d0979e;
   --success: #a3be8c;
 }
 
@@ -206,18 +187,17 @@
   --bg-elevated: #ffffff;
   --bg-hover: #e7eaf0;
   --bg-active: #dce1ea;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(94, 139, 255, 0.06) 0%, rgba(246, 247, 249, 0) 72%);
   --border-rgb: 15, 23, 42;
   --border-subtle: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.18);
   --shadow-panel: 0 0 0 1px var(--border-strong), 0 2px 8px rgba(15, 23, 42, 0.08);
-  --shadow-card: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.10);
   --text-primary: #14171f;
-  --text-secondary: #4e5665;
-  --text-tertiary: #767f90;
-  --warning: #b7791f;
-  --danger: #d63b3b;
-  --success: #1f8a58;
+  --text-secondary: #49515f;
+  --text-tertiary: #646c7c;
+  --warning: #93631f;
+  --danger: #c63839;
+  --success: #1e7c51;
   --accent-soft: rgba(var(--accent-rgb), 0.14);
   --private-chrome: #efecf8;
   --private-tint: #6c47d9;
@@ -251,13 +231,12 @@
   --bg-elevated: #252638;
   --bg-hover: #2a2b3d;
   --bg-active: #313244;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(180, 190, 254, 0.08) 0%, rgba(22, 22, 34, 0) 72%);
   --border-rgb: 205, 214, 244;
   --border-subtle: rgba(205, 214, 244, 0.08);
   --border-strong: rgba(205, 214, 244, 0.16);
   --text-primary: #cdd6f4;
   --text-secondary: #a6adc8;
-  --text-tertiary: #6c7086;
+  --text-tertiary: #898fa7;
   --warning: #f9e2af;
   --danger: #f38ba8;
   --success: #a6e3a1;
@@ -274,13 +253,12 @@
   --bg-elevated: #202333;
   --bg-hover: #24283b;
   --bg-active: #2f3549;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(122, 162, 247, 0.11) 0%, rgba(19, 20, 28, 0) 72%);
   --border-rgb: 192, 202, 245;
   --border-subtle: rgba(192, 202, 245, 0.08);
   --border-strong: rgba(192, 202, 245, 0.16);
   --text-primary: #c0caf5;
   --text-secondary: #9aa5ce;
-  --text-tertiary: #565f89;
+  --text-tertiary: #808ab4;
   --warning: #e0af68;
   --danger: #f7768e;
   --success: #9ece6a;
@@ -297,13 +275,12 @@
   --bg-elevated: #252236;
   --bg-hover: #26233a;
   --bg-active: #312e47;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(235, 188, 186, 0.08) 0%, rgba(22, 20, 32, 0) 72%);
   --border-rgb: 224, 222, 244;
   --border-subtle: rgba(224, 222, 244, 0.09);
   --border-strong: rgba(224, 222, 244, 0.17);
   --text-primary: #e0def4;
-  --text-secondary: #908caa;
-  --text-tertiary: #6e6a86;
+  --text-secondary: #a5a1bd;
+  --text-tertiary: #8e8aa5;
   --warning: #f6c177;
   --danger: #eb6f92;
   --success: #9ccfd8;
@@ -320,13 +297,12 @@
   --bg-elevated: #272320;
   --bg-hover: #2a2623;
   --bg-active: #35302c;
-  --bg-ambient-glow: radial-gradient(ellipse 68% 55% at 50% 42%, rgba(229, 181, 103, 0.07) 0%, rgba(20, 18, 17, 0) 72%);
   --border-rgb: 240, 234, 226;
   --border-subtle: rgba(240, 234, 226, 0.08);
   --border-strong: rgba(240, 234, 226, 0.16);
   --text-primary: #f0eae2;
-  --text-secondary: #a89f94;
-  --text-tertiary: #736b62;
+  --text-secondary: #aca499;
+  --text-tertiary: #948c83;
   --warning: #e5b567;
   --danger: #e06c75;
   --success: #84b887;
@@ -362,7 +338,7 @@
 
 /* UI font stacks (OS-installed only, zero web fonts) */
 :root[data-font="system"] {
-  --font-sans: system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --font-sans: "Segoe UI Variable Text", system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
 }
 
 :root[data-font="sans"] {
@@ -391,16 +367,6 @@
   --ease: 0ms;
 }
 
-:root[data-motion="reduced"] *,
-:root[data-motion="reduced"] *::before,
-:root[data-motion="reduced"] *::after,
-:root[data-energy-saver="true"] *,
-:root[data-energy-saver="true"] *::before,
-:root[data-energy-saver="true"] *::after {
-  transition: none !important;
-  animation: none !important;
-}
-
 /* UI scale tokens (safe for fixed chrome heights; pages may also opt into --ui-scale) */
 :root[data-ui-scale="90"] {
   --ui-scale: 0.9;
@@ -408,6 +374,8 @@
   --text-sm: 11px;
   --text-md: 12px;
   --text-lg: 13.5px;
+  --text-xl: 16px;
+  --text-2xl: 20px;
 }
 
 :root[data-ui-scale="95"] {
@@ -416,6 +384,8 @@
   --text-sm: 11.5px;
   --text-md: 12.5px;
   --text-lg: 14px;
+  --text-xl: 17px;
+  --text-2xl: 21px;
 }
 
 :root[data-ui-scale="100"] {
@@ -424,6 +394,8 @@
   --text-sm: 12px;
   --text-md: 13px;
   --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
 }
 
 :root[data-ui-scale="105"] {
@@ -432,6 +404,8 @@
   --text-sm: 12.5px;
   --text-md: 13.5px;
   --text-lg: 16px;
+  --text-xl: 19px;
+  --text-2xl: 23px;
 }
 
 :root[data-ui-scale="110"] {
@@ -440,6 +414,8 @@
   --text-sm: 13px;
   --text-md: 14.5px;
   --text-lg: 16.5px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
 }
 
 :root[data-corners="sharp"] {
@@ -475,7 +451,7 @@ body {
   font-size: var(--text-md);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
 }
 
 h1,
@@ -535,6 +511,12 @@ svg.icon {
   background-color: currentColor;
   -webkit-mask: url("/assets/ship-mark.svg") center / contain no-repeat;
   mask: url("/assets/ship-mark.svg") center / contain no-repeat;
+}
+
+/* Up to 24px the full drawing turns into a smudge: same ship, no inner lines. */
+.ship-mark.small {
+  -webkit-mask-image: url("/assets/ship-mark-small.svg");
+  mask-image: url("/assets/ship-mark-small.svg");
 }
 
 /* ---------- Shared Custom Form Controls ---------- */
@@ -641,7 +623,6 @@ input[type="checkbox"].switch {
   border-radius: 999px;
   background: var(--bg-active);
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
   cursor: pointer;
   transition: background-color var(--ease), border-color var(--ease);
 }
@@ -673,9 +654,8 @@ input[type="checkbox"].switch:active:not(:disabled)::after {
 }
 
 input[type="checkbox"].switch:checked {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: transparent;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 input[type="checkbox"].switch:checked::after {
@@ -706,11 +686,8 @@ input[type="checkbox"].switch:disabled {
 
 /* ---------- Refined Scrollbars ---------- */
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
-
+/* Not the standard properties: setting them turns these rules off, and WebKitGTK
+   then draws an expanding bar on top of the buttons at the right edge. */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

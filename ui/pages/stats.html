@@ -8,276 +8,143 @@
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
   <link rel="stylesheet" href="/shared/pages.css">
+  <link rel="stylesheet" href="/stats.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
+  <script src="/shared/lists.js"></script>
   <script src="/stats.js" defer></script>
 </head>
-<body class="stats-page">
-  <main class="stats-shell mb-section-enter">
+<body>
+  <main class="stats-shell">
     <header class="stats-header">
-      <div class="stats-header-brand">
-        <span class="stats-logo ship-mark" aria-hidden="true"></span>
-        <div class="stats-header-text">
-          <h1 data-i18n="stats.title"></h1>
-          <p class="stats-subtitle" data-i18n="stats.subtitle"></p>
-        </div>
+      <div>
+        <h1 data-i18n="stats.title"></h1>
+        <p class="stats-subtitle" data-i18n="stats.subtitle"></p>
       </div>
-
-      <div class="stats-header-controls">
-        <div class="segmented" id="stats-range-group" role="radiogroup">
-          <label><input type="radio" name="stats-range" value="today"><span data-i18n="stats.rangeToday"></span></label>
-          <label><input type="radio" name="stats-range" value="7d" checked><span data-i18n="stats.range7d"></span></label>
-          <label><input type="radio" name="stats-range" value="30d"><span data-i18n="stats.range30d"></span></label>
-          <label><input type="radio" name="stats-range" value="all"><span data-i18n="stats.rangeAll"></span></label>
-        </div>
-        <button type="button" class="btn ghost stats-reset-btn" id="stats-reset-btn">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3"/></svg>
-          <span data-i18n="stats.resetButton"></span>
-        </button>
+      <div class="segmented" id="stats-range-group" role="radiogroup">
+        <label><input type="radio" name="stats-range" value="today"><span data-i18n="stats.rangeToday"></span></label>
+        <label><input type="radio" name="stats-range" value="7d" checked><span data-i18n="stats.range7d"></span></label>
+        <label><input type="radio" name="stats-range" value="30d"><span data-i18n="stats.range30d"></span></label>
+        <label><input type="radio" name="stats-range" value="all"><span data-i18n="stats.rangeAll"></span></label>
       </div>
     </header>
 
-    <!-- Human summary banner -->
-    <section class="stats-summary-banner" aria-live="polite">
-      <span class="stats-summary-icon" aria-hidden="true">
-        <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.4 3.5 4.2v3.5c0 2.9 1.9 5 4.5 5.9 2.6-.9 4.5-3 4.5-5.9V4.2Z"/><path d="M6.1 8.1 7.4 9.4l2.7-2.8"/></svg>
-      </span>
-      <p id="stats-summary" class="stats-summary-text"></p>
-    </section>
+    <p class="stats-none" id="stats-none" data-i18n="stats.emptyPeriod" hidden></p>
 
-    <!-- 1. Hero KPIs -->
-    <section class="stats-kpi-grid" aria-live="polite">
-      <article class="stats-kpi-card">
-        <div class="stats-kpi-head">
-          <span class="stats-kpi-icon accent" aria-hidden="true">
-            <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.4 3.5 4.2v3.5c0 2.9 1.9 5 4.5 5.9 2.6-.9 4.5-3 4.5-5.9V4.2Z"/></svg>
-          </span>
-          <span class="stats-kpi-label" data-i18n="stats.kpiBlocked"></span>
+    <div id="stats-report" hidden>
+      <dl class="figures">
+        <div>
+          <dt data-i18n="stats.kpiBlocked"></dt>
+          <dd class="figure-value" id="kpi-blocked-val"></dd>
+          <dd class="figure-note" id="kpi-blocked-sub"></dd>
         </div>
-        <div class="stats-kpi-value" id="kpi-blocked-val">0</div>
-        <div class="stats-kpi-sub" id="kpi-blocked-sub"></div>
-      </article>
+        <div>
+          <dt data-i18n="stats.kpiMemory"></dt>
+          <dd class="figure-value" id="kpi-memory-val"></dd>
+          <dd class="figure-note" id="kpi-memory-sub"></dd>
+        </div>
+        <div>
+          <dt data-i18n="stats.kpiVisits"></dt>
+          <dd class="figure-value" id="kpi-visits-val"></dd>
+          <dd class="figure-note" id="kpi-visits-sub"></dd>
+        </div>
+        <div>
+          <dt data-i18n="stats.kpiDownloads"></dt>
+          <dd class="figure-value" id="kpi-downloads-val"></dd>
+          <dd class="figure-note" id="kpi-downloads-sub"></dd>
+        </div>
+      </dl>
 
-      <article class="stats-kpi-card">
-        <div class="stats-kpi-head">
-          <span class="stats-kpi-icon success" aria-hidden="true">
-            <svg class="icon" viewBox="0 0 16 16"><path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4Z"/></svg>
-          </span>
-          <span class="stats-kpi-label" data-i18n="stats.kpiMemory"></span>
+      <section class="report-section">
+        <h2 data-i18n="stats.dailyActivity"></h2>
+        <div class="report-cols" id="daily-chart" role="group" tabindex="0">
+        <figure class="daily" id="daily-visits">
+          <figcaption data-i18n="stats.pagesVisited"></figcaption>
+        </figure>
+        <figure class="daily" id="daily-blocked">
+          <figcaption data-i18n="stats.kpiBlocked"></figcaption>
+        </figure>
         </div>
-        <div class="stats-kpi-value" id="kpi-memory-val">0 MB</div>
-        <div class="stats-kpi-sub" id="kpi-memory-sub"></div>
-      </article>
+      </section>
 
-      <article class="stats-kpi-card">
-        <div class="stats-kpi-head">
-          <span class="stats-kpi-icon neutral" aria-hidden="true">
-            <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.6 8h10.8M8 2.5a8.5 8.5 0 0 1 0 11M8 2.5a8.5 8.5 0 0 0 0 11"/></svg>
-          </span>
-          <span class="stats-kpi-label" data-i18n="stats.kpiVisits"></span>
-        </div>
-        <div class="stats-kpi-value" id="kpi-visits-val">0</div>
-        <div class="stats-kpi-sub" id="kpi-visits-sub"></div>
-      </article>
-
-      <article class="stats-kpi-card">
-        <div class="stats-kpi-head">
-          <span class="stats-kpi-icon warning" aria-hidden="true">
-            <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v7.8M5 7.6 8 10.6l3-3M3 13h10"/></svg>
-          </span>
-          <span class="stats-kpi-label" data-i18n="stats.kpiDownloads"></span>
-        </div>
-        <div class="stats-kpi-value" id="kpi-downloads-val">0</div>
-        <div class="stats-kpi-sub" id="kpi-downloads-sub"></div>
-      </article>
-    </section>
-
-    <!-- 2. Privacy & AdBlock -->
-    <section class="card stats-card">
-      <div class="stats-card-head">
-        <div class="stats-card-title-row">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 3.5 4.2v3.5c0 2.9 1.9 5 4.5 5.9 2.6-.9 4.5-3 4.5-5.9V4.2Z"/></svg>
-          <h2 data-i18n="stats.privacyTitle"></h2>
-        </div>
-      </div>
-
-      <div class="stats-mini-grid">
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-ads">0</span>
-          <span class="stats-mini-label" data-i18n="stats.adsBlocked"></span>
-        </div>
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-trackers">0</span>
-          <span class="stats-mini-label" data-i18n="stats.trackersBlocked"></span>
-        </div>
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-cosmetic">0</span>
-          <span class="stats-mini-label" data-i18n="stats.cosmeticHidden"></span>
-        </div>
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-params">0</span>
-          <span class="stats-mini-label" data-i18n="stats.paramsStripped"></span>
-        </div>
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-https">0</span>
-          <span class="stats-mini-label" data-i18n="stats.httpsUpgrades"></span>
-        </div>
-        <div class="stats-mini-tile">
-          <span class="stats-mini-val" id="priv-data">0 B</span>
-          <span class="stats-mini-label" data-i18n="stats.dataSaved"></span>
-        </div>
-      </div>
-
-      <div class="stats-subblock">
-        <div class="stats-subhead">
-          <h3 data-i18n="stats.topBlocked"></h3>
-        </div>
-        <div class="stats-rank-list" id="top-blocked-list"></div>
-      </div>
-    </section>
-
-    <!-- 3. Browsing & Search -->
-    <section class="card stats-card">
-      <div class="stats-card-head">
-        <div class="stats-card-title-row">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V8.5M8 13V3.5M13 13V6M2 13h12"/></svg>
-          <h2 data-i18n="stats.browsingTitle"></h2>
-        </div>
-      </div>
-
-      <div class="stats-subblock stats-subblock-first">
-        <div class="stats-subhead">
-          <h3 data-i18n="stats.dailyActivity"></h3>
-          <div class="stats-chart-legend" aria-hidden="true">
-            <span class="stats-legend-item"><i class="stats-dot accent"></i><span data-i18n="stats.kpiVisits"></span></span>
-            <span class="stats-legend-item"><i class="stats-dot secondary"></i><span data-i18n="stats.kpiBlocked"></span></span>
-          </div>
-        </div>
-        <div class="stats-daily-wrap" id="daily-chart-wrap"></div>
-      </div>
-
-      <div class="stats-two-col">
-        <div class="stats-subblock">
-          <div class="stats-subhead">
+      <section class="report-section">
+        <h2 data-i18n="stats.browsingTitle"></h2>
+        <div class="report-cols">
+          <div>
             <h3 data-i18n="stats.topSites"></h3>
+            <ol class="rank" id="top-sites-list"></ol>
           </div>
-          <div class="stats-rank-list" id="top-sites-list"></div>
-        </div>
-
-        <div class="stats-right-col">
-          <div class="stats-subblock">
-            <div class="stats-subhead">
-              <h3 data-i18n="stats.timeOfDay"></h3>
-            </div>
-            <div class="stats-tod-list" id="tod-list"></div>
-          </div>
-
-          <div class="stats-subblock">
-            <div class="stats-subhead">
-              <h3 data-i18n="stats.searchBreakdown"></h3>
-              <span class="stats-pill" id="search-total-badge"></span>
-            </div>
-            <div class="stats-engine-list" id="search-engines-list"></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 4 & 5. Performance + Downloads -->
-    <div class="stats-bottom-grid">
-      <section class="card stats-card">
-        <div class="stats-card-head">
-          <div class="stats-card-title-row">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5h2.5l1.6-4 2.8 7 1.6-3H14"/></svg>
-            <h2 data-i18n="stats.perfTitle"></h2>
-          </div>
-        </div>
-
-        <div class="stats-metric-grid">
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-tabs-slept">0</span>
-            <span class="stats-mini-label" data-i18n="stats.tabsSlept"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-peak-tabs">0</span>
-            <span class="stats-mini-label" data-i18n="stats.peakTabs"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-tabs-opened">0</span>
-            <span class="stats-mini-label" data-i18n="stats.tabsOpened"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-rust-ram">–</span>
-            <span class="stats-mini-label" data-i18n="stats.liveRustRam"></span>
-            <span class="stats-mini-sub" id="perf-live-ratio"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-energy-time">0m</span>
-            <span class="stats-mini-label" data-i18n="stats.energyTime"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="perf-preload-hits">0</span>
-            <span class="stats-mini-label" data-i18n="stats.preloadHits"></span>
+          <div>
+            <h3 data-i18n="stats.timeOfDay"></h3>
+            <ul class="rank with-share" id="tod-list"></ul>
+            <h3 id="search-title"></h3>
+            <ul class="rank with-share" id="search-engines-list"></ul>
           </div>
         </div>
       </section>
 
-      <section class="card stats-card">
-        <div class="stats-card-head">
-          <div class="stats-card-title-row">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.8M5 7.6 8 10.6l3-3M3 13h10"/></svg>
-            <h2 data-i18n="stats.downloadsTitle"></h2>
+      <section class="report-section">
+        <h2 data-i18n="stats.privacyTitle"></h2>
+        <div class="report-cols">
+          <dl class="facts">
+            <div><dt data-i18n="stats.adsBlocked"></dt><dd id="priv-ads"></dd></div>
+            <div><dt data-i18n="stats.trackersBlocked"></dt><dd id="priv-trackers"></dd></div>
+            <div><dt data-i18n="stats.cosmeticHidden"></dt><dd id="priv-cosmetic"></dd></div>
+            <div><dt data-i18n="stats.paramsStripped"></dt><dd id="priv-params"></dd></div>
+            <div><dt data-i18n="stats.httpsUpgrades"></dt><dd id="priv-https"></dd></div>
+            <div><dt data-i18n="stats.dataSaved"></dt><dd id="priv-data"></dd></div>
+            <div><dt data-i18n="stats.timeSaved"></dt><dd id="priv-time"></dd></div>
+          </dl>
+          <div>
+            <h3 data-i18n="stats.topBlocked"></h3>
+            <ol class="rank" id="top-blocked-list"></ol>
           </div>
         </div>
+      </section>
 
-        <div class="stats-metric-grid">
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="dl-files">0</span>
-            <span class="stats-mini-label" data-i18n="stats.dlFiles"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="dl-volume">0 B</span>
-            <span class="stats-mini-label" data-i18n="stats.dlVolume"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="dl-avg-speed">–</span>
-            <span class="stats-mini-label" data-i18n="stats.dlAvgSpeed"></span>
-          </div>
-          <div class="stats-mini-tile">
-            <span class="stats-mini-val" id="dl-peak-speed">–</span>
-            <span class="stats-mini-label" data-i18n="stats.dlPeakSpeed"></span>
-          </div>
-          <div class="stats-mini-tile stats-mini-tile-wide">
-            <span class="stats-mini-val" id="dl-accelerated">0</span>
-            <span class="stats-mini-label" data-i18n="stats.dlAccelerated"></span>
-          </div>
-        </div>
-
-        <div class="stats-subblock">
-          <div class="stats-subhead">
+      <div class="report-cols report-section">
+        <section>
+          <h2 data-i18n="stats.perfTitle"></h2>
+          <dl class="facts">
+            <div><dt data-i18n="stats.tabsOpened"></dt><dd id="perf-tabs-opened"></dd></div>
+            <div><dt data-i18n="stats.tabsSlept"></dt><dd id="perf-tabs-slept"></dd></div>
+            <div><dt data-i18n="stats.peakTabs"></dt><dd id="perf-peak-tabs"></dd></div>
+            <div><dt data-i18n="stats.energyTime"></dt><dd id="perf-energy-time"></dd></div>
+            <div><dt data-i18n="stats.preloadHits"></dt><dd id="perf-preload-hits"></dd></div>
+            <div><dt data-i18n="stats.tabsNow"></dt><dd id="perf-live-ratio"></dd></div>
+            <div><dt data-i18n="stats.liveRustRam"></dt><dd id="perf-rust-ram"></dd></div>
+          </dl>
+        </section>
+        <section>
+          <h2 data-i18n="stats.downloadsTitle"></h2>
+          <dl class="facts">
+            <div><dt data-i18n="stats.dlFiles"></dt><dd id="dl-files"></dd></div>
+            <div><dt data-i18n="stats.dlVolume"></dt><dd id="dl-volume"></dd></div>
+            <div><dt data-i18n="stats.dlAvgSpeed"></dt><dd id="dl-avg-speed"></dd></div>
+            <div><dt data-i18n="stats.dlPeakSpeed"></dt><dd id="dl-peak-speed"></dd></div>
+            <div><dt data-i18n="stats.dlAccelerated"></dt><dd id="dl-accelerated"></dd></div>
+          </dl>
+          <div id="dl-types">
             <h3 data-i18n="stats.dlCategories"></h3>
+            <ul class="rank with-share" id="dl-cat-list"></ul>
           </div>
-          <div id="dl-cat-container"></div>
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
+
+    <footer class="stats-footer">
+      <p data-i18n="stats.footnote"></p>
+      <button type="button" class="btn danger" id="stats-reset-btn" data-i18n="stats.resetButton"></button>
+    </footer>
   </main>
 
-  <!-- Double-Confirmation Reset Modal -->
-  <div class="modal-backdrop" id="stats-reset-modal" hidden>
-    <div class="modal stats-modal" id="stats-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="stats-reset-title" aria-describedby="stats-reset-body">
-      <div class="stats-modal-head">
-        <span class="stats-modal-icon-wrap" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.4 14 13H2Z"/><path d="M8 6.5v3M8 11.3v.01"/></svg>
-        </span>
-        <div class="stats-modal-copy">
-          <h3 class="stats-modal-title" id="stats-reset-title" data-i18n="stats.resetConfirmTitle"></h3>
-          <p class="modal-desc stats-modal-desc" id="stats-reset-body" data-i18n="stats.resetConfirmBody"></p>
-        </div>
-      </div>
-      <div class="modal-actions stats-modal-actions">
-        <button type="button" class="btn ghost" id="stats-reset-cancel"></button>
-        <button type="button" class="btn danger" id="stats-reset-confirm" data-i18n="stats.resetConfirmAction"></button>
+  <div class="modal-backdrop mb-fade-enter" id="stats-reset-modal" hidden>
+    <div class="modal mb-modal-enter" id="stats-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="stats-reset-title" aria-describedby="stats-reset-body">
+      <h2 id="stats-reset-title" data-i18n="stats.resetConfirmTitle"></h2>
+      <p class="modal-desc" id="stats-reset-body" data-i18n="stats.resetConfirmBody"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="stats-reset-cancel" data-i18n="stats.cancel"></button>
+        <button type="button" class="btn danger" id="stats-reset-confirm"></button>
       </div>
     </div>
   </div>

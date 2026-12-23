@@ -133,6 +133,8 @@ pub struct DownloadItem {
     pub segments: u8,
     pub accelerated: bool,
     pub open_when_done: bool,
+    /// Only downloads run by our own engine can be paused; the web engine offers no pause.
+    pub can_pause: bool,
     pub error: Option<String>,
 }
 
@@ -183,6 +185,7 @@ impl Downloads {
                 segments: 1,
                 accelerated,
                 open_when_done: false,
+                can_pause: false,
                 error: None,
             },
         );
@@ -206,10 +209,21 @@ impl Downloads {
         }
     }
 
-    pub fn progress(&mut self, id: u64, received: u64, total: Option<u64>) {
-        if let Some(d) = self.items.iter_mut().find(|d| d.id == id && d.state == DownloadState::InProgress) {
-            d.received = received;
-            d.total = total.filter(|t| *t > 0);
+    ///
+    /// Returns `false` once the download is no longer wanted, so that whoever is transferring it stops.
+    pub fn progress(&mut self, id: u64, received: u64, total: Option<u64>) -> bool {
+        let Some(d) = self.items.iter_mut().find(|d| d.id == id && d.state == DownloadState::InProgress) else {
+            return false;
+        };
+        d.received = received;
+        d.total = total.filter(|t| *t > 0);
+        true
+    }
+
+    /// Mark a download as run by our own engine, which can pause and resume it.
+    pub fn allow_pause(&mut self, id: u64) {
+        if let Some(d) = self.items.iter_mut().find(|d| d.id == id) {
+            d.can_pause = true;
         }
     }
 
@@ -535,5 +549,28 @@ mod tests {
         assert!(!cancelled.open_when_done);
         assert_eq!(cancelled.error, None);
         assert_eq!(d.toggle_open_when_done(cancel_id), None);
+    }
+
+    #[test]
+    fn a_cancelled_download_tells_the_engine_to_stop() {
+        let mut d = Downloads::new();
+        let (id, _) = d.start("https://a.test/f.bin", Path::new("/tmp"), "f.bin", |_| false);
+        assert!(d.progress(id, 10, Some(100)));
+        d.cancel(id);
+        assert!(!d.progress(id, 20, Some(100)));
+        assert_eq!(d.get(id).unwrap().received, 10);
+        // The engine reports the end of the transfer after the cancel: the state must not change.
+        d.finish(id, true, None);
+        assert_eq!(d.get(id).unwrap().state, DownloadState::Cancelled);
+    }
+
+    #[test]
+    fn only_our_own_engine_offers_pause() {
+        let mut d = Downloads::new();
+        let (native, _) = d.start("https://a.test/f.bin", Path::new("/tmp"), "f.bin", |_| false);
+        let own = d.start_at("https://a.test/g.bin", PathBuf::from("/tmp/g.bin"), None, true);
+        d.allow_pause(own);
+        assert!(!d.get(native).unwrap().can_pause);
+        assert!(d.get(own).unwrap().can_pause);
     }
 }

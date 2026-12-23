@@ -1,0 +1,109 @@
+{
+  "label": "unslop-opt-after",
+  "date": "2026-12-22",
+  "host": {
+    "cpu": "Intel Core i7-11800H",
+    "ram_gb": 15.73,
+    "gpu": "Intel UHD + NVIDIA RTX 3060 Laptop",
+    "os": "Windows 11 26H2 (26300.10251)",
+    "webview2": "159.0.4402.72",
+    "rustc": "1.99.1",
+    "power": "plugged in, 100% scale"
+  },
+  "units": "MB = 1024*1024 bytes of private working set, summed over the whole process tree",
+  "method": "benchmarks/deep_bench.ps1 plus alternating before/after runs on the same machine; medians",
+  "commit": "working tree on top of fd62c24",
+  "binary_bytes": {
+    "windows_x64": 5563904,
+    "linux_x64": 6475704
+  },
+  "windows_build_note": "The Windows figures come from the build made before the last fixes (error page, shield counter, statistics day, small ship mark, faster host parsing). On Linux those fixes changed the binary by 3 KB.",
+  "private_ws_mb": {
+    "tabs_0_after_6s": 109.18,
+    "tabs_0_after_30s": 98.42,
+    "tabs_5": [
+      236.7,
+      238.0
+    ],
+    "tabs_10": 354.02,
+    "sleep_now_after_15s": 149.26,
+    "after_50_tabs_4s": [
+      144.8,
+      138.4
+    ],
+    "after_50_tabs_30s": [
+      120.1,
+      115.7
+    ]
+  },
+  "tabs_0_by_process_mb": {
+    "gpu": 56.51,
+    "top_bar_renderer": 16.23
+  },
+  "alternating_runs": {
+    "window_ms": [
+      236,
+      231
+    ],
+    "top_bar_ms": [
+      1258,
+      1309
+    ],
+    "idle_cpu_pct_range": [
+      0.06,
+      0.23
+    ]
+  },
+  "adblock_us": {
+    "windows_before_the_fix": {
+      "engine": 4.35,
+      "blocker": 4.1
+    },
+    "linux": {
+      "engine": 1.321,
+      "blocker": 1.247
+    },
+    "note": "The Windows build was 7% / 20% slower; the hot path was rewritten afterwards and is 8% / 7% faster than before on Linux. Not measured again on Windows."
+  },
+  "experiment_full_window_glow_tabs_0_mb": {
+    "with": 118.12,
+    "without": 108.47,
+    "gpu_with": 64.84,
+    "gpu_without": 55.31
+  },
+  "linux_binary_steps_bytes": [
+    [
+      "before",
+      8839032
+    ],
+    [
+      "UI rewrite",
+      8597368
+    ],
+    [
+      "own suffix table, minified UI",
+      7798776
+    ],
+    [
+      "compressed UI, smaller log and image code",
+      7176696
+    ],
+    [
+      "SQLite without unused features",
+      6790200
+    ],
+    [
+      "opt-level z, matcher at s",
+      6467512
+    ],
+    [
+      "fixes",
+      6475704
+    ]
+  ],
+  "tests": {
+    "passed": 281,
+    "failed": 0,
+    "ignored": 2
+  }
+}

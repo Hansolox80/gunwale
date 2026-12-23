@@ -5,6 +5,7 @@
 
 pub mod adblock;
 pub mod app;
+pub mod assets;
 pub mod autofill;
 pub mod branding;
 pub mod config;
@@ -23,6 +24,7 @@ pub mod preload;
 pub mod privacy;
 pub mod private_mode;
 pub mod protocol;
+mod public_suffix;
 pub mod startup;
 pub mod stats;
 pub mod storage;

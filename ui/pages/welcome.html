@@ -8,41 +8,37 @@
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
   <link rel="stylesheet" href="/shared/pages.css">
+  <link rel="stylesheet" href="/welcome.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/shared/shortcuts.js"></script>
   <script src="/welcome.js" defer></script>
 </head>
 <body class="welcome-page">
-  <main class="welcome-shell" id="welcome-root">
-    <div class="welcome-card">
-      <div class="welcome-top">
-        <div class="welcome-dots" id="welcome-dots" aria-label="Setup progress">
-          <button type="button" class="welcome-dot active" data-step-dot="1" aria-label="Step 1"></button>
-          <button type="button" class="welcome-dot" data-step-dot="2" aria-label="Step 2"></button>
-          <button type="button" class="welcome-dot" data-step-dot="3" aria-label="Step 3"></button>
-          <button type="button" class="welcome-dot" data-step-dot="4" aria-label="Step 4"></button>
-          <button type="button" class="welcome-dot" data-step-dot="5" aria-label="Step 5"></button>
-        </div>
-        <button type="button" class="btn ghost welcome-skip-btn" id="welcome-skip">
-          <span data-i18n="welcome.skip"></span>
-          <svg class="icon welcome-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg>
-        </button>
+  <main class="welcome-card" id="welcome-root">
+    <header class="welcome-top">
+      <div class="welcome-steps" id="welcome-dots" role="group">
+        <button type="button" class="welcome-step" data-step-dot="1"></button>
+        <button type="button" class="welcome-step" data-step-dot="2"></button>
+        <button type="button" class="welcome-step" data-step-dot="3"></button>
+        <button type="button" class="welcome-step" data-step-dot="4"></button>
+        <button type="button" class="welcome-step" data-step-dot="5"></button>
       </div>
+      <button type="button" class="btn ghost" id="welcome-skip" data-i18n="welcome.skip"></button>
+    </header>
 
+    <div class="welcome-scroll" id="welcome-scroll">
       <!-- Step 1: Welcome & Language -->
       <section class="welcome-body" id="w-step-1">
         <header class="welcome-header">
-          <div class="welcome-logo" aria-hidden="true">
-            <span class="welcome-ship ship-mark" aria-hidden="true"></span>
-          </div>
+          <span class="welcome-ship ship-mark" aria-hidden="true"></span>
           <h1 data-i18n="welcome.title"></h1>
           <p data-i18n="welcome.subtitle"></p>
         </header>
-        <div>
-          <div class="welcome-sublabel" data-i18n="welcome.stepLang"></div>
-          <div class="welcome-choice-grid welcome-lang-grid" id="w-lang-grid" role="radiogroup"></div>
-          <p class="muted welcome-hint" data-i18n="welcome.stepLangHint"></p>
+        <div class="welcome-group">
+          <h3 id="w-lang-label" data-i18n="welcome.stepLang"></h3>
+          <div class="choice-grid" id="w-lang-grid" role="radiogroup" aria-labelledby="w-lang-label"></div>
+          <p class="welcome-hint" data-i18n="welcome.stepLangHint"></p>
         </div>
       </section>
 
@@ -52,21 +48,23 @@
           <h2 data-i18n="welcome.stepAppearance"></h2>
           <p data-i18n="welcome.stepAppearanceHint"></p>
         </header>
-        <div>
-          <div class="welcome-sublabel" data-i18n="settings.appearance.colorTheme"></div>
-          <div class="theme-grid welcome-theme-grid" id="w-theme-grid" role="radiogroup"></div>
+        <div class="welcome-group">
+          <h3 id="w-theme-label" data-i18n="settings.appearance.colorTheme"></h3>
+          <div class="theme-grid welcome-theme-grid" id="w-theme-grid" role="radiogroup" aria-labelledby="w-theme-label"></div>
         </div>
-        <div>
-          <div class="welcome-sublabel" data-i18n="settings.appearance.accent"></div>
-          <div class="swatches" id="w-swatches"></div>
-        </div>
-        <div>
-          <div class="welcome-sublabel" data-i18n="settings.appearance.layoutMode"></div>
-          <div class="segmented wrap" role="radiogroup" id="w-layout-group">
-            <label><input type="radio" name="w-layout" value="standard"><span data-i18n="settings.appearance.standard"></span></label>
-            <label><input type="radio" name="w-layout" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
-            <label><input type="radio" name="w-layout" value="sidebarLeft"><span data-i18n="settings.appearance.sidebarLeft"></span></label>
-            <label><input type="radio" name="w-layout" value="sidebarRight"><span data-i18n="settings.appearance.sidebarRight"></span></label>
+        <div class="welcome-rows">
+          <div class="welcome-row">
+            <span data-i18n="settings.appearance.accent"></span>
+            <div class="swatches" id="w-swatches"></div>
+          </div>
+          <div class="welcome-row">
+            <span id="w-layout-label" data-i18n="settings.appearance.layoutMode"></span>
+            <div class="segmented" role="radiogroup" id="w-layout-group" aria-labelledby="w-layout-label">
+              <label><input type="radio" name="w-layout" value="standard"><span data-i18n="settings.appearance.standard"></span></label>
+              <label><input type="radio" name="w-layout" value="compact"><span data-i18n="settings.appearance.compact"></span></label>
+              <label><input type="radio" name="w-layout" value="sidebarLeft"><span data-i18n="settings.appearance.sidebarLeft"></span></label>
+              <label><input type="radio" name="w-layout" value="sidebarRight"><span data-i18n="settings.appearance.sidebarRight"></span></label>
+            </div>
           </div>
         </div>
       </section>
@@ -74,55 +72,41 @@
       <!-- Step 3: Privacy & Performance -->
       <section class="welcome-body" id="w-step-3" hidden>
         <header class="welcome-header">
-          <h2 data-i18n="welcome.stepPrivacy"></h2>
+          <h2 id="w-priv-label" data-i18n="welcome.stepPrivacy"></h2>
           <p data-i18n="welcome.stepPrivacyHint"></p>
         </header>
-        <div class="welcome-choice-grid" role="radiogroup">
-          <button type="button" class="welcome-choice" id="w-priv-standard" role="radio" aria-checked="true">
-            <span class="welcome-choice-title" data-i18n="welcome.privacyStandard"></span>
-            <span class="welcome-choice-hint" data-i18n="welcome.privacyStandardHint"></span>
+        <div class="choice-grid" role="radiogroup" aria-labelledby="w-priv-label">
+          <button type="button" class="choice" id="w-priv-standard" role="radio" aria-checked="true">
+            <span class="choice-title" data-i18n="welcome.privacyStandard"></span>
+            <span class="choice-hint" data-i18n="welcome.privacyStandardHint"></span>
           </button>
-          <button type="button" class="welcome-choice" id="w-priv-strict" role="radio" aria-checked="false">
-            <span class="welcome-choice-title" data-i18n="welcome.privacyStrict"></span>
-            <span class="welcome-choice-hint" data-i18n="welcome.privacyStrictHint"></span>
+          <button type="button" class="choice" id="w-priv-strict" role="radio" aria-checked="false">
+            <span class="choice-title" data-i18n="welcome.privacyStrict"></span>
+            <span class="choice-hint" data-i18n="welcome.privacyStrictHint"></span>
           </button>
         </div>
-        <label class="welcome-setting-row">
-          <span class="text">
-            <span class="label" data-i18n="settings.privacy.adBlocker"></span>
-          </span>
-          <input type="checkbox" class="switch" id="w-adblock">
-        </label>
-        <div class="welcome-tier-wrap" id="w-adblock-tier-wrap">
-          <div class="welcome-sublabel" data-i18n="welcome.adblockTierLabel"></div>
-          <div class="welcome-tier-grid" id="w-adblock-tier" role="radiogroup">
-            <button type="button" class="welcome-choice welcome-tier-card" data-tier="compact" role="radio" aria-checked="false">
-              <span class="welcome-choice-title" data-i18n="settings.adblock.tierCompact"></span>
-              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierCompactMeta"></span>
-            </button>
-            <button type="button" class="welcome-choice welcome-tier-card selected" data-tier="standard" role="radio" aria-checked="true">
-              <span class="welcome-choice-title" data-i18n="settings.adblock.tierStandard"></span>
-              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierStandardMeta"></span>
-            </button>
-            <button type="button" class="welcome-choice welcome-tier-card" data-tier="full" role="radio" aria-checked="false">
-              <span class="welcome-choice-title" data-i18n="settings.adblock.tierFull"></span>
-              <span class="welcome-choice-hint" data-i18n="settings.adblock.tierFullMeta"></span>
-            </button>
+        <div class="welcome-rows">
+          <label class="welcome-row">
+            <span data-i18n="settings.privacy.adBlocker"></span>
+            <input type="checkbox" class="switch" id="w-adblock">
+          </label>
+          <div class="welcome-row" id="w-adblock-tier-wrap">
+            <span id="w-tier-label" data-i18n="welcome.adblockTierLabel"></span>
+            <div class="segmented" id="w-adblock-tier" role="radiogroup" aria-labelledby="w-tier-label">
+              <label><input type="radio" name="w-tier" value="compact"><span data-i18n="settings.adblock.tierCompact"></span></label>
+              <label><input type="radio" name="w-tier" value="standard"><span data-i18n="settings.adblock.tierStandard"></span></label>
+              <label><input type="radio" name="w-tier" value="full"><span data-i18n="settings.adblock.tierFull"></span></label>
+            </div>
           </div>
-        </div>
-        <div class="welcome-accel-wrap">
-          <div class="welcome-sublabel" data-i18n="welcome.downloadAccelLabel"></div>
-          <label class="welcome-setting-row welcome-accel-row">
-            <span class="text">
-              <span class="label" data-i18n="welcome.downloadAccelTitle"></span>
+          <label class="welcome-row">
+            <span>
+              <span data-i18n="welcome.downloadAccelTitle"></span>
               <span class="welcome-row-hint" data-i18n="welcome.downloadAccelHint"></span>
             </span>
             <input type="checkbox" class="switch" id="w-dl-accel" checked>
           </label>
-        </div>
-        <div class="welcome-perf-grid">
-          <div class="welcome-setting-row">
-            <span class="label" data-i18n="settings.performance.sleepAfter"></span>
+          <label class="welcome-row">
+            <span data-i18n="settings.performance.sleepAfter"></span>
             <select class="field" id="w-sleep-after">
               <option value="5m" data-i18n="settings.performance.options.5m"></option>
               <option value="15m" data-i18n="settings.performance.options.15m"></option>
@@ -130,35 +114,37 @@
               <option value="1h" data-i18n="settings.performance.options.1h"></option>
               <option value="never" data-i18n="settings.performance.options.never"></option>
             </select>
-          </div>
-          <div class="welcome-setting-row">
-            <span class="label" data-i18n="settings.performance.energyGroup"></span>
+          </label>
+          <label class="welcome-row">
+            <span data-i18n="settings.performance.energyGroup"></span>
             <select class="field" id="w-energy-mode"></select>
-          </div>
+          </label>
         </div>
       </section>
 
-      <!-- Step 4: Import from previous browser -->
+      <!-- Step 4: Import from another browser -->
       <section class="welcome-body" id="w-step-4" hidden>
         <header class="welcome-header">
-          <h2 data-i18n="welcome.stepImport"></h2>
+          <h2 id="w-import-label" data-i18n="welcome.stepImport"></h2>
           <p data-i18n="welcome.stepImportHint"></p>
         </header>
-        <div class="inline-controls">
-          <button type="button" class="btn" id="w-scan-browsers" data-i18n="settings.migration.detectButton"></button>
-          <span class="muted" id="w-browsers-hint"></span>
+        <div class="browser-cards" id="w-browser-cards" role="radiogroup" aria-labelledby="w-import-label" hidden></div>
+        <p class="welcome-hint" id="w-browsers-hint" role="status" hidden></p>
+        <dl class="facts" id="w-preview-grid" hidden>
+          <div><dt data-i18n="settings.migration.importBookmarks"></dt><dd id="w-count-bookmarks"></dd></div>
+          <div><dt data-i18n="welcome.folders"></dt><dd id="w-count-folders"></dd></div>
+          <div><dt data-i18n="welcome.historyEntries"></dt><dd id="w-count-history"></dd></div>
+        </dl>
+        <div class="welcome-group" id="w-import-progress" hidden>
+          <span id="w-import-progress-label"></span>
+          <div class="progress"><span id="w-import-progress-bar"></span></div>
         </div>
-        <div class="browser-cards" id="w-browser-cards" role="radiogroup" hidden></div>
-        <div class="preview-grid" id="w-preview-grid" hidden></div>
-        <div class="wizard-progress-wrap" id="w-import-progress" hidden>
-          <div class="muted" id="w-import-progress-label"></div>
-          <div class="progress wizard-progress"><span id="w-import-progress-bar"></span></div>
-        </div>
-        <div class="wizard-note" id="w-import-status" hidden></div>
+        <p class="welcome-status" id="w-import-status" role="status" hidden></p>
         <div class="btn-row">
-          <button type="button" class="btn primary" id="w-import-btn" data-i18n="settings.migration.importButton" disabled></button>
+          <button type="button" class="btn" id="w-import-btn" data-i18n="settings.migration.importButton" disabled></button>
+          <button type="button" class="btn ghost" id="w-scan-browsers" data-i18n="settings.migration.detectButton"></button>
         </div>
-        <div class="wizard-note" data-i18n="settings.migration.passwordsNote"></div>
+        <p class="welcome-hint" data-i18n="settings.migration.passwordsNote"></p>
       </section>
 
       <!-- Step 5: Default Browser & Ready -->
@@ -167,25 +153,19 @@
           <h2 data-i18n="welcome.readyTitle"></h2>
           <p data-i18n="welcome.readyHint"></p>
         </header>
-        <div class="welcome-ready-box">
-          <div class="label" data-i18n="welcome.stepDefault"></div>
-          <p class="muted welcome-note" data-i18n="welcome.stepDefaultHint"></p>
+        <div class="welcome-group">
+          <h3 data-i18n="welcome.stepDefault"></h3>
+          <p class="welcome-hint" data-i18n="welcome.stepDefaultHint"></p>
           <button type="button" class="btn" id="w-open-default-apps" data-i18n="welcome.openDefaultApps"></button>
-          <span class="muted welcome-footnote" data-i18n="welcome.defaultAppsNote"></span>
         </div>
       </section>
-
-      <footer class="welcome-footer">
-        <button type="button" class="btn ghost welcome-back-btn" id="w-back" data-i18n="welcome.back"></button>
-        <div class="btn-row">
-          <button type="button" class="btn primary welcome-next-btn" id="w-next">
-            <span data-i18n="welcome.next"></span>
-            <svg class="icon welcome-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg>
-          </button>
-          <button type="button" class="btn primary welcome-next-btn" id="w-finish" data-i18n="welcome.finish" hidden></button>
-        </div>
-      </footer>
     </div>
+
+    <footer class="welcome-footer">
+      <button type="button" class="btn ghost" id="w-back" data-i18n="welcome.back"></button>
+      <button type="button" class="btn primary" id="w-next" data-i18n="welcome.next"></button>
+      <button type="button" class="btn primary" id="w-finish" data-i18n="welcome.finish" hidden></button>
+    </footer>
   </main>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // Clean New Tab page, drawn inside the chrome web view while the active tab
 // is New Tab. Supports solid/ambient-gradient/custom-image backgrounds, optional
 // minute-aligned clock, greeting, search box, drag-reorderable Quick Links,
-// debounced local Quick Notes, and a lazily-mounted solid customization drawer.
+// debounced local Quick Notes, and a customize drawer mounted on first use.
 (function () {
   "use strict";
 
@@ -10,7 +10,6 @@
 
   var ICON_PLUS = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
-  var ICON_SLIDERS = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h6.8M11.7 5h1.8M2.5 11h1.8M6.7 11h6.8"/><circle cx="10.5" cy="5" r="1.4"/><circle cx="5.5" cy="11" r="1.4"/></svg>';
   var ICON_PRIVATE = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>';
   var MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
 
@@ -39,6 +38,9 @@
   var links = [];
   var prefs = Object.assign({}, DEFAULT_PREFS);
   var editing = false;
+  // The tiles stay in place while the page is hidden; true when they must be
+  // drawn again (first use, edit mode left behind, new language).
+  var linksStale = true;
   var shown = false;
   var lastInfo = null;
   var lastPrivate = null;
@@ -48,9 +50,10 @@
   var lastGradPreset = null;
   var lastDimVal = null;
   var lastGridCols = null;
-  var lastGridMax = null;
   var lastShape = null;
   var clockTimer = null;
+  var clockFormat = null;
+  var clockFormatKey = "";
   var notesTimer = null;
   var notesDirty = false;
   var greetingTimer = null;
@@ -83,7 +86,6 @@
   var notesCardEl = null;
   var notesEl = null;
   var privateEl = null;
-  var contextMenuEl = null;
   var drawerEl = null;
   var presetsEl = null;
   var gradientsBox = null;
@@ -103,16 +105,19 @@
 
   function syncBrand() {
     wordmarkTextEl.textContent = MB.meta.appName || "";
-    var ver = (MB.meta && (MB.meta.displayVersion || MB.meta.version)) || "";
+    var ver = MB.meta.displayVersion || MB.meta.version || "";
     wordmarkVersionEl.textContent = ver;
     wordmarkVersionEl.hidden = !ver;
-    if (kbdEl) kbdEl.textContent = MB.isMac ? "\u2318K" : "Ctrl+K";
+    kbdEl.textContent = MB.isMac ? "\u2318K" : "Ctrl+K";
   }
 
   syncBrand();
 
+  // The clear button takes the place of the shortcut hint while there is text.
   function syncSearchClear() {
-    if (clearEl) clearEl.hidden = queryEl.value.length === 0;
+    var empty = queryEl.value.length === 0;
+    clearEl.hidden = empty;
+    kbdEl.hidden = !empty;
   }
 
   function normalizePrefs(raw) {
@@ -215,7 +220,7 @@
     card.id = "ntp-notes-card";
     card.hidden = true;
     card.innerHTML =
-      '<div class="ntp-notes-head"><span data-i18n="newtab.notesTitle"></span></div>' +
+      '<label for="ntp-notes" data-i18n="newtab.notesTitle"></label>' +
       '<textarea id="ntp-notes" class="ntp-notes-input" rows="4" maxlength="16384" data-i18n-placeholder="newtab.notesPlaceholder"></textarea>';
     innerEl.appendChild(card);
     MB.applyI18n(card);
@@ -246,49 +251,24 @@
     sec.id = "ntp-private";
     sec.hidden = true;
     sec.innerHTML =
-      '<div class="ntp-private-head">' +
-        '<span class="ntp-private-icon" aria-hidden="true">' + ICON_PRIVATE + "</span>" +
-        '<div><h2 class="ntp-private-title" data-i18n="newtab.privateTitle"></h2>' +
-        '<p class="ntp-private-sub" data-i18n="newtab.privateSubtitle"></p></div>' +
-      "</div>" +
+      "<h2>" + ICON_PRIVATE + '<span data-i18n="newtab.privateTitle"></span></h2>' +
+      '<p data-i18n="newtab.privateSubtitle"></p>' +
       '<div class="ntp-private-grid">' +
-        '<div class="ntp-private-col"><h3 data-i18n="newtab.privateProtectsTitle"></h3><p data-i18n="newtab.privateProtectsList"></p></div>' +
-        '<div class="ntp-private-col"><h3 data-i18n="newtab.privateLimitsTitle"></h3><p data-i18n="newtab.privateLimitsList"></p></div>' +
+        '<div><h3 data-i18n="newtab.privateProtectsTitle"></h3><p data-i18n="newtab.privateProtectsList"></p></div>' +
+        '<div><h3 data-i18n="newtab.privateLimitsTitle"></h3><p data-i18n="newtab.privateLimitsList"></p></div>' +
       "</div>" +
-      '<p class="ntp-private-strip" data-i18n="newtab.privateProtectionsActive"></p>';
+      '<p data-i18n="newtab.privateProtectionsActive"></p>';
     innerEl.appendChild(sec);
     MB.applyI18n(sec);
     privateEl = sec;
     return privateEl;
   }
 
-  function ensureContextMenu() {
-    if (contextMenuEl) return contextMenuEl;
-    var menu = document.createElement("div");
-    menu.id = "ntp-context-menu";
-    menu.className = "ntp-context-menu";
-    menu.setAttribute("role", "menu");
-    menu.hidden = true;
-    menu.innerHTML =
-      '<button id="ntp-ctx-customize" class="ntp-context-item" type="button" role="menuitem">' +
-        ICON_SLIDERS +
-        '<span data-i18n="newtab.contextCustomize"></span>' +
-      "</button>";
-    ntpEl.appendChild(menu);
-    MB.applyI18n(menu);
-    contextMenuEl = menu;
-    menu.querySelector("#ntp-ctx-customize").addEventListener("click", function () {
-      closeContextMenu();
-      openDrawer();
-    });
-    return contextMenuEl;
-  }
-
   function ensureDrawer() {
     if (drawerEl) return drawerEl;
     var aside = document.createElement("aside");
     aside.id = "ntp-drawer";
-    aside.className = "ntp-drawer";
+    aside.className = "ntp-drawer mb-pop-enter";
     aside.hidden = true;
     aside.innerHTML =
       '<div class="ntp-drawer-head">' +
@@ -297,34 +277,33 @@
       "</div>" +
       '<div class="ntp-drawer-body">' +
         '<section class="ntp-drawer-sec">' +
-          '<div class="ntp-drawer-label" data-i18n="newtab.presetsLabel"></div>' +
-          '<div id="ntp-presets" class="ntp-presets" role="group">' +
-            '<button type="button" class="ntp-preset-btn" data-preset="minimal" data-i18n="newtab.presetMinimal"></button>' +
-            '<button type="button" class="ntp-preset-btn" data-preset="focus" data-i18n="newtab.presetFocus"></button>' +
-            '<button type="button" class="ntp-preset-btn" data-preset="dashboard" data-i18n="newtab.presetDashboard"></button>' +
+          '<div class="ntp-drawer-label" id="ntp-presets-label" data-i18n="newtab.presetsLabel"></div>' +
+          '<div id="ntp-presets" class="ntp-presets" role="group" aria-labelledby="ntp-presets-label">' +
+            '<button type="button" class="drawer-btn" data-preset="minimal" data-i18n="newtab.presetMinimal"></button>' +
+            '<button type="button" class="drawer-btn" data-preset="focus" data-i18n="newtab.presetFocus"></button>' +
+            '<button type="button" class="drawer-btn" data-preset="dashboard" data-i18n="newtab.presetDashboard"></button>' +
           "</div>" +
         "</section>" +
         '<section class="ntp-drawer-sec">' +
-          '<div class="ntp-drawer-label" data-i18n="newtab.background"></div>' +
-          '<div class="ntp-seg" role="radiogroup">' +
+          '<div class="ntp-drawer-label" id="ntp-bg-mode-label" data-i18n="newtab.background"></div>' +
+          '<div class="ntp-seg" role="radiogroup" aria-labelledby="ntp-bg-mode-label">' +
             '<label><input type="radio" name="ntp-bg-mode" value="solid"><span data-i18n="newtab.bgSolid"></span></label>' +
             '<label><input type="radio" name="ntp-bg-mode" value="gradient"><span data-i18n="newtab.bgGradient"></span></label>' +
             '<label><input type="radio" name="ntp-bg-mode" value="image"><span data-i18n="newtab.bgImage"></span></label>' +
           "</div>" +
           '<div id="ntp-gradients" class="ntp-gradients" hidden>' +
-            '<button type="button" class="ntp-grad-swatch" data-preset="0" aria-label="1"></button>' +
-            '<button type="button" class="ntp-grad-swatch" data-preset="1" aria-label="2"></button>' +
-            '<button type="button" class="ntp-grad-swatch" data-preset="2" aria-label="3"></button>' +
-            '<button type="button" class="ntp-grad-swatch" data-preset="3" aria-label="4"></button>' +
+            [0, 1, 2, 3].map(function (n) {
+              return '<button type="button" class="ntp-grad-swatch" data-preset="' + n + '" aria-label="' + (n + 1) + '"></button>';
+            }).join("") +
           "</div>" +
           '<div id="ntp-image-controls" class="ntp-image-controls" hidden>' +
             '<input id="ntp-wallpaper-file" type="file" accept="image/*" hidden>' +
             '<div class="ntp-image-actions">' +
               '<button id="ntp-choose-image" class="drawer-btn" type="button" data-i18n="newtab.chooseImage"></button>' +
-              '<button id="ntp-clear-image" class="drawer-btn ghost" type="button" data-i18n="newtab.clearImage" hidden></button>' +
+              '<button id="ntp-clear-image" class="drawer-btn" type="button" data-i18n="newtab.clearImage" hidden></button>' +
             "</div>" +
-            '<label class="ntp-range-row" id="ntp-dim-row">' +
-              '<div class="ntp-range-head"><span data-i18n="newtab.imageDim"></span><span id="ntp-dim-val" class="ntp-range-val">45%</span></div>' +
+            '<label class="ntp-range-row">' +
+              '<span class="ntp-range-head"><span data-i18n="newtab.imageDim"></span><span id="ntp-dim-val"></span></span>' +
               '<input id="ntp-image-dim" type="range" min="0" max="85" step="5" value="45">' +
             "</label>" +
           "</div>" +
@@ -338,36 +317,34 @@
           '<label class="ntp-toggle-row"><span data-i18n="newtab.showNotes"></span><input id="ntp-opt-notes" class="switch" type="checkbox"></label>' +
         "</section>" +
         '<section class="ntp-drawer-sec">' +
-          '<div class="ntp-drawer-label" data-i18n="newtab.linksColumns"></div>' +
-          '<div class="ntp-seg" role="radiogroup">' +
+          '<div class="ntp-drawer-label" id="ntp-cols-label" data-i18n="newtab.linksColumns"></div>' +
+          '<div class="ntp-seg" role="radiogroup" aria-labelledby="ntp-cols-label">' +
             '<label><input type="radio" name="ntp-cols" value="4"><span>4</span></label>' +
             '<label><input type="radio" name="ntp-cols" value="6"><span>6</span></label>' +
             '<label><input type="radio" name="ntp-cols" value="8"><span>8</span></label>' +
           "</div>" +
-          '<div class="ntp-drawer-label" data-i18n="newtab.linksShape"></div>' +
-          '<div class="ntp-seg" role="radiogroup">' +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<div class="ntp-drawer-label" id="ntp-shape-label" data-i18n="newtab.linksShape"></div>' +
+          '<div class="ntp-seg" role="radiogroup" aria-labelledby="ntp-shape-label">' +
             '<label><input type="radio" name="ntp-shape" value="rounded"><span data-i18n="newtab.shapeRounded"></span></label>' +
             '<label><input type="radio" name="ntp-shape" value="square"><span data-i18n="newtab.shapeSquare"></span></label>' +
             '<label><input type="radio" name="ntp-shape" value="circle"><span data-i18n="newtab.shapeCircle"></span></label>' +
           "</div>" +
         "</section>" +
-        '<section class="ntp-drawer-sec">' +
-          '<label class="ntp-toggle-row">' +
-            '<span class="ntp-toggle-copy">' +
-              '<span data-i18n="newtab.customizeTriggerHide"></span>' +
-              '<span class="ntp-toggle-hint" data-i18n="newtab.customizeTriggerHideHint"></span>' +
-            "</span>" +
-            '<input id="ntp-opt-hide-trigger" class="switch" type="checkbox">' +
-          "</label>" +
-        "</section>" +
+        '<label class="ntp-toggle-row">' +
+          '<span><span data-i18n="newtab.customizeTriggerHide"></span>' +
+          '<span class="ntp-toggle-hint" data-i18n="newtab.customizeTriggerHideHint"></span></span>' +
+          '<input id="ntp-opt-hide-trigger" class="switch" type="checkbox">' +
+        "</label>" +
       "</div>" +
       '<div class="ntp-drawer-foot">' +
-        '<button id="ntp-open-settings" class="drawer-btn full" type="button" data-i18n="newtab.openAppearance"></button>' +
+        '<button id="ntp-open-settings" class="drawer-btn" type="button" data-i18n="newtab.openAppearance"></button>' +
       "</div>";
 
     ntpEl.appendChild(aside);
     MB.applyI18n(aside);
-    if (MB.initRanges) MB.initRanges(aside);
+    MB.initRanges(aside);
 
     drawerEl = aside;
     presetsEl = aside.querySelector("#ntp-presets");
@@ -389,7 +366,7 @@
     aside.querySelector("#ntp-drawer-close").addEventListener("click", closeDrawer);
 
     presetsEl.addEventListener("click", function (e) {
-      var btn = e.target.closest(".ntp-preset-btn");
+      var btn = e.target.closest(".drawer-btn");
       if (!btn) return;
       var spec = PRESETS[btn.dataset.preset];
       if (spec) savePrefs(spec);
@@ -431,7 +408,7 @@
     imageDimEl.addEventListener("input", function () {
       var v = Math.max(0, Math.min(85, Math.round(Number(imageDimEl.value) || 0)));
       prefs.imageDim = v;
-      if (MB.syncRange) MB.syncRange(imageDimEl);
+      MB.syncRange(imageDimEl);
       dimValEl.textContent = v + "%";
       if (!lastPrivate && prefs.backgroundMode === "image" && lastInfo && lastInfo.wallpaperUrl) {
         var dimStr = String(v / 100);
@@ -507,20 +484,16 @@
   }
 
   function formatTime(date, use24h) {
-    try {
-      return new Intl.DateTimeFormat(MB.meta.language || undefined, {
-        hour: "2-digit",
+    var key = (MB.meta.language || "") + use24h;
+    if (clockFormatKey !== key) {
+      clockFormatKey = key;
+      clockFormat = new Intl.DateTimeFormat(MB.meta.language || undefined, {
+        hour: use24h ? "2-digit" : "numeric",
         minute: "2-digit",
-        hour12: !use24h,
-      }).format(date);
-    } catch (_) {
-      var h = date.getHours();
-      var m = String(date.getMinutes()).padStart(2, "0");
-      if (use24h) return String(h).padStart(2, "0") + ":" + m;
-      var suffix = h >= 12 ? "PM" : "AM";
-      var h12 = h % 12 || 12;
-      return h12 + ":" + m + " " + suffix;
+        hourCycle: use24h ? "h23" : "h12",
+      });
     }
+    return clockFormat.format(date);
   }
 
   function renderGreeting(p, isPrivate, now) {
@@ -542,41 +515,35 @@
     if (prefs.showGreeting) renderGreeting(prefs, false, now);
   }
 
+  function scheduleClock() {
+    clockTimer = setTimeout(function () {
+      renderClockTick();
+      scheduleClock();
+    }, 60000 - (Date.now() % 60000) + 20);
+  }
+
   function syncClock(p, isPrivate) {
-    stopClock();
-    var show = shown && !isPrivate && !!p.showClock;
+    var show = shown && !isPrivate && p.showClock;
     clockEl.hidden = !show;
-    if (!show) return;
-    renderClockTick();
-    function scheduleNext() {
-      var delay = 60000 - (Date.now() % 60000) + 20;
-      clockTimer = setTimeout(function () {
-        clockTimer = null;
-        if (!shown || lastPrivate || !prefs.showClock) return;
-        renderClockTick();
-        scheduleNext();
-      }, delay);
+    if (!show) {
+      stopClock();
+      return;
     }
-    scheduleNext();
+    renderClockTick();
+    if (clockTimer === null) scheduleClock();
   }
 
   // ------------------------------------------------------------------
   // Background, grid layout & appearance prefs
   // ------------------------------------------------------------------
 
+  // Four links and the "add" tile share one row of five.
   function syncGridLayout() {
     var totalTiles = links.length + (links.length < 12 ? 1 : 0);
-    var gridCols = (prefs.linksColumns === 4 && totalTiles === 5) ? 5 : prefs.linksColumns;
-    var gridMax = gridCols === 5 ? "608px" : gridCols === 6 ? "732px" : gridCols === 8 ? "880px" : "580px";
-    if (lastGridCols !== gridCols) {
-      lastGridCols = gridCols;
-      ntpEl.style.setProperty("--ntp-grid-cols", String(gridCols));
-      ntpEl.dataset.cols = String(gridCols);
-    }
-    if (lastGridMax !== gridMax) {
-      lastGridMax = gridMax;
-      ntpEl.style.setProperty("--ntp-grid-max", gridMax);
-    }
+    var cols = prefs.linksColumns === 4 && totalTiles === 5 ? 5 : prefs.linksColumns;
+    if (lastGridCols === cols) return;
+    lastGridCols = cols;
+    ntpEl.dataset.cols = String(cols);
   }
 
   function applyBackground(p, wallpaperUrl, isPrivate) {
@@ -651,8 +618,6 @@
     if (link.favicon) {
       var img = document.createElement("img");
       img.alt = "";
-      img.width = 36;
-      img.height = 36;
       img.decoding = "async";
       img.loading = "lazy";
       img.addEventListener("load", function () { mono.classList.add("img-ok"); });
@@ -749,8 +714,8 @@
       add.addEventListener("click", openForm);
       frag.appendChild(add);
     }
-    linksEl.textContent = "";
-    linksEl.appendChild(frag);
+    linksEl.replaceChildren(frag);
+    linksStale = false;
     var editLabel = MB.t(editing ? "newtab.done" : "newtab.edit");
     if (editLinksBtn.textContent !== editLabel) editLinksBtn.textContent = editLabel;
     editLinksBtn.hidden = links.length === 0 && !editing;
@@ -788,20 +753,13 @@
   // Search box interactions (submit, live clear button, interactive Ctrl+K/Cmd+K keycap).
   queryEl.addEventListener("input", syncSearchClear);
 
-  if (clearEl) {
-    clearEl.addEventListener("click", function () {
-      queryEl.value = "";
-      syncSearchClear();
-      queryEl.focus();
-    });
-  }
+  clearEl.addEventListener("click", function () {
+    queryEl.value = "";
+    syncSearchClear();
+    queryEl.focus();
+  });
 
-  if (kbdEl) {
-    kbdEl.addEventListener("click", function () {
-      queryEl.focus();
-      queryEl.select();
-    });
-  }
+  kbdEl.addEventListener("click", function () { queryEl.focus(); });
 
   searchEl.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -830,74 +788,43 @@
   // Live customization drawer & New Tab context menu (lazy-mounted)
   // ------------------------------------------------------------------
 
-  function closeContextMenu() {
-    if (!contextMenuEl) return;
-    contextMenuEl.hidden = true;
-    contextMenuEl.classList.remove("mb-pop-enter");
-  }
-
-  function openContextMenu(x, y) {
-    if (lastPrivate) return;
-    ensureContextMenu();
-    contextMenuEl.classList.remove("mb-pop-enter");
-    contextMenuEl.hidden = false;
-    var rect = contextMenuEl.getBoundingClientRect();
-    var w = rect.width || 190;
-    var h = rect.height || 40;
-    var left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
-    var top = Math.max(8, Math.min(y, window.innerHeight - h - 8));
-    contextMenuEl.style.left = left + "px";
-    contextMenuEl.style.top = top + "px";
-    void contextMenuEl.offsetWidth;
-    contextMenuEl.classList.add("mb-pop-enter");
-  }
-
   function openDrawer() {
-    if (lastPrivate) return;
-    closeContextMenu();
+    if (drawerEl && !drawerEl.hidden) return;
     ensureDrawer();
     syncDrawer();
-    drawerEl.classList.remove("mb-pop-enter");
+    // Leaving display:none restarts the entrance animation.
     drawerEl.hidden = false;
-    void drawerEl.offsetWidth;
-    drawerEl.classList.add("mb-pop-enter");
-    cornerZoneEl.classList.add("drawer-open");
   }
 
   function closeDrawer() {
-    if (!drawerEl) return;
-    drawerEl.hidden = true;
-    drawerEl.classList.remove("mb-pop-enter");
-    cornerZoneEl.classList.remove("drawer-open");
+    if (drawerEl) drawerEl.hidden = true;
   }
 
   function matchesPreset(p, preset) {
-    return (
-      !!p.showClock === preset.showClock &&
-      !!p.showGreeting === preset.showGreeting &&
-      !!p.showSearch === preset.showSearch &&
-      !!p.showNotes === preset.showNotes &&
-      Number(p.linksColumns) === preset.linksColumns
-    );
+    return Object.keys(preset).every(function (key) { return p[key] === preset[key]; });
+  }
+
+  function setPressed(btn, on) {
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
   }
 
   function syncDrawer() {
     if (!drawerEl) return;
-    presetsEl.querySelectorAll(".ntp-preset-btn").forEach(function (btn) {
-      var spec = PRESETS[btn.dataset.preset];
-      btn.classList.toggle("active", !!(spec && matchesPreset(prefs, spec)));
+    presetsEl.querySelectorAll(".drawer-btn").forEach(function (btn) {
+      setPressed(btn, matchesPreset(prefs, PRESETS[btn.dataset.preset]));
     });
     drawerEl.querySelectorAll('input[name="ntp-bg-mode"]').forEach(function (r) {
       r.checked = r.value === prefs.backgroundMode;
     });
     gradientsBox.hidden = prefs.backgroundMode !== "gradient";
     gradientsBox.querySelectorAll(".ntp-grad-swatch").forEach(function (btn) {
-      btn.classList.toggle("active", Number(btn.dataset.preset) === prefs.gradientPreset);
+      setPressed(btn, Number(btn.dataset.preset) === prefs.gradientPreset);
     });
     imageControls.hidden = prefs.backgroundMode !== "image";
     clearImageBtn.hidden = !prefs.hasWallpaper;
     imageDimEl.value = String(prefs.imageDim);
-    if (MB.syncRange) MB.syncRange(imageDimEl);
+    MB.syncRange(imageDimEl);
     dimValEl.textContent = prefs.imageDim + "%";
     optClockEl.checked = prefs.showClock;
     clock24RowEl.classList.toggle("disabled", !prefs.showClock);
@@ -917,40 +844,19 @@
     });
   }
 
-  customizeBtn.addEventListener("click", function () {
-    if (lastPrivate) return;
-    if (!drawerEl || drawerEl.hidden) openDrawer();
-    else closeDrawer();
-  });
+  // The open drawer covers this button and has its own close button.
+  customizeBtn.addEventListener("click", openDrawer);
 
   ntpEl.addEventListener("contextmenu", function (e) {
-    if (e.target.closest("input, textarea, a, .link, .ql-card, #ntp-drawer, #ntp-context-menu, #link-form, #ntp-corner-zone")) {
-      closeContextMenu();
-      return;
-    }
+    if (e.target.closest("input, textarea, .link, #ntp-drawer, #link-form, #ntp-corner-zone")) return;
     e.preventDefault();
     e.stopPropagation();
-    closeContextMenu();
     MB.send({ cmd: "newTabContextMenu", x: e.clientX, y: e.clientY });
   });
 
   document.addEventListener("mousedown", function (e) {
-    if (contextMenuEl && !contextMenuEl.hidden && !contextMenuEl.contains(e.target)) {
-      closeContextMenu();
-    }
-    if (!drawerEl || drawerEl.hidden) return;
-    if (
-      drawerEl.contains(e.target) ||
-      customizeBtn.contains(e.target) ||
-      (contextMenuEl && contextMenuEl.contains(e.target))
-    ) {
-      return;
-    }
+    if (!drawerEl || drawerEl.hidden || drawerEl.contains(e.target)) return;
     closeDrawer();
-  });
-
-  window.addEventListener("blur", function () {
-    closeContextMenu();
   });
 
   window.addEventListener("keydown", function (e) {
@@ -966,18 +872,10 @@
         }
       }
     }
-    if (e.key === "Escape") {
-      if (contextMenuEl && !contextMenuEl.hidden) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeContextMenu();
-        return;
-      }
-      if (drawerEl && !drawerEl.hidden) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeDrawer();
-      }
+    if (e.key === "Escape" && drawerEl && !drawerEl.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer();
     }
   });
 
@@ -997,13 +895,13 @@
           stopClock();
           ntpEl.hidden = true;
           shown = false;
+          linksStale = linksStale || editing;
           editing = false;
           lastInfo = null;
           lastPrivate = null;
           lastWallpaperUrl = null;
           bgEl.style.backgroundImage = "";
           closeForm();
-          closeContextMenu();
           closeDrawer();
         }
         return;
@@ -1028,21 +926,20 @@
         if (isPrivate) {
           ensurePrivateCard();
           privateEl.hidden = false;
+          linksStale = linksStale || editing;
           editing = false;
           closeForm();
-          closeContextMenu();
           closeDrawer();
         } else if (privateEl) {
           privateEl.hidden = true;
         }
-        cornerZoneEl.hidden = isPrivate || !!prefs.hideCustomizeTrigger;
       }
 
       applyPrefs(prefs, info.wallpaperUrl || null, isPrivate);
 
       if (!isPrivate) {
         var next = Array.isArray(info.quickLinks) ? info.quickLinks.slice() : [];
-        if (modeChanged || !sameLinks(next, links)) {
+        if (linksStale || !sameLinks(next, links)) {
           links = next;
           renderLinks();
         }
@@ -1060,6 +957,7 @@
     },
     refreshLocale: function () {
       syncBrand();
+      linksStale = true;
       if (!shown || !lastInfo) return;
       if (!lastInfo.isPrivate) {
         renderLinks();

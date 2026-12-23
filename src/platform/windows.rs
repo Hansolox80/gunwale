@@ -817,6 +817,13 @@ pub fn raise(view: &WebView) {
     }
 }
 
+/// Pointer position inside the window, in physical pixels.
+pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
+    let pointer = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    Some((pointer.x - f64::from(origin.x), pointer.y - f64::from(origin.y)))
+}
+
 /// Give a view the keyboard focus and move WebView2's inner focus immediately
 /// (fixes typing & shortcuts right after `Alt+Tab` without clicking).
 pub fn focus_view(view: &WebView) {
@@ -1238,7 +1245,9 @@ unsafe fn attach_native_download_progress(
                     let mut tot = 0i64;
                     let _ = op.BytesReceived(&mut got);
                     let _ = op.TotalBytesToReceive(&mut tot);
-                    progress_cb(id, got.max(0) as u64, (tot > 0).then_some(tot as u64));
+                    if !progress_cb(id, got.max(0) as u64, (tot > 0).then_some(tot as u64)) {
+                        let _ = op.Cancel();
+                    }
                     Ok(())
                 })),
                 &mut tok,

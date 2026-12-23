@@ -16,12 +16,7 @@
   var text = "";
   var hasMore = false;
   var loading = false;
-  var lastGroupKey = null;
-  var lastGroupCard = null;
-
-  L.initPage("history");
-  var pages = MB.meta.pages || {};
-  if (pages.settings) $("clear-link").href = pages.settings + "#privacy";
+  var lastDay = null; // { key, card } of the last group on the page
 
   function request(offset) {
     loading = true;
@@ -31,8 +26,20 @@
   function updateFooter() {
     var none = entries.length === 0;
     empty.hidden = !none || loading;
-    empty.textContent = text ? MB.t("history.noResults") : MB.t("history.empty");
+    empty.textContent = MB.t(text ? "history.noResults" : "history.empty");
     more.hidden = !hasMore || none;
+  }
+
+  function remove(entry, item) {
+    MB.send({ cmd: "deleteHistory", url: entry.url });
+    entries = entries.filter(function (e) { return e.url !== entry.url; });
+    var card = item.parentNode;
+    item.remove();
+    if (!card.children.length) {
+      card.parentNode.remove();
+      if (lastDay && lastDay.card === card) lastDay = null;
+    }
+    updateFooter();
   }
 
   function row(entry) {
@@ -46,108 +53,59 @@
     texts.appendChild(el("span", "row-detail", MB.hostOf(entry.url) || entry.url));
     link.appendChild(texts);
     item.appendChild(link);
-
     item.appendChild(el("span", "row-meta", L.timeLabel(entry.lastVisit)));
-
-    var remove = el("button", "row-action");
-    remove.type = "button";
-    remove.title = MB.t("history.remove");
-    remove.setAttribute("aria-label", remove.title);
-    remove.innerHTML = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
-    remove.addEventListener("click", function () {
-      MB.send({ cmd: "deleteHistory", url: entry.url });
-      entries = entries.filter(function (e) { return e.url !== entry.url; });
-      var parentCard = item.parentNode;
-      item.remove();
-      if (parentCard && !parentCard.children.length && parentCard.parentNode) {
-        var section = parentCard.parentNode;
-        if (parentCard === lastGroupCard) {
-          var prev = section.previousElementSibling;
-          lastGroupCard = prev ? prev.querySelector(".list-card") : null;
-          lastGroupKey = prev ? Number(prev.dataset.dayKey) : null;
-        }
-        section.remove();
-      }
-      updateFooter();
-    });
-    item.appendChild(remove);
+    item.appendChild(L.iconButton("close", "history.remove", function () { remove(entry, item); }));
     return item;
   }
 
-  function appendEntries(batch) {
+  function append(batch) {
+    var out = document.createDocumentFragment();
     batch.forEach(function (entry) {
       var key = L.dayKey(entry.lastVisit);
-      if (key !== lastGroupKey || !lastGroupCard) {
-        lastGroupKey = key;
-        var section = el("section", "list-group");
-        section.dataset.dayKey = String(key);
-        section.appendChild(el("h2", "list-group-title", L.dayLabel(entry.lastVisit)));
-        lastGroupCard = el("div", "card list-card");
-        section.appendChild(lastGroupCard);
-        list.appendChild(section);
+      if (!lastDay || lastDay.key !== key) {
+        var group = el("section", "list-group");
+        group.appendChild(el("h2", "list-group-title", L.dayLabel(entry.lastVisit)));
+        lastDay = { key: key, card: el("div", "card list-card") };
+        group.appendChild(lastDay.card);
+        out.appendChild(group);
       }
-      lastGroupCard.appendChild(row(entry));
+      lastDay.card.appendChild(row(entry));
     });
+    list.appendChild(out);
   }
 
   function render() {
     list.textContent = "";
-    lastGroupKey = null;
-    lastGroupCard = null;
-    appendEntries(entries);
+    lastDay = null;
+    append(entries);
     updateFooter();
   }
 
-  query.addEventListener("input", L.debounce(function () {
-    text = query.value.trim();
-    request(0);
-  }, 90));
-
-  query.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && query.value) {
-      e.stopPropagation();
-      query.value = "";
-      text = "";
-      request(0);
+  L.initPage("history", render, function (msg) {
+    if (msg.type !== "history" || (msg.query || "") !== text) return; // not an older search
+    var items = Array.isArray(msg.entries) ? msg.entries : [];
+    hasMore = !!msg.more;
+    loading = false;
+    if (msg.offset > 0 && entries.length > 0) {
+      entries = entries.concat(items);
+      append(items);
+      updateFooter();
+    } else {
+      entries = items;
+      render();
     }
   });
 
+  var pages = MB.meta.pages || {};
+  if (pages.settings) $("clear-link").href = pages.settings + "#privacy";
+
+  L.bindSearch(query, function (value) {
+    text = value;
+    request(0);
+  });
   more.addEventListener("click", function () {
     if (!loading) request(entries.length);
   });
-
-  window.mbOnLocaleChange = function () {
-    document.title = MB.t("history.title");
-    var navLinks = document.querySelectorAll("#page-nav a");
-    ["history", "bookmarks", "downloads", "settings"].forEach(function (name, i) {
-      if (navLinks[i]) navLinks[i].textContent = MB.t("pages." + name);
-    });
-    render();
-  };
-
-  window.mbReceive = function (msg) {
-    if (!msg) return;
-    if (msg.type === "locale" && msg.strings) {
-      MB.setLocale(msg.strings, msg.meta || {});
-      return;
-    }
-    if (msg.type === "state") {
-      MB.applyAppearance(msg.appearance);
-    } else if (msg.type === "history") {
-      if ((msg.query || "") !== text) return; // an older search
-      var items = Array.isArray(msg.entries) ? msg.entries : [];
-      hasMore = !!msg.more;
-      loading = false;
-      if (msg.offset > 0 && entries.length > 0) {
-        entries = entries.concat(items);
-        appendEntries(items);
-        updateFooter();
-      } else {
-        entries = items;
-        render();
-      }
-    }
-  };
 
   // Refresh when the tab comes back into view.
   document.addEventListener("visibilitychange", function () {

@@ -35,7 +35,7 @@
     star: $("star"),
     tabSearch: $("tab-search"),
     downloads: $("downloads"),
-    ring: document.querySelector("#downloads .ring circle"),
+    ring: document.querySelector("#downloads .ring-fill"),
     bookmarksBar: $("bookmarks-bar"),
     statusPills: $("status-pills"),
     privateBadge: $("private-badge"),
@@ -61,6 +61,15 @@
     toolSpacerRight: $("tool-spacer-right"),
   };
 
+  // Popovers and the button each one hangs from.
+  var PANEL_BUTTONS = {
+    passwordAutofill: els.pwKey,
+    bookmark: els.star,
+    shield: els.shield,
+    downloads: els.downloads,
+    tabSearch: els.tabSearch,
+  };
+
   var state = null;
   var tabEls = new Map();
   var groupChipEls = new Map();
@@ -73,14 +82,13 @@
   var lastActivePanel = null;
   var lastChromeH = null;
   var lastFullscreen = null;
+  var splitDrag = false;
   var lastMaximized = null;
   var lastPrivate = null;
   var lastLayoutMode = null;
   var lastSidebarCollapsed = null;
   var lastSidebarWidth = null;
   var lastMacPad = null;
-  var lastTabsLayoutKey = "";
-  var lastWindowWidth = window.innerWidth;
   var lastUpdateVersion = null;
   var lastTitlebarMetrics = null;
   var metricsTimer = null;
@@ -97,11 +105,11 @@
   var typed = "";
   var blurTimer = null;
 
-  var ICON_INTERNAL_LOGO = '<span class="internal-logo ship-mark" aria-hidden="true"></span>';
+  var ICON_INTERNAL_LOGO = '<span class="internal-logo ship-mark small" aria-hidden="true"></span>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
-  var RING = 53.4;
+  var RING = 62.9; // circumference of .ring-fill
 
   MB.applyI18n();
 
@@ -136,7 +144,7 @@
       img.alt = "";
       img.decoding = "async";
       img.addEventListener("load", function () {
-        iconEl.classList.add("has-img", "img-ok");
+        iconEl.classList.add("has-img");
         img.classList.add("ready");
       });
       img.addEventListener("error", function () { img.remove(); });
@@ -271,13 +279,6 @@
     }
     var split = state.split || null;
     var prev = null;
-    var layoutParts = [
-      String(state.tabs.length),
-      String(state.activeId),
-      String(lastWindowWidth),
-      state.appearance.layout || "",
-      state.appearance.density || "",
-    ];
     state.tabs.forEach(function (tab, idx) {
       var group = (tab.groupId != null && groupsById.has(tab.groupId)) ? groupsById.get(tab.groupId) : null;
       if (group && !seenGroups.has(group.id)) {
@@ -292,6 +293,7 @@
         var cnt = memberCounts.get(group.id) || 0;
         chip.dataset.groupColor = gColor;
         chip.classList.toggle("collapsed", !!group.collapsed);
+        chip.setAttribute("aria-expanded", group.collapsed ? "false" : "true");
         if (renamingGroupId !== group.id && chip._label.textContent !== gName) {
           chip._label.textContent = gName;
         }
@@ -302,7 +304,6 @@
         var expectedChip = prev ? prev.nextSibling : els.tabs.firstChild;
         if (expectedChip !== chip) els.tabs.insertBefore(chip, expectedChip);
         prev = chip;
-        layoutParts.push("G:" + group.id + ":" + (group.collapsed ? "1" : "0") + ":" + gName + ":" + cnt);
       }
 
       seen.add(tab.id);
@@ -336,9 +337,6 @@
       if (el._title.textContent !== title) el._title.textContent = title;
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
-      layoutParts.push(
-        String(tab.id) + ":" + (tab.pinned ? "1" : "0") + ":" + ((tab.audio || tab.muted) ? "1" : "0") + ":" + (el.hidden ? "1" : "0") + ":" + title
-      );
       // Keep DOM order in sync without rebuilding.
       var expectedNext = prev ? prev.nextSibling : els.tabs.firstChild;
       if (expectedNext !== el) els.tabs.insertBefore(el, expectedNext);
@@ -357,43 +355,17 @@
         groupChipEls.delete(gid);
       }
     });
-    if (state.activeId !== lastActiveId) {
-      lastActiveId = state.activeId;
-      var activeEl = tabEls.get(state.activeId);
-      if (activeEl && !activeEl.hidden && activeEl.scrollIntoView) {
-        activeEl.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    }
-    var layoutKey = layoutParts.join("\x1f");
-    if (layoutKey !== lastTabsLayoutKey) {
-      lastTabsLayoutKey = layoutKey;
-      updateTitleFades();
-    }
   }
 
-  // Fade only titles that are actually cut off (batched read -> write to avoid reflows).
-  function updateTitleFades() {
-    var reads = [];
-    tabEls.forEach(function (el) {
-      if (el.hidden) return;
-      var t = el._title;
-      reads.push([t, t.scrollWidth > t.clientWidth + 1]);
-    });
-    for (var i = 0; i < reads.length; i++) {
-      reads[i][0].classList.toggle("overflow", reads[i][1]);
-    }
+  function revealActiveTab() {
+    var el = state && tabEls.get(state.activeId);
+    if (el && !el.hidden) el.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
-      if (!state) return;
-      var w = window.innerWidth;
-      if (w !== lastWindowWidth) {
-        lastWindowWidth = w;
-        lastTabsLayoutKey = "";
-        updateTitleFades();
-      }
+      revealActiveTab();
       scheduleTitlebarMetrics();
     }, 80);
   });
@@ -523,7 +495,7 @@
     els.navGroup.hidden = !showBackFwd && !showReload && !showHome;
     els.tabSearch.hidden = !showTabSearch;
     els.newPrivate.hidden = !showPrivate;
-    if (els.statsBtn) els.statsBtn.hidden = !showStatsBtn;
+    els.statsBtn.hidden = !showStatsBtn;
     els.sidePanelBtn.hidden = !showSidePanelBtn;
     els.sidePanelBtn.classList.toggle("active", !!state.sidePanelOpen);
     var sidePressed = state.sidePanelOpen ? "true" : "false";
@@ -559,9 +531,7 @@
     var sh = state.shield;
     els.shield.hidden = !sh || !showShieldBtn;
     if (sh && showShieldBtn) {
-      els.shield.classList.toggle("active", sh.active);
       els.shield.classList.toggle("paused", !sh.active);
-      els.shield.classList.toggle("blocking", sh.active && sh.blocked > 0);
       var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
       if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
@@ -576,7 +546,6 @@
     var canBookmark = !!state.bookmarkable;
     els.star.disabled = !canBookmark;
     els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
-    els.star.classList.toggle("muted", !canBookmark);
     var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
     if (els.star.title !== starLabel) {
       els.star.title = starLabel;
@@ -587,8 +556,12 @@
     var dl = state.downloads || { visible: false, active: 0, progress: null };
     els.downloads.hidden = !(showDlBtn || dl.active > 0);
     els.downloads.classList.toggle("active", dl.active > 0);
-    els.downloads.classList.toggle("panel-open", state.activePanel === "downloads");
-    lastActivePanel = state.activePanel || null;
+    if (lastActivePanel !== (state.activePanel || null)) {
+      lastActivePanel = state.activePanel || null;
+      for (var panel in PANEL_BUTTONS) {
+        PANEL_BUTTONS[panel].classList.toggle("panel-open", panel === lastActivePanel);
+      }
+    }
     var ringOffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
     if (els.ring.style.strokeDashoffset !== ringOffset) {
       els.ring.style.strokeDashoffset = ringOffset;
@@ -794,14 +767,12 @@
     if (layout !== lastLayoutMode) {
       lastLayoutMode = layout;
       syncLayoutPlacement(layout);
-      lastTabsLayoutKey = "";
     }
     var collapsed = !!a.sidebarCollapsed;
     if (collapsed !== lastSidebarCollapsed) {
       lastSidebarCollapsed = collapsed;
       if (collapsed) root.dataset.sidebarCollapsed = "true";
       else delete root.dataset.sidebarCollapsed;
-      lastTabsLayoutKey = "";
     }
     if (!sidebarDrag && typeof state.sidebarWidth === "number" && state.sidebarWidth !== lastSidebarWidth) {
       lastSidebarWidth = state.sidebarWidth;
@@ -812,6 +783,8 @@
       lastMacPad = macPad;
       root.style.setProperty("--mac-pad-left", macPad + "px");
     }
+    if (state.split) root.dataset.split = state.split.orientation;
+    else delete root.dataset.split;
     var fs = !!state.fullscreen;
     if (fs !== lastFullscreen) {
       lastFullscreen = fs;
@@ -838,6 +811,11 @@
     renderToolbar();
     renderBookmarksBar();
     renderProgress();
+    // Last, so the strip already has its final width.
+    if (state.activeId !== lastActiveId) {
+      lastActiveId = state.activeId;
+      revealActiveTab();
+    }
     scheduleTitlebarMetrics();
     if (window.mbNtp) window.mbNtp.render(state.newTab || null);
     if (!!state.newTab !== wasNtp && document.activeElement === els.address && !state.newTab) {
@@ -1131,7 +1109,31 @@
     };
   });
 
+  // Bar between two split tabs. With a sidebar this page lies behind the whole window, and the
+  // bar is the only part of it left uncovered. In the other layouts the window handles the drag.
+  function splitRatioAt(e) {
+    var gap = 6;
+    if (state.split.orientation === "vertical") {
+      var top = els.top.getBoundingClientRect().height;
+      return (e.clientY - top - gap / 2) / (window.innerHeight - top - gap);
+    }
+    var side = els.sidebar.getBoundingClientRect().width;
+    var left = state.appearance.layout === "sidebarLeft" ? side : 0;
+    return (e.clientX - left - gap / 2) / (window.innerWidth - side - gap);
+  }
+
+  document.addEventListener("mousedown", function (e) {
+    var empty = e.target === document.body || e.target === document.documentElement;
+    if (e.button !== 0 || !empty || !state || !state.split) return;
+    e.preventDefault();
+    splitDrag = true;
+  });
+
   window.addEventListener("mousemove", function (e) {
+    if (splitDrag) {
+      MB.send({ cmd: "setSplitRatio", ratio: splitRatioAt(e) });
+      return;
+    }
     if (winDrag) {
       if (Math.abs(e.clientX - winDrag.x) >= 3 || Math.abs(e.clientY - winDrag.y) >= 3) {
         winDrag = null;
@@ -1158,7 +1160,7 @@
     var canSplit = !!(state && state.appearance && state.appearance.allowDragSplit && state.tabs.length >= 2);
     var nearRight = canSplit && e.clientX >= window.innerWidth - 72;
     drag.splitEdge = nearRight ? "right" : null;
-    if (els.splitDropCue) els.splitDropCue.hidden = !nearRight;
+    els.splitDropCue.hidden = !nearRight;
     if (nearRight) {
       clearDragIndicators();
       drag.dropChipGroupId = null;
@@ -1181,20 +1183,23 @@
       }
       return;
     }
+    if (splitDrag) {
+      splitDrag = false;
+      return;
+    }
     if (sidebarDrag) {
       var finalW = sidebarDrag.width;
       sidebarDrag = null;
       els.sidebarResizer.classList.remove("active");
       lastSidebarWidth = finalW;
       MB.send({ cmd: "setSidebarWidth", width: finalW });
-      updateTitleFades();
       scheduleTitlebarMetrics();
       return;
     }
     if (!drag) return;
     var d = drag;
     drag = null;
-    if (els.splitDropCue) els.splitDropCue.hidden = true;
+    els.splitDropCue.hidden = true;
     if (!d.moved) {
       clearDragIndicators();
       return;
@@ -1242,7 +1247,7 @@
     winDrag = null;
     cancelTabHover(true);
     clearDragIndicators();
-    if (els.splitDropCue) els.splitDropCue.hidden = true;
+    els.splitDropCue.hidden = true;
     if (drag) {
       drag.el.classList.remove("dragging");
       drag.el.style.transform = "";
@@ -1383,7 +1388,8 @@
     suggestions = [];
     selected = -1;
     var r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) return;
+    // A narrow window can drop the button; its shortcut still opens the panel.
+    if (r.width === 0) r = els.settings.getBoundingClientRect();
     MB.send({ cmd: "openPanel", panel: name, x: r.right, y: r.bottom });
   }
   function bindPopoverButton(btn, panelName) {
@@ -1397,11 +1403,7 @@
       openPanel(panelName, btn);
     });
   }
-  bindPopoverButton(els.pwKey, "passwordAutofill");
-  bindPopoverButton(els.star, "bookmark");
-  bindPopoverButton(els.shield, "shield");
-  bindPopoverButton(els.downloads, "downloads");
-  bindPopoverButton(els.tabSearch, "tabSearch");
+  for (var panelName in PANEL_BUTTONS) bindPopoverButton(PANEL_BUTTONS[panelName], panelName);
 
   // ------------------------------------------------------------------
   // Address bar + suggestions
@@ -1495,10 +1497,8 @@
     var action = mbResolveShortcut(e, MB.isMac);
     if (!action) return;
     if (action === "escape") {
-      // Fields, the New Tab context menu and customize drawer handle their own Escape; elsewhere it closes popovers.
+      // Fields and the New Tab customize drawer handle their own Escape; elsewhere it closes popovers.
       if (e.target === els.address || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-      var ntpCtx = $("ntp-context-menu");
-      if (ntpCtx && !ntpCtx.hidden) return;
       var ntpDrawer = $("ntp-drawer");
       if (ntpDrawer && !ntpDrawer.hidden) return;
       MB.send({ cmd: "shortcut", action: action });
@@ -1523,8 +1523,7 @@
     "energy-indicator": "energyIndicator",
     "side-panel-btn": "sidePanel",
   };
-  var TOOLBAR_CTX_SELECTOR =
-    "#downloads, #new-private, #stats-btn, #tab-search, #home, #shield, #star, #sleep-indicator, #energy-indicator, #side-panel-btn";
+  var TOOLBAR_CTX_SELECTOR = "#" + Object.keys(TOOLBAR_CTX_MAP).join(", #");
 
   function onToolbarContextMenu(e) {
     var target = e.target;
@@ -1542,8 +1541,8 @@
     e.stopPropagation();
     MB.send({ cmd: "toolbarContextMenu", button: key, x: e.clientX, y: e.clientY });
   }
-  if (els.toolRow) els.toolRow.addEventListener("contextmenu", onToolbarContextMenu);
-  if (els.statusPills) els.statusPills.addEventListener("contextmenu", onToolbarContextMenu);
+  els.toolRow.addEventListener("contextmenu", onToolbarContextMenu);
+  els.statusPills.addEventListener("contextmenu", onToolbarContextMenu);
 
   // No browser context menu on the bar itself (text fields keep theirs).
   document.addEventListener("contextmenu", function (e) {
@@ -1557,7 +1556,6 @@
   window.mbOnLocaleChange = function () {
     lastUpdateVersion = null;
     barKey = "";
-    lastTabsLayoutKey = "";
     updateMaximizeLabel();
     var closeLabel = MB.t("chrome.closeTab");
     tabEls.forEach(function (el) {
@@ -1572,60 +1570,18 @@
   // API used by Rust
   // ------------------------------------------------------------------
 
-  function copyToClipboard(text) {
-    if (typeof text !== "string") return;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).catch(function () {
-        fallbackCopyText(text);
-      });
-    } else {
-      fallbackCopyText(text);
-    }
+  // The panel takes the keyboard, so it stays closed while an address or a search is being typed.
+  // The ring on the button still shows the progress.
+  function showDownloads() {
+    var field = document.hasFocus() && document.activeElement;
+    if (field && /^(INPUT|TEXTAREA)$/.test(field.tagName)) return;
+    if (!lastActivePanel && !suggestions.length) openPanel("downloads", els.downloads);
   }
-
-  function fallbackCopyText(text) {
-    try {
-      var ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      ta.style.pointerEvents = "none";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    } catch (_) {
-      // Ignore clipboard failures in restricted environments.
-    }
-  }
-
-  function handleChromeMessage(msg) {
-    if (!msg || typeof msg !== "object") return;
-    if (msg.type === "openNtpCustomize") {
-      if (window.mbNtp && typeof window.mbNtp.openCustomize === "function") {
-        window.mbNtp.openCustomize();
-      }
-    } else if (msg.type === "copyText" && typeof msg.text === "string") {
-      copyToClipboard(msg.text);
-    } else if (msg.type === "renameTabGroup" && Number.isFinite(Number(msg.groupId))) {
-      startGroupRename(Number(msg.groupId));
-    }
-  }
-
-  window.addEventListener("message", function (e) {
-    handleChromeMessage(e.data);
-  });
 
   window.mb = {
     update: update,
-    message: handleChromeMessage,
-    onMessage: handleChromeMessage,
-    openNtpCustomize: function () {
-      handleChromeMessage({ type: "openNtpCustomize" });
-    },
-    copyText: copyToClipboard,
-    startGroupRename: startGroupRename,
+    openNtpCustomize: function () { window.mbNtp.openCustomize(); },
+    renameGroup: startGroupRename,
     setLocale: function (strings, meta) {
       MB.setLocale(strings, meta);
       if (state) update(state);
@@ -1651,17 +1607,10 @@
       selected = -1;
     },
     openPanel: function (name) {
-      if (name === "bookmark") openPanel("bookmark", els.star);
-      else if (name === "shield") openPanel("shield", els.shield);
-      else if (name === "downloads") openPanel("downloads", els.downloads);
-      else if (name === "tabSearch") openPanel("tabSearch", els.tabSearch);
-      else if (name === "passwordAutofill") openPanel("passwordAutofill", els.pwKey);
+      openPanel(name, PANEL_BUTTONS[name]);
     },
-    onDownloadStarted: function () {
-      if (!els.downloads.hidden && !lastActivePanel && !suggestions.length) {
-        openPanel("downloads", els.downloads);
-      }
-    },
+    onDownloadStarted: showDownloads,
+    onDownloadComplete: showDownloads,
   };
 
   MB.send({ cmd: "ready" });

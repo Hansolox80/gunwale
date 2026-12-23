@@ -12,13 +12,15 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::assets::Packed;
 use crate::branding;
+use crate::packed;
 use crate::protocol::InternalPage;
 
-/// `(language code, display name, embedded minified JSON)`.
-pub const LOCALES: &[(&str, &str, &str)] = &[
-    ("en", "English", include_str!(concat!(env!("OUT_DIR"), "/min/ui/locales/en.json"))),
-    ("pt-BR", "Português (Brasil)", include_str!(concat!(env!("OUT_DIR"), "/min/ui/locales/pt-BR.json"))),
+/// `(language code, display name, embedded JSON)`.
+pub const LOCALES: &[(&str, &str, Packed)] = &[
+    ("en", "English", packed!("ui/locales/en.json")),
+    ("pt-BR", "Português (Brasil)", packed!("ui/locales/pt-BR.json")),
 ];
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -45,16 +47,12 @@ fn parse(json: &str) -> Value {
     })
 }
 
-/// Parsed locale for `lang`, falling back to English.
+/// Parsed locale for `lang`, falling back to English. Only the languages that
+/// are actually used get parsed and stay in memory.
 pub fn locale(lang: &str) -> &'static Value {
-    static CACHE: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
-    let all = CACHE.get_or_init(|| LOCALES.iter().map(|(code, _, json)| (*code, parse(json))).collect());
-    let norm = normalize_language(lang);
-    all.iter()
-        .find(|(code, _)| *code == norm)
-        .or_else(|| all.iter().find(|(code, _)| *code == DEFAULT_LANGUAGE))
-        .map(|(_, v)| v)
-        .expect("default locale is embedded")
+    static CACHE: [OnceLock<Value>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
+    let index = lang_index(lang);
+    CACHE[index].get_or_init(|| parse(&LOCALES[index].2.text()))
 }
 
 /// Display name of a language code, e.g. `"English"`.
@@ -106,6 +104,7 @@ pub fn meta_json(lang: &str) -> Value {
             "about": InternalPage::About.load_url(),
             "error": InternalPage::Error.load_url(),
             "stats": InternalPage::Stats.load_url(),
+            "passwords": InternalPage::Passwords.load_url(),
         },
     })
 }
@@ -278,7 +277,8 @@ mod tests {
 
     #[test]
     fn app_placeholder_is_replaced_in_all_locales() {
-        for (code, _, raw) in LOCALES {
+        for (code, _, packed) in LOCALES {
+            let raw = packed.text();
             assert!(raw.contains("{app}"), "{code} must use {{app}}");
             assert!(
                 !raw.contains(branding::APP_NAME),

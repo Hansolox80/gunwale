@@ -14,24 +14,27 @@
   <script src="/bookmarks.js" defer></script>
 </head>
 <body>
-  <main class="list-page bookmarks-page">
+  <main class="list-page">
     <header class="list-header">
       <nav id="page-nav" class="page-nav"></nav>
       <div class="list-title-row">
         <h1 data-i18n="bookmarks.title"></h1>
-        <a id="import-export-link" class="btn ghost" data-i18n="bookmarks.importExport"></a>
+        <div class="list-actions">
+          <a id="import-export-link" class="btn ghost" data-i18n="bookmarks.importExport"></a>
+        </div>
       </div>
-      <div class="list-tools">
-        <label class="list-search">
-          <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
-          <input id="query" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="bookmarks.search">
-        </label>
-      </div>
+      <label class="list-search">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+        <input id="query" type="search" spellcheck="false" autocomplete="off" data-i18n-placeholder="bookmarks.search">
+      </label>
     </header>
     <div class="bookmarks-layout">
-      <aside class="card folder-rail" aria-label="Folders">
-        <div class="folder-list" id="folder-list"></div>
-        <button class="btn ghost" id="new-folder-toggle" type="button" data-i18n="bookmarks.newFolder"></button>
+      <aside class="folder-rail" id="folder-rail">
+        <div id="folder-list"></div>
+        <button class="folder-btn" id="new-folder-toggle" type="button">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+          <span data-i18n="bookmarks.newFolder"></span>
+        </button>
         <form class="folder-inline-form" id="new-folder-form" hidden>
           <input class="field" id="new-folder-name" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="bookmarks.folderNamePlaceholder">
           <div class="folder-inline-actions">
@@ -41,7 +44,7 @@
         </form>
       </aside>
       <div>
-        <section id="list" class="list" aria-live="polite"></section>
+        <section id="list" aria-live="polite"></section>
         <p id="empty" class="list-empty" hidden></p>
       </div>
     </div>

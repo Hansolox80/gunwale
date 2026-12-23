@@ -1,4 +1,4 @@
-// About page: version, license, live resource summary, Memory Saver toggle & update check.
+// About page: version, engine, live tab counts, Memory Saver and update check.
 (function () {
   "use strict";
 
@@ -6,139 +6,90 @@
   var meta = MB.meta;
   var $ = function (id) { return document.getElementById(id); };
 
-  var lastMemorySaver = null;
-  var updateState = { status: "idle", version: "" };
+  var stats = null;
+  var update = { status: "idle", version: "" };
 
-  var saverToggle = $("stat-saver-toggle");
-  var saverLabel = $("stat-saver-label");
+  var saver = $("stat-saver-toggle");
   var updateBtn = $("about-check-updates");
-  var updateLabel = $("about-check-updates-label");
 
-  function renderMemorySaver() {
-    if (lastMemorySaver === null) {
-      saverToggle.disabled = true;
-      saverToggle.setAttribute("aria-checked", "false");
-      saverToggle.classList.remove("is-on");
-      saverLabel.textContent = "–";
-      return;
-    }
-    saverToggle.disabled = false;
-    saverToggle.setAttribute("aria-checked", lastMemorySaver ? "true" : "false");
-    saverToggle.classList.toggle("is-on", lastMemorySaver);
-    saverLabel.textContent = MB.t(lastMemorySaver ? "about.on" : "about.off");
+  function renderStats() {
+    saver.disabled = !stats;
+    if (!stats) return;
+    saver.checked = !!stats.memorySaver;
+    ["tabs", "awake", "sleeping", "blocked"].forEach(function (key) {
+      $("stat-" + key).textContent = Number(stats[key] || 0).toLocaleString(meta.language);
+    });
   }
 
-  function renderUpdateButton() {
-    updateBtn.disabled = updateState.status === "checking";
-    updateBtn.classList.toggle("update-ready", updateState.status === "available");
-    updateBtn.classList.toggle("update-ok", updateState.status === "upToDate");
-    updateBtn.classList.toggle("update-err", updateState.status === "error");
-
-    if (updateState.status === "checking") {
-      updateLabel.textContent = MB.t("about.checkingUpdates");
-    } else if (updateState.status === "available") {
-      var ver = updateState.version || "";
-      updateLabel.textContent = MB.t("about.updateAvailable", {
-        version: ver && ver.charAt(0) !== "v" ? "v" + ver : ver,
-      });
-    } else if (updateState.status === "upToDate") {
-      updateLabel.textContent = MB.t("about.upToDate");
-    } else if (updateState.status === "error") {
-      updateLabel.textContent = MB.t("about.updateError");
-    } else {
-      updateLabel.textContent = MB.t("about.checkUpdates");
-    }
+  // The button names the next action, the text beside it the last result.
+  function renderUpdate() {
+    var available = update.status === "available";
+    var results = { checking: "checkingUpdates", upToDate: "upToDate", error: "updateError" };
+    updateBtn.disabled = update.status === "checking";
+    updateBtn.classList.toggle("primary", available);
+    updateBtn.textContent = MB.t(available ? "about.viewUpdate" : "about.checkUpdates");
+    $("about-update-status").textContent = available
+      ? MB.t("about.updateAvailable", { version: update.version.replace(/^v/, "") })
+      : results[update.status] ? MB.t("about." + results[update.status]) : "";
   }
 
-  function renderText() {
+  function render() {
     document.title = MB.t("about.title");
-    $("title").textContent = MB.t("about.title");
-    var displayVer = meta.displayVersion || meta.version || "";
-    var verText = MB.t("about.version", { version: displayVer });
-    if (meta.codename) {
-      verText += " · " + meta.codename;
-    }
-    var verEl = $("version");
-    verEl.textContent = verText;
-    if (meta.version) {
-      verEl.title = meta.version;
-    } else {
-      verEl.removeAttribute("title");
-    }
-    $("license").textContent = MB.t("about.license");
+    $("version").textContent = (meta.displayVersion || meta.version || "") + (meta.codename ? " (" + meta.codename + ")" : "");
+    $("version").title = meta.version || "";
     $("stat-engine").textContent = MB.t("about.engines." + (meta.platform || "linux"));
-    renderMemorySaver();
-    renderUpdateButton();
+    renderStats();
+    renderUpdate();
   }
 
-  saverToggle.addEventListener("click", function () {
-    if (lastMemorySaver === null) return;
-    var next = !lastMemorySaver;
-    lastMemorySaver = next;
-    renderMemorySaver();
-    MB.send({ cmd: "setMemorySaver", enabled: next });
+  saver.addEventListener("change", function () {
+    stats.memorySaver = saver.checked;
+    MB.send({ cmd: "setMemorySaver", enabled: saver.checked });
   });
 
   updateBtn.addEventListener("click", function () {
-    if (updateState.status === "checking") return;
-    if (updateState.status === "available") {
+    if (update.status === "available") {
       MB.send({ cmd: "openUpdateRelease" });
       return;
     }
-    updateState = { status: "checking", version: "" };
-    renderUpdateButton();
+    update = { status: "checking", version: "" };
+    renderUpdate();
     MB.send({ cmd: "checkForUpdates" });
   });
 
-  MB.applyI18n();
-  renderText();
-  $("repo").href = meta.repository || "#";
-  $("settings-link").href = (meta.pages && meta.pages.settings) || "#";
-  $("btn-stats").href = (meta.pages && meta.pages.stats) || "#";
-  window.mbOnLocaleChange = renderText;
+  window.mbOnLocaleChange = render;
 
   window.mbReceive = function (msg) {
     if (!msg) return;
     if (msg.type === "locale" && msg.strings) {
       MB.setLocale(msg.strings, msg.meta || {});
-      return;
-    }
-    if (msg.type === "updateStatus") {
-      var st = msg.status || "";
-      var availVer = msg.version || (msg.info && msg.info.version) || "";
-      if (st === "checking") {
-        updateState = { status: "checking", version: "" };
-      } else if (st === "available" || st === "updateAvailable" || availVer) {
-        updateState = { status: "available", version: availVer };
-      } else if (st === "upToDate" || st === "up-to-date" || st === "notModified") {
-        updateState = { status: "upToDate", version: "" };
-      } else if (st === "error") {
-        updateState = { status: "error", version: "" };
-      } else {
-        updateState = { status: "idle", version: "" };
+    } else if (msg.type === "updateStatus") {
+      var version = msg.version || (msg.info && msg.info.version) || "";
+      var status = { "up-to-date": "upToDate", notModified: "upToDate" }[msg.status] || msg.status;
+      update = version && status !== "checking"
+        ? { status: "available", version: version }
+        : { status: status, version: "" };
+      renderUpdate();
+    } else if (msg.type === "state") {
+      MB.applyAppearance(msg.appearance);
+      if (msg.update && msg.update.version) {
+        update = { status: "available", version: msg.update.version };
+        renderUpdate();
       }
-      renderUpdateButton();
-      return;
+      stats = msg.stats || stats;
+      renderStats();
     }
-    if (msg.type !== "state") return;
-    MB.applyAppearance(msg.appearance);
-    if (msg.update && msg.update.version) {
-      updateState = { status: "available", version: msg.update.version };
-      renderUpdateButton();
-    }
-    var s = msg.stats;
-    if (!s) return;
-    lastMemorySaver = !!s.memorySaver;
-    $("stat-tabs").textContent = s.tabs;
-    $("stat-awake").textContent = s.awake;
-    $("stat-sleeping").textContent = s.sleeping;
-    $("stat-blocked").textContent = s.blocked;
-    renderMemorySaver();
   };
 
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) MB.send({ cmd: "getState" });
   });
 
+  MB.applyI18n();
+  render();
+  var pages = meta.pages || {};
+  $("repo").href = meta.repository || "#";
+  $("settings-link").href = pages.settings || "#";
+  $("btn-stats").href = pages.stats || "#";
   MB.send({ cmd: "getState" });
 })();

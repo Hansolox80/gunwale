@@ -6,6 +6,7 @@
 //! guaranteed no-op.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -236,14 +237,30 @@ pub fn hour_bucket_from_unix(unix_secs: i64) -> u8 {
     (hour / 6).min(3)
 }
 
-/// Current UTC `YYYY-MM-DD` day key.
-pub fn current_day_key() -> String {
-    day_key_from_unix(unix_now_secs())
+/// Seconds to add to UTC to get the device's wall clock. Refreshed by the
+/// storage thread, so days and times of day match what the user's clock shows.
+static LOCAL_OFFSET_SECS: AtomicI64 = AtomicI64::new(0);
+
+/// Store the device's current UTC offset. Values no real time zone has are ignored.
+pub fn set_local_offset(secs: i64) {
+    if (-14 * 3600..=15 * 3600).contains(&secs) {
+        LOCAL_OFFSET_SECS.store(secs, Ordering::Relaxed);
+    }
 }
 
-/// Current UTC quarter-day bucket (`0..=3`).
+/// Unix time shifted to the device's wall clock.
+pub fn local_now_secs() -> i64 {
+    unix_now_secs().saturating_add(LOCAL_OFFSET_SECS.load(Ordering::Relaxed))
+}
+
+/// Current local `YYYY-MM-DD` day key.
+pub fn current_day_key() -> String {
+    day_key_from_unix(local_now_secs())
+}
+
+/// Current local quarter-day bucket (`0..=3`).
 pub fn current_hour_bucket() -> u8 {
-    hour_bucket_from_unix(unix_now_secs())
+    hour_bucket_from_unix(local_now_secs())
 }
 
 fn unix_now_secs() -> i64 {

@@ -22,14 +22,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use tao::dpi::LogicalPosition;
 use tao::platform::unix::WindowExtUnix;
 use tao::window::{Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
-    NavigationType, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+    NavigationType, NetworkError, PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, PolicyError,
+    ResponsePolicyDecision,
     ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt, UserContentManagerExt, WebContextExt,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
@@ -215,6 +216,16 @@ pub fn raise(_view: &WebView) {
     // See CAN_RAISE.
 }
 
+/// Pointer position inside the window, in physical pixels. Asked to the window and not to the
+/// screen: Wayland does not tell where a window is.
+pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
+    let gdk_window = window.gtk_window().window()?;
+    let pointer = gdk_window.display().default_seat()?.pointer()?;
+    let (_, x, y, _) = gdk_window.device_position_double(&pointer);
+    let scale = window.scale_factor();
+    Some((x * scale, y * scale))
+}
+
 /// Give a view the keyboard focus. A view that was just made visible is not
 /// mapped yet, so GTK would ignore the request: retry once GTK is idle.
 pub fn focus_view(view: &WebView) {
@@ -331,20 +342,29 @@ pub fn system_prefers_dark() -> bool {
     settings.gtk_theme_name().is_none_or(|name| name.to_ascii_lowercase().contains("dark"))
 }
 
-/// Open a native GTK folder chooser dialog parented to `window`.
+/// Open the system folder chooser parented to `window`.
 pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
-    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
-    let dialog = gtk::FileChooserDialog::with_buttons(
-        Some("Select Folder"),
-        Some(gtk_window),
-        gtk::FileChooserAction::SelectFolder,
-        &[("Cancel", gtk::ResponseType::Cancel), ("Select", gtk::ResponseType::Accept)],
-    );
-    if let Some(dir) = initial.filter(|p| p.exists()) {
+    let parent: &gtk::Window = window.gtk_window().upcast_ref();
+    run_file_chooser(Some(parent), gtk::FileChooserAction::SelectFolder, initial, "")
+}
+
+/// GTK names the title and the buttons itself, in the language of the system.
+fn run_file_chooser(
+    parent: Option<&gtk::Window>,
+    action: gtk::FileChooserAction,
+    dir: Option<&Path>,
+    suggested_name: &str,
+) -> Option<PathBuf> {
+    let dialog = gtk::FileChooserNative::new(None, parent, action, None, None);
+    dialog.set_do_overwrite_confirmation(true);
+    if let Some(dir) = dir.filter(|p| p.exists()) {
         dialog.set_current_folder(dir);
     }
+    if !suggested_name.is_empty() {
+        dialog.set_current_name(suggested_name);
+    }
     let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
-    dialog.close();
+    dialog.destroy();
     chosen
 }
 
@@ -362,25 +382,10 @@ pub fn pick_save_file_off_thread(
 
 pub fn complete_blob_download(_token: u64, _chosen_path: Option<PathBuf>) {}
 
-/// Open a native GTK save-file dialog parented to `window`.
+/// Open the system save dialog parented to `window`.
 pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
-    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
-    let dialog = gtk::FileChooserDialog::with_buttons(
-        Some("Save File"),
-        Some(gtk_window),
-        gtk::FileChooserAction::Save,
-        &[("Cancel", gtk::ResponseType::Cancel), ("Save", gtk::ResponseType::Accept)],
-    );
-    dialog.set_do_overwrite_confirmation(true);
-    if let Some(dir) = default_dir.filter(|p| p.exists()) {
-        dialog.set_current_folder(dir);
-    }
-    if !suggested_name.is_empty() {
-        dialog.set_current_name(suggested_name);
-    }
-    let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
-    dialog.close();
-    chosen
+    let parent: &gtk::Window = window.gtk_window().upcast_ref();
+    run_file_chooser(Some(parent), gtk::FileChooserAction::Save, default_dir, suggested_name)
 }
 
 /// On-demand per-tab renderer memory estimate in MiB.
@@ -472,7 +477,7 @@ struct LoadCtx {
 
 unsafe extern "C" fn on_filter_loaded(
     _source: *mut glib::gobject_ffi::GObject,
-    result: *mut gtk::gio::ffi::GAsyncResult,
+    result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
     // SAFETY: `data` is the Box<LoadCtx> leaked in `start_filter_load`.
@@ -558,7 +563,7 @@ fn save_compiled_filter(ctx: LoadCtx, json: &str) {
 
 unsafe extern "C" fn on_filter_saved(
     _source: *mut glib::gobject_ffi::GObject,
-    result: *mut gtk::gio::ffi::GAsyncResult,
+    result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
     // SAFETY: `data` is the Box<LoadCtx> leaked in `compile_filter`.
@@ -609,7 +614,7 @@ fn remove_stale_filters(store: &Rc<FilterStore>, keep: &CStr) {
 
 unsafe extern "C" fn on_identifiers(
     _source: *mut glib::gobject_ffi::GObject,
-    result: *mut gtk::gio::ffi::GAsyncResult,
+    result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
     // SAFETY: leaked in `remove_stale_filters`.
@@ -794,26 +799,16 @@ impl Engine {
         let signal = Rc::clone(&hooks.signal);
         wv.connect_load_failed(move |_, _, failing_uri, err| {
             if failing_uri.starts_with("http://") || failing_uri.starts_with("https://") {
-                let msg = err.message().to_ascii_lowercase();
-                if msg.contains("cancel") {
+                // The page did not fail: the load was stopped, or its response became a download.
+                if err.matches(NetworkError::Cancelled)
+                    || err.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
+                {
                     return false;
                 }
                 if failing_uri.starts_with("https://") {
                     signal(TabSignal::HttpsUpgradeFailed(failing_uri.to_string()));
                 }
-                let code = if msg.contains("resolve") || msg.contains("dns") {
-                    "ERR_NAME_NOT_RESOLVED"
-                } else if msg.contains("timed out") || msg.contains("timeout") {
-                    "ERR_CONNECTION_TIMED_OUT"
-                } else if msg.contains("refused") || msg.contains("connect") {
-                    "ERR_CONNECTION_REFUSED"
-                } else if msg.contains("network") || msg.contains("unreachable") {
-                    "ERR_INTERNET_DISCONNECTED"
-                } else if msg.contains("tls") || msg.contains("ssl") || msg.contains("cert") {
-                    "ERR_CERT_AUTHORITY_INVALID"
-                } else {
-                    "ERR_FAILED"
-                };
+                let code = load_error_code(err);
                 signal(TabSignal::NavigationFailed {
                     url: failing_uri.to_string(),
                     code: code.to_string(),
@@ -923,7 +918,7 @@ impl Engine {
             Some(s) => glib::TimeSpan::from_seconds((crate::storage::unix_now() - s).max(1)),
             None => glib::TimeSpan::from_seconds(0),
         };
-        manager.clear(types, timespan, None::<&gtk::gio::Cancellable>, move |result| {
+        manager.clear(types, timespan, None::<&gio::Cancellable>, move |result| {
             if let Err(e) = &result {
                 tracing::warn!("clearing browsing data failed: {e}");
             }
@@ -1068,47 +1063,110 @@ fn route_downloads(wv: &webkit2gtk::WebView) {
     });
 }
 
+/// Map a failed load to the error codes shared with the other engines. The error type comes
+/// first: messages are translated to the language of the system.
+fn load_error_code(err: &glib::Error) -> &'static str {
+    if err.kind::<gio::ResolverError>().is_some() {
+        return "ERR_NAME_NOT_RESOLVED";
+    }
+    if err.kind::<gio::TlsError>().is_some() {
+        return "ERR_CERT_AUTHORITY_INVALID";
+    }
+    match err.kind::<gio::IOErrorEnum>() {
+        Some(gio::IOErrorEnum::TimedOut) => return "ERR_CONNECTION_TIMED_OUT",
+        Some(gio::IOErrorEnum::ConnectionRefused) => return "ERR_CONNECTION_REFUSED",
+        Some(gio::IOErrorEnum::HostNotFound) => return "ERR_NAME_NOT_RESOLVED",
+        Some(gio::IOErrorEnum::NetworkUnreachable) => return "ERR_INTERNET_DISCONNECTED",
+        _ => {}
+    }
+    let msg = err.message().to_ascii_lowercase();
+    if msg.contains("resolv") || msg.contains("dns") {
+        "ERR_NAME_NOT_RESOLVED"
+    } else if msg.contains("timed out") || msg.contains("timeout") {
+        "ERR_CONNECTION_TIMED_OUT"
+    } else if msg.contains("refused") || msg.contains("connect") {
+        "ERR_CONNECTION_REFUSED"
+    } else if msg.contains("network") || msg.contains("unreachable") {
+        "ERR_INTERNET_DISCONNECTED"
+    } else if msg.contains("tls") || msg.contains("ssl") || msg.contains("cert") {
+        "ERR_CERT_AUTHORITY_INVALID"
+    } else {
+        "ERR_FAILED"
+    }
+}
+
+/// Save dialog on top of the window in use. `None` when the user gives up.
+fn ask_where_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
+    let parent = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.is_active());
+    let name = crate::downloads::sanitize_file_name(name);
+    run_file_chooser(parent.as_ref(), gtk::FileChooserAction::Save, Some(folder), &name)
+}
+
+/// Remove every `decide-destination` handler connected to this download so far.
+fn disconnect_destination_handlers(download: &webkit2gtk::Download) {
+    use glib::gobject_ffi as gobject;
+    use glib::translate::IntoGlib;
+    // SAFETY: `download` is a live GObject on the GTK thread, and the signal name is a C string.
+    // Matching by signal id alone needs no closure, function or data pointer.
+    unsafe {
+        let object = download.as_ptr().cast::<gobject::GObject>();
+        let signal = gobject::g_signal_lookup(c"decide-destination".as_ptr(), download.type_().into_glib());
+        if signal != 0 {
+            gobject::g_signal_handlers_disconnect_matched(
+                object,
+                gobject::G_SIGNAL_MATCH_ID,
+                signal,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+}
+
 fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
     context.connect_download_started(move |_, download| {
         let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let failed = Rc::new(Cell::new(false));
 
-        // Decide the destination right away: WebKitGTK doesn't always ask.
-        // (`decide-destination` stays connected for versions that do.)
-        let start = Rc::clone(&hooks.start);
-        // WebKitGTK sets its own destination once the response arrives;
-        // the one chosen here is put back before any data is written.
-        let wanted: Rc<RefCell<Option<String>>> = Rc::default();
+        // wry answers `decide-destination` for every download with the folder the program was
+        // started from. Its handler goes first, so it has to leave before the question is asked.
+        disconnect_destination_handlers(download);
+        let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
+        let announced = SUGGESTED_NAMES.with(|m| m.borrow_mut().remove(&url));
         let place = {
             let id = Rc::clone(&id);
-            let wanted = Rc::clone(&wanted);
+            let hooks = hooks.clone();
+            let asking = Cell::new(false);
             move |download: &webkit2gtk::Download, suggested: &str| -> bool {
-                if id.get().is_some() {
+                // The save dialog runs its own loop: the engine may ask again meanwhile.
+                if id.get().is_some() || asking.replace(true) {
                     return true;
                 }
-                let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
-                match start(&url, suggested) {
+                let name = announced.as_deref().unwrap_or(suggested);
+                let target = if (hooks.ask_before_download)() {
+                    ask_where_to_save(&(hooks.folder)(), name)
+                        .map(|path| ((hooks.start_at)(&url, path.clone()), path))
+                } else {
+                    (hooks.start)(&url, name)
+                };
+                match target {
                     Some((local, path)) => {
                         id.set(Some(local));
+                        // The save dialog already asked before replacing a file.
+                        download.set_allow_overwrite(true);
                         download.set_destination(&path.to_string_lossy());
-                        wanted.replace(Some(path.to_string_lossy().into_owned()));
                     }
                     None => download.cancel(),
                 }
                 true
             }
         };
-        let url = download.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
-        let announced = SUGGESTED_NAMES.with(|m| m.borrow_mut().remove(&url));
-        let name = announced.unwrap_or_else(|| crate::downloads::file_name_from_url(&url));
-        place(download, &name);
         download.connect_decide_destination(place);
-        download.connect_notify_local(Some("destination"), move |d, _| {
-            let Some(want) = wanted.borrow().clone() else { return };
-            if d.destination().as_deref() != Some(want.as_str()) {
-                d.set_destination(&want);
-            }
-        });
 
         let progress = Rc::clone(&hooks.progress);
         let id_progress = Rc::clone(&id);
@@ -1121,7 +1179,9 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
             }
             last_report.set(std::time::Instant::now());
             let total = download.response().map(|r| r.content_length()).filter(|&n| n > 0);
-            progress(local, download.received_data_length(), total);
+            if !progress(local, download.received_data_length(), total) {
+                download.cancel();
+            }
         });
 
         let finish = Rc::clone(&hooks.finish);
@@ -1146,4 +1206,20 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks) {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_errors_are_named_by_type_not_by_translated_text() {
+        let code = |e: glib::Error| load_error_code(&e);
+        assert_eq!(code(glib::Error::new(gio::ResolverError::NotFound, "Erro ao resolver")), "ERR_NAME_NOT_RESOLVED");
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::ConnectionRefused, "recusada")), "ERR_CONNECTION_REFUSED");
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::TimedOut, "tempo")), "ERR_CONNECTION_TIMED_OUT");
+        assert_eq!(code(glib::Error::new(gio::TlsError::BadCertificate, "x")), "ERR_CERT_AUTHORITY_INVALID");
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "Error resolving “a.test”")), "ERR_NAME_NOT_RESOLVED");
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "?")), "ERR_FAILED");
+    }
 }

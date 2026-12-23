@@ -46,6 +46,7 @@ pub(super) fn download_json(item: &DownloadItem) -> serde_json::Value {
         "etaSecs": item.eta_secs,
         "segments": item.segments,
         "accelerated": item.accelerated,
+        "canPause": item.can_pause,
         "openWhenDone": item.open_when_done,
         "error": item.error,
     })
@@ -644,6 +645,7 @@ impl Browser {
             let _ = proxy.send_event(UserEvent::Download { window, notice });
         });
         self.active_downloads.insert(id, ctrl);
+        self.downloads.borrow_mut().allow_pause(id);
         self.notify_download_started();
         self.downloads_dirty = true;
         self.chrome_dirty = true;
@@ -2456,15 +2458,13 @@ fn decode_image_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
     if raw.is_empty() || raw.len() > 8 * 1024 * 1024 {
         return None;
     }
-    let img = image::load_from_memory(&raw).ok()?;
-    let resized = if img.width() > 1920 || img.height() > 1080 {
-        img.resize(1920, 1080, image::imageops::FilterType::Triangle)
-    } else {
-        img
-    };
+    let mut img = image::load_from_memory(&raw).ok()?.into_rgb8();
+    drop(raw);
+    if let Some((width, height)) = crate::favicons::shrink_to_fit(img.dimensions(), (1920, 1080)) {
+        img = image::imageops::resize(&img, width, height, image::imageops::FilterType::Triangle);
+    }
     let mut out = Vec::new();
-    let mut cursor = std::io::Cursor::new(&mut out);
-    resized.to_rgb8().write_to(&mut cursor, image::ImageFormat::Jpeg).ok()?;
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).ok()?;
     Some(("image/jpeg".to_string(), out))
 }
 

@@ -6,7 +6,6 @@
 
   function renderText() {
     document.title = MB.t("notFound.title");
-    document.getElementById("message").textContent = MB.t("notFound.message");
   }
 
   MB.applyI18n();

@@ -1,4 +1,4 @@
-// Native open-canvas navigation error page with on-demand network diagnostics.
+// Navigation error page: what went wrong, what to try, and network checks on request.
 (function () {
   "use strict";
 
@@ -66,52 +66,27 @@
     state.category = normalizeCategory(params.get("category") || "", code, isAd);
   }
 
-  // Safely interpolate `{host}` as text + optional <strong>host</strong> + text without innerHTML.
-  function renderHostTemplate(el, key, host, useStrong) {
-    while (el.firstChild) el.removeChild(el.firstChild);
-    var template = MB.t(key);
-    var marker = "{host}";
-    var idx = template.indexOf(marker);
-    if (idx === -1) {
-      el.appendChild(document.createTextNode(template));
-      return;
-    }
-    var before = template.slice(0, idx);
-    var after = template.slice(idx + marker.length);
-    if (before) el.appendChild(document.createTextNode(before));
-    if (host) {
-      if (useStrong) {
-        var strong = document.createElement("strong");
-        strong.textContent = host;
-        el.appendChild(strong);
-      } else {
-        el.appendChild(document.createTextNode(host));
-      }
-    }
-    if (after) el.appendChild(document.createTextNode(after));
+  // Writes a translation that contains {host}, with the host in bold, without innerHTML.
+  function renderHost(el, key, host) {
+    var parts = MB.t(key).split("{host}");
+    el.textContent = parts[0];
+    if (parts.length < 2) return;
+    var strong = document.createElement("strong");
+    strong.textContent = host;
+    el.append(strong, parts[1]);
   }
 
-  function makeStatusIcon(ok) {
+  function addDiagRow(list, ok, text) {
     var svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "icon");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("aria-hidden", "true");
     var path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", ok ? "M3.2 8.4 6.5 11.7 12.8 4.6" : "M4 4l8 8M12 4l-8 8");
+    path.setAttribute("d", ok ? "M3.2 8.4 6.5 11.7 12.8 4.6" : "m4.5 4.5 7 7M11.5 4.5l-7 7");
     svg.appendChild(path);
-    return svg;
-  }
-
-  function appendDiagRow(list, ok, text) {
     var li = document.createElement("li");
-    li.className = "error-diag-row " + (ok ? "is-ok" : "is-fail");
-    var iconWrap = document.createElement("span");
-    iconWrap.className = "error-diag-icon";
-    iconWrap.appendChild(makeStatusIcon(ok));
-    var textEl = document.createElement("span");
-    textEl.className = "error-diag-text";
-    textEl.textContent = text;
-    li.appendChild(iconWrap);
-    li.appendChild(textEl);
+    li.className = ok ? "ok" : "fail";
+    li.append(svg, text);
     list.appendChild(li);
   }
 
@@ -119,109 +94,64 @@
     var box = $("err-diag-box");
     var list = $("err-diag-list");
     var diagBtn = $("btn-diag");
-    if (diagBtn) {
-      diagBtn.disabled = state.diagRunning;
-      diagBtn.textContent = MB.t(state.diagRunning ? "errorPage.runningDiagnostics" : "errorPage.runDiagnostics");
-    }
-    if (!box || !list) return;
-    if (!state.diagResult) {
-      box.hidden = true;
-      return;
-    }
-    while (list.firstChild) list.removeChild(list.firstChild);
-
+    diagBtn.disabled = state.diagRunning;
+    diagBtn.textContent = MB.t(state.diagRunning ? "errorPage.runningDiagnostics" : "errorPage.runDiagnostics");
     var d = state.diagResult;
-    var host = d.host || state.host || MB.hostOf(state.url) || state.url || "";
-    var port = d.port || 443;
-    var ips = Array.isArray(d.dnsIps) ? d.dnsIps.join(", ") : "";
+    box.hidden = !d;
+    if (!d) return;
 
-    appendDiagRow(list, !!d.networkOk, MB.t(d.networkOk ? "errorPage.diagNetworkOk" : "errorPage.diagNetworkFail"));
-    appendDiagRow(
-      list,
-      !!d.dnsOk,
-      d.dnsOk
-        ? MB.t("errorPage.diagDnsOk", { ips: ips })
-        : MB.t("errorPage.diagDnsFail", { host: host })
-    );
-    appendDiagRow(
-      list,
-      !!d.tcpOk,
-      d.tcpOk && typeof d.latencyMs === "number"
-        ? MB.t("errorPage.diagTcpOk", { ms: d.latencyMs })
-        : MB.t("errorPage.diagTcpFail", { port: port })
-    );
-    box.hidden = false;
+    list.textContent = "";
+    addDiagRow(list, !!d.networkOk, MB.t(d.networkOk ? "errorPage.diagNetworkOk" : "errorPage.diagNetworkFail"));
+    addDiagRow(list, !!d.dnsOk, d.dnsOk
+      ? MB.t("errorPage.diagDnsOk", { ips: (d.dnsIps || []).join(", ") })
+      : MB.t("errorPage.diagDnsFail", { host: d.host || state.host }));
+    var tcpOk = !!d.tcpOk && typeof d.latencyMs === "number";
+    addDiagRow(list, tcpOk, tcpOk
+      ? MB.t("errorPage.diagTcpOk", { ms: d.latencyMs })
+      : MB.t("errorPage.diagTcpFail", { port: d.port || 443 }));
+  }
+
+  function renderProxyTips() {
+    $("err-proxy-panel").hidden = !state.proxyTipsOpen;
+    $("btn-proxy-tips").setAttribute("aria-expanded", String(state.proxyTipsOpen));
   }
 
   function render() {
     var cat = normalizeCategory(state.category, state.code, state.isAdRedirect);
-    var spec = CATEGORY_SPECS[cat] || CATEGORY_SPECS.conn;
+    var spec = CATEGORY_SPECS[cat];
     var host = state.host || MB.hostOf(state.url) || state.url || "";
 
     document.title = MB.t("errorPage.pageTitle");
     MB.applyI18n();
-
-    var root = $("error-root");
-    if (root) root.dataset.category = cat;
-
+    $("error-root").dataset.category = cat;
     document.querySelectorAll("[data-err-icon]").forEach(function (svg) {
-      svg.hidden = svg.dataset.errIcon !== spec.icon;
+      svg.toggleAttribute("hidden", svg.dataset.errIcon !== spec.icon);
     });
 
-    $("err-title").textContent = MB.t(spec.title, { host: host });
-    renderHostTemplate($("err-body"), spec.body, host, cat === "dns" || cat === "timeout" || cat === "cert" || cat === "conn");
+    $("err-title").textContent = MB.t(spec.title);
+    renderHost($("err-body"), spec.body, host);
 
-    var tipsSection = $("err-tips");
-    var tipTypo = $("err-tip-typo");
-    var proxyBtn = $("btn-proxy-tips");
-    var proxyPanel = $("err-proxy-panel");
-    if (tipsSection) {
-      tipsSection.hidden = !spec.tips;
-      if (tipTypo) {
-        if (host) {
-          tipTypo.hidden = false;
-          renderHostTemplate(tipTypo, "errorPage.tipTypo", host, false);
-        } else {
-          tipTypo.hidden = true;
-        }
-      }
-      if (proxyBtn) proxyBtn.setAttribute("aria-expanded", state.proxyTipsOpen ? "true" : "false");
-      if (proxyPanel) proxyPanel.hidden = !state.proxyTipsOpen;
-    }
+    $("err-tips").hidden = !spec.tips;
+    $("err-tip-typo").hidden = !host || cat !== "dns";
+    $("err-tip-typo").textContent = MB.t("errorPage.tipTypo", { host: host });
+    renderProxyTips();
 
     var hasClean = !!state.cleanTargetUrl;
     var cleanHost = state.cleanTargetHost || MB.hostOf(state.cleanTargetUrl) || state.cleanTargetUrl;
-    var cleanBox = $("err-clean-box");
-    cleanBox.hidden = !hasClean;
+    $("err-clean-box").hidden = !hasClean;
+    $("err-clean-host").hidden = !hasClean;
     if (hasClean) {
-      var cleanHostEl = $("err-clean-host");
-      cleanHostEl.textContent = cleanHost;
-      cleanHostEl.title = state.cleanTargetUrl;
-      $("btn-clean").textContent = MB.t("errorPage.goToCleanTarget", { host: cleanHost });
+      renderHost($("err-clean-host"), "errorPage.cleanTarget", cleanHost);
+      $("btn-clean").textContent = MB.t("errorPage.goToCleanTarget");
+      $("btn-clean").title = state.cleanTargetUrl;
     }
 
-    var retryBtn = $("btn-retry");
-    retryBtn.classList.toggle("primary", !hasClean);
-    retryBtn.classList.toggle("outline", hasClean);
-
-    var backBtn = $("btn-back");
-    if (backBtn) backBtn.hidden = !spec.back;
-
-    var allowFallback = $("btn-allow-fallback");
-    if (allowFallback) allowFallback.hidden = !(state.isAdRedirect && !hasClean);
-
-    var diagBtn = $("btn-diag");
-    if (diagBtn) diagBtn.hidden = !spec.diag;
-
-    var codeEl = $("err-code");
-    if (state.code) {
-      codeEl.textContent = state.code;
-      codeEl.hidden = false;
-    } else {
-      codeEl.textContent = "";
-      codeEl.hidden = true;
-    }
-
+    $("btn-retry").classList.toggle("primary", !hasClean);
+    $("btn-back").hidden = !spec.back;
+    $("btn-allow-fallback").hidden = !(state.isAdRedirect && !hasClean);
+    $("btn-diag").hidden = !spec.diag;
+    $("err-code").textContent = state.code;
+    $("err-code").hidden = !state.code;
     renderDiagnostics();
   }
 
@@ -238,17 +168,7 @@
     if (msg.type === "diagnosticsResult") {
       state.diagRunning = false;
       state.diagResult = msg;
-      var box = $("err-diag-box");
-      if (box) {
-        box.classList.remove("mb-fade-enter");
-        void box.offsetWidth;
-        box.classList.add("mb-fade-enter");
-      }
       renderDiagnostics();
-      return;
-    }
-    if (msg.type === "networkSettingsOpened") {
-      // Keep inline tips visible whether or not the OS settings app launched.
       return;
     }
     if (msg.type === "errorState" || msg.type === "state") {
@@ -277,8 +197,6 @@
     }
   }
 
-  handleMessage.receive = handleMessage;
-  window.mbPage = handleMessage;
   window.mbReceive = handleMessage;
   window.mbOnLocaleChange = render;
 
@@ -299,10 +217,7 @@
   });
   $("btn-proxy-tips").addEventListener("click", function () {
     state.proxyTipsOpen = !state.proxyTipsOpen;
-    var panel = $("err-proxy-panel");
-    var btn = $("btn-proxy-tips");
-    if (panel) panel.hidden = !state.proxyTipsOpen;
-    if (btn) btn.setAttribute("aria-expanded", state.proxyTipsOpen ? "true" : "false");
+    renderProxyTips();
   });
   $("btn-open-net").addEventListener("click", function () {
     MB.send({ cmd: "errorPageAction", action: "openNetworkSettings" });

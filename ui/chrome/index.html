@@ -29,10 +29,10 @@
             <span data-i18n="chrome.privateBadge"></span>
           </span>
           <div id="split-controls" class="pill split-pill" data-i18n-title="chrome.splitView" hidden>
-            <button id="split-swap" class="split-btn" type="button" data-i18n-title="chrome.splitSwap">
+            <button id="split-swap" class="pill-btn" type="button" data-i18n-title="chrome.splitSwap">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/></svg>
             </button>
-            <button id="split-close" class="split-btn" type="button" data-i18n-title="chrome.splitClose">
+            <button id="split-close" class="pill-btn" type="button" data-i18n-title="chrome.splitClose">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
             </button>
           </div>
@@ -42,7 +42,7 @@
           <div id="update-pill" class="pill update-pill" hidden>
             <span class="update-dot" aria-hidden="true"></span>
             <button id="update-open" class="update-open" type="button"></button>
-            <button id="update-dismiss" class="update-dismiss" type="button" data-i18n-title="chrome.dismissUpdate">
+            <button id="update-dismiss" class="pill-btn" type="button" data-i18n-title="chrome.dismissUpdate">
               <svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
             </button>
           </div>
@@ -53,14 +53,14 @@
         </div>
         <div id="window-controls" class="window-controls" hidden>
           <button id="win-min" class="win-btn" type="button" data-i18n-title="chrome.minimize">
-            <svg class="win-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg>
+            <svg class="win-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5h9"/></svg>
           </button>
           <button id="win-max" class="win-btn" type="button" data-i18n-title="chrome.maximize">
-            <svg class="win-icon win-icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="0.5"/></svg>
-            <svg class="win-icon win-icon-restore" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.8" width="6.2" height="6.2" rx="0.5"/><path d="M3.8 3.8V2.2a.2.2 0 0 1 .2-.2h5.8a.2.2 0 0 1 .2.2V8a.2.2 0 0 1-.2.2H8.2"/></svg>
+            <svg class="win-icon win-icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1"/></svg>
+            <svg class="win-icon win-icon-restore" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" rx="1"/><path d="M3.5 3.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/></svg>
           </button>
           <button id="win-close" class="win-btn win-close" type="button" data-i18n-title="chrome.closeWindow">
-            <svg class="win-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+            <svg class="win-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg>
           </button>
         </div>
       </div>
@@ -86,19 +86,18 @@
         <div class="spacer tool-spacer" id="tool-spacer-left"></div>
         <form id="omnibox" autocomplete="off">
           <span id="security" class="security" data-state="none">
-            <svg class="icon sec-secure" viewBox="0 0 16 16"><rect x="4" y="7.2" width="8" height="6" rx="1.4"/><path d="M5.8 7.2V5.6a2.2 2.2 0 0 1 4.4 0v1.6"/></svg>
-            <svg class="icon sec-insecure" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8v.01"/></svg>
-            <svg class="icon sec-internal" viewBox="0 0 16 16"><rect x="4" y="7.2" width="8" height="6" rx="1.4"/><path d="M5.8 7.2V5.6a2.2 2.2 0 0 1 4.4 0v1.6"/></svg>
-            <svg class="icon sec-none" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
+            <svg class="icon sec-lock" viewBox="0 0 16 16"><rect x="4" y="7.2" width="8" height="6" rx="1.4"/><path d="M5.8 7.2V5.6a2.2 2.2 0 0 1 4.4 0v1.6"/></svg>
+            <svg class="icon sec-warn" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8v.01"/></svg>
+            <svg class="icon sec-search" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
           </span>
           <input id="address" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
                  data-i18n-placeholder="chrome.addressPlaceholder">
-          <button id="zoom" class="omni-btn badge-btn" type="button" hidden></button>
+          <button id="zoom" class="omni-btn" type="button" hidden></button>
           <button id="pw-key" class="omni-btn" type="button" data-i18n-title="chrome.keyPasswordTitle" hidden>
             <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.4" cy="8" r="2.6"/><path d="M8 8h5.5M11.5 8v2.2M13.5 8v1.6"/></svg>
           </button>
           <button id="shield" class="omni-btn" type="button" hidden>
-            <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.3 3.3 4.1v3.6c0 3 2 5.2 4.7 6 2.7-.8 4.7-3 4.7-6V4.1Z"/></svg>
+            <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.3 3.3 4.1v3.6c0 3 2 5.2 4.7 6 2.7-.8 4.7-3 4.7-6V4.1Z"/><path class="shield-off" d="m2.5 2.5 11 11"/></svg>
             <span id="shield-count"></span>
           </button>
           <button id="star" class="omni-btn" type="button" disabled>
@@ -111,7 +110,7 @@
         </button>
         <button id="downloads" class="icon-btn" type="button" data-i18n-title="chrome.downloads" hidden>
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v7M5 7.4 8 10.4l3-3M3.5 12.8h9"/></svg>
-          <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.5"/></svg>
+          <svg class="ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="ring-track" cx="11" cy="11" r="10"/><circle class="ring-fill" cx="11" cy="11" r="10"/></svg>
         </button>
         <button id="new-private" class="icon-btn" type="button" data-i18n-title="chrome.newPrivateWindow">
           <svg class="icon" viewBox="0 0 16 16"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>

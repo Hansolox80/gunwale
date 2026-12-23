@@ -7,90 +7,57 @@
   <title></title>
   <link rel="stylesheet" href="/shared/tokens.css">
   <link rel="stylesheet" href="/shared/motion.css">
+  <link rel="stylesheet" href="/shared/pages.css">
   <link rel="stylesheet" href="/error.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/error.js" defer></script>
 </head>
-<body class="error-page">
-  <main class="error-open" id="error-root" data-category="conn">
-    <div class="error-icon" id="err-icon" aria-hidden="true">
-      <svg class="err-svg" data-err-icon="broken-link" viewBox="0 0 64 64">
-        <g transform="rotate(-45 26 28)">
-          <path d="M22 19H13a9 9 0 0 0 0 18h9v-4.5H13a4.5 4.5 0 0 1 0-9h9Z"/>
-          <path d="M30 19h9a9 9 0 0 1 0 18h-9v-4.5h9a4.5 4.5 0 0 0 0-9h-9Z"/>
-          <path d="M22.5 14 20 9.5"/>
-          <path d="M29.5 14 32 9.5"/>
-        </g>
-        <path class="err-badge-bg" d="M44.3 34.4 34.6 51.2a2 2 0 0 0 1.7 3h19.4a2 2 0 0 0 1.7-3l-9.7-16.8a2 2 0 0 0-3.4 0Z"/>
-        <path d="M46 41.5v5.8"/>
-        <circle class="err-badge-dot" cx="46" cy="50.6" r="0.9"/>
-      </svg>
-
-      <svg class="err-svg" data-err-icon="offline" viewBox="0 0 64 64" hidden>
-        <path d="M18 44h28a10 10 0 0 0 1.4-19.9A15 15 0 0 0 19.2 21a11.5 11.5 0 0 0-1.2 23Z"/>
-        <path d="M12 52 52 12"/>
-      </svg>
-
-      <svg class="err-svg" data-err-icon="cert" viewBox="0 0 64 64" hidden>
-        <path d="M32 9 13 16.5v14.8c0 12 8.2 21 19 24.7 10.8-3.7 19-12.7 19-24.7V16.5Z"/>
-        <path d="M32 22v14"/>
-        <circle class="err-badge-dot" cx="32" cy="42.5" r="1.2"/>
-      </svg>
-
-      <svg class="err-svg" data-err-icon="ad_redirect" viewBox="0 0 64 64" hidden>
-        <path d="M32 9 13 16.5v14.8c0 12 8.2 21 19 24.7 10.8-3.7 19-12.7 19-24.7V16.5Z"/>
-        <path d="M17 47 47 17"/>
-      </svg>
-
-      <svg class="err-svg" data-err-icon="timeout" viewBox="0 0 64 64" hidden>
-        <circle cx="32" cy="32" r="21"/>
-        <path d="M32 19v14l9 5.5"/>
-      </svg>
+<body>
+  <main class="open-page" id="error-root" data-category="conn">
+    <div class="open-icon" aria-hidden="true">
+      <svg data-err-icon="broken-link" viewBox="0 0 24 24"><g transform="rotate(-45 12 12)"><path d="M9 7.8H6.7a4.2 4.2 0 0 0 0 8.4H9M15 7.8h2.3a4.2 4.2 0 0 1 0 8.4H15"/><path d="M12 5V2.8M12 21.2V19"/></g></svg>
+      <svg data-err-icon="offline" viewBox="0 0 24 24" hidden><path d="M7 18.2h10.2a3.9 3.9 0 0 0 .6-7.7 5.9 5.9 0 0 0-11.3-1.3A4.5 4.5 0 0 0 7 18.2Z"/><path d="m4 20.5 16-17"/></svg>
+      <svg data-err-icon="cert" viewBox="0 0 24 24" hidden><path d="M12 3.2 5 5.9v5.4c0 4.6 3 8 7 9.5 4-1.5 7-4.9 7-9.5V5.9Z"/><path d="M12 8v4.6M12 15.6v.01"/></svg>
+      <svg data-err-icon="ad_redirect" viewBox="0 0 24 24" hidden><path d="M12 3.2 5 5.9v5.4c0 4.6 3 8 7 9.5 4-1.5 7-4.9 7-9.5V5.9Z"/><path d="m9.4 9.4 5.2 5.2M14.6 9.4l-5.2 5.2"/></svg>
+      <svg data-err-icon="timeout" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></svg>
     </div>
 
-    <h1 class="error-title" id="err-title"></h1>
-    <p class="error-subtitle" id="err-body"></p>
+    <h1 id="err-title"></h1>
+    <p class="open-lead" id="err-body"></p>
+    <p class="open-lead" id="err-clean-host" hidden></p>
 
     <section class="error-tips" id="err-tips" hidden>
-      <p class="error-try" data-i18n="errorPage.tryHeading"></p>
-      <ul class="error-tips-list">
+      <p data-i18n="errorPage.tryHeading"></p>
+      <ul>
         <li data-i18n="errorPage.tipInternet"></li>
         <li id="err-tip-typo"></li>
-        <li>
-          <button type="button" class="error-link-btn" id="btn-proxy-tips" aria-expanded="false" aria-controls="err-proxy-panel" data-i18n="errorPage.tipProxyDns"></button>
-        </li>
+        <li><button type="button" class="error-link" id="btn-proxy-tips" aria-expanded="false" aria-controls="err-proxy-panel" data-i18n="errorPage.tipProxyDns"></button></li>
       </ul>
-      <div class="error-tips-panel" id="err-proxy-panel" hidden>
-        <p class="error-tips-panel-title" data-i18n="errorPage.proxyHintTitle"></p>
-        <p class="error-tips-panel-body" data-i18n="errorPage.proxyHintBody"></p>
-        <button type="button" class="btn outline error-panel-btn" id="btn-open-net" data-i18n="errorPage.openSystemNetwork"></button>
+      <div class="error-proxy" id="err-proxy-panel" hidden>
+        <p data-i18n="errorPage.proxyHintBody"></p>
+        <button type="button" class="btn" id="btn-open-net" data-i18n="errorPage.openSystemNetwork"></button>
       </div>
     </section>
 
-    <div class="error-clean-block" id="err-clean-box" hidden>
-      <div class="error-clean-host" id="err-clean-host"></div>
-      <div class="error-clean-actions">
-        <button class="btn primary" id="btn-clean" type="button"></button>
-        <button class="btn ghost" id="btn-allow-once" type="button" data-i18n="errorPage.allowOriginalOnce"></button>
-      </div>
+    <div class="open-actions" id="err-clean-box" hidden>
+      <button class="btn primary" id="btn-clean" type="button"></button>
+      <button class="btn" id="btn-allow-once" type="button" data-i18n="errorPage.allowOriginalOnce"></button>
     </div>
 
-    <div class="error-actions">
-      <div class="error-actions-left">
-        <button class="btn primary" id="btn-retry" type="button" data-i18n="errorPage.retry"></button>
-        <button class="btn outline" id="btn-back" type="button" data-i18n="errorPage.goBack" hidden></button>
-        <button class="btn ghost" id="btn-allow-fallback" type="button" data-i18n="errorPage.allowOriginalOnce" hidden></button>
-      </div>
-      <button class="btn outline" id="btn-diag" type="button" data-i18n="errorPage.runDiagnostics"></button>
+    <div class="open-actions">
+      <button class="btn primary" id="btn-retry" type="button" data-i18n="errorPage.retry"></button>
+      <button class="btn" id="btn-back" type="button" data-i18n="errorPage.goBack" hidden></button>
+      <button class="btn" id="btn-diag" type="button" data-i18n="errorPage.runDiagnostics"></button>
+      <button class="btn ghost" id="btn-allow-fallback" type="button" data-i18n="errorPage.allowOriginalOnce" hidden></button>
     </div>
 
-    <p class="error-code-plain" id="err-code" hidden></p>
-
-    <section class="error-diag-box" id="err-diag-box" hidden aria-live="polite">
-      <p class="error-diag-title" data-i18n="errorPage.diagTitle"></p>
-      <ul class="error-diag-list" id="err-diag-list"></ul>
+    <section class="error-diag" id="err-diag-box" hidden aria-live="polite">
+      <h2 data-i18n="errorPage.diagTitle"></h2>
+      <ul id="err-diag-list"></ul>
     </section>
+
+    <p class="error-code" id="err-code" hidden></p>
   </main>
 </body>
 </html>

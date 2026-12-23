@@ -27,7 +27,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
-use tao::window::{Icon, Theme, Window, WindowBuilder, WindowId};
+use tao::window::{CursorIcon, Icon, Theme, Window, WindowBuilder, WindowId};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
@@ -43,7 +43,7 @@ use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
 
-const SHORTCUTS_JS: &str = include_str!("../ui/shared/shortcuts.js");
+const SHORTCUTS_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/shared/shortcuts.js"));
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/gunwale-48.png");
 
 /// The overlay is dropped after being hidden for this long.
@@ -645,6 +645,51 @@ impl Views {
         self.split = split;
     }
 
+    /// Whether the pointer is on the bar between the two split tabs.
+    pub fn pointer_on_split_bar(&self, layout: Layout) -> bool {
+        if layout.expanded {
+            return false;
+        }
+        let (Some(sv), Some((x, y))) = (self.split, platform::pointer_in_window(&self.window)) else { return false };
+        let (first, _) = split_rects(&self.window, layout, sv);
+        let pos: PhysicalPosition<f64> = first.position.to_physical(1.0);
+        let size: PhysicalSize<f64> = first.size.to_physical(1.0);
+        let gap = f64::from(split_gap(&self.window));
+        match sv.orientation {
+            SplitOrientation::Horizontal => {
+                let edge = pos.x + size.width;
+                y >= pos.y && x >= edge && x < edge + gap
+            }
+            SplitOrientation::Vertical => {
+                let edge = pos.y + size.height;
+                x >= pos.x && y >= edge && y < edge + gap
+            }
+        }
+    }
+
+    /// Split ratio that puts the bar under the pointer.
+    pub fn split_ratio_at_pointer(&self, layout: Layout) -> Option<f32> {
+        let sv = self.split?;
+        let (x, y) = platform::pointer_in_window(&self.window)?;
+        let (w, h, top, side) = physical_layout(&self.window, layout);
+        let gap = split_gap(&self.window);
+        Some(match sv.orientation {
+            SplitOrientation::Horizontal => {
+                let start = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
+                split_ratio_at(x, start, w - side, gap)
+            }
+            SplitOrientation::Vertical => split_ratio_at(y, top, h.saturating_sub(top), gap),
+        })
+    }
+
+    pub fn set_split_cursor(&self, on_bar: bool) {
+        self.window.set_cursor_icon(match self.split {
+            Some(sv) if on_bar && sv.orientation == SplitOrientation::Horizontal => CursorIcon::ColResize,
+            Some(_) if on_bar => CursorIcon::RowResize,
+            _ => CursorIcon::Default,
+        });
+    }
+
     pub fn tab_memory_mb(&self, id: TabId) -> Option<f32> {
         self.tabs.get(&id).and_then(|t| platform::tab_memory_mb(&t.view))
     }
@@ -995,10 +1040,22 @@ fn content_rect(window: &Window, layout: Layout) -> Rect {
     }
 }
 
+/// The bar between two split tabs, in physical pixels. It is window background, not a view, so
+/// the window itself gets the mouse there and can resize the split.
+fn split_gap(window: &Window) -> u32 {
+    (6.0 * window.scale_factor()).round().max(3.0) as u32
+}
+
+/// Share of the first tab when the bar is centred on `pos`, along an axis that starts at `start`
+/// and is `length` long.
+fn split_ratio_at(pos: f64, start: u32, length: u32, gap: u32) -> f32 {
+    let free = f64::from(length.saturating_sub(gap).max(1));
+    ((pos - f64::from(start) - f64::from(gap) / 2.0) / free) as f32
+}
+
 fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
     let (w, h, top, side) = physical_layout(window, layout);
-    let scale = window.scale_factor();
-    let gap = (4.0 * scale).round().max(2.0) as u32;
+    let gap = split_gap(window);
     let x0 = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
     let cw = (w - side).max(2);
     let ch = (h - top).max(2);
@@ -1034,6 +1091,15 @@ fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_bar_follows_the_pointer() {
+        // 1000 px wide after a 200 px sidebar, 6 px bar: the middle is half and half.
+        assert!((split_ratio_at(700.0, 200, 1000, 6) - 0.5).abs() < 0.001);
+        assert!((split_ratio_at(203.0, 200, 1000, 6)).abs() < 0.001);
+        assert!((split_ratio_at(1197.0, 200, 1000, 6) - 1.0).abs() < 0.001);
+        assert!(split_ratio_at(0.0, 0, 0, 6).is_finite());
+    }
 
     #[test]
     fn tokens_are_unique_hex() {

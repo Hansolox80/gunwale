@@ -21,7 +21,7 @@
     return typeof node === "string" ? node : null;
   }
 
-  // t("newtab.badgeOther", { count: 3 }) -> "3 tabs sleeping · ..."
+  // t("some.key", { count: 3 }) fills the {count} placeholder of the string.
   function t(key, vars) {
     var text = lookup(key);
     if (text === null) return key;
@@ -90,7 +90,6 @@
     "--bg-elevated",
     "--bg-hover",
     "--bg-active",
-    "--bg-ambient-glow",
     "--text-primary",
     "--text-secondary",
     "--text-tertiary",
@@ -160,9 +159,30 @@
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
   }
 
-  // Pick black or white text for a background colour (WCAG relative luminance).
-  function contrastText(rgb) {
-    return luminance(rgb) > 0.45 ? "#0d0f12" : "#ffffff";
+  // Move `rgb` towards `target` until it reaches `min`:1 against every backdrop.
+  function reachContrast(rgb, target, backdrops, min) {
+    var hex = rgbToHex(rgb);
+    for (var t = 0.04; t <= 1.001; t += 0.04) {
+      var ok = backdrops.every(function (b) { return contrastRatio(hex, b) >= min; });
+      if (ok) break;
+      hex = rgbToHex(mixRgb(rgb, target, t));
+    }
+    return hex;
+  }
+
+  // Accent roles: readable text on surfaces, a solid fill, and text on that
+  // fill. Mid-tone accents deepen slightly for white text; bright ones
+  // (yellow, green) keep their colour and take dark text.
+  function applyAccentRoles(root, rgb) {
+    var cs = getComputedStyle(root);
+    var read = function (name) { return cs.getPropertyValue(name).trim(); };
+    var backdrops = ["--bg-page", "--bg-surface", "--bg-elevated"].map(read).filter(hexToRgb);
+    var tinted = backdrops.map(function (b) { return rgbToHex(mixRgb(hexToRgb(b), rgb, 0.16)); });
+    var primary = hexToRgb(read("--text-primary")) || [238, 241, 246];
+    var bright = luminance(rgb) > 0.32;
+    root.style.setProperty("--accent-text", reachContrast(rgb, primary, backdrops.concat(tinted), 4.5));
+    root.style.setProperty("--accent-fill", bright ? rgbToHex(rgb) : reachContrast(rgb, [0, 0, 0], ["#ffffff"], 4.5));
+    root.style.setProperty("--accent-contrast", bright ? "#0d0f12" : "#ffffff");
   }
 
   function clearCustomThemeVars(root) {
@@ -194,7 +214,12 @@
       secMix -= 0.06;
       textSecondary = rgbToHex(mixRgb(textPrimaryRgb, surfRgb, Math.max(0, secMix)));
     }
-    var textTertiary = rgbToHex(mixRgb(textPrimaryRgb, surfRgb, dark ? 0.56 : 0.50));
+    var textTertiary = reachContrast(
+      mixRgb(textPrimaryRgb, surfRgb, dark ? 0.56 : 0.50),
+      textPrimaryRgb,
+      [baseHex, surfHex, elevatedHex],
+      4.5
+    );
 
     var borderRgb = dark ? "255, 255, 255" : "15, 23, 42";
     var subtleAlpha = dark ? 0.08 : 0.09;
@@ -217,7 +242,6 @@
     root.style.setProperty("--bg-elevated", elevatedHex);
     root.style.setProperty("--bg-hover", hoverHex);
     root.style.setProperty("--bg-active", activeHex);
-    root.style.setProperty("--bg-ambient-glow", "none");
     root.style.setProperty("--text-primary", textPrimary);
     root.style.setProperty("--text-secondary", textSecondary);
     root.style.setProperty("--text-tertiary", textTertiary);
@@ -236,7 +260,7 @@
       root.style.setProperty("--private-border", "rgba(157, 123, 255, 0.34)");
       root.style.setProperty("--scrim", "rgba(0, 0, 0, 0.56)");
       root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 4px 10px rgba(0, 0, 0, 0.28)");
-      root.style.setProperty("--shadow-card", "0 16px 40px rgba(0, 0, 0, 0.45)");
+      root.style.setProperty("--shadow-card", "0 8px 24px rgba(0, 0, 0, 0.32)");
     } else {
       root.style.setProperty("--warning", "#b7791f");
       root.style.setProperty("--danger", "#d63b3b");
@@ -248,7 +272,7 @@
       root.style.setProperty("--private-border", "rgba(108, 71, 217, 0.3)");
       root.style.setProperty("--scrim", "rgba(15, 23, 42, 0.42)");
       root.style.setProperty("--shadow-panel", "0 0 0 1px var(--border-strong), 0 2px 8px rgba(15, 23, 42, 0.08)");
-      root.style.setProperty("--shadow-card", "0 12px 32px rgba(15, 23, 42, 0.08)");
+      root.style.setProperty("--shadow-card", "0 8px 24px rgba(15, 23, 42, 0.10)");
     }
   }
 
@@ -311,7 +335,6 @@
       if (rgb) {
         root.style.setProperty("--accent", accent);
         root.style.setProperty("--accent-rgb", rgb.join(", "));
-        root.style.setProperty("--accent-contrast", contrastText(rgb));
       }
     }
     if (!lastAppearance || lastAppearance.theme !== theme || lastAppearance.customKey !== customKey || (theme === "custom" && lastAppearance.borderIntensity !== borders)) {
@@ -321,6 +344,10 @@
       } else if (!lastAppearance || lastAppearance.theme === "custom") {
         clearCustomThemeVars(root);
       }
+    }
+    if (!lastAppearance || lastAppearance.accentColor !== accent || lastAppearance.theme !== theme || lastAppearance.customKey !== customKey) {
+      var accentRgb = hexToRgb(accent);
+      if (accentRgb) applyAccentRoles(root, accentRgb);
     }
     if (!lastAppearance || lastAppearance.cornerStyle !== corners) {
       root.dataset.corners = corners;

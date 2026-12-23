@@ -8,7 +8,6 @@ version = "0.13.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c47865b694e97babb60ad988195b288b4db24810c9ee75891a4759ec15c4d4d"
 dependencies = [
- "addr",
  "arrayvec",
  "base64 0.23.1",
  "bitflags",
@@ -1146,12 +1145,14 @@ name = "gunwale"
 version = "1.0.0-beta.2"
 dependencies = [
  "adblock",
+ "addr",
  "aes-gcm",
  "base64 0.22.1",
  "block2",
  "directories",
  "gtk",
  "image",
+ "miniz_oxide 0.9.1",
  "muda",
  "objc2",
  "objc2-app-kit",
@@ -1554,15 +1555,6 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
-]
-
-[[package]]
-name = "matchers"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
-dependencies = [
- "regex-automata",
 ]
 
 [[package]]
@@ -2970,13 +2962,9 @@ version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
- "matchers",
  "nu-ansi-term",
- "once_cell",
- "regex-automata",
  "sharded-slab",
  "thread_local",
- "tracing",
  "tracing-core",
 ]
 

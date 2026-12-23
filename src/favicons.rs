@@ -284,15 +284,25 @@ pub fn normalize_raster(bytes: &[u8]) -> Option<Vec<u8>> {
     limits.max_alloc = Some(32 * 1024 * 1024);
     let mut reader = reader;
     reader.limits(limits);
-    let img = reader.decode().ok()?;
-    let img = if img.width() > ICON_SIZE || img.height() > ICON_SIZE {
-        img.resize(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
-    } else {
-        img
-    };
+    // One pixel format from here on: the resizer is compiled once, not once per format.
+    let mut img = reader.decode().ok()?.into_rgba8();
+    if let Some((width, height)) = shrink_to_fit(img.dimensions(), (ICON_SIZE, ICON_SIZE)) {
+        img = image::imageops::resize(&img, width, height, image::imageops::FilterType::Lanczos3);
+    }
     let mut out = Vec::new();
-    img.to_rgba8().write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
     Some(out)
+}
+
+/// Size that fits `(width, height)` inside `max` with the same proportions, or
+/// `None` if it already fits. Images are never enlarged.
+pub fn shrink_to_fit((width, height): (u32, u32), max: (u32, u32)) -> Option<(u32, u32)> {
+    if width <= max.0 && height <= max.1 {
+        return None;
+    }
+    let ratio = f64::min(f64::from(max.0) / f64::from(width), f64::from(max.1) / f64::from(height));
+    let scale = |side: u32| ((f64::from(side) * ratio).round() as u32).max(1);
+    Some((scale(width), scale(height)))
 }
 
 fn looks_like_svg(bytes: &[u8]) -> bool {
@@ -464,6 +474,15 @@ mod tests {
     fn dims(bytes: &[u8]) -> (u32, u32) {
         let img = image::load_from_memory(bytes).unwrap();
         (img.width(), img.height())
+    }
+
+    #[test]
+    fn shrinking_keeps_proportions_and_never_enlarges() {
+        assert_eq!(shrink_to_fit((64, 64), (64, 64)), None);
+        assert_eq!(shrink_to_fit((16, 16), (64, 64)), None);
+        assert_eq!(shrink_to_fit((256, 128), (64, 64)), Some((64, 32)));
+        assert_eq!(shrink_to_fit((4000, 3000), (1920, 1080)), Some((1440, 1080)));
+        assert_eq!(shrink_to_fit((5000, 1), (64, 64)), Some((64, 1)));
     }
 
     #[test]
