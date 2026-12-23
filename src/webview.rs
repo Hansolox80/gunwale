@@ -36,6 +36,7 @@ use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
 use crate::config::Paths;
 use crate::favicons::SharedFavicons;
+use crate::i18n;
 use crate::ipc::Source;
 use crate::platform::{
     self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, TabHooks, TabSignal, WebViewHost,
@@ -369,6 +370,12 @@ impl Views {
         self.bg_rgba = (colors.bg.0, colors.bg.1, colors.bg.2, 255);
         self.window.set_theme(Some(if colors.dark { Theme::Dark } else { Theme::Light }));
         platform::apply_window_theme(&self.window, colors);
+    }
+
+    /// Interface text in the language in use at the time of the call.
+    pub fn text(&self) -> Rc<dyn Fn(&str) -> String> {
+        let language = Arc::clone(&self.language);
+        Rc::new(move |key| i18n::t(language.read().as_deref().map_or("en", String::as_str), key))
     }
 
     pub fn set_language(&self, lang: &str) {

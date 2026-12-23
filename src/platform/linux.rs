@@ -32,7 +32,7 @@ use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
     NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
     PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
-    UserContentManagerExt, UserMessage, WebContextExt,
+    UserContentManagerExt, UserMediaPermissionRequestExt, UserMessage, WebContextExt,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -768,6 +768,7 @@ pub struct Engine {
     rules: NativeFilterFn,
     /// See [`header_flags`]. Web processes get it when they start.
     header_flags: Rc<Cell<u32>>,
+    permissions: PermissionAnswers,
 }
 
 impl Engine {
@@ -786,7 +787,7 @@ impl Engine {
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags }
+        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags, permissions: Rc::default() }
     }
 
     /// Use these request headers from now on, also in the pages that are open.
@@ -861,14 +862,20 @@ impl Engine {
             }
         });
 
-        // Permission guard: silently deny invasive permission requests when enabled.
+        // Permission guard: silently deny invasive permission requests when enabled, else ask.
+        // (WebKitGTK has no prompt of its own: what nobody answers is refused.)
         let privacy_policy = Rc::clone(&hooks.privacy_policy);
-        wv.connect_permission_request(move |_, req| {
+        let text = Rc::clone(&hooks.text);
+        let answers = Rc::clone(&self.permissions);
+        wv.connect_permission_request(move |wv, request| {
+            // The engine decides the rest: the pointer lock of games works, the others are refused.
+            let Some(question) = permission_question(request) else { return false };
             if (privacy_policy)().clipboard_permissions_guard {
-                req.deny();
-                return true;
+                request.deny();
+            } else {
+                ask_permission(wv, request, question, &text, &answers);
             }
-            false
+            true
         });
 
         // HTTPS-Only fallback detection and native error page on TLS or load errors.
@@ -1188,6 +1195,71 @@ fn ask_where_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
         .find(|w| w.is_active());
     let name = crate::downloads::sanitize_file_name(name);
     run_file_chooser(parent.as_ref(), gtk::FileChooserAction::Save, Some(folder), &name)
+}
+
+/// What the user answered to `(site, question)` since the window opened.
+type PermissionAnswers = Rc<RefCell<HashMap<(String, &'static str), bool>>>;
+
+/// The locale key of the question for a request that people have to decide, as on Windows.
+fn permission_question(request: &webkit2gtk::PermissionRequest) -> Option<&'static str> {
+    if request.is::<webkit2gtk::GeolocationPermissionRequest>() {
+        return Some("permissions.location");
+    }
+    if request.is::<webkit2gtk::NotificationPermissionRequest>() {
+        return Some("permissions.notifications");
+    }
+    let media = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>()?;
+    match (media.is_for_video_device(), media.is_for_audio_device()) {
+        (true, true) => Some("permissions.cameraAndMicrophone"),
+        (true, false) => Some("permissions.camera"),
+        (false, true) => Some("permissions.microphone"),
+        (false, false) => None,
+    }
+}
+
+fn answer_permission(request: &webkit2gtk::PermissionRequest, allow: bool) {
+    if allow {
+        request.allow();
+    } else {
+        request.deny();
+    }
+}
+
+fn ask_permission(
+    view: &webkit2gtk::WebView,
+    request: &webkit2gtk::PermissionRequest,
+    question: &'static str,
+    text: &Rc<dyn Fn(&str) -> String>,
+    answers: &PermissionAnswers,
+) {
+    let site = view.uri().and_then(|uri| crate::navigation::host_of(&uri)).unwrap_or_default();
+    if let Some(&allow) = answers.borrow().get(&(site.clone(), question)) {
+        answer_permission(request, allow);
+        return;
+    }
+    let window = view.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+    let dialog = gtk::MessageDialog::new(
+        window.as_ref(),
+        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+        gtk::MessageType::Question,
+        gtk::ButtonsType::None,
+        &text(question).replace("{site}", &site),
+    );
+    dialog.add_button(&text("permissions.block"), gtk::ResponseType::Reject);
+    dialog.add_button(&text("permissions.allow"), gtk::ResponseType::Accept);
+    dialog.set_default_response(gtk::ResponseType::Reject);
+    let (request, answers) = (request.clone(), Rc::clone(answers));
+    dialog.connect_response(move |dialog, response| {
+        let allow = response == gtk::ResponseType::Accept;
+        // Closing the question answers it only this time.
+        if allow || response == gtk::ResponseType::Reject {
+            answers.borrow_mut().insert((site.clone(), question), allow);
+        }
+        answer_permission(&request, allow);
+        // SAFETY: the dialog is not used after this, its last event.
+        unsafe { dialog.destroy() };
+    });
+    dialog.show();
 }
 
 /// Remove every `decide-destination` handler connected to this download so far.

@@ -1174,5 +1174,14 @@
     "private": "Open a private window",
     "version": "Show the version",
     "help": "Show this help"
+  },
+  "permissions": {
+    "location": "{site} wants to know your location",
+    "camera": "{site} wants to use your camera",
+    "microphone": "{site} wants to use your microphone",
+    "cameraAndMicrophone": "{site} wants to use your camera and microphone",
+    "notifications": "{site} wants to show notifications",
+    "allow": "Allow",
+    "block": "Block"
   }
 }

@@ -1142,6 +1142,7 @@ impl Browser {
             block: Rc::new(move |url, page, kind| blocker.check(url, page, kind)),
             filter_active: Rc::new(move |page| !filter.is_inactive_on(page)),
             privacy_policy: Rc::new(move || request_policy(&priv_ref.borrow())),
+            text: self.views.text(),
         }
     }
 

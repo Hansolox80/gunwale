@@ -187,6 +187,8 @@ pub struct TabHooks {
     pub filter_active: Rc<dyn Fn(&str) -> bool>,
     /// Current live privacy request/permission policy.
     pub privacy_policy: Rc<dyn Fn() -> PrivacyRequestPolicy>,
+    /// Interface text by locale key, for native dialogs.
+    pub text: Rc<dyn Fn(&str) -> String>,
 }
 
 /// Download callbacks (engines with native download hooks).
