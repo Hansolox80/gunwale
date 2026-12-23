@@ -33,7 +33,7 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
     TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
@@ -44,6 +44,8 @@ pub const NATIVE_DOWNLOADS: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;
+/// WKWebView cannot open `view-source:` addresses.
+pub const VIEW_SOURCE: bool = false;
 /// Ads and trackers are blocked natively through `WKContentRuleListStore`.
 pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report individual blocked subresources; count via probe.
@@ -153,6 +155,11 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
 }
 
 pub fn open_devtools(_view: &WebView) {}
+
+/// The page's script runs the command.
+pub fn edit(_view: &WebView, _command: &str) -> bool {
+    false
+}
 
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
     use muda::ContextMenu;
@@ -479,6 +486,9 @@ impl Engine {
 
     /// No-op on macOS (window signals come from tao / JS shortcut listeners).
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
+
+    /// WebKit's menu is the system's own on macOS.
+    pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         let wv = view.webview();

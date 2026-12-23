@@ -86,6 +86,7 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
+pub const VIEW_SOURCE: bool = true;
 /// Ads and trackers are blocked in `WebResourceRequested`.
 pub const CONTENT_BLOCKING: bool = true;
 /// Blocked requests are counted where they are blocked.
@@ -790,6 +791,11 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
+/// WebView2 has no editing commands: the page's script runs them.
+pub fn edit(_view: &WebView, _command: &str) -> bool {
+    false
+}
+
 pub fn open_devtools(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     let _ = unsafe { view.webview().OpenDevToolsWindow() };
@@ -1062,6 +1068,9 @@ impl Engine {
             }
         }
     }
+
+    /// Internal pages keep the engine's menu, which follows the language of the system.
+    pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
 
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         if let Some(block_3p) = LAST_BLOCK_3P_COOKIES.with(Cell::take) {

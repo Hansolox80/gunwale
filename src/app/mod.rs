@@ -3478,15 +3478,18 @@ impl Browser {
             "shortcut": "Ctrl+P",
         }));
         items.push(serde_json::json!({ "type": "separator" }));
-        items.push(serde_json::json!({
-            "label": i18n::t(lang, "contextMenu.viewSource"),
-            "action": "viewSource",
-            "url": tab_url,
-            "disabled": !is_web_page,
-        }));
+        if platform::VIEW_SOURCE {
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.viewSource"),
+                "action": "viewSource",
+                "url": tab_url,
+                "disabled": !is_web_page,
+            }));
+        }
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.inspect"),
             "action": "inspect",
+            "disabled": !is_web_page,
         }));
 
         let (ox, oy) = self.views.tab_origin(tab_id, self.layout());
@@ -3777,7 +3780,7 @@ impl Browser {
                 if let Some(sel) = value.filter(|s| !s.is_empty()) {
                     self.copy_text_to_clipboard(&sel);
                 } else if let Some(id) = self.tabs.active_id() {
-                    self.views.eval_tab(id, "try{document.execCommand('copy');}catch(_){}");
+                    self.views.edit(id, "Copy", "try{document.execCommand('copy');}catch(_){}");
                 }
             }
             "searchSelection" => {
@@ -3790,25 +3793,26 @@ impl Browser {
             }
             "undo" => {
                 if let Some(id) = self.tabs.active_id() {
-                    self.views.eval_tab(id, "try{document.execCommand('undo');}catch(_){}");
+                    self.views.edit(id, "Undo", "try{document.execCommand('undo');}catch(_){}");
                 }
             }
             "cut" => {
                 if let Some(id) = self.tabs.active_id() {
-                    self.views.eval_tab(id, "try{document.execCommand('cut');}catch(_){}");
+                    self.views.edit(id, "Cut", "try{document.execCommand('cut');}catch(_){}");
                 }
             }
             "paste" => {
                 if let Some(id) = self.tabs.active_id() {
-                    self.views.eval_tab(
+                    self.views.edit(
                         id,
+                        "Paste",
                         "(function(){try{if(document.execCommand('paste'))return;if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(function(t){var el=document.activeElement;if(!el)return;if('value' in el&&typeof el.selectionStart==='number'){var s=el.selectionStart,e=el.selectionEnd;el.setRangeText(t,s,e,'end');el.dispatchEvent(new Event('input',{bubbles:true}));}else{document.execCommand('insertText',false,t);}}).catch(function(){});}}catch(_){}})();",
                     );
                 }
             }
             "selectAll" => {
                 if let Some(id) = self.tabs.active_id() {
-                    self.views.eval_tab(id, "try{document.execCommand('selectAll');}catch(_){}");
+                    self.views.edit(id, "SelectAll", "try{document.execCommand('selectAll');}catch(_){}");
                 }
             }
             "back" => self.go_back(),

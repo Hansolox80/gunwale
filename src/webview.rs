@@ -605,8 +605,9 @@ impl Views {
         };
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
-        if kind == ViewKind::Web {
-            self.engine.attach_tab(&view, hooks);
+        match kind {
+            ViewKind::Web => self.engine.attach_tab(&view, hooks),
+            ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
         self.tabs.insert(id, TabView { view, token, kind });
         if let Some(o) = &mut self.overlay {
@@ -797,6 +798,15 @@ impl Views {
             && let Err(e) = t.view.zoom(level)
         {
             tracing::debug!("zoom failed for tab {id}: {e}");
+        }
+    }
+
+    /// Run an editing command where the page has the keyboard, natively or with `script`.
+    pub fn edit(&self, id: TabId, command: &str, script: &str) {
+        if let Some(t) = self.tabs.get(&id)
+            && !platform::edit(&t.view, command)
+        {
+            self.eval_tab(id, script);
         }
     }
 

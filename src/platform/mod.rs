@@ -25,6 +25,7 @@
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
+//! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`set_background`] — hint the engine that a tab is hidden.
 //! * [`Engine`] — per-window engine state: content blocker, per-tab hooks
 //!   (audio, blocked requests, Ctrl+Scroll, popups), downloads, mute,

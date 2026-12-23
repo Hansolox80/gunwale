@@ -29,7 +29,8 @@ use tao::platform::unix::WindowExtUnix;
 use tao::window::{Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
-    CacheModel, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy, LoadEvent,
+    CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
+    HitTestResultExt, LoadEvent,
     NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
     PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
     UserContentManagerExt, UserMediaPermissionRequestExt, UserMessage, WebContextExt,
@@ -39,7 +40,7 @@ use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::{
     ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
-    TitlebarMetrics, WindowEventSignal, WindowThemeColors,
+    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
@@ -57,6 +58,8 @@ pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report requests its content filter blocked, so the
 /// per-page counter comes from a scan of the page's resources.
 pub const BLOCK_COUNT_PROBE: bool = true;
+/// WebKitGTK cannot open `view-source:` addresses.
+pub const VIEW_SOURCE: bool = false;
 /// Render custom window controls in the browser chrome (minimize/maximize/close).
 pub const CUSTOM_WINDOW_CONTROLS: bool = true;
 /// Extra left titlebar padding reserved for macOS traffic lights (0 on Linux).
@@ -217,6 +220,12 @@ pub fn open_devtools(view: &WebView) {
     if let Some(insp) = view.webview().inspector() {
         webkit2gtk::WebInspectorExt::show(&insp);
     }
+}
+
+/// Run an editing command where the page has the keyboard. Scripts may not use the clipboard here.
+pub fn edit(view: &WebView, command: &str) -> bool {
+    view.webview().execute_editing_command(command);
+    true
 }
 
 pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
@@ -815,6 +824,28 @@ impl Engine {
         start_filter_load(&self.filters_dir, Rc::clone(&self.filter), rules);
     }
 
+    /// Show the browser's own menu in a page instead of WebKit's, which ignores
+    /// the theme and the language of the browser.
+    pub fn attach_menu(&self, view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
+        view.webview().connect_context_menu(move |_, menu, event, hit| {
+            // Opened with the keyboard there is no pointer to follow.
+            let (x, y) = event.coords().unwrap_or((8.0, 8.0));
+            signal(TabSignal::ContextMenu(WebContextMenuInfo {
+                x,
+                y,
+                link_url: hit.link_uri().map(String::from),
+                image_url: hit.image_uri().map(String::from),
+                // From `linux_extension.c`.
+                selection_text: menu
+                    .user_data()
+                    .and_then(|text| text.get::<String>())
+                    .filter(|text| !text.trim().is_empty()),
+                is_editable: hit.context_is_editable(),
+            }));
+            true
+        });
+    }
+
     /// Install native hooks on a website tab.
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
         let options = LAST_OPTIONS.with(Cell::take);
@@ -861,6 +892,8 @@ impl Engine {
                 }
             }
         });
+
+        self.attach_menu(view, Rc::clone(&hooks.signal));
 
         // Permission guard: silently deny invasive permission requests when enabled, else ask.
         // (WebKitGTK has no prompt of its own: what nobody answers is refused.)
