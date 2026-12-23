@@ -89,9 +89,21 @@ impl WebViewHost {
     }
 }
 
+/// Whether something in `/dev` (`dev`) can draw for the engine. Virtual
+/// machines and remote desktops often have nothing.
+fn has_graphics_card(dev: &Path) -> bool {
+    let render_node = |e: std::fs::DirEntry| e.file_name().as_encoded_bytes().starts_with(b"renderD");
+    // NVIDIA's own driver can work without a render node.
+    std::fs::read_dir(dev.join("dri")).is_ok_and(|nodes| nodes.flatten().any(render_node))
+        || dev.join("nvidiactl").exists()
+}
+
 /// Must run at the very start of `main`, before any other thread exists.
+///
+/// Without a graphics card, "acceleration" is OpenGL done by the processor in
+/// every web process: slower, and about 100 MB more for each tab.
 pub fn prepare_environment(hardware_acceleration: bool) {
-    if !hardware_acceleration {
+    if !hardware_acceleration || !has_graphics_card(Path::new("/dev")) {
         // SAFETY: called first thing in `main`, while the process is still
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
@@ -1457,6 +1469,21 @@ fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks, tab
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_graphics_card_is_a_render_node_or_the_nvidia_driver() {
+        let dev = tempfile::tempdir().unwrap();
+        assert!(!has_graphics_card(dev.path()));
+        std::fs::create_dir(dev.path().join("dri")).unwrap();
+        std::fs::write(dev.path().join("dri/card0"), "").unwrap();
+        assert!(!has_graphics_card(dev.path()), "a screen without a card behind it");
+        std::fs::write(dev.path().join("dri/renderD128"), "").unwrap();
+        assert!(has_graphics_card(dev.path()));
+
+        let nvidia = tempfile::tempdir().unwrap();
+        std::fs::write(nvidia.path().join("nvidiactl"), "").unwrap();
+        assert!(has_graphics_card(nvidia.path()));
+    }
 
     #[test]
     fn load_errors_are_named_by_type_not_by_translated_text() {
