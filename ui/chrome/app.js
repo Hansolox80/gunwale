@@ -535,8 +535,8 @@
       var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
       if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
-      if (els.shield.title !== label) {
-        els.shield.title = label;
+      if (els.shield.dataset.tip !== label) {
+        setTip(els.shield, label);
         els.shield.setAttribute("aria-label", label);
       }
     }
@@ -547,8 +547,8 @@
     els.star.disabled = !canBookmark;
     els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
     var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
-    if (els.star.title !== starLabel) {
-      els.star.title = starLabel;
+    if (els.star.dataset.tip !== starLabel) {
+      setTip(els.star, starLabel);
       els.star.setAttribute("aria-label", starLabel);
     }
 
@@ -559,7 +559,10 @@
     if (lastActivePanel !== (state.activePanel || null)) {
       lastActivePanel = state.activePanel || null;
       for (var panel in PANEL_BUTTONS) {
-        PANEL_BUTTONS[panel].classList.toggle("panel-open", panel === lastActivePanel);
+        var panelBtn = PANEL_BUTTONS[panel];
+        var tip = panelBtn.title || panelBtn.dataset.tip;
+        panelBtn.classList.toggle("panel-open", panel === lastActivePanel);
+        setTip(panelBtn, tip);
       }
     }
     var ringOffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
@@ -567,8 +570,8 @@
       els.ring.style.strokeDashoffset = ringOffset;
     }
     var dlLabel = dl.active > 0 ? MB.plural("chrome.downloadsActive", dl.active) : MB.t("chrome.downloads");
-    if (els.downloads.title !== dlLabel) {
-      els.downloads.title = dlLabel;
+    if (els.downloads.dataset.tip !== dlLabel) {
+      setTip(els.downloads, dlLabel);
       els.downloads.setAttribute("aria-label", dlLabel);
     }
 
@@ -1381,6 +1384,12 @@
   });
 
   // Popovers open under their button (right edge, bottom).
+  // The tooltip of a button would cover the popover that hangs from it.
+  function setTip(btn, label) {
+    btn.dataset.tip = label;
+    btn.title = btn.classList.contains("panel-open") ? "" : label;
+  }
+
   function openPanel(name, el) {
     if (!el || el.hidden || el.disabled) return;
     clearTimeout(suggestTimer);
