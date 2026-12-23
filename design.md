@@ -87,6 +87,8 @@ Usage: tabs, buttons, inputs and the address bar use `--radius`. Cards use `--ra
 
 Internal pages use a designed 8px scrollbar through `::-webkit-scrollbar` in `tokens.css`. Do not set the standard `scrollbar-width` or `scrollbar-color`: they switch the designed one off, and the engine's own bar can cover controls at the edge.
 
+Websites get the slim bar of the system over the page (Fluent on Windows, set in `platform::configure_builder`), never a fixed column, and keep their own `::-webkit-scrollbar` or `scrollbar-color`.
+
 ### Focus
 
 Interactive elements show `--focus-ring` (a 2px accent ring) with `:focus-visible`. Text fields show focus by turning their own 1px border accent, with no second ring. Rows that touch the edge of a popover draw the ring inside. Never remove focus styling without replacing it.

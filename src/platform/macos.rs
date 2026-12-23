@@ -140,6 +140,9 @@ pub fn open_default_apps_settings() -> bool {
 /// No-op on macOS (wry's WKWebView backend does not expose a canvas colour setter).
 pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
 
+/// Pages follow the window, see [`apply_window_theme`].
+pub fn set_page_theme(_view: &WebView, _dark: bool) {}
+
 /// Switch the native `NSWindow` appearance between Dark Aqua and Aqua so the
 /// title bar and system surfaces match the active browser theme.
 pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {

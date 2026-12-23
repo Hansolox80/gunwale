@@ -376,6 +376,7 @@ impl Views {
         self.bg_rgba = (colors.bg.0, colors.bg.1, colors.bg.2, 255);
         self.window.set_theme(Some(if colors.dark { Theme::Dark } else { Theme::Light }));
         platform::apply_window_theme(&self.window, colors);
+        platform::set_page_theme(&self.chrome, colors.dark);
     }
 
     /// Interface text in the language in use at the time of the call.

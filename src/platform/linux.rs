@@ -235,6 +235,9 @@ pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
     view.webview().set_background_color(&color);
 }
 
+/// Pages follow the GTK setting of [`apply_window_theme`].
+pub fn set_page_theme(_view: &WebView, _dark: bool) {}
+
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
     // Dark/light GTK variant: affects the title bar (CSD), the lists of drop-down
     // fields and the system's dialogs.

@@ -9,6 +9,7 @@
 //!   [`InstanceListener`] — command line output and handing a launch over to
 //!   the copy that is already running.
 //! * [`apply_window_theme`] — dark native window frame.
+//! * [`set_page_theme`] — the colour scheme that pages see (`prefers-color-scheme`).
 //! * [`configure_window_builder`] — native frameless / titlebar window setup.
 //! * [`install_window_hooks`] / [`set_titlebar_metrics`] — window frame hooks,
 //!   mouse back/forward buttons, native shortcuts, maximize/activate signals.

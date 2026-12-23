@@ -75,7 +75,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PWSTR};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
     ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, SystemPower, TabHooks, TabSignal,
@@ -769,6 +769,17 @@ pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {
     set(DWMWA_TEXT_COLOR, colorref(tr, tg, tb));
 }
 
+fn page_theme(dark: bool) -> wry::Theme {
+    if dark { wry::Theme::Dark } else { wry::Theme::Light }
+}
+
+/// Tell every page of the profile, open or not, which colour scheme the browser uses.
+pub fn set_page_theme(view: &WebView, dark: bool) {
+    if let Err(e) = view.set_theme(page_theme(dark)) {
+        tracing::debug!("could not change the colour scheme of the pages: {e}");
+    }
+}
+
 thread_local! {
     /// Captures the third-party cookie / tracking prevention toggle from
     /// [`configure_builder`] for the immediately following `attach_tab` call.
@@ -791,7 +802,11 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
         .with_https_scheme(true)
         .with_additional_browser_args(args)
         .with_incognito(options.is_private)
-        .with_theme(if options.dark_theme { wry::Theme::Dark } else { wry::Theme::Light })
+        .with_theme(page_theme(options.dark_theme))
+        // The slim bar over the page, as in Edge on Windows 11, instead of a white 17 px column.
+        // An option of WebView2, not a switch; it has to be the same in the whole profile.
+        // Pages that style their own bars keep them.
+        .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
         // Our shortcut table handles every key (Ctrl+R, Ctrl+F, zoom...).
         // Leaving WebView2's own accelerators on made Ctrl+R/F5 reload twice.
         .with_browser_accelerator_keys(false)
