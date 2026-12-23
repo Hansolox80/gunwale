@@ -335,6 +335,7 @@ fn main() {
 
         let now = Instant::now();
         let next_wake = windows.values_mut().filter_map(|b| b.tick(now)).min();
+        platform::wake_at(next_wake);
         *control_flow = match next_wake {
             Some(when) => ControlFlow::WaitUntil(when),
             None => ControlFlow::Wait,

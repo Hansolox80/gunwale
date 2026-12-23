@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -68,6 +69,9 @@ impl WebViewHost {
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
+
+/// The event loop already comes back on time.
+pub fn wake_at(_when: Option<Instant>) {}
 
 /// Text printed by the command line already reaches the terminal.
 pub fn attach_console() {}

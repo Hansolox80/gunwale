@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -108,6 +109,28 @@ pub fn prepare_environment(hardware_acceleration: bool) {
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
     }
+}
+
+/// Make the GTK loop come back at `when`. `ControlFlow::WaitUntil` alone sleeps
+/// until the next event here, however late that is.
+pub fn wake_at(when: Option<Instant>) {
+    thread_local!(static ALARM: RefCell<Option<(Instant, glib::SourceId)>> = const { RefCell::new(None) });
+    ALARM.with_borrow_mut(|alarm| {
+        if alarm.as_ref().map(|(at, _)| *at) == when {
+            return;
+        }
+        if let Some((_, source)) = alarm.take() {
+            source.remove();
+        }
+        *alarm = when.map(|at| {
+            // The clock counts whole milliseconds: one more, so that `at` has passed.
+            let wait = at.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
+            let source = glib::timeout_add_local_once(wait, || {
+                ALARM.with_borrow_mut(Option::take);
+            });
+            (at, source)
+        });
+    });
 }
 
 /// Text printed by the command line already reaches the terminal.

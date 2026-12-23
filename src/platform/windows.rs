@@ -147,6 +147,9 @@ impl WebViewHost {
 
 pub fn prepare_environment(_hardware_acceleration: bool) {}
 
+/// The event loop already comes back on time.
+pub fn wake_at(_when: Option<Instant>) {}
+
 /// Show text in the terminal that started us (a windowed program has no console).
 pub fn attach_console() {
     // SAFETY: no preconditions; it fails when there is no terminal.
