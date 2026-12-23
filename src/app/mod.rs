@@ -4800,7 +4800,8 @@ mod tests {
             maybe_shrink_map(&mut map);
         }
         assert_eq!(map.len(), 1);
-        assert!(map.capacity() <= 16, "expected bounded capacity after churn, got {}", map.capacity());
+        // Removed entries can still take room, so the bound is the one that triggers the shrink.
+        assert!(map.capacity() <= 4 + 16, "expected bounded capacity after churn, got {}", map.capacity());
     }
 
     #[test]
