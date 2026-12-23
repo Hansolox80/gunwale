@@ -24,13 +24,16 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{CursorIcon, Icon, Theme, Window, WindowBuilder, WindowId};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
+use wry::{
+    NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
+};
 
 use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
@@ -39,8 +42,8 @@ use crate::favicons::SharedFavicons;
 use crate::i18n;
 use crate::ipc::Source;
 use crate::platform::{
-    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, TabHooks, TabSignal, WebViewHost,
-    WindowThemeColors,
+    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    WebViewHost, WindowThemeColors,
 };
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
@@ -168,6 +171,8 @@ pub struct Views {
     favicons: SharedFavicons,
     storage: StorageHandle,
     downloads: DownloadHooks,
+    /// Whether this window refuses permission requests; the open pages read it too.
+    refuse_permissions: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -358,6 +363,7 @@ impl Views {
             favicons,
             storage,
             downloads,
+            refuse_permissions: Arc::new(AtomicBool::new(true)),
         })
     }
 
@@ -416,6 +422,12 @@ impl Views {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    /// Follow the privacy settings from now on, also in the pages that are open.
+    pub fn set_privacy_policy(&self, policy: PrivacyRequestPolicy) {
+        self.refuse_permissions.store(policy.clipboard_permissions_guard, Ordering::Relaxed);
+        self.engine.set_privacy_policy(policy);
     }
 
     pub fn chrome(&self) -> &WebView {
@@ -596,6 +608,9 @@ impl Views {
                         });
                         NewWindowResponse::Deny
                     });
+                }
+                if !platform::NATIVE_PERMISSIONS {
+                    builder = builder.with_permission_handler(permission_answer(self.refuse_permissions.clone()));
                 }
                 if !platform::NATIVE_DOWNLOADS {
                     builder = with_portable_downloads(builder, &self.downloads, hooks.signal.clone());
@@ -1007,6 +1022,14 @@ fn with_protocol<'a>(
     })
 }
 
+/// Answer to a page that asks for a permission, for the engines that leave it
+/// to wry (macOS). `Default` lets the system ask the person, site by site.
+fn permission_answer(refuse: Arc<AtomicBool>) -> impl Fn(PermissionKind) -> PermissionResponse + Send + Sync {
+    move |_| {
+        if refuse.load(Ordering::Relaxed) { PermissionResponse::Deny } else { PermissionResponse::Default }
+    }
+}
+
 /// wry's portable download handlers (Windows, macOS).
 fn with_portable_downloads<'a>(
     builder: WebViewBuilder<'a>,
@@ -1116,6 +1139,18 @@ fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permission_requests_follow_the_setting() {
+        let refuse = Arc::new(AtomicBool::new(true));
+        let answer = permission_answer(refuse.clone());
+        assert_eq!(answer(PermissionKind::Camera), PermissionResponse::Deny);
+        assert_eq!(answer(PermissionKind::Microphone), PermissionResponse::Deny);
+        // The handler of an open page sees the change, and never grants by itself.
+        refuse.store(false, Ordering::Relaxed);
+        assert_eq!(answer(PermissionKind::Camera), PermissionResponse::Default);
+        assert_eq!(answer(PermissionKind::Microphone), PermissionResponse::Default);
+    }
 
     #[test]
     fn split_bar_follows_the_pointer() {

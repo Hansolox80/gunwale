@@ -122,8 +122,12 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Websites you allow can use the camera.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Websites you allow can use the microphone.</string>
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -169,6 +173,26 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# What macOS shows when it asks for the camera or the microphone, per language.
+# Without these texts it refuses both, for every site.
+usage_texts() {
+  mkdir -p "${RESOURCES_DIR}/$1.lproj"
+  cat > "${RESOURCES_DIR}/$1.lproj/InfoPlist.strings" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>$2</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>$3</string>
+</dict>
+</plist>
+EOF
+}
+usage_texts en "Websites you allow can use the camera." "Websites you allow can use the microphone."
+usage_texts pt-BR "Os sites que você permitir podem usar a câmera." "Os sites que você permitir podem usar o microfone."
 
 # Ad-hoc sign on macOS so Apple Silicon binaries launch cleanly
 if command -v codesign >/dev/null 2>&1; then

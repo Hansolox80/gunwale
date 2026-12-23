@@ -42,6 +42,8 @@ use crate::config::Paths;
 
 pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
+/// Without a handler, wry gives the camera and the microphone to any site.
+pub const NATIVE_PERMISSIONS: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;

@@ -84,6 +84,8 @@ pub const NATIVE_POPUPS: bool = false;
 /// HTTP(S) transfers route to the multi-part Rust downloader and Save As dialogs
 /// never deadlock WebView2 COM callbacks.
 pub const NATIVE_DOWNLOADS: bool = true;
+/// Permission requests are answered natively (see [`Engine::attach_tab`]).
+pub const NATIVE_PERMISSIONS: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
 pub const VIEW_SOURCE: bool = true;

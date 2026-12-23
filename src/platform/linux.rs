@@ -50,6 +50,8 @@ use crate::config::Paths;
 pub const NATIVE_POPUPS: bool = true;
 /// Downloads are handled natively on the shared context.
 pub const NATIVE_DOWNLOADS: bool = true;
+/// Permission requests are answered natively (see [`Engine::attach_tab`]).
+pub const NATIVE_PERMISSIONS: bool = true;
 /// Web views have no window of their own inside the `gtk::Fixed`: they are
 /// drawn in the order they were added, so a view can't be raised. The
 /// overlay is recreated instead when a tab view was added after it.

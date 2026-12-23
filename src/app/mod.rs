@@ -736,7 +736,7 @@ impl Browser {
             },
         )?;
         win_cell.set(Some(views.window_id()));
-        views.engine().set_privacy_policy(request_policy(&config.privacy));
+        views.set_privacy_policy(request_policy(&config.privacy));
 
         let now = Instant::now();
         // Lazy userscripts: 0 allocation if userscripts.json doesn't exist; disabled in private windows.
@@ -4161,7 +4161,7 @@ impl Browser {
         self.adblock.set_override_rules_path(tier_rules);
         self.adblock.configure(&next.adblock, &next.privacy.paused_sites);
         *self.shared_privacy.borrow_mut() = next.privacy.clone();
-        self.views.engine().set_privacy_policy(request_policy(&next.privacy));
+        self.views.set_privacy_policy(request_policy(&next.privacy));
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.ask_before_download.set(next.downloads.ask_before_download);
