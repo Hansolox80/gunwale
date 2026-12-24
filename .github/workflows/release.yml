@@ -265,7 +265,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux, build-macos]
+    # macOS is not waited for: its machines are often late. `release-macos` adds those files afterwards.
+    needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -279,6 +280,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          # Without the pattern, a macOS build that finished first would slip in.
+          pattern: artifacts-{windows,linux}-*
           merge-multiple: true
 
       - name: Generate SHA256SUMS.txt
@@ -294,6 +297,13 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-artifacts/*
+
+      - name: Hand the checksums to the macOS job
+        uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: release-artifacts/SHA256SUMS.txt
+          if-no-files-found: error
 
       - name: Upload consolidated artifacts (workflow_dispatch)
         if: "!startsWith(github.ref, 'refs/tags/v')"
@@ -318,3 +328,54 @@ jobs:
           body_path: ${{ runner.temp }}/release-notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-artifacts/*
+
+  # If the macOS build is cancelled for lack of a machine, "Re-run failed jobs" runs only it
+  # and this job: the files already published stay as they are.
+  release-macos:
+    name: Add macOS files to the release
+    needs: [release, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: artifacts-macos-*
+          merge-multiple: true
+
+      - name: Download the published checksums
+        uses: actions/download-artifact@v4
+        with:
+          name: checksums
+          path: published
+
+      - name: Add macOS to SHA256SUMS.txt
+        run: |
+          cd release-artifacts
+          { cat ../published/SHA256SUMS.txt; sha256sum -- *; } | sort -k2 > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release-artifacts/*
+
+      - name: Upload consolidated artifacts (workflow_dispatch)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-macos
+          path: release-artifacts/*
+          if-no-files-found: error
+
+      # SHA256SUMS.txt is replaced; the Windows and Linux lines in it do not change.
+      - name: Upload to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
