@@ -178,7 +178,7 @@ impl Browser {
             DownloadsInfo {
                 visible: true,
                 active: running.len(),
-                progress: (total > 0).then(|| got as f64 / total as f64),
+                progress: (total > 0).then_some(got as f64 / total as f64),
             }
         };
         let active_panel = match self.overlay.panel {
