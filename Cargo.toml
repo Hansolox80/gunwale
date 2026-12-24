@@ -1,6 +1,6 @@
 [package]
 name = "gunwale"
-version = "1.0.0-beta.4"
+version = "1.0.0-beta.5"
 edition = "2024"
 rust-version = "1.89"
 description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
@@ -22,7 +22,7 @@ percent-encoding = { version = "2", default-features = false, features = ["alloc
 # History, bookmarks, downloads, zoom and favicons (bundled: no system SQLite needed).
 rusqlite = { version = "0.44", features = ["bundled"] }
 # Ad & Tracker Blocker engine (Brave's Rust matcher, MPL-2.0).
-adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "single-thread", "content-blocking"] }
+adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "content-blocking"] }
 # Favicon downloads on the worker thread, using the OS TLS stack (no bundled crypto).
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
@@ -55,6 +55,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_DataExchange",
+    "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Ole",
@@ -78,9 +79,9 @@ block2 = "0.6"
 # Back to the main thread after converting the filter lists (already in the tree through `tao`).
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSPasteboard", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSError", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKPreferences", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
 [dev-dependencies]

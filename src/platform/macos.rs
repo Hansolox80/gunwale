@@ -20,7 +20,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -30,10 +30,11 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu,
-    NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSUserInterfaceItemIdentification, NSWindow,
+    NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSSavePanel,
+    NSUserInterfaceItemIdentification, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
-use objc2_foundation::{NSArray, NSError, NSString};
+use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
@@ -57,6 +58,7 @@ pub const NATIVE_PERMISSIONS: bool = false;
 pub const CAN_RAISE: bool = false;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = false;
+pub const NEW_VIEW_MIXES_KEYS: bool = false;
 /// WKWebView cannot open `view-source:` addresses.
 pub const VIEW_SOURCE: bool = false;
 /// Ads and trackers are blocked natively through `WKContentRuleListStore`.
@@ -80,7 +82,7 @@ impl WebViewHost {
     }
 }
 
-pub fn prepare_environment(_hardware_acceleration: bool) {}
+pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
 
 /// Two copies of the engine can share a profile here.
 pub fn is_profile_busy(_error: &wry::Error) -> bool {
@@ -89,6 +91,14 @@ pub fn is_profile_busy(_error: &wry::Error) -> bool {
 
 /// Quit in the Dock and the end of the session arrive as `Event::LoopDestroyed`.
 pub fn on_quit_signal(_quit: impl Fn() + 'static) {}
+
+/// Not known, and not needed: a private window keeps its data in memory.
+pub fn engine_ended(_waited: Duration) -> Option<bool> {
+    None
+}
+
+/// Parts of a file that were never written cost nothing here.
+pub fn allow_holes(_file: &std::fs::File) {}
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
@@ -178,8 +188,23 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
+pub fn share_engine<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
+    builder
+}
+
 /// The engine drops the tooltip together with the `title` it came from.
 pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
+
+/// Stop loading, also before the first page of the view.
+pub fn stop_loading(view: &WebView) {
+    // SAFETY: a live view, on the main thread.
+    unsafe { view.webview().stopLoading() };
+}
+
+/// Ask for the first page of a view again.
+pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
+    view.load_url(url)
+}
 
 pub fn open_devtools(_view: &WebView) {}
 
@@ -299,6 +324,8 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
 
 pub fn raise(_view: &WebView) {}
 
+pub fn place_under(_view: &WebView, _above: &WebView) {}
+
 pub fn open_path(path: &Path) -> bool {
     std::process::Command::new("open").arg(path).spawn().is_ok()
 }
@@ -410,14 +437,41 @@ pub fn system_prefers_dark() -> bool {
     true
 }
 
-/// Safe fallback on macOS.
-pub fn pick_folder(_window: &Window, _initial: Option<&Path>) -> Option<PathBuf> {
-    None
+/// Open the system folder panel. It stays above every window, so it needs none of ours.
+pub fn pick_folder(_window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
+    MainThreadMarker::new()?;
+    // SAFETY: on the main thread. The panel is missing when the system can't start it, for example
+    // after an update replaced the program.
+    let panel: Option<Retained<NSOpenPanel>> = unsafe { msg_send![NSOpenPanel::class(), openPanel] };
+    let panel = panel?;
+    panel.setCanChooseFiles(false);
+    panel.setCanChooseDirectories(true);
+    panel.setCanCreateDirectories(true);
+    run_panel(&panel, initial)
 }
 
-/// Safe fallback on macOS.
-pub fn pick_save_file(_window: &Window, _default_dir: Option<&Path>, _suggested_name: &str) -> Option<PathBuf> {
-    None
+/// Open the system save panel, which asks before it replaces a file.
+pub fn pick_save_file(_window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
+    MainThreadMarker::new()?;
+    // SAFETY: as in `pick_folder`.
+    let panel: Option<Retained<NSSavePanel>> = unsafe { msg_send![NSSavePanel::class(), savePanel] };
+    let panel = panel?;
+    panel.setCanCreateDirectories(true);
+    if !suggested_name.is_empty() {
+        panel.setNameFieldStringValue(&NSString::from_str(suggested_name));
+    }
+    run_panel(&panel, default_dir)
+}
+
+/// Show a panel and wait. `None` when the user gives up.
+fn run_panel(panel: &NSSavePanel, dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = dir.filter(|p| p.exists()).and_then(Path::to_str) {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(dir))));
+    }
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    Some(PathBuf::from(panel.URL()?.path()?.to_string()))
 }
 
 pub fn window_hwnd_raw(_window: &Window) -> isize {
@@ -452,8 +506,9 @@ struct MacTabEntry {
 
 #[derive(Default)]
 struct MacFilterState {
-    rule_list: Option<Retained<WKContentRuleList>>,
-    /// Identifier of the list in use or being prepared.
+    /// One set of rules, in as many lists as WebKit's limit asks for.
+    rule_lists: Vec<Retained<WKContentRuleList>>,
+    /// Identifier of the rules in use or being prepared.
     wanted: Option<String>,
     tabs: Vec<MacTabEntry>,
 }
@@ -469,37 +524,41 @@ impl MacFilterState {
     }
 
     fn apply(&self, entry: &MacTabEntry, page_url: &str) {
-        let Some(list) = &self.rule_list else { return };
+        if self.rule_lists.is_empty() {
+            return;
+        }
         let Some(manager) = entry.manager.load() else { return };
         let want = (entry.filter_active)(page_url);
         if want == entry.attached.get() {
             return;
         }
-        // SAFETY: `manager` and `list` are live main-thread Objective-C objects.
-        unsafe {
-            if want {
-                manager.addContentRuleList(list);
-            } else {
-                manager.removeContentRuleList(list);
+        for list in &self.rule_lists {
+            // SAFETY: `manager` and `list` are live main-thread Objective-C objects.
+            unsafe {
+                if want {
+                    manager.addContentRuleList(list);
+                } else {
+                    manager.removeContentRuleList(list);
+                }
             }
         }
         entry.attached.set(want);
     }
 
-    /// Swap the list on every tab.
-    fn replace(&mut self, list: Option<Retained<WKContentRuleList>>) {
+    /// Swap the lists on every tab.
+    fn replace(&mut self, lists: Vec<Retained<WKContentRuleList>>) {
         self.prune();
-        if let Some(old) = self.rule_list.take() {
-            for entry in &self.tabs {
-                if entry.attached.replace(false)
-                    && let Some(manager) = entry.manager.load()
-                {
+        for entry in &self.tabs {
+            if entry.attached.replace(false)
+                && let Some(manager) = entry.manager.load()
+            {
+                for old in &self.rule_lists {
                     // SAFETY: `manager` and `old` are live main-thread Objective-C objects.
-                    unsafe { manager.removeContentRuleList(&old) };
+                    unsafe { manager.removeContentRuleList(old) };
                 }
             }
         }
-        self.rule_list = list;
+        self.rule_lists = lists;
         self.apply_all();
     }
 
@@ -513,13 +572,17 @@ impl MacFilterState {
 
 type SharedState = Rc<RefCell<MacFilterState>>;
 
-/// One load, from the lookup in WebKit's store to the compiled list.
+/// One load, from the lookup in WebKit's store to the compiled lists.
 struct RuleLoad {
     state: SharedState,
     store: Retained<WKContentRuleListStore>,
     rules: NativeFilter,
     /// What was asked for: differs from `rules.identifier` after a fallback.
     wanted: String,
+    /// Lists that are ready.
+    lists: Vec<Retained<WKContentRuleList>>,
+    /// Lists still to compile, the last one next.
+    left: Vec<String>,
 }
 
 thread_local! {
@@ -534,14 +597,38 @@ impl RuleLoad {
         self.state.borrow().wanted.as_ref() == Some(&self.wanted)
     }
 
-    fn install(&self, list: Option<Retained<WKContentRuleList>>) {
+    fn install(self) {
         if self.is_current() {
-            let installed = list.is_some();
-            self.state.borrow_mut().replace(list);
-            if installed {
-                remove_stale_lists(&self.store, &self.rules.identifier);
+            if !self.lists.is_empty() {
+                remove_stale_lists(&self.store, self.rules);
             }
+            self.state.borrow_mut().replace(self.lists);
         }
+    }
+
+    /// Look for the list after the ones that were found.
+    fn look_up(self) {
+        let name = NSString::from_str(&self.rules.list_name(self.lists.len()));
+        let store = self.store.clone();
+        let load = Cell::new(Some(self));
+        let handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
+            RcBlock::new(move |list: *mut WKContentRuleList, _err: *mut NSError| {
+                let Some(mut load) = load.take().filter(RuleLoad::is_current) else { return };
+                // SAFETY: WebKit invokes this completion block on the main thread
+                // with an autoreleased (non-owning) `WKContentRuleList*` or null.
+                if let Some(list) = unsafe { Retained::retain(list) } {
+                    load.lists.push(list);
+                    load.look_up();
+                } else if load.lists.is_empty() {
+                    // Cache miss (first run or updated rule list): convert and compile.
+                    load.convert();
+                } else {
+                    tracing::debug!("{} content rule list(s) loaded from cache", load.lists.len());
+                    load.install();
+                }
+            });
+        // SAFETY: valid store, identifier and heap block on the main thread.
+        unsafe { store.lookUpContentRuleListForIdentifier_completionHandler(Some(&name), Some(&*handler)) };
     }
 
     /// Convert the rules on a disposable thread (the full lists take a while), then compile.
@@ -551,15 +638,13 @@ impl RuleLoad {
         PENDING_LOADS.with(|m| m.borrow_mut().insert(id, self));
         let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
             let started = std::time::Instant::now();
-            let json = rules.to_json();
+            let lists = rules.to_lists();
             tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
             DispatchQueue::main().exec_async(move || {
-                let Some(load) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
-                match json {
-                    Some(json) if load.is_current() => load.compile(&json),
-                    Some(_) => {}
-                    // Every list is off: nothing to block.
-                    None => load.install(None),
+                let Some(mut load) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
+                if load.is_current() {
+                    load.left = lists;
+                    load.compile();
                 }
             });
         });
@@ -569,18 +654,28 @@ impl RuleLoad {
         }
     }
 
-    fn compile(self, json: &str) {
-        let identifier = NSString::from_str(&self.rules.identifier);
-        let encoded = NSString::from_str(json);
+    /// Compile and store the lists one after the other: each needs a lot of memory for a moment.
+    /// The first one comes last, so finding it later means that all of them are there.
+    fn compile(mut self) {
+        // Without any list there is nothing to block.
+        let Some(json) = self.left.pop() else { return self.install() };
+        let name = NSString::from_str(&self.rules.list_name(self.left.len()));
+        let encoded = NSString::from_str(&json);
+        drop(json);
         let store = self.store.clone();
+        let load = Cell::new(Some(self));
         let handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
             RcBlock::new(move |compiled: *mut WKContentRuleList, err: *mut NSError| {
+                let Some(mut load) = load.take() else { return };
                 // SAFETY: WebKit invokes this completion block on the main thread.
-                if !compiled.is_null()
-                    && let Some(retained) = unsafe { Retained::retain(compiled) }
-                {
-                    tracing::info!("content rule list compiled and cached");
-                    self.install(Some(retained));
+                if let Some(list) = unsafe { Retained::retain(compiled) } {
+                    load.lists.push(list);
+                    if load.left.is_empty() {
+                        tracing::info!("content blocker compiled and cached, {} list(s)", load.lists.len());
+                    }
+                    if load.is_current() {
+                        load.compile();
+                    }
                     return;
                 }
                 // SAFETY: `err` is either null or a valid `NSError*` for the
@@ -591,16 +686,16 @@ impl RuleLoad {
                     tracing::error!("the content blocker could not be compiled");
                 }
                 // One bad downloaded list must not leave the blocker without the built-in rules.
-                if self.is_current()
-                    && let Some(rules) = self.rules.without_lists()
+                if load.is_current()
+                    && let Some(rules) = load.rules.without_lists()
                 {
-                    start_filter_load(Rc::clone(&self.state), rules, self.wanted.clone());
+                    start_filter_load(load.state, rules, load.wanted);
                 }
             });
         // SAFETY: valid store, identifier, JSON string and heap block on the main thread.
         unsafe {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                Some(&identifier),
+                Some(&name),
                 Some(&encoded),
                 Some(&*handler),
             );
@@ -609,14 +704,13 @@ impl RuleLoad {
 }
 
 /// Delete the lists compiled from older rules.
-fn remove_stale_lists(store: &Retained<WKContentRuleListStore>, keep: &str) {
-    let keep = keep.to_string();
+fn remove_stale_lists(store: &Retained<WKContentRuleListStore>, keep: NativeFilter) {
     let owner = store.clone();
     let handler: RcBlock<dyn Fn(*mut NSArray<NSString>)> = RcBlock::new(move |ids: *mut NSArray<NSString>| {
         // SAFETY: WebKit passes a valid array (or null) for the duration of the block.
         let Some(ids) = (unsafe { ids.as_ref() }) else { return };
         for id in ids {
-            if id.to_string() != keep {
+            if !keep.owns_list(&id.to_string()) {
                 let done: RcBlock<dyn Fn(*mut NSError)> = RcBlock::new(|_err: *mut NSError| {});
                 // SAFETY: valid store, identifier and heap block on the main thread.
                 unsafe { owner.removeContentRuleListForIdentifier_completionHandler(Some(&id), Some(&*done)) };
@@ -637,28 +731,7 @@ fn start_filter_load(state: SharedState, rules: NativeFilter, wanted: String) {
         tracing::warn!("WKContentRuleListStore::defaultStore returned nil");
         return;
     };
-    let identifier = NSString::from_str(&rules.identifier);
-    let load = Cell::new(Some(RuleLoad { state, store: store.clone(), rules, wanted }));
-    let lookup_handler: RcBlock<dyn Fn(*mut WKContentRuleList, *mut NSError)> =
-        RcBlock::new(move |list: *mut WKContentRuleList, _err: *mut NSError| {
-            let Some(load) = load.take() else { return };
-            // SAFETY: WebKit invokes this completion block on the main thread
-            // with an autoreleased (non-owning) `WKContentRuleList*` or null.
-            if !list.is_null()
-                && let Some(retained) = unsafe { Retained::retain(list) }
-            {
-                tracing::debug!("content rule list loaded from cache");
-                load.install(Some(retained));
-            } else if load.is_current() {
-                // Cache miss (first run or updated rule list): convert and compile.
-                load.convert();
-            }
-        });
-
-    // SAFETY: valid store, identifier and heap block on the main thread.
-    unsafe {
-        store.lookUpContentRuleListForIdentifier_completionHandler(Some(&identifier), Some(&*lookup_handler));
-    }
+    RuleLoad { state, store, rules, wanted, lists: Vec::new(), left: Vec::new() }.look_up();
 }
 
 pub struct Engine {
@@ -667,7 +740,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(_chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
+    pub fn new(chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
+        super::macos_loads::report_failures(chrome);
         Self { filter: Rc::default(), rules }
     }
 
@@ -694,6 +768,7 @@ impl Engine {
         extend_page_menu(Rc::clone(&hooks.text));
         let wv = view.webview();
         let wk_ref: &WKWebView = &wv;
+        super::macos_loads::watch(wk_ref, &hooks);
         let manager = view.manager();
         let initial_url = MacFilterState::current_url(wk_ref);
         let entry = MacTabEntry {

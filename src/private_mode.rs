@@ -23,7 +23,8 @@ use crate::storage::Store;
 /// Waits between the checks that the private profile is really gone.
 const CLEANUP_CHECKS_MS: [u64; 5] = [250, 1_000, 2_500, 5_000, 20_000];
 
-/// When the program ends: how long a folder has to stay gone, and how long to try.
+/// When the program ends: how long a folder has to stay gone if nobody knows whether the engine
+/// still runs, and how long to try.
 const GONE_FOR: Duration = Duration::from_millis(600);
 const FINISH_LIMIT: Duration = Duration::from_secs(4);
 
@@ -38,32 +39,46 @@ static OURS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Call when the program ends, with every window already closed: the cleanup thread ends with it,
 /// so the last checks happen here. Returns at once when no private window was closed recently.
-pub fn finish_cleanup() {
+///
+/// `engine_ended` is [`crate::platform::engine_ended`].
+pub fn finish_cleanup(engine_ended: impl Fn(Duration) -> Option<bool>) {
     let recent = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
     let mut dirs = OURS.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
     // Those of long ago are gone. Look once: nothing else would remove them today.
     dirs.retain(|d| recent.contains(d) || d.exists());
-    if !remove_for_good(&dirs, GONE_FOR, FINISH_LIMIT) {
+    if !remove_for_good(&dirs, GONE_FOR, FINISH_LIMIT, engine_ended) {
         tracing::warn!("a private profile is still in use; the next start removes it");
     }
 }
 
-/// Remove `dirs` until none has come back for `quiet`. False when time ran out first.
-fn remove_for_good(dirs: &[PathBuf], quiet: Duration, limit: Duration) -> bool {
+/// Remove `dirs` until the engine has ended or, when that is not known, until none has come back
+/// for `quiet`. False when time ran out first.
+fn remove_for_good(
+    dirs: &[PathBuf],
+    quiet: Duration,
+    limit: Duration,
+    engine_ended: impl Fn(Duration) -> Option<bool>,
+) -> bool {
     let start = Instant::now();
     let mut last_seen = start;
     while !dirs.is_empty() {
+        // Before the folders are removed: what the engine wrote last goes with them.
+        let ended = engine_ended(start.elapsed());
         for dir in dirs.iter().filter(|d| d.exists()) {
             last_seen = Instant::now();
             let _ = fs::remove_dir_all(dir);
         }
-        if last_seen.elapsed() >= quiet {
+        let done = match ended {
+            Some(ended) => ended && !dirs.iter().any(|d| d.exists()),
+            None => last_seen.elapsed() >= quiet,
+        };
+        if done {
             break;
         }
         if start.elapsed() >= limit {
             return false;
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(20));
     }
     true
 }
@@ -441,6 +456,9 @@ impl PrivateSessionAudit {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
     use crate::config::{self, SESSION_FILE, STORAGE_FILE, Session, SessionTab};
     use crate::storage::{DownloadState, Store};
@@ -528,24 +546,68 @@ mod tests {
         assert!(gone, "visited origins were left on disk");
     }
 
-    #[test]
-    fn ending_waits_until_the_engine_stops_writing() {
-        let base = tempfile::tempdir().unwrap();
-        let dir = base.path().join(format!("{PRIVATE_DIR_PREFIX}1-0-0"));
+    /// A private folder, and an engine that writes into it after each `pause` (in milliseconds) and
+    /// ends when there is none. The flag says that it has ended.
+    fn late_engine(base: &Path, pause: impl Fn(u32) -> Option<u64> + Send + 'static) -> (PathBuf, Arc<AtomicBool>) {
+        let dir = base.join(format!("{PRIVATE_DIR_PREFIX}1-0-0"));
         let origin = dir.join("web-data").join("storage").join("origin");
-        let engine = thread::spawn(move || {
-            for _ in 0..8 {
+        fs::create_dir_all(&dir).unwrap();
+        let ended = Arc::new(AtomicBool::new(false));
+        let over = Arc::clone(&ended);
+        thread::spawn(move || {
+            for ms in (0..).map_while(pause) {
+                thread::sleep(Duration::from_millis(ms));
                 let _ = fs::create_dir_all(origin.parent().unwrap()).and_then(|()| fs::write(&origin, "https://a.example"));
-                thread::sleep(Duration::from_millis(40));
             }
+            over.store(true, Ordering::SeqCst);
         });
-        let ms = Duration::from_millis;
-        assert!(!remove_for_good(std::slice::from_ref(&dir), ms(300), ms(100)), "still being written");
-        assert!(remove_for_good(std::slice::from_ref(&dir), ms(300), ms(5_000)));
-        assert!(!dir.exists());
-        engine.join().unwrap();
-        assert!(!dir.exists(), "it left before the engine was done");
-        assert!(remove_for_good(&[], ms(60_000), ms(60_000)), "nothing to wait for");
+        (dir, ended)
+    }
+
+    const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn ending_waits_until_the_engine_has_ended() {
+        let base = tempfile::tempdir().unwrap();
+        // Quiet for longer than a folder has to stay gone, and then it writes.
+        let (dir, ended) = late_engine(base.path(), |n| (n == 0).then_some(GONE_FOR.as_millis() as u64 + 100));
+        let asked = |_| Some(ended.load(Ordering::SeqCst));
+        assert!(remove_for_good(std::slice::from_ref(&dir), GONE_FOR, MS(5_000), asked));
+        assert!(ended.load(Ordering::SeqCst) && !dir.exists(), "it left before the engine was done");
+    }
+
+    #[test]
+    fn ending_is_quick_when_the_engine_has_ended() {
+        let base = tempfile::tempdir().unwrap();
+        let (dir, _) = late_engine(base.path(), |_| None);
+        let (start, long) = (Instant::now(), MS(60_000));
+        assert!(remove_for_good(std::slice::from_ref(&dir), long, long, |_| Some(true)));
+        assert!(!dir.exists() && start.elapsed() < MS(5_000));
+        // No private window was closed: nobody is even asked, let alone killed.
+        assert!(remove_for_good(&[], long, long, |_| unreachable!()));
+    }
+
+    #[test]
+    fn ending_tells_a_stuck_engine_how_long_it_took() {
+        let base = tempfile::tempdir().unwrap();
+        let (dir, _) = late_engine(base.path(), |_| None);
+        let left = std::slice::from_ref(&dir);
+        // It ends only because somebody kills it after a while.
+        assert!(remove_for_good(left, MS(0), MS(5_000), |waited| Some(waited >= MS(100))));
+        let start = Instant::now();
+        assert!(!remove_for_good(left, MS(0), MS(100), |_| Some(false)), "nothing helped");
+        assert!(start.elapsed() >= MS(100));
+    }
+
+    #[test]
+    fn ending_waits_until_the_folder_stays_gone_when_nobody_knows_more() {
+        let base = tempfile::tempdir().unwrap();
+        let (dir, ended) = late_engine(base.path(), |n| (n < 8).then_some(40));
+        let left = std::slice::from_ref(&dir);
+        // Far longer than the pauses: on a busy machine a write can come much later than asked.
+        assert!(!remove_for_good(left, MS(1_500), MS(100), |_| None), "still being written");
+        assert!(remove_for_good(left, MS(1_500), MS(20_000), |_| None));
+        assert!(ended.load(Ordering::SeqCst) && !dir.exists(), "it left before the engine was done");
     }
 
     #[test]

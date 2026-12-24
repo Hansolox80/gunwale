@@ -275,6 +275,32 @@ pub fn security_of(url: &str) -> Security {
     }
 }
 
+/// Ports of other services (mail, SSH, printers...) that no web page may reach: the "bad ports" of
+/// the Fetch standard, and 0. Sorted.
+const BLOCKED_PORTS: [u16; 83] = [
+    0, 1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109,
+    110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531,
+    532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060,
+    5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+];
+
+/// Whether browsers refuse to open the address because of its port.
+pub fn is_blocked_port(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| has_blocked_port(&u))
+}
+
+fn has_blocked_port(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.port().is_some_and(|p| BLOCKED_PORTS.binary_search(&p).is_ok())
+}
+
+/// Whether WebKit may refuse the address before it connects: then it shows an empty page and
+/// reports no error. Newer versions refuse `0.0.0.0` too.
+pub fn webkit_refuses(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        has_blocked_port(&u) || matches!(u.host(), Some(url::Host::Ipv4(ip)) if ip.is_unspecified())
+    })
+}
+
 /// Best-effort hostname of a URL, used for monogram icons and blocking.
 pub fn host_of(url: &str) -> Option<String> {
     Url::parse(url).ok()?.host_str().map(|h| h.trim_start_matches("www.").to_string())
@@ -393,6 +419,49 @@ mod tests {
         assert_eq!(security_of("http://a.com"), Security::Insecure);
         assert_eq!(security_of(&format!("{PROTOCOL_SCHEME}://newtab")), Security::Internal);
         assert_eq!(security_of("about:blank"), Security::None);
+    }
+
+    #[test]
+    fn ports_that_browsers_block() {
+        assert!(BLOCKED_PORTS.is_sorted());
+        for url in [
+            "http://127.0.0.1:9/",
+            "http://localhost:9/path?q=1",
+            "https://example.com:9/",
+            "http://example.com:0/",
+            "https://example.com:22/",
+            "http://[::1]:6667/",
+            "http://example.com:10080/",
+        ] {
+            assert!(is_blocked_port(url), "{url}");
+            assert!(webkit_refuses(url), "{url}");
+        }
+        for url in [
+            "http://example.com/",
+            "http://example.com:80/",
+            "https://example.com:443/",
+            "http://localhost:3000/",
+            "http://127.0.0.1:59999/",
+            "https://example.com:8443/:9/",
+            "http://example.com/?u=http://127.0.0.1:9/",
+            "about:blank",
+            "file:///tmp/a.html",
+            "ftp://example.com:21/",
+            "not a url",
+        ] {
+            assert!(!is_blocked_port(url), "{url}");
+            assert!(!webkit_refuses(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_address_of_no_machine_is_refused_by_webkit_only() {
+        for url in ["http://0.0.0.0:8000/", "https://0.0.0.0/", "http://0/"] {
+            assert!(webkit_refuses(url), "{url}");
+            assert!(!is_blocked_port(url), "{url}");
+        }
+        assert!(!webkit_refuses("http://10.0.0.0/"));
+        assert!(!webkit_refuses("http://0.0.0.0.example.com/"));
     }
 
     #[test]

@@ -85,7 +85,8 @@ ShowUnInstDetails show
 !define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 !define MUI_FINISHPAGE_TITLE "$(FinishTitle)"
 !define MUI_FINISHPAGE_TEXT "$(FinishText)"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenApp
 !define MUI_FINISHPAGE_RUN_TEXT "$(FinishRunText)"
 
 ; Installer pages
@@ -300,6 +301,12 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
+
+; The installer can be running as administrator, and the browser must not be: the Explorer, which
+; runs as the person, opens it.
+Function OpenApp
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
+FunctionEnd
 
 ; The browser updates itself with "/S /UPDATE": only the program files change. Shortcuts the person
 ; removed do not come back, the default browser entries stay as they are, and so does the language.

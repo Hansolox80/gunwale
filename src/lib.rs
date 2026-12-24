@@ -6,6 +6,7 @@
 pub mod adblock;
 pub mod app;
 pub mod assets;
+pub mod autocomplete;
 pub mod autofill;
 pub mod branding;
 pub mod config;

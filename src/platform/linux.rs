@@ -20,7 +20,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -39,9 +39,10 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
+use super::update::as_launched;
 use super::{
     ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
-    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
+    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
@@ -60,6 +61,7 @@ pub const NATIVE_PERMISSIONS: bool = true;
 pub const CAN_RAISE: bool = false;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = false;
+pub const NEW_VIEW_MIXES_KEYS: bool = false;
 /// Ads and trackers are blocked natively (WebKit content filters).
 pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report requests its content filter blocked, so the
@@ -109,26 +111,28 @@ fn has_graphics_card(dev: &Path) -> bool {
 ///
 /// Without a graphics card, "acceleration" is OpenGL done by the processor in
 /// every web process: slower, and about 100 MB more for each tab.
-pub fn prepare_environment(hardware_acceleration: bool) {
-    if !hardware_acceleration || !has_graphics_card(Path::new("/dev")) {
+///
+/// Programs that this one starts must not get what is set here: see `update::as_launched`.
+pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
+    let graphics_card = has_graphics_card(Path::new("/dev"));
+    if !hardware_acceleration || !graphics_card {
         // SAFETY: called first thing in `main`, while the process is still
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
-        keep_opengl_out();
+        keep_opengl_out(data_dir, graphics_card);
     }
 }
 
 /// Without compositing this process only copies finished pictures to the window, yet GTK and
 /// WebKit load the OpenGL driver into it anyway: Mesa and LLVM, about 50 MB. The web processes
-/// still find the driver, so WebGL keeps working.
-fn keep_opengl_out() {
+/// still find the driver, or what stands for it, so WebGL keeps working.
+fn keep_opengl_out(data_dir: &Path, graphics_card: bool) {
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
     type EglQueryString = unsafe extern "C" fn(*mut c_void, i32) -> *const c_char;
     const EGL_EXTENSIONS: i32 = 0x3055;
-    const VENDORS: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
-    if std::env::var_os(VENDORS).is_some() {
+    if std::env::var_os(linux_egl::DRIVERS).is_some() {
         return;
     }
     // SAFETY: single-threaded (see `prepare_environment`). `eglQueryString` has this signature,
@@ -138,9 +142,12 @@ fn keep_opengl_out() {
         std::env::set_var("GDK_GL", "disable");
         let query = dlsym(std::ptr::null_mut(), c"eglQueryString".as_ptr());
         if !query.is_null() {
-            std::env::set_var(VENDORS, "/dev/null");
+            std::env::set_var(linux_egl::DRIVERS, "/dev/null");
             std::mem::transmute::<*mut c_void, EglQueryString>(query)(std::ptr::null_mut(), EGL_EXTENSIONS);
-            std::env::remove_var(VENDORS);
+            std::env::remove_var(linux_egl::DRIVERS);
+            if let Some(drivers) = linux_egl::install(data_dir, graphics_card, query) {
+                std::env::set_var(linux_egl::DRIVERS, drivers);
+            }
         }
     }
 }
@@ -160,6 +167,9 @@ pub fn release_freed_memory() {
         unsafe { malloc_trim(0) };
     }
 }
+
+/// Parts of a file that were never written cost nothing here.
+pub fn allow_holes(_file: &std::fs::File) {}
 
 /// Make the GTK loop come back at `when`. `ControlFlow::WaitUntil` alone sleeps
 /// until the next event here, however late that is.
@@ -356,6 +366,11 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> We
     builder.with_related_view(chrome.webview())
 }
 
+/// The views share a `WebContext`, which is the engine object here.
+pub fn share_engine<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
+    builder
+}
+
 /// GTK shows the last tooltip WebKit gave it even when the page has none by then.
 pub fn allow_tooltip(view: &WebView, allow: bool) {
     let wv = view.webview();
@@ -367,6 +382,16 @@ pub fn open_devtools(view: &WebView) {
     if let Some(insp) = view.webview().inspector() {
         webkit2gtk::WebInspectorExt::show(&insp);
     }
+}
+
+/// Stop loading. A script cannot: it waits for the first page of the view.
+pub fn stop_loading(view: &WebView) {
+    view.webview().stop_loading();
+}
+
+/// Ask for the first page of a view again.
+pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
+    view.load_url(url)
 }
 
 /// Run an editing command where the page has the keyboard. Scripts may not use the clipboard here.
@@ -392,6 +417,10 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
 
 /// Bring a child web view above its siblings (the overlay).
 pub fn raise(_view: &WebView) {
+    // See CAN_RAISE.
+}
+
+pub fn place_under(_view: &WebView, _above: &WebView) {
     // See CAN_RAISE.
 }
 
@@ -429,7 +458,7 @@ pub fn open_path(path: &Path) -> bool {
 pub fn reveal_path(path: &Path) -> bool {
     // org.freedesktop.FileManager1 selects the file where supported.
     let uri = format!("file://{}", path.display());
-    let ok = std::process::Command::new("dbus-send")
+    let ok = as_launched(&mut std::process::Command::new("dbus-send"))
         .args([
             "--session",
             "--dest=org.freedesktop.FileManager1",
@@ -445,7 +474,7 @@ pub fn reveal_path(path: &Path) -> bool {
 }
 
 fn spawn_detached(program: &str, args: &[&std::ffi::OsStr]) -> bool {
-    match std::process::Command::new(program).args(args).spawn() {
+    match as_launched(&mut std::process::Command::new(program)).args(args).spawn() {
         Ok(_) => true,
         Err(e) => {
             tracing::warn!("could not run {program}: {e}");
@@ -526,27 +555,7 @@ pub fn system_prefers_dark() -> bool {
 /// Open the system folder chooser parented to `window`.
 pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
     let parent: &gtk::Window = window.gtk_window().upcast_ref();
-    run_file_chooser(Some(parent), gtk::FileChooserAction::SelectFolder, initial, "")
-}
-
-/// GTK names the title and the buttons itself, in the language of the system.
-fn run_file_chooser(
-    parent: Option<&gtk::Window>,
-    action: gtk::FileChooserAction,
-    dir: Option<&Path>,
-    suggested_name: &str,
-) -> Option<PathBuf> {
-    let dialog = gtk::FileChooserNative::new(None, parent, action, None, None);
-    dialog.set_do_overwrite_confirmation(true);
-    if let Some(dir) = dir.filter(|p| p.exists()) {
-        dialog.set_current_folder(dir);
-    }
-    if !suggested_name.is_empty() {
-        dialog.set_current_name(suggested_name);
-    }
-    let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
-    dialog.destroy();
-    chosen
+    linux_chooser::pick(Some(parent), gtk::FileChooserAction::SelectFolder, initial, "")
 }
 
 pub fn window_hwnd_raw(_window: &Window) -> isize {
@@ -566,7 +575,7 @@ pub fn complete_blob_download(_token: u64, _chosen_path: Option<PathBuf>) {}
 /// Open the system save dialog parented to `window`.
 pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
     let parent: &gtk::Window = window.gtk_window().upcast_ref();
-    run_file_chooser(Some(parent), gtk::FileChooserAction::Save, default_dir, suggested_name)
+    linux_chooser::pick(Some(parent), gtk::FileChooserAction::Save, default_dir, suggested_name)
 }
 
 /// On-demand per-tab renderer memory estimate in MiB.
@@ -604,14 +613,15 @@ struct TabEntry {
     view: glib::WeakRef<webkit2gtk::WebView>,
     signal: Rc<dyn Fn(TabSignal)>,
     filter_active: Rc<dyn Fn(&str) -> bool>,
-    /// Whether our filter is currently attached to its content manager.
+    /// Whether our filters are currently attached to its content manager.
     attached: Cell<bool>,
 }
 
 #[derive(Default)]
 struct FilterState {
-    filter: Option<Filter>,
-    /// Identifier of the filter in use or being prepared.
+    /// One set of rules, in as many filters as WebKit's limit asks for.
+    filters: Vec<Filter>,
+    /// Identifier of the rules in use or being prepared.
     wanted: Option<String>,
     tabs: Vec<TabEntry>,
 }
@@ -621,9 +631,11 @@ impl FilterState {
         self.tabs.retain(|t| t.view.upgrade().is_some());
     }
 
-    /// Attach or detach the filter on one tab to match its current page.
+    /// Attach or detach the filters on one tab to match its current page.
     fn apply(&self, entry: &TabEntry, page_url: &str) {
-        let Some(filter) = &self.filter else { return };
+        if self.filters.is_empty() {
+            return;
+        }
         let Some(view) = entry.view.upgrade() else { return };
         let Some(manager) = view.user_content_manager() else { return };
         let want = (entry.filter_active)(page_url);
@@ -633,8 +645,10 @@ impl FilterState {
         if want {
             use glib::translate::ToGlibPtr;
             let ptr: *mut wk::WebKitUserContentManager = manager.to_glib_none().0;
-            // SAFETY: both pointers are live; the manager takes its own reference.
-            unsafe { wk::webkit_user_content_manager_add_filter(ptr, filter.0) };
+            for filter in &self.filters {
+                // SAFETY: both pointers are live; the manager takes its own reference.
+                unsafe { wk::webkit_user_content_manager_add_filter(ptr, filter.0) };
+            }
         } else {
             manager.remove_all_filters();
         }
@@ -647,8 +661,8 @@ impl FilterState {
         }
     }
 
-    /// Swap the filter on every tab.
-    fn replace(&mut self, filter: Option<Filter>) {
+    /// Swap the filters on every tab.
+    fn replace(&mut self, filters: Vec<Filter>) {
         self.prune();
         for entry in &self.tabs {
             if entry.attached.replace(false)
@@ -657,7 +671,7 @@ impl FilterState {
                 manager.remove_all_filters();
             }
         }
-        self.filter = filter;
+        self.filters = filters;
         self.apply_all();
     }
 }
@@ -679,10 +693,15 @@ type SharedFilter = Rc<RefCell<FilterState>>;
 struct LoadCtx {
     store: Rc<FilterStore>,
     state: SharedFilter,
-    identifier: CString,
     rules: NativeFilter,
-    /// What was asked for: differs from `identifier` after a fallback.
+    /// What was asked for: differs from the identifier of `rules` after a fallback.
     wanted: String,
+    /// The list being loaded or saved now.
+    name: CString,
+    /// Lists that are ready.
+    filters: Vec<Filter>,
+    /// Lists still to compile, the last one next.
+    left: Vec<String>,
 }
 
 impl LoadCtx {
@@ -697,7 +716,7 @@ unsafe extern "C" fn on_filter_loaded(
     result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
-    // SAFETY: `data` is the Box<LoadCtx> leaked in `load_filter`.
+    // SAFETY: `data` is the Box<LoadCtx> leaked in `load_next`.
     let ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
     let mut error = std::ptr::null_mut();
     // SAFETY: valid store and result from GIO.
@@ -706,15 +725,20 @@ unsafe extern "C" fn on_filter_loaded(
         // SAFETY: we own the error.
         unsafe { glib::ffi::g_error_free(error) };
     }
-    if filter.is_null() {
-        // Not cached yet (first run or a new list): compile and save it.
-        if ctx.is_current() {
-            compile_filter(*ctx);
-        }
+    if !ctx.is_current() {
         return;
     }
-    tracing::debug!("content filter loaded from cache");
-    install_filter(&ctx, Filter(filter));
+    let mut ctx = ctx;
+    if !filter.is_null() {
+        ctx.filters.push(Filter(filter));
+        load_next(ctx);
+    } else if ctx.filters.is_empty() {
+        // Not cached yet (first run or a new list): compile and save it.
+        compile_filter(*ctx);
+    } else {
+        tracing::debug!("{} content filter(s) loaded from cache", ctx.filters.len());
+        install_filters(*ctx);
+    }
 }
 
 thread_local! {
@@ -739,18 +763,15 @@ fn compile_filter(ctx: LoadCtx) {
     });
     let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
         let started = std::time::Instant::now();
-        let json = rules.to_json();
+        let lists = rules.to_lists();
         tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
         glib::MainContext::default().invoke(move || {
-            let Some(ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
+            let Some(mut ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
             if !ctx.is_current() {
                 return;
             }
-            match json {
-                Some(json) => save_compiled_filter(ctx, json),
-                // Every list is off: nothing to block.
-                None => ctx.state.borrow_mut().replace(None),
-            }
+            ctx.left = lists;
+            save_next(Box::new(ctx));
         });
     });
     if let Err(e) = spawned {
@@ -759,18 +780,24 @@ fn compile_filter(ctx: LoadCtx) {
     }
 }
 
-fn save_compiled_filter(ctx: LoadCtx, json: String) {
+/// Compile and store the lists one after the other: each needs a lot of memory for a moment. The
+/// first one comes last, so finding it later means that all of them are there.
+fn save_next(mut ctx: Box<LoadCtx>) {
     use glib::translate::IntoGlibPtr;
+    // Without any list there is nothing to block.
+    let Some(json) = ctx.left.pop() else { return install_filters(*ctx) };
+    let Ok(name) = CString::new(ctx.rules.list_name(ctx.left.len())) else { return };
+    ctx.name = name;
     let bytes: *mut glib::ffi::GBytes = glib::Bytes::from_owned(json).into_glib_ptr();
     let store = ctx.store.0;
-    let identifier = ctx.identifier.as_ptr();
-    let data = Box::into_raw(Box::new(ctx));
-    // SAFETY: store and identifier stay alive inside the leaked context until
-    // the callback runs; WebKit takes its own reference to `bytes`.
+    let name = ctx.name.as_ptr();
+    let data = Box::into_raw(ctx);
+    // SAFETY: store and name stay alive inside the leaked context until the callback runs; WebKit
+    // takes its own reference to `bytes`.
     unsafe {
         wk::webkit_user_content_filter_store_save(
             store,
-            identifier,
+            name,
             bytes,
             std::ptr::null_mut(),
             Some(on_filter_saved),
@@ -785,8 +812,8 @@ unsafe extern "C" fn on_filter_saved(
     result: *mut gio::ffi::GAsyncResult,
     data: glib::ffi::gpointer,
 ) {
-    // SAFETY: `data` is the Box<LoadCtx> leaked in `compile_filter`.
-    let ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
+    // SAFETY: `data` is the Box<LoadCtx> leaked in `save_next`.
+    let mut ctx = unsafe { Box::from_raw(data.cast::<LoadCtx>()) };
     let mut error = std::ptr::null_mut();
     // SAFETY: valid store and result from GIO.
     let filter = unsafe { wk::webkit_user_content_filter_store_save_finish(ctx.store.0, result, &mut error) };
@@ -797,35 +824,39 @@ unsafe extern "C" fn on_filter_saved(
         // SAFETY: we own the error.
         unsafe { glib::ffi::g_error_free(error) };
     }
+    if !ctx.is_current() {
+        return;
+    }
     if filter.is_null() {
         // One bad downloaded list must not leave the blocker without the built-in rules.
-        if ctx.is_current()
-            && let Some(rules) = ctx.rules.without_lists()
-        {
+        if let Some(rules) = ctx.rules.without_lists() {
             load_filter(Rc::clone(&ctx.store), Rc::clone(&ctx.state), rules, ctx.wanted.clone());
         }
         return;
     }
-    tracing::info!("content blocker compiled and cached");
-    install_filter(&ctx, Filter(filter));
+    ctx.filters.push(Filter(filter));
+    if ctx.left.is_empty() {
+        tracing::info!("content blocker compiled and cached, {} list(s)", ctx.filters.len());
+    }
+    save_next(ctx);
 }
 
-fn install_filter(ctx: &LoadCtx, filter: Filter) {
-    if !ctx.is_current() {
-        return;
+fn install_filters(ctx: LoadCtx) {
+    let LoadCtx { store, state, rules, filters, .. } = ctx;
+    if !filters.is_empty() {
+        remove_stale_filters(&store, rules);
     }
-    ctx.state.borrow_mut().replace(Some(filter));
-    remove_stale_filters(&ctx.store, &ctx.identifier);
+    state.borrow_mut().replace(filters);
 }
 
 struct StaleCtx {
     store: Rc<FilterStore>,
-    keep: CString,
+    keep: NativeFilter,
 }
 
 /// Delete compiled filters left over from older rule lists.
-fn remove_stale_filters(store: &Rc<FilterStore>, keep: &CStr) {
-    let ctx = Box::new(StaleCtx { store: Rc::clone(store), keep: keep.to_owned() });
+fn remove_stale_filters(store: &Rc<FilterStore>, keep: NativeFilter) {
+    let ctx = Box::new(StaleCtx { store: Rc::clone(store), keep });
     // SAFETY: the context is reclaimed in the callback.
     unsafe {
         wk::webkit_user_content_filter_store_fetch_identifiers(
@@ -858,7 +889,7 @@ unsafe extern "C" fn on_identifiers(
         }
         // SAFETY: `id` is a valid C string inside the strv.
         let name = unsafe { CStr::from_ptr(id) };
-        if name != ctx.keep.as_c_str() {
+        if !name.to_str().is_ok_and(|name| ctx.keep.owns_list(name)) {
             tracing::debug!("removing old content filter {name:?}");
             // SAFETY: fire-and-forget removal; no callback data.
             unsafe {
@@ -893,11 +924,17 @@ fn start_filter_load(filters_dir: &Path, state: SharedFilter, rules: NativeFilte
 }
 
 fn load_filter(store: Rc<FilterStore>, state: SharedFilter, rules: NativeFilter, wanted: String) {
-    let Ok(identifier) = CString::new(rules.identifier.as_str()) else { return };
-    let ctx = Box::new(LoadCtx { store, state, identifier, rules, wanted });
+    let (name, filters, left) = Default::default();
+    load_next(Box::new(LoadCtx { store, state, rules, wanted, name, filters, left }));
+}
+
+/// Look for the list after the ones that were found.
+fn load_next(mut ctx: Box<LoadCtx>) {
+    let Ok(name) = CString::new(ctx.rules.list_name(ctx.filters.len())) else { return };
+    ctx.name = name;
     let store_ptr = ctx.store.0;
-    let id_ptr = ctx.identifier.as_ptr();
-    // SAFETY: the context (owning store and identifier) lives until the callback.
+    let id_ptr = ctx.name.as_ptr();
+    // SAFETY: the context (owning store and name) lives until the callback.
     unsafe {
         wk::webkit_user_content_filter_store_load(
             store_ptr,
@@ -932,6 +969,43 @@ pub struct Engine {
     /// See [`header_flags`]. Web processes get it when they start.
     header_flags: Rc<Cell<u32>>,
     permissions: PermissionAnswers,
+    _downloads: Rc<RunningDownloads>,
+}
+
+/// The engine's downloads of every window. Some may have ended already.
+#[derive(Default)]
+struct RunningDownloads(RefCell<Vec<glib::WeakRef<webkit2gtk::Download>>>);
+
+impl RunningDownloads {
+    /// One list for all windows, for as long as one is open.
+    fn shared() -> Rc<Self> {
+        thread_local!(static SHARED: RefCell<Weak<RunningDownloads>> = RefCell::default());
+        SHARED.with_borrow_mut(|shared| {
+            shared.upgrade().unwrap_or_else(|| {
+                let new = Rc::default();
+                *shared = Rc::downgrade(&new);
+                new
+            })
+        })
+    }
+
+    fn add(&self, download: &webkit2gtk::Download) {
+        let mut list = self.0.borrow_mut();
+        list.retain(|d| d.upgrade().is_some());
+        list.push(download.downgrade());
+    }
+}
+
+impl Drop for RunningDownloads {
+    /// The last window closed. Told to stop, the engine removes the unfinished file; ended in the
+    /// middle of it, it may not.
+    fn drop(&mut self) {
+        for download in self.0.take() {
+            if let Some(download) = download.upgrade() {
+                download.cancel();
+            }
+        }
+    }
 }
 
 impl Engine {
@@ -940,17 +1014,19 @@ impl Engine {
     pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
         let chrome_wv = chrome.webview();
         apply_hw_accel_policy(&chrome_wv);
+        draw_when_ready(&chrome_wv);
         let context = chrome_wv.context();
         let filter: Rc<RefCell<FilterState>> = Rc::default();
         let header_flags: Rc<Cell<u32>> = Rc::default();
+        let running = RunningDownloads::shared();
         if let Some(ctx) = &context {
             connect_web_extension(ctx, paths.data_dir.join("web-extension"), Rc::clone(&header_flags));
             ctx.set_cache_model(cache_model());
-            connect_downloads(ctx, downloads, Rc::clone(&filter));
+            connect_downloads(ctx, downloads, Rc::clone(&filter), Rc::downgrade(&running));
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags, permissions: Rc::default() }
+        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags, permissions: Rc::default(), _downloads: running }
     }
 
     /// Use these request headers from now on, also in the pages that are open.
@@ -1006,6 +1082,7 @@ impl Engine {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
         tune_settings(&wv, options);
+        draw_when_ready(&wv);
         swipe_when_used(&wv);
         if let Some(opts) = options
             && let Some(cm) = self.context.as_ref().and_then(|c| c.cookie_manager())
@@ -1071,12 +1148,15 @@ impl Engine {
         // WebKit has no ids for loads: count the ones that start. It reports the main frame only.
         let loads = Rc::new(RefCell::new((0u64, LoadTracker::new(hooks.loads.clone()))));
         let tracked = Rc::clone(&loads);
+        let signal = Rc::clone(&hooks.signal);
         wv.connect_load_changed(move |wv, event| {
             let (count, tracker) = &mut *tracked.borrow_mut();
             match event {
                 LoadEvent::Started => {
                     *count += 1;
-                    tracker.started(*count, &wv.uri().unwrap_or_default());
+                    if let Some(load) = tracker.started(*count, &wv.uri().unwrap_or_default()) {
+                        signal(TabSignal::LoadStarted(load));
+                    }
                 }
                 LoadEvent::Finished => {
                     tracker.finished(*count, LoadEnd::Done);
@@ -1170,8 +1250,8 @@ impl Engine {
         wv.connect_close(move |_| signal(TabSignal::CloseRequested));
 
         // New windows: links open as tabs; scripted popups get a real window.
-        let signal = Rc::clone(&hooks.signal);
-        wv.connect_create(move |wv, action| on_create(wv, action, &signal));
+        let (signal, text) = (Rc::clone(&hooks.signal), Rc::clone(&hooks.text));
+        wv.connect_create(move |wv, action| on_create(wv, action, &signal, &text));
     }
 
     /// Re-evaluate the content filter on every tab (blocker switched on/off, a
@@ -1260,6 +1340,35 @@ fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
     }
 }
 
+/// For a view with a web process of its own (the others share one that already runs). WebKit
+/// answers the first drawing of a view by waiting up to half a second for its picture. A web
+/// process that is starting cannot send one: it needs an answer of this very thread first, so
+/// nothing moves until the time runs out. Draw only the background until it starts to load.
+fn draw_when_ready(wv: &webkit2gtk::WebView) {
+    let compositing = std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none();
+    let handlers = Rc::new(RefCell::new(Vec::new()));
+    let drawing = wv.connect_draw(|wv, cr| {
+        let color = wv.background_color();
+        cr.set_source_rgba(color.red(), color.green(), color.blue(), color.alpha());
+        let _ = cr.paint();
+        glib::Propagation::Stop
+    });
+    let ready = Rc::clone(&handlers);
+    let loading = wv.connect_load_changed(move |wv, event| {
+        if event == LoadEvent::Started {
+            for handler in ready.take() {
+                wv.disconnect(handler);
+            }
+            // A composited picture that was not drawn holds the next ones back. The others ask for
+            // a drawing themselves, and doing it before there is one means waiting for it.
+            if compositing {
+                wv.queue_draw();
+            }
+        }
+    });
+    handlers.borrow_mut().extend([drawing, loading]);
+}
+
 /// Pages after a sideways swipe that still get a picture for the next one.
 const SWIPE_PICTURES: u8 = 8;
 
@@ -1314,6 +1423,7 @@ fn on_create(
     opener: &webkit2gtk::WebView,
     action: &webkit2gtk::NavigationAction,
     signal: &Rc<dyn Fn(TabSignal)>,
+    text: &Rc<dyn Fn(&str) -> String>,
 ) -> Option<gtk::Widget> {
     let action = action.clone();
     let url = action.request().and_then(|r| r.uri()).map(|u| u.to_string()).unwrap_or_default();
@@ -1323,14 +1433,20 @@ fn on_create(
         }
         return None;
     }
-    Some(create_popup(opener, Rc::clone(signal), url).upcast())
+    Some(create_popup(opener, Rc::clone(signal), Rc::clone(text), url).upcast())
 }
 
 /// A scripted popup. It shares the opener's web process (and content filter),
 /// so `window.opener` keeps working. Shown once WebKit knows the requested
 /// window features; a plain `window.open(url)` turns into a tab instead.
-fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>, requested: String) -> webkit2gtk::WebView {
+fn create_popup(
+    opener: &webkit2gtk::WebView,
+    signal: Rc<dyn Fn(TabSignal)>,
+    text: Rc<dyn Fn(&str) -> String>,
+    requested: String,
+) -> webkit2gtk::WebView {
     let popup = webkit2gtk::WebView::with_related_view(opener);
+    linux_chooser::attach(&popup, Rc::clone(&text));
     let toplevel = opener.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
     let opener_size = (opener.allocated_width(), opener.allocated_height());
     let tab_signal = Rc::clone(&signal);
@@ -1373,7 +1489,7 @@ fn create_popup(opener: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>, req
         window.show_all();
     });
     // Nested popups from the popup itself.
-    popup.connect_create(move |p, action| on_create(p, action, &signal));
+    popup.connect_create(move |p, action| on_create(p, action, &signal, &text));
     popup
 }
 
@@ -1419,6 +1535,9 @@ fn route_downloads(wv: &webkit2gtk::WebView) {
 /// Map a failed load to the error codes shared with the other engines. The error type comes
 /// first: messages are translated to the language of the system.
 fn load_error_code(err: &glib::Error) -> &'static str {
+    if err.matches(PolicyError::CannotUseRestrictedPort) {
+        return "ERR_ADDRESS_INVALID";
+    }
     if err.kind::<gio::ResolverError>().is_some() {
         return "ERR_NAME_NOT_RESOLVED";
     }
@@ -1426,8 +1545,11 @@ fn load_error_code(err: &glib::Error) -> &'static str {
         return "ERR_CERT_AUTHORITY_INVALID";
     }
     match err.kind::<gio::IOErrorEnum>() {
-        Some(gio::IOErrorEnum::TimedOut) => return "ERR_CONNECTION_TIMED_OUT",
+        // A load that was stopped has WebKit's own error: this one got no answer.
+        Some(gio::IOErrorEnum::TimedOut | gio::IOErrorEnum::Cancelled) => return "ERR_CONNECTION_TIMED_OUT",
         Some(gio::IOErrorEnum::ConnectionRefused) => return "ERR_CONNECTION_REFUSED",
+        Some(gio::IOErrorEnum::BrokenPipe) => return "ERR_CONNECTION_RESET",
+        Some(gio::IOErrorEnum::PartialInput) => return "ERR_CONNECTION_CLOSED",
         Some(gio::IOErrorEnum::HostNotFound) => return "ERR_NAME_NOT_RESOLVED",
         Some(gio::IOErrorEnum::NetworkUnreachable) => return "ERR_INTERNET_DISCONNECTED",
         _ => {}
@@ -1455,7 +1577,7 @@ fn ask_where_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
         .filter_map(|w| w.downcast::<gtk::Window>().ok())
         .find(|w| w.is_active());
     let name = crate::downloads::sanitize_file_name(name);
-    run_file_chooser(parent.as_ref(), gtk::FileChooserAction::Save, Some(folder), &name)
+    linux_chooser::pick(parent.as_ref(), gtk::FileChooserAction::Save, Some(folder), &name)
 }
 
 /// What the user answered to `(site, question)` since the window opened.
@@ -1554,20 +1676,19 @@ fn header_flags(policy: PrivacyRequestPolicy) -> u32 {
     u32::from(policy.gpc) | u32::from(policy.dnt) << 1 | u32::from(policy.strict_referrer) << 2
 }
 
-/// WebKit loads extensions from a folder: put ours in one of its own.
-fn install_web_extension(dir: &Path) -> std::io::Result<()> {
-    let file = dir.join("privacy.so");
-    if std::fs::read(&file).is_ok_and(|current| current == WEB_EXTENSION) {
+/// Write a file that comes with the program, unless it is there already.
+pub(super) fn keep_file(file: &Path, content: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(file).is_ok_and(|current| current == content) {
         return Ok(());
     }
-    crate::owner_only::create_dir(dir)?;
-    crate::config::write_atomic(&file, WEB_EXTENSION)
+    crate::config::write_atomic(file, content)
 }
 
-/// Privacy headers on every request: only code in the web processes can change them.
+/// Privacy headers on every request: only code in the web processes can change them. WebKit loads
+/// extensions from a folder, so ours has one of its own.
 fn connect_web_extension(context: &webkit2gtk::WebContext, dir: PathBuf, flags: Rc<Cell<u32>>) {
     context.connect_initialize_web_extensions(move |context| {
-        if let Err(e) = install_web_extension(&dir) {
+        if let Err(e) = keep_file(&dir.join("privacy.so"), WEB_EXTENSION) {
             tracing::warn!("no privacy headers: {e}");
             return;
         }
@@ -1576,8 +1697,16 @@ fn connect_web_extension(context: &webkit2gtk::WebContext, dir: PathBuf, flags: 
     });
 }
 
-fn connect_downloads(context: &webkit2gtk::WebContext, hooks: DownloadHooks, tabs: Rc<RefCell<FilterState>>) {
+fn connect_downloads(
+    context: &webkit2gtk::WebContext,
+    hooks: DownloadHooks,
+    tabs: Rc<RefCell<FilterState>>,
+    running: Weak<RunningDownloads>,
+) {
     context.connect_download_started(move |_, download| {
+        if let Some(running) = running.upgrade() {
+            running.add(download);
+        }
         let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let failed = Rc::new(Cell::new(false));
 
@@ -1696,6 +1825,15 @@ mod tests {
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::ConnectionRefused, "recusada")), "ERR_CONNECTION_REFUSED");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::TimedOut, "tempo")), "ERR_CONNECTION_TIMED_OUT");
         assert_eq!(code(glib::Error::new(gio::TlsError::BadCertificate, "x")), "ERR_CERT_AUTHORITY_INVALID");
+        let reset = "Error receiving data: Connection reset by peer";
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::BrokenPipe, reset)), "ERR_CONNECTION_RESET");
+        let closed = "Connection terminated unexpectedly";
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::PartialInput, closed)), "ERR_CONNECTION_CLOSED");
+        // What a connection without an answer ends with.
+        let gave_up = "Operation was cancelled";
+        assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Cancelled, gave_up)), "ERR_CONNECTION_TIMED_OUT");
+        let port = "Not allowed to use restricted network port";
+        assert_eq!(code(glib::Error::new(PolicyError::CannotUseRestrictedPort, port)), "ERR_ADDRESS_INVALID");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "Error resolving “a.test”")), "ERR_NAME_NOT_RESOLVED");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "?")), "ERR_FAILED");
     }

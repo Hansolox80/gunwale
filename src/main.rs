@@ -173,6 +173,12 @@ fn main() {
         }
     };
 
+    let raised = match platform::elevation::relaunch_as_person() {
+        Ok(true) => return,
+        Ok(false) => None,
+        Err(e) => Some(e),
+    };
+
     // Read the hardware acceleration preference before anything else so the
     // platform layer can adjust the process environment while still single-threaded.
     let Some(paths) = Paths::resolve() else {
@@ -190,11 +196,14 @@ fn main() {
         }
     };
     let config = config::load_config(&paths.config_file());
-    platform::prepare_environment(config.performance.hardware_acceleration);
+    platform::prepare_environment(config.performance.hardware_acceleration, &paths.data_dir);
 
     init_logging();
     tracing::info!("{} {} starting", branding::APP_NAME, branding::APP_VERSION);
 
+    if let Some(e) = raised {
+        tracing::warn!("still running as administrator: {e}");
+    }
     if !unknown.is_empty() {
         tracing::warn!("ignored arguments: {}", unknown.join(" "));
     }
@@ -358,7 +367,7 @@ fn main() {
 
         if windows.is_empty() {
             profile.shutdown();
-            private_mode::finish_cleanup();
+            private_mode::finish_cleanup(platform::engine_ended);
             if let Some(helper) = restart.take() {
                 helper.go();
             }
@@ -393,6 +402,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::MigrationLoaded { window, .. }
         | UserEvent::MigrationProgress { window, .. }
         | UserEvent::MigrationPreview { window, .. }
+        | UserEvent::AdblockLoaded { window }
         | UserEvent::AdblockUpdated { window, .. }
         | UserEvent::DiagnosticsReady { window, .. }
         | UserEvent::DeferredNavigationAbort { window, .. }

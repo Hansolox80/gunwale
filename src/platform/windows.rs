@@ -48,6 +48,7 @@ use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Power::{
@@ -105,6 +106,8 @@ pub const NATIVE_PERMISSIONS: bool = true;
 pub const CAN_RAISE: bool = true;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = true;
+/// Letters that a program types all at once can arrive swapped while a web view is created.
+pub const NEW_VIEW_MIXES_KEYS: bool = true;
 pub const VIEW_SOURCE: bool = true;
 /// Ads and trackers are blocked in `WebResourceRequested`.
 pub const CONTENT_BLOCKING: bool = true;
@@ -142,7 +145,8 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 /// * no translate/shopping/sidebar/collections/discover/media-router helpers
 ///   and no spare renderer kept warm,
 /// * no background networking, crash reporting, domain reliability, sync,
-///   component updates, default apps/extensions, or `<a ping>`.
+///   component updates, default apps/extensions, or `<a ping>`,
+/// * no reload of an error page 1 s later: ours takes its place.
 const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
@@ -150,7 +154,7 @@ InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention \
 --disable-background-networking --disable-component-update --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
 --disable-client-side-phishing-detection --no-first-run --disable-default-apps --disable-extensions \
---disable-speech-api";
+--disable-speech-api --disable-auto-reload";
 
 pub struct WebViewHost;
 
@@ -164,7 +168,7 @@ impl WebViewHost {
     }
 }
 
-pub fn prepare_environment(_hardware_acceleration: bool) {}
+pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
 
 /// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
 pub fn is_profile_busy(error: &wry::Error) -> bool {
@@ -173,8 +177,26 @@ pub fn is_profile_busy(error: &wry::Error) -> bool {
     matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if BUSY.contains(&(e.code().0 as u32)))
 }
 
-/// The end of a Windows session gives no time to close; the next start removes what is left.
+/// The end of a Windows session arrives as `Event::LoopDestroyed`.
 pub fn on_quit_signal(_quit: impl Fn() + 'static) {}
+
+/// Not known, and not needed: WebView2 keeps the files of its folder locked until it has ended.
+pub fn engine_ended(_waited: Duration) -> Option<bool> {
+    None
+}
+
+/// Let `file` have parts that were never written. Without this NTFS fills everything before a write
+/// with zeros first, so the parts of a big download would wait for the disk before their first byte.
+pub fn allow_holes(file: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
+    let handle = HANDLE(file.as_raw_handle());
+    // SAFETY: a live file handle; the control code takes and returns no data. Other file systems
+    // refuse it, and the download only starts slower.
+    if let Err(e) = unsafe { DeviceIoControl(handle, FSCTL_SET_SPARSE, None, 0, None, 0, None, None) } {
+        tracing::debug!("the file can't have holes: {e}");
+    }
+}
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
@@ -836,6 +858,12 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
+/// Without this `wry` makes a `CoreWebView2Environment` for each view, which looks for the
+/// runtime and connects to the browser process again.
+pub fn share_engine<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
+    builder.with_environment(chrome.environment())
+}
+
 /// WebView2 has no editing commands: the page's script runs them.
 pub fn edit(_view: &WebView, _command: &str) -> bool {
     false
@@ -1070,6 +1098,20 @@ unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> 
 /// The engine drops the tooltip together with the `title` it came from.
 pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
 
+/// Stop loading, also before the first page of the view.
+pub fn stop_loading(view: &WebView) {
+    // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
+    if let Err(e) = unsafe { view.webview().Stop() } {
+        tracing::debug!("could not stop loading: {e}");
+    }
+}
+
+/// Ask for the first page of a view again. The engine ignores that while it asks for the same address.
+pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
+    stop_loading(view);
+    view.load_url(url)
+}
+
 pub fn open_devtools(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     let _ = unsafe { view.webview().OpenDevToolsWindow() };
@@ -1108,11 +1150,20 @@ pub fn set_background(view: &WebView, background: bool, can_suspend: bool) {
 
 /// Bring a child web view above its siblings (the overlay).
 pub fn raise(view: &WebView) {
-    let hwnd: HWND = view.hwnd();
-    // SAFETY: wry's container window for this live web view.
-    if let Err(e) = unsafe { SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
+    restack(view, HWND_TOP);
+}
+
+/// Put a child web view right under another one, in one step.
+pub fn place_under(view: &WebView, above: &WebView) {
+    restack(view, above.hwnd());
+}
+
+fn restack(view: &WebView, after: HWND) {
+    // SAFETY: wry's container windows for live web views, or a constant.
+    if let Err(e) =
+        unsafe { SetWindowPos(view.hwnd(), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) }
     {
-        tracing::debug!("could not raise the overlay: {e}");
+        tracing::debug!("could not change the order of the views: {e}");
     }
 }
 
@@ -1126,9 +1177,8 @@ pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
 /// Give a view the keyboard focus and move WebView2's inner focus immediately
 /// (fixes typing & shortcuts right after `Alt+Tab` without clicking).
 pub fn focus_view(view: &WebView) {
-    let _ = view.focus();
-    // SAFETY: valid COM controller owned by the live web view.
-    if let Err(e) = unsafe { view.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) } {
+    // `MoveFocus`, a call that waits for the browser process: once is enough.
+    if let Err(e) = view.focus() {
         tracing::debug!("MoveFocus failed: {e}");
     }
 }
@@ -1792,6 +1842,24 @@ unsafe fn get_response_header(headers: &ICoreWebView2HttpResponseHeaders, name: 
     (!val.is_empty()).then_some(val)
 }
 
+/// Answer a request that the blocker stops without asking the network, and count it.
+fn refuse_request(
+    env: &ICoreWebView2Environment,
+    args: &ICoreWebView2WebResourceRequestedEventArgs,
+    signal: &Rc<dyn Fn(TabSignal)>,
+    url: &str,
+    kind: ResourceType,
+) -> windows::core::Result<()> {
+    // SAFETY: live COM objects on the UI thread.
+    unsafe {
+        let response = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
+        args.SetResponse(&response)?;
+    }
+    let domain = crate::navigation::host_of(url);
+    signal(TabSignal::Blocked { domain, is_tracker: classify_blocked_as_tracker(url, kind) });
+    Ok(())
+}
+
 fn attach(
     view: &WebView,
     hooks: TabHooks,
@@ -1822,6 +1890,7 @@ fn attach(
             Err(_) => webview.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?,
         }
         let block = Rc::clone(&hooks.block);
+        let when_rules_ready = Rc::clone(&hooks.when_rules_ready);
         let signal = Rc::clone(&hooks.signal);
         let privacy_policy = Rc::clone(&hooks.privacy_policy);
         let doc_url_req = Rc::clone(&current_doc_url);
@@ -1913,13 +1982,22 @@ fn attach(
                     let src = if sender.Source(&mut raw).is_ok() { take_pwstr(raw) } else { String::new() };
                     if src.starts_with("http://") || src.starts_with("https://") { src } else { String::new() }
                 };
-                if block(&uri, &page, kind) {
-                    let response =
-                        env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
-                    args.SetResponse(&response)?;
-                    let domain = crate::navigation::host_of(&uri);
-                    let is_tracker = classify_blocked_as_tracker(&uri, kind);
-                    signal(TabSignal::Blocked { domain, is_tracker });
+                match block(&uri, &page, kind) {
+                    Some(true) => refuse_request(&env, &args, &signal, &uri, kind)?,
+                    Some(false) => {}
+                    None => {
+                        // The rules are being read: the request waits for them, the interface doesn't.
+                        let deferral = args.GetDeferral()?;
+                        let (env, signal, block) = (env.clone(), Rc::clone(&signal), Rc::clone(&block));
+                        (when_rules_ready)(Box::new(move || {
+                            if block(&uri, &page, kind) == Some(true)
+                                && let Err(e) = refuse_request(&env, &args, &signal, &uri, kind)
+                            {
+                                tracing::debug!("a request could not be blocked: {e}");
+                            }
+                            let _ = deferral.Complete();
+                        }));
+                    }
                 }
                 Ok(())
             })),
@@ -2021,6 +2099,7 @@ fn attach(
         {
             let loads = Rc::clone(&loads);
             let doc_url_nav = Rc::clone(&current_doc_url);
+            let signal = Rc::clone(&hooks.signal);
             webview.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
@@ -2028,10 +2107,21 @@ fn attach(
                     let mut uri = PWSTR::null();
                     if args.NavigationId(&mut nav_id).is_ok() && args.Uri(&mut uri).is_ok() {
                         let uri = take_pwstr(uri);
-                        if uri.starts_with("http://") || uri.starts_with("https://") {
+                        if loads.borrow().is_own_retry(nav_id, &uri) {
+                            tracing::debug!("load {nav_id} refused: the engine tries again by itself");
+                            return args.SetCancel(true);
+                        }
+                        let is_web = uri.starts_with("http://") || uri.starts_with("https://");
+                        if is_web {
                             *doc_url_nav.borrow_mut() = uri.clone();
                         }
-                        loads.borrow_mut().started(nav_id, &uri);
+                        let started = loads.borrow_mut().started(nav_id, &uri);
+                        let mut refused = BOOL::default();
+                        let _ = args.Cancel(&mut refused);
+                        tracing::debug!("load {nav_id} started, new: {}", started.is_some());
+                        if let Some(load) = started.filter(|_| is_web && !refused.as_bool()) {
+                            signal(TabSignal::LoadStarted(load));
+                        }
                     }
                     Ok(())
                 })),
@@ -2065,6 +2155,10 @@ fn attach(
                     args.IsSuccess(&mut is_success)?;
                     let mut nav_id = 0u64;
                     let _ = args.NavigationId(&mut nav_id);
+                    let next = loads.borrow().next_after(nav_id);
+                    if let Some(load) = next {
+                        signal(TabSignal::LoadStarted(load));
+                    }
                     if is_success.as_bool() {
                         loads.borrow_mut().finished(nav_id, LoadEnd::Done);
                         let mut raw = PWSTR::null();

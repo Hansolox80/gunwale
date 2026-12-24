@@ -19,6 +19,7 @@
 //! privileged commands (see `ipc.rs`). Website tabs get native hooks plus a
 //! sealed keyboard-shortcut channel that requires a per-tab secret.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -62,6 +63,8 @@ const TIDY_AFTER_START: Duration = Duration::from_secs(4);
 const TIDY_AFTER_CLOSE: Duration = Duration::from_secs(2);
 /// The overlay is dropped after being hidden for this long.
 const OVERLAY_IDLE: Duration = Duration::from_secs(60);
+/// The same for one that was only prepared: the pointer passed and no panel was opened.
+const OVERLAY_UNUSED: Duration = Duration::from_secs(8);
 
 /// Decode the embedded 48x48 rounded-square PNG window icon once (< 1 KB compressed).
 fn window_icon() -> Option<Icon> {
@@ -146,6 +149,20 @@ struct TabView {
     token: String,
     kind: ViewKind,
     loads: LoadSeq,
+    /// Whether the engine draws it, and where: asking again costs a call to another process.
+    shown: Cell<bool>,
+    bounds: Cell<Rect>,
+}
+
+/// Move a view that is not already there.
+fn place(view: &WebView, last: &Cell<Rect>, bounds: Rect) {
+    if last.get() == bounds {
+        return;
+    }
+    match view.set_bounds(bounds) {
+        Ok(()) => last.set(bounds),
+        Err(e) => tracing::warn!("set_bounds failed: {e}"),
+    }
 }
 
 impl Drop for TabView {
@@ -157,8 +174,11 @@ impl Drop for TabView {
 
 struct Overlay {
     view: WebView,
+    bounds: Cell<Rect>,
     visible: bool,
     hidden_since: Instant,
+    /// A panel was asked for, not only prepared.
+    used: bool,
     /// A newer view was created on top of it (engines that cannot re-order).
     covered: bool,
 }
@@ -191,6 +211,10 @@ pub struct Views {
     refuse_permissions: Arc<AtomicBool>,
     /// When to give back the memory that a view (or the start of the window) left behind.
     tidy_at: Option<Instant>,
+    chrome_bounds: Cell<Rect>,
+    chrome_shown: bool,
+    /// Size and scale of the window when the views were placed.
+    placed_in: Option<(PhysicalSize<u32>, f64)>,
 }
 
 #[derive(Debug)]
@@ -228,6 +252,19 @@ fn new_token() -> String {
     out
 }
 
+/// Part of [`shortcut_script`] where the previous tab stays over the next one until that one is
+/// drawn. The first frame after a page becomes visible is on its way when the second one starts.
+const DRAWN_SCRIPT: &str = r#"
+  var frame = window.requestAnimationFrame.bind(window);
+  function drawn() {
+    if (document.visibilityState !== "visible") return;
+    frame(function () {
+      frame(function () { send('{"cmd":"pageDrawn","token":"' + TOKEN + '"}'); });
+    });
+  }
+  document.addEventListener("visibilitychange", drawn, true);
+  drawn();"#;
+
 /// Initialization script for website tabs: installs the shortcut listener
 /// with the tab's token sealed in a closure. It captures the native message
 /// function at document start, so later page scripts cannot intercept the
@@ -261,8 +298,9 @@ fn shortcut_script(token: &str) -> String {
       e.stopImmediatePropagation();
     }}
     send('{{"cmd":"shortcut","action":"' + action + '","token":"' + TOKEN + '"}}');
-  }}, true);
-}})();"#
+  }}, true);{drawn}
+}})();"#,
+        drawn = if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" }
     )
 }
 
@@ -372,7 +410,7 @@ impl Views {
             }));
         }
 
-        Ok(Self {
+        let views = Self {
             tabs: HashMap::new(),
             split: None,
             overlay: None,
@@ -394,7 +432,13 @@ impl Views {
             downloads,
             refuse_permissions: Arc::new(AtomicBool::new(true)),
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
-        })
+            chrome_bounds: Cell::default(),
+            chrome_shown: true,
+            placed_in: None,
+        };
+        // The New Tab page asks for a wallpaper.
+        platform::attach_file_inputs(&views.chrome, views.text());
+        Ok(views)
     }
 
     pub fn window_id(&self) -> WindowId {
@@ -649,14 +693,19 @@ impl Views {
                 builder
             }
         };
+        let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
+        platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = hooks.loads.clone();
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
-        self.tabs.insert(id, TabView { view, token, kind, loads });
+        self.tabs.insert(
+            id,
+            TabView { view, token, kind, loads, shown: Cell::new(visible), bounds: Cell::new(bounds) },
+        );
         if let Some(o) = &mut self.overlay {
             o.covered = true;
         }
@@ -683,19 +732,30 @@ impl Views {
     }
 
     pub fn set_tab_visible(&self, id: TabId, visible: bool, can_suspend: bool) {
-        if let Some(t) = self.tabs.get(&id) {
-            if visible {
-                platform::set_background(&t.view, false, false);
-            }
-            if let Err(e) = t.view.set_visible(visible) {
+        let Some(t) = self.tabs.get(&id) else { return };
+        if visible {
+            self.wake(id, t);
+            platform::raise(&t.view);
+            platform::focus_view(&t.view);
+        } else {
+            if t.shown.replace(false)
+                && let Err(e) = t.view.set_visible(false)
+            {
                 tracing::warn!("set_visible failed for tab {id}: {e}");
             }
-            if !visible {
-                platform::set_background(&t.view, true, can_suspend);
-            } else {
-                platform::raise(&t.view);
-                platform::focus_view(&t.view);
-            }
+            platform::set_background(&t.view, true, can_suspend);
+        }
+    }
+
+    /// Make the engine draw a tab that was hidden, and maybe suspended.
+    fn wake(&self, id: TabId, t: &TabView) {
+        if t.shown.get() {
+            return;
+        }
+        platform::set_background(&t.view, false, false);
+        match t.view.set_visible(true) {
+            Ok(()) => t.shown.set(true),
+            Err(e) => tracing::warn!("set_visible failed for tab {id}: {e}"),
         }
     }
 
@@ -703,19 +763,32 @@ impl Views {
     /// others afterwards lets it flash.
     pub fn show_tab_under(&self, id: TabId, leaving: &[TabId]) {
         let Some(t) = self.tabs.get(&id) else { return };
-        platform::raise(&t.view);
-        self.cover_with(leaving);
-        platform::set_background(&t.view, false, false);
-        if let Err(e) = t.view.set_visible(true) {
-            tracing::warn!("set_visible failed for tab {id}: {e}");
-        }
+        self.stack(leaving, Some(&t.view));
+        self.wake(id, t);
         platform::focus_view(&t.view);
     }
 
-    /// Keep `ids` over the other tabs, the first one on top.
-    pub fn cover_with(&self, ids: &[TabId]) {
-        for t in ids.iter().rev().filter_map(|id| self.tabs.get(id)) {
-            platform::raise(&t.view);
+    /// The New Tab page, which the top bar draws, comes next: the `leaving` tabs stay on screen. The
+    /// top bar waits under them, because raising it here showed it for a frame.
+    pub fn show_new_tab_under(&self, leaving: &[TabId]) {
+        self.stack(leaving, None);
+    }
+
+    /// Put a tab that is drawn over all the others. One without a view shows the New Tab page.
+    pub fn bring_to_front(&self, id: TabId) {
+        platform::raise(self.tabs.get(&id).map_or(&self.chrome, |t| &t.view));
+    }
+
+    /// Keep the `leaving` tabs over the others, the first one on top, and `next` right under them.
+    /// From the top down, so that nothing covers the one on screen in between.
+    fn stack(&self, leaving: &[TabId], next: Option<&WebView>) {
+        let mut above = None;
+        for view in leaving.iter().filter_map(|id| self.tabs.get(id)).map(|t| &t.view).chain(next) {
+            match above {
+                Some(above) => platform::place_under(view, above),
+                None => platform::raise(view),
+            }
+            above = Some(view);
         }
     }
 
@@ -797,10 +870,19 @@ impl Views {
     /// Recompute every bound after a resize, DPI change or layout switch.
     /// `leaving` tabs keep their place: they are on screen only until the active one is drawn.
     pub fn relayout(&mut self, layout: Layout, leaving: &[TabId]) {
-        if let Err(e) = self.chrome.set_bounds(chrome_rect(&self.window, layout)) {
-            tracing::warn!("chrome set_bounds failed: {e}");
+        // Some systems count from the bottom of the window: the same place is another one then.
+        let window = (self.window.inner_size(), self.window.scale_factor());
+        if self.placed_in != Some(window) {
+            self.placed_in = Some(window);
+            for last in self.tabs.values().map(|t| &t.bounds).chain([&self.chrome_bounds]) {
+                last.set(Rect::default());
+            }
         }
-        let _ = self.chrome.set_visible(layout.expanded || !layout.fullscreen);
+        place(&self.chrome, &self.chrome_bounds, chrome_rect(&self.window, layout));
+        let show_chrome = layout.expanded || !layout.fullscreen;
+        if self.chrome_shown != show_chrome && self.chrome.set_visible(show_chrome).is_ok() {
+            self.chrome_shown = show_chrome;
+        }
         let rect = content_rect(&self.window, layout);
         let active_split = if !layout.expanded {
             self.split.filter(|sv| self.tabs.contains_key(&sv.primary) && self.tabs.contains_key(&sv.secondary))
@@ -817,15 +899,11 @@ impl Views {
                 } else {
                     rect
                 };
-                if let Err(e) = t.view.set_bounds(target) {
-                    tracing::warn!("set_bounds failed for tab {id}: {e}");
-                }
+                place(&t.view, &t.bounds, target);
             }
         } else {
-            for (id, t) in self.tabs.iter().filter(|(id, _)| !leaving.contains(id)) {
-                if let Err(e) = t.view.set_bounds(rect) {
-                    tracing::warn!("set_bounds failed for tab {id}: {e}");
-                }
+            for (_, t) in self.tabs.iter().filter(|(id, _)| !leaving.contains(id)) {
+                place(&t.view, &t.bounds, rect);
             }
         }
         if platform::CAN_RAISE
@@ -927,13 +1005,16 @@ impl Views {
         self.overlay.as_ref().is_some_and(|o| o.visible)
     }
 
-    /// Create the overlay view if needed. Returns true if it was just created
-    /// (its page is not ready yet).
-    pub fn ensure_overlay(&mut self) -> Result<bool, ViewError> {
+    /// Create the overlay view if needed, for a panel that opens now or (`open` false) may open
+    /// soon. Returns true if it was just created (its page is not ready yet).
+    pub fn ensure_overlay(&mut self, open: bool) -> Result<bool, ViewError> {
         if self.overlay.as_ref().is_some_and(|o| o.covered && !platform::CAN_RAISE) {
             self.overlay = None;
         }
-        if self.overlay.is_some() {
+        if let Some(o) = &mut self.overlay {
+            // It must not be dropped while its panel is on the way.
+            o.hidden_since = Instant::now();
+            o.used |= open;
             return Ok(false);
         }
         let options = EngineOptions {
@@ -979,9 +1060,10 @@ impl Views {
             .with_navigation_handler(|url| protocol::page_of(&url) == Some(InternalPage::Overlay))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
         let builder = platform::relate_to_chrome(builder, &self.chrome);
+        let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
-        self.overlay = Some(Overlay { view, visible: false, hidden_since: Instant::now(), covered: false });
+        self.overlay = Some(Overlay { view, bounds: Cell::default(), visible: false, hidden_since: Instant::now(), used: open, covered: false });
         Ok(true)
     }
 
@@ -998,9 +1080,7 @@ impl Views {
             position: PhysicalPosition::new((x * scale).round() as i32, (y * scale).round() as i32).into(),
             size: PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32).into(),
         };
-        if let Err(e) = o.view.set_bounds(bounds) {
-            tracing::warn!("overlay set_bounds failed: {e}");
-        }
+        place(&o.view, &o.bounds, bounds);
         if !o.visible {
             let _ = o.view.set_visible(true);
             o.visible = true;
@@ -1054,7 +1134,7 @@ impl Views {
     pub fn drop_idle_overlay(&mut self, now: Instant) -> (bool, Option<Instant>) {
         match &self.overlay {
             Some(o) if !o.visible => {
-                let at = o.hidden_since + OVERLAY_IDLE;
+                let at = o.hidden_since + if o.used { OVERLAY_IDLE } else { OVERLAY_UNUSED };
                 if now >= at {
                     self.overlay = None;
                     self.tidy_at = Some(now + TIDY_AFTER_CLOSE);

@@ -1121,6 +1121,13 @@
     };
   };
 
+  handlers.tabCounts = function (msg) {
+    if (!state.stats) return;
+    state.stats.awake = msg.awake;
+    state.stats.sleeping = msg.sleeping;
+    rerender("performance");
+  };
+
   handlers.powerStatus = function (msg) {
     if (msg.status) state.powerStatus = msg.status;
     state.energySaverActive = !!msg.active;

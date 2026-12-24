@@ -611,6 +611,11 @@
   function monoEl(link) {
     var mono = document.createElement("span");
     mono.className = "mono";
+    var own = /\/ql\/([a-z]+)\.svg$/.exec(link.favicon || "");
+    if (own) {
+      mono.innerHTML = '<svg class="mark ' + own[1] + '" aria-hidden="true"><use href="#ql-' + own[1] + '"/></svg>';
+      return mono;
+    }
     var letter = document.createElement("span");
     letter.className = "mono-letter";
     letter.textContent = MB.monogram(link.title, link.url);

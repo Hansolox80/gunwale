@@ -1011,6 +1011,8 @@
     "certBody": "O certificado de segurança de {host} é inválido, venceu ou pertence a outro site. Alguém pode estar lendo ou alterando o que você envia.",
     "connTitle": "A conexão foi interrompida",
     "connBody": "{host} recusou ou encerrou a conexão antes de a página terminar de carregar.",
+    "blockedTitle": "Este endereço não pode ser aberto",
+    "blockedBody": "{host} usa um endereço ou uma porta que os navegadores bloqueiam por segurança.",
     "adRedirectTitle": "Link de anúncio ou rastreamento bloqueado",
     "adRedirectBody": "Este link passa por {host}, um endereço de anúncios ou rastreamento que foi bloqueado ou não respondeu.",
     "goToCleanTarget": "Ir direto para lá",
@@ -1190,6 +1192,11 @@
     "private": "Abrir uma janela privada",
     "version": "Mostrar a versão",
     "help": "Mostrar esta ajuda"
+  },
+  "fileChooser": {
+    "folder": "Selecionar pasta",
+    "accepted": "Arquivos aceitos",
+    "all": "Todos os arquivos"
   },
   "permissions": {
     "location": "{site} quer saber sua localização",

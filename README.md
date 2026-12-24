@@ -6,7 +6,7 @@
   A calm, lightweight desktop browser built in Rust on your OS web engine.
 </p>
 <p align="center">
-  1.0-b4 &bull; Keel (Open Sea) &middot; MIT &middot; <a href="https://github.com/Hansolox80/gunwale/releases">Releases</a> &middot; <a href="VERSIONING.md">Versioning</a> &middot; <a href="design.md">Design</a>
+  1.0-b5 &bull; Keel (Open Sea) &middot; MIT &middot; <a href="https://github.com/Hansolox80/gunwale/releases">Releases</a> &middot; <a href="VERSIONING.md">Versioning</a> &middot; <a href="design.md">Design</a>
 </p>
 
 Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, edition 2024). Instead of bundling Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK 4.1 on Linux, WKWebView on macOS) behind a frameless interface made of plain embedded HTML, CSS, and JavaScript. The Windows release binary is about **5.5 MB** (`lto = "fat"`, stripped, no executable packer) with no Electron, Node.js, React, bundler, telemetry, or background update daemon.
@@ -15,12 +15,13 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 
 ## Highlights
 
-- **Multi-part accelerated Rust downloader (`src/downloader.rs`):** splits byte-range downloads into parallel workers (up to 16 connections, fixed 64 KiB buffer per worker) with dynamic work-stealing, manual redirect resilience (up to 10 hops) for CDNs, same-origin cookie isolation, transparent single-stream fallback, and zero-CPU `Condvar` pause/resume. Includes a native 368 px Downloads popover with open folder, inline search, retry, pause all, clear and double-click **Open when done**.
+- **Multi-part accelerated Rust downloader (`src/downloader.rs`):** the first answer of the server already brings the file, and byte-range downloads are then split into parallel workers (up to 16 connections, fixed 64 KiB buffer per worker) with dynamic work-stealing, manual redirect resilience (up to 10 hops) for CDNs, same-origin cookie isolation, transparent single-stream fallback, and zero-CPU `Condvar` pause/resume. Includes a native 368 px Downloads popover with open folder, inline search, retry, pause all, clear and double-click **Open when done**.
 - **Open-canvas native error page (`gunwale://error`):** replaces engine built-in error pages completely (zero Edge branding) with a plain explanation, tips you can act on, the engine's error code, real on-demand Rust network diagnostics (internet reachability, DNS resolution, TCP connect latency), and smart ad/tracker click-redirect clean target extraction.
+- **Address bar that completes addresses (`src/autocomplete.rs`):** the first letters of a site you visit often are completed in place from your history and bookmarks, on this computer only. Enter accepts, Backspace gives up, and accents, input methods and pasted text are never interrupted.
 - **Local statistics (`gunwale://stats`):** 100% local SQLite schema v4 dashboard (`Today`, `7d`, `30d`, `All`) with zero chart libraries, zero telemetry, live Rust RAM readout, blocked/visited domain breakdowns, daily activity, time-of-day distribution, and download stats. Private Browsing is never recorded.
 - **Native styled context menus:** rendered in the shared `overlay` view (zero extra WebViews) across tabs, tab groups, web pages, New Tab, and toolbar icons — right-click optional toolbar icons (Downloads, Private Window, Statistics, etc.) to hide or restore them directly from the bar or Settings.
-- **Public AdBlock lists (`src/adblock.rs`):** Peter Lowe's Ad and Tracking Server List, EasyList, EasyPrivacy, uBlock Origin Filters, EasyList Cookie, and Fanboy's Annoyances in 3 selectable sizes (**Compact**, **Standard**, **Full**). Lazy-loaded binary snapshots keep idle RAM at zero, paired with a strict same-site first-party guard, domain-only cosmetic CSS, weekly `ETag`/`304` updates, custom rules, and per-site exceptions.
-- **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,109 keys**, exact parity tested).
+- **Public AdBlock lists (`src/adblock.rs`):** Peter Lowe's Ad and Tracking Server List, EasyList, EasyPrivacy, uBlock Origin Filters, EasyList Cookie, and Fanboy's Annoyances in 3 selectable sizes (**Compact**, **Standard**, **Full**). Lazy-loaded binary snapshots keep idle RAM at zero, read in the background and paired with a strict same-site first-party guard, domain-only cosmetic CSS, weekly `ETag`/`304` updates, custom rules, and per-site exceptions. On Linux and macOS, sets with more than 150,000 rules are split into several native lists, so none is ignored.
+- **Clean New Tab & deep customization:** a New Tab with only search and quick links, a **live New Tab preview** inside `Settings → New Tab page`, 10 curated pure-CSS themes plus **Custom Theme Studio** (live WCAG contrast check & JSON import/export), collapsible/resizable **Vertical Sidebar** (`Ctrl+B`), **Tab Groups** with drag-and-drop, **Split View** (`Ctrl+Alt+S`), **Tab Search** (`Ctrl+Shift+A`), **Tab Hover Cards**, **Energy Saver**, opt-in **Page Preloading** (off by default), and live `en` / `pt-BR` switching (**1,114 keys**, exact parity tested).
 - **Encrypted local vault & smart login popup (`src/vault.rs`, `src/autofill.rs`):** lazy AES-256-GCM vault (key sealed with DPAPI on Windows, kept in the system keyring on Linux, or in a `0600` file on macOS and where there is no keyring) for passwords, payment methods (never stores CVV), addresses, and documents, paired with a top-right save/update and 1-click autofill popup reusing the shared `overlay` view. Strict origin matching never downgrades HTTPS to HTTP; disabled in Private Browsing; CSV import/export and dedicated `gunwale://passwords`.
 - **In-app uninstaller (`src/uninstaller.rs`):** remove Gunwale right from Settings with an explicit choice between **Keep my data** and **Delete all personal data** (Windows NSIS `/REMOVE_DATA=0|1` or detached cleanup helper for portable/Unix).
 
@@ -55,17 +56,17 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 
 ## Installation
 
-Pre-built binaries for `v1.0.0-beta.4` (**Gunwale 1.0-b4 — Keel**, Open Sea channel) are published on [GitHub Releases](https://github.com/Hansolox80/gunwale/releases):
+Pre-built binaries for `v1.0.0-beta.5` (**Gunwale 1.0-b5 — Keel**, Open Sea channel) are published on [GitHub Releases](https://github.com/Hansolox80/gunwale/releases):
 
 | OS | Format | File |
 |----|--------|------|
-| Windows (x64) | NSIS Installer (per-user or all-users) | `gunwale-v1.0.0-beta.4-windows-x64-setup.exe` |
-| Windows (x64) | Portable archive | `gunwale-v1.0.0-beta.4-windows-x64-portable.zip` |
-| Linux (x86_64) | Debian / Ubuntu (`.deb`) | `gunwale_1.0.0-beta.4_amd64.deb` |
-| Linux (x86_64) | AppImage | `Gunwale-v1.0.0-beta.4-linux-x86_64.AppImage` |
-| Linux (x86_64) | Tarball (`.tar.gz`) | `gunwale-v1.0.0-beta.4-linux-x86_64.tar.gz` |
-| macOS (Apple Silicon) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.4-macos-arm64.dmg` / `.zip` |
-| macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.4-macos-x86_64.dmg` / `.zip` |
+| Windows (x64) | NSIS Installer (per-user or all-users) | `gunwale-v1.0.0-beta.5-windows-x64-setup.exe` |
+| Windows (x64) | Portable archive | `gunwale-v1.0.0-beta.5-windows-x64-portable.zip` |
+| Linux (x86_64) | Debian / Ubuntu (`.deb`) | `gunwale_1.0.0-beta.5_amd64.deb` |
+| Linux (x86_64) | AppImage | `Gunwale-v1.0.0-beta.5-linux-x86_64.AppImage` |
+| Linux (x86_64) | Tarball (`.tar.gz`) | `gunwale-v1.0.0-beta.5-linux-x86_64.tar.gz` |
+| macOS (Apple Silicon) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.5-macos-arm64.dmg` / `.zip` |
+| macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.5-macos-x86_64.dmg` / `.zip` |
 | All | SHA-256 Checksums | `SHA256SUMS.txt` |
 
 On Linux, MP4 video (H.264/AAC) needs a GStreamer codec package. The `.deb` installs it; with the AppImage or the tarball, install it yourself: `gstreamer1.0-libav` (Debian, Ubuntu) or `gstreamer1-plugin-libav` (Fedora). Without it, an MP4 address is downloaded instead of played.
@@ -77,7 +78,7 @@ Gunwale has **no commercial signature yet** (a Microsoft Store release is planne
 **1. Where it was built.** From `1.0-b4` on, every file of a release, `SHA256SUMS.txt` included, carries a signed [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations): proof that the [release workflow](.github/workflows/release.yml) of this repository built it from public code. With the [GitHub CLI](https://cli.github.com), signed in:
 
 ```sh
-gh attestation verify gunwale-v1.0.0-beta.4-windows-x64-setup.exe --repo Hansolox80/gunwale
+gh attestation verify gunwale-v1.0.0-beta.5-windows-x64-setup.exe --repo Hansolox80/gunwale
 ```
 
 **2. That it arrived whole.** Put `SHA256SUMS.txt` next to the file:
@@ -91,7 +92,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 ```powershell
 # Windows (PowerShell): compare with the line of the file in SHA256SUMS.txt
-Get-FileHash .\gunwale-v1.0.0-beta.4-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\gunwale-v1.0.0-beta.5-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 The built-in updater makes the second check by itself and refuses a file that doesn't match.
@@ -146,6 +147,24 @@ Gunwale looks for a new version a few seconds after it starts, at most once a da
 | ![Clean Light pt-BR](docs/screenshots/clean-light-ptbr.png) | ![Stats Reset Modal](docs/screenshots/stats-reset-modal.png) |
 
 ## Benchmarks (Windows)
+
+### `1.0-b5` against `1.0-b4`
+
+Same laptop, WebView2 `159.0.4402.78`, both builds measured in turns with a clean profile, medians. Times go from the input to the picture on the screen; for downloads, from the first request to the first byte on the disk.
+
+| What you wait for | `1.0-b4` | `1.0-b5` |
+|---|---:|---:|
+| **Downloads popover, first time** | `287 ms` | **`84 ms`** |
+| **First suggestions of the address bar** | `90 ms` | **`25 ms`** |
+| **Page to page (dark)** | `102 ms` | **`57 ms`** |
+| **New Tab** | `93 ms` | **`64 ms`** |
+| **Closing a tab** | `60 ms` | **`42 ms`** |
+| **First byte of a 1 GB download** | `2,224 ms` | **`351 ms`** |
+| **First byte of a 2 MB download** | `573 ms` | **`372 ms`** |
+
+Eight rounds each, five for the downloads (local server). In 2 of 14 rounds `1.0-b5` had single waits of 0.5 to 1.2 s without a known cause; `1.0-b4` also reached about 1 s now and then.
+
+With a clean profile and a New Tab, `1.0-b5` rests at about `93 MB` of private working set after 30 s, against `96 MB` for `1.0-b4` (median of 5; one of the five readings was 112 MB, without a known cause). With a full profile both stay near `143 MB`.
 
 ### `1.0-b2` finish pass
 
@@ -223,6 +242,19 @@ Ubuntu 24.04 with WebKitGTK `2.52.6`, on a virtual machine **without a graphics 
 | **Added by 48 page changes in one tab** | `186 MB` | **`18 MB`** |
 
 Raw values: [`b3`](benchmarks/results/b3-linux-hwaccel-on.json), [`b4`](benchmarks/results/b4-linux-hwaccel-on.json) (idle and 5 tabs).
+
+`1.0-b4` and `1.0-b5`, measured in turns on another virtual machine without a graphics card (median of 2 runs):
+
+| Metric | `1.0-b4` | `1.0-b5` |
+|---|---:|---:|
+| **New Tab, idle** | `167 MB` | **`144 MB`** |
+| **5 tabs** | `335 MB` | **`253 MB`** |
+| **5 tabs, 6 s after *Sleep now*** | `207 MB` | **`171 MB`** |
+| **Cold start until the New Tab page is drawn** | `840 ms` | **`327 ms`** |
+| **Downloads popover, first time** | `71 ms` | **`55 ms`** |
+| **First suggestions of the address bar** | `74 ms` | **`31 ms`** |
+
+The memory comes from the graphics driver, which now loads only for pages that draw with it. With a graphics card nothing changes there. With a set of 165,015 ad-block rules, `1.0-b4` left out 25,207 and `1.0-b5` uses all of them.
 
 ## More features
 
@@ -325,6 +357,7 @@ src/
   branding.rs          Single source of truth for product name, scheme, codename, and repo URLs
   app/                 State, command dispatch, overlay panels, internal pages, render snapshots
   config.rs            config.json (10 themes + custom, toolbar buttons, NTP prefs) & session.json
+  autocomplete.rs      Which address completes what is typed in the address bar
   downloader.rs        Multi-part HTTP Range engine (work-stealing, redirects, same-origin cookies)
   adblock.rs           Public list tiers (compact/standard/full), snapshots, cosmetic CSS, ad-redirect extractor
   privacy.rs           Privacy profiles, tracking-parameter stripper, HTTPS-Only, conditional JS shields
@@ -348,7 +381,7 @@ src/
   favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en.json & pt-BR.json (1,109 keys, exact parity tested)
+  locales/             en.json & pt-BR.json (1,114 keys, exact parity tested)
   shared/              tokens.css, motion.css, common.js, shortcuts.js
   chrome/              Frameless top bar, vertical sidebar, Tab Groups, Split View, clean NTP
   overlay/             Shared overlay: popovers, 368px Downloads popover, native context menus, login popups
@@ -367,7 +400,7 @@ cargo test
 
 ## Known limitations
 
-- **Beta status (`1.0-b4`):** Gunwale is actively polished on the **Open Sea** channel; installers have no commercial signature yet, so Windows SmartScreen or macOS Gatekeeper may show a warning (see [First run](#first-run)).
+- **Beta status (`1.0-b5`):** Gunwale is actively polished on the **Open Sea** channel; installers have no commercial signature yet, so Windows SmartScreen or macOS Gatekeeper may show a warning (see [First run](#first-run)).
 - **macOS & Linux verification:** macOS (`WKContentRuleListStore`) and Linux (`UserContentFilterStore`, `HardwareAccelerationPolicy::OnDemand`) builds pass cross-target `cargo clippy --all-targets -- -D warnings`, but interactive benchmarks and cold-start timings still need verification on physical macOS and Linux hardware (Linux was only measured on a virtual machine without a graphics card).
 - **WebView2 baseline floor:** on modern Windows, WebView2's multi-process baseline (`~102 MB` private at 0 tabs in the latest run) dominates total idle RAM even while the Rust browser process stays at `4.30 MB` idle (`5.37 MB` with 10 active tabs).
 - **Plain `window.open(url)`:** opens in a new tab and drops `window.opener`; sized sign-in popups keep `window.opener`.
@@ -376,7 +409,7 @@ cargo test
 
 Gunwale uses **Harbor** (Stable / *Latest*), **Open Sea** (Beta & RC / *Pre-release*), and future **Storm** (Nightly) channels with nautical codenames backed by SemVer 2.0.0. See [`VERSIONING.md`](VERSIONING.md).
 
-- **Current — `1.0-b4` (Keel, `1.0.0-beta.4`, Open Sea):** one-click updates, build attestations, frameless chrome, multi-part Rust downloader & native Downloads popover, open-canvas `gunwale://error` with on-demand diagnostics, local `gunwale://stats`, native context menus with toolbar hide/restore, public AdBlock list tiers, live 2-column New Tab Mini-Preview, encrypted local vault & smart login popup, in-app uninstaller, Migration v3 with Undo, 10 themes + Custom Theme Studio, Vertical Sidebar, Tab Groups, Split View, and `en` / `pt-BR`.
+- **Current — `1.0-b5` (Keel, `1.0.0-beta.5`, Open Sea):** addresses completed as you type, every ad-block rule on Linux, one-click updates, build attestations, frameless chrome, multi-part Rust downloader & native Downloads popover, open-canvas `gunwale://error` with on-demand diagnostics, local `gunwale://stats`, native context menus with toolbar hide/restore, public AdBlock list tiers, live 2-column New Tab Mini-Preview, encrypted local vault & smart login popup, in-app uninstaller, Migration v3 with Undo, 10 themes + Custom Theme Studio, Vertical Sidebar, Tab Groups, Split View, and `en` / `pt-BR`.
 - **Next:** Microsoft Store release and signed installers, live macOS/Linux benchmark verification, additional community locales, and optional end-to-end encrypted sync.
 
 ## Contributing
@@ -385,4 +418,4 @@ Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --a
 
 ## License
 
-Released under the [MIT License](LICENSE). A few libraries and the public-suffix data are under the Mozilla Public License 2.0: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Released under the [MIT License](LICENSE). A few libraries and the public-suffix data are under the Mozilla Public License 2.0, and the driver interface of `linux_egl.c` comes from libglvnd: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

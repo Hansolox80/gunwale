@@ -29,7 +29,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -904,18 +906,14 @@ impl RuleEngine {
         Some(Self { engine, custom_engine, cosmetic_enabled })
     }
 
-    /// Loads a cached snapshot from `path` if its header matches `fp` and `cosmetic_enabled`.
-    pub fn load_cached(path: &Path, fp: &str, cosmetic_enabled: bool) -> Option<Self> {
+    /// Loads a cached snapshot from `path` if its header matches `fp`.
+    pub fn load_cached(path: &Path, fp: &str) -> Option<Self> {
         let data = fs::read(path).ok()?;
         if data.len() < 11 || &data[..4] != CACHE_MAGIC {
             return None;
         }
         let version = u32::from_le_bytes(data[4..8].try_into().ok()?);
         if version != CACHE_VERSION {
-            return None;
-        }
-        let cached_cosmetic = data[8] != 0;
-        if cached_cosmetic != cosmetic_enabled {
             return None;
         }
         let fp_len = u16::from_le_bytes(data[9..11].try_into().ok()?) as usize;
@@ -926,7 +924,7 @@ impl RuleEngine {
         Self::from_bytes(&data[fp_end..])
     }
 
-    /// Saves a snapshot atomically to `path`, keyed by `fp` and `cosmetic_enabled`.
+    /// Saves a snapshot atomically to `path`, keyed by `fp`.
     pub fn save_cached(&self, path: &Path, fp: &str) -> std::io::Result<()> {
         let payload = self.to_bytes();
         let fp_bytes = fp.as_bytes();
@@ -1018,11 +1016,11 @@ impl ContentFilter for RuleEngine {
     }
 }
 
-/// WebKit refuses a whole list that has more rules than this.
-const MAX_NATIVE_RULES: usize = 150_000;
+/// WebKit refuses a whole list that has more than 150,000 rules. More lists can be in use at once.
+const MAX_LIST_RULES: usize = 145_000;
 
 /// Changes when the conversion below does, so filters compiled by older versions are rebuilt.
-const NATIVE_FILTER_VERSION: u32 = 1;
+const NATIVE_FILTER_VERSION: u32 = 2;
 
 /// Images, styles, fonts and media of the visited site itself are only blocked by the user's
 /// own rules, like in [`RuleEngine::should_block`]. Placed after the lists and before them.
@@ -1030,7 +1028,7 @@ const FIRST_PARTY_GUARD: &str = r#"{"action":{"type":"ignore-previous-rules"},"t
 
 /// What WebKit has to compile for the current settings (Linux and macOS). Making one reads no
 /// rules, so the UI thread can compare [`identifier`](Self::identifier) with the filter in use
-/// and leave [`to_json`](Self::to_json) to another thread.
+/// and leave [`to_lists`](Self::to_lists) to another thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeFilter {
     /// Same settings and lists, same identifier.
@@ -1041,15 +1039,9 @@ pub struct NativeFilter {
 
 impl NativeFilter {
     fn new(config: AdBlockConfig, lists: Option<PathBuf>) -> Self {
-        let lists = lists.and_then(|path| {
-            let meta = fs::metadata(&path).ok().filter(|m| m.len() <= MAX_MERGED_RULES_BYTES)?;
-            Some((path, meta.len(), meta.modified().ok()))
-        });
-        let mut h = DefaultHasher::new();
-        NATIVE_FILTER_VERSION.hash(&mut h);
-        rules_for_config(&config).hash(&mut h);
-        lists.hash(&mut h);
-        Self { identifier: format!("mb-{:016x}", h.finish()), config, lists: lists.map(|(path, ..)| path) }
+        let lists = lists.filter(|path| lists_stamp(path).is_some());
+        let identifier = rules_key(&config, lists.as_deref(), NATIVE_FILTER_VERSION);
+        Self { identifier, config, lists }
     }
 
     /// The same settings without the downloaded lists, for when WebKit refuses to compile them.
@@ -1057,44 +1049,208 @@ impl NativeFilter {
         self.lists.is_some().then(|| Self::new(self.config.clone(), None))
     }
 
-    /// The rules in WebKit content-blocker format, or `None` when there is nothing to block.
-    /// Slow with the full lists: not for the UI thread.
-    pub fn to_json(&self) -> Option<String> {
+    /// Name of the list number `index` in WebKit's store. They are stored from the last one to the
+    /// first, so the first one is only there when the others are.
+    pub fn list_name(&self, index: usize) -> String {
+        format!("{}-{index}", self.identifier)
+    }
+
+    /// Whether `name` is one of [`list_name`](Self::list_name).
+    pub fn owns_list(&self, name: &str) -> bool {
+        name.strip_prefix(&self.identifier)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    /// The rules in WebKit content-blocker format, in as many lists as its limit asks for. Empty
+    /// when there is nothing to block. Slow with the full lists: not for the UI thread.
+    pub fn to_lists(&self) -> Vec<String> {
         let lists = self.lists.as_deref().and_then(read_rules_file);
         let lists = lists.map(|text| enabled_sources(&self.config, text));
         let base = build_rules_parts(&self.config, lists.as_deref());
         let custom = if self.config.enabled { clamp_custom_rules(&self.config.custom_rules) } else { "" };
-        content_blocker_json(&base, custom)
+        content_blocker_lists(&base, custom, MAX_LIST_RULES)
     }
 }
 
-/// Converts Adblock Plus rules to WebKit's format. Blocking rules come first and exceptions
-/// last, because WebKit goes by order. `None` when no rule can be converted.
-pub fn content_blocker_json(rules: &str, custom_rules: &str) -> Option<String> {
+/// Converts Adblock Plus rules to WebKit's format, `max` rules per list at most.
+///
+/// WebKit goes by order, so in each list the blocking rules come first and the exceptions last. An
+/// exception only acts on the rules before it in the same list: every list carries all of them.
+pub fn content_blocker_lists(rules: &str, custom_rules: &str, max: usize) -> Vec<String> {
     public_suffix::install();
-    let exceptions = |text: &str| text.lines().filter(|l| l.trim_start().starts_with("@@")).count();
-    // A rule becomes two at most. Room is kept for everything but the blocking rules of the
-    // lists, which are the ones cut when there are too many.
-    let reserved = 2 * (exceptions(rules) + custom_rules.lines().count() + 1);
-    let mut json = String::from("[");
-    let mut allow = String::new();
-    let blocking = push_native_rules(rules, MAX_NATIVE_RULES.saturating_sub(reserved), &mut json, &mut allow);
-    if blocking > 0 {
-        json.push_str(FIRST_PARTY_GUARD);
-        json.push(',');
+    let mut allow = Converted::default();
+    let mut block = Converted::default();
+    convert_rules(rules, &mut block, &mut allow);
+    let mut own = Converted::default();
+    convert_rules(custom_rules, &mut own, &mut allow);
+
+    let given = block.rules.len() + own.rules.len();
+    let block = block.compact();
+    let (own, mut allow) = (own.compact(), allow.compact());
+    if block.is_empty() && own.is_empty() {
+        return Vec::new();
     }
-    if blocking + push_native_rules(custom_rules, usize::MAX, &mut json, &mut allow) == 0 {
-        return None;
+    // Nobody has this many. The lists would be nothing but exceptions.
+    allow.truncate(max / 2);
+    let Ok(own_pages) = serde_json::to_string(&adblock::content_blocking::ignore_previous_fp_documents()) else {
+        return Vec::new();
+    };
+
+    // Lists of about the same size. The person's own rules end the last one, after the guard.
+    let kept = block.len() + own.len();
+    let room = max.saturating_sub(allow.len() + 2).max(1);
+    let size = kept.div_ceil(kept.div_ceil(room));
+    let mut lists = Vec::with_capacity(kept.div_ceil(size));
+    let (mut block, mut own) = (block.iter().peekable(), own.iter().peekable());
+    while block.peek().is_some() || own.peek().is_some() {
+        let mut list: Vec<&str> = block.by_ref().take(size).copied().collect();
+        let left = size - list.len();
+        if !list.is_empty() {
+            list.push(FIRST_PARTY_GUARD);
+        }
+        list.extend(own.by_ref().take(left));
+        list.extend(&allow);
+        list.push(&own_pages);
+        lists.push(format!("[{}]", list.join(",")));
     }
-    json.push_str(&allow);
-    let own_pages = serde_json::to_string(&adblock::content_blocking::ignore_previous_fp_documents()).ok()?;
-    json.push_str(&own_pages);
-    json.push(']');
-    Some(json)
+    tracing::debug!("content blocker: {given} blocking rules became {kept}, in {} list(s)", lists.len());
+    lists
 }
 
-/// Appends the converted rules, each followed by a comma, and returns how many block something.
-fn push_native_rules(rules: &str, max: usize, block: &mut String, allow: &mut String) -> usize {
+/// Everything about when a rule applies but the address it is about.
+#[derive(PartialEq, Eq, Hash)]
+struct Scope {
+    /// `None` is every type; otherwise one bit for each.
+    types: Option<u16>,
+    /// `None` is every load.
+    third_party: Option<bool>,
+    /// The rest, as WebKit gets it: domains and upper case.
+    other: Option<String>,
+}
+
+impl Scope {
+    fn of(trigger: &adblock::content_blocking::CbTrigger) -> Self {
+        use adblock::content_blocking::{CbLoadType, CbResourceType, CbTrigger};
+        let bit = |t: &CbResourceType| match t {
+            CbResourceType::Document => 1,
+            CbResourceType::Image => 1 << 1,
+            CbResourceType::StyleSheet => 1 << 2,
+            CbResourceType::Script => 1 << 3,
+            CbResourceType::Font => 1 << 4,
+            CbResourceType::Raw => 1 << 5,
+            CbResourceType::SvgDocument => 1 << 6,
+            CbResourceType::Media => 1 << 7,
+            CbResourceType::Popup => 1 << 8,
+        };
+        let rest = CbTrigger { url_filter: String::new(), resource_type: None, load_type: Vec::new(), ..trigger.clone() };
+        let plain = CbTrigger::default();
+        Self {
+            types: trigger.resource_type.as_ref().map(|types| types.iter().map(bit).fold(0, |a, b| a | b)),
+            third_party: match trigger.load_type[..] {
+                [CbLoadType::ThirdParty] => Some(true),
+                [CbLoadType::FirstParty] => Some(false),
+                _ => None,
+            },
+            other: (rest != plain).then(|| serde_json::to_string(&rest).unwrap_or_default()),
+        }
+    }
+
+    /// Whether a rule of this scope applies wherever one of `narrow` does.
+    fn covers(&self, narrow: &Scope) -> bool {
+        self.types.is_none_or(|all| narrow.types.is_some_and(|some| some & !all == 0))
+            && self.third_party.is_none_or(|kind| narrow.third_party == Some(kind))
+            && (self.other.is_none() || self.other == narrow.other)
+    }
+}
+
+/// Rules of one kind in WebKit's format, which takes ten times the room of the lists: only the text
+/// and where each rule is in it are kept.
+#[derive(Default)]
+struct Converted<'a> {
+    text: String,
+    rules: Vec<NativeRule<'a>>,
+    scopes: HashMap<Scope, usize>,
+}
+
+struct NativeRule<'a> {
+    start: usize,
+    /// The site that `||site^` and `||site/path` are about.
+    host: Option<&'a str>,
+    /// The rule is about everything on that site.
+    whole_host: bool,
+    scope: usize,
+}
+
+impl<'a> Converted<'a> {
+    fn push(&mut self, line: &'a str, rule: &adblock::content_blocking::CbRule) {
+        let start = self.text.len();
+        let Ok(text) = serde_json::to_string(rule) else { return };
+        self.text.push_str(&text);
+        let next = self.scopes.len();
+        let scope = *self.scopes.entry(Scope::of(&rule.trigger)).or_insert(next);
+        let (host, whole_host) = pattern_host(line);
+        self.rules.push(NativeRule { start, host, whole_host, scope });
+    }
+
+    /// The rules in order, without the ones that change nothing: repeated ones, and those about a
+    /// site that another rule already covers whole.
+    fn compact(&self) -> Vec<&str> {
+        let mut scopes: Vec<&Scope> = vec![&EVERYTHING; self.scopes.len()];
+        for (scope, &at) in &self.scopes {
+            scopes[at] = scope;
+        }
+        let mut whole: HashMap<&str, Vec<usize>> = HashMap::new();
+        for rule in self.rules.iter().filter(|r| r.whole_host) {
+            let known = rule.host.map(|host| whole.entry(host).or_default());
+            if let Some(known) = known.filter(|known| !known.contains(&rule.scope)) {
+                known.push(rule.scope);
+            }
+        }
+        let is_covered = |rule: &NativeRule| {
+            let Some(host) = rule.host else { return false };
+            let mut site = Some(host);
+            while let Some(name) = site {
+                let itself = rule.whole_host && name.len() == host.len();
+                if whole.get(name).is_some_and(|known| {
+                    known.iter().any(|&s| !(itself && s == rule.scope) && scopes[s].covers(scopes[rule.scope]))
+                }) {
+                    return true;
+                }
+                site = name.split_once('.').map(|(_, parent)| parent);
+            }
+            false
+        };
+        let mut seen = HashSet::with_capacity(self.rules.len());
+        let ends = self.rules.iter().skip(1).map(|r| r.start).chain([self.text.len()]);
+        self.rules
+            .iter()
+            .zip(ends)
+            .filter(|(rule, _)| !is_covered(rule))
+            .map(|(rule, end)| &self.text[rule.start..end])
+            .filter(|text| seen.insert(*text))
+            .collect()
+    }
+}
+
+static EVERYTHING: Scope = Scope { types: None, third_party: None, other: None };
+
+/// The site a `||site…` pattern is about, if it is named whole, and whether it is about all of it.
+fn pattern_host(rule: &str) -> (Option<&str>, bool) {
+    let pattern = rule.trim();
+    let pattern = pattern.strip_prefix("@@").unwrap_or(pattern);
+    let pattern = pattern.split_once('$').map_or(pattern, |(pattern, _)| pattern);
+    let Some(rest) = pattern.strip_prefix("||") else { return (None, false) };
+    let end = rest.bytes().position(|b| !(b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)));
+    match end.map(|at| (&rest[..at], &rest[at..])) {
+        Some((host, "^")) if !host.is_empty() => (Some(host), true),
+        Some((host, tail)) if !host.is_empty() && tail.starts_with(['/', '^']) => (Some(host), false),
+        _ => (None, false),
+    }
+}
+
+/// Appends the rules that WebKit can express.
+fn convert_rules<'a>(rules: &'a str, block: &mut Converted<'a>, allow: &mut Converted<'a>) {
     use adblock::content_blocking::{CbRuleEquivalent, CbType};
     use adblock::lists::{ParseOptions, ParsedLine, RuleTypes, parse_filter};
 
@@ -1111,8 +1267,6 @@ fn push_native_rules(rules: &str, max: usize, block: &mut String, allow: &mut St
         .filter(|f| f.is_badfilter())
         .map(|f| f.get_id())
         .collect();
-    let mut count = 0;
-    let mut dropped = 0usize;
     for line in rules.lines() {
         let Some(filter) = parse(line).filter(|f| !f.is_badfilter() && !disabled.contains(&f.get_id())) else {
             continue;
@@ -1124,27 +1278,12 @@ fn push_native_rules(rules: &str, max: usize, block: &mut String, allow: &mut St
             if rule.trigger.url_filter.is_empty() {
                 continue;
             }
-            let out = match rule.action.typ {
-                CbType::IgnorePreviousRules => &mut *allow,
-                _ if count == max => {
-                    dropped += 1;
-                    continue;
-                }
-                _ => {
-                    count += 1;
-                    &mut *block
-                }
-            };
-            if let Ok(text) = serde_json::to_string(&rule) {
-                out.push_str(&text);
-                out.push(',');
+            match rule.action.typ {
+                CbType::IgnorePreviousRules => allow.push(line, &rule),
+                _ => block.push(line, &rule),
             }
         }
     }
-    if dropped > 0 {
-        tracing::warn!("the filter lists have {dropped} rules more than the engine accepts");
-    }
-    count
 }
 
 /// The conversion drops the `^` that ends a pattern, so `||t.co^` would also block `t.com`, and
@@ -1160,6 +1299,22 @@ fn fix_separators(rule: &str, url_filter: &mut String) {
     {
         url_filter.push_str("[/:]");
     }
+}
+
+/// Size and time of the downloaded lists, unless they are missing or too big.
+fn lists_stamp(path: &Path) -> Option<(u64, Option<SystemTime>)> {
+    let meta = fs::metadata(path).ok().filter(|m| m.len() <= MAX_MERGED_RULES_BYTES)?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// Same settings and lists, same key. The lists are not read: they are several megabytes.
+fn rules_key(config: &AdBlockConfig, lists: Option<&Path>, version: u32) -> String {
+    let mut h = DefaultHasher::new();
+    version.hash(&mut h);
+    rules_for_config(config).hash(&mut h);
+    (config.block_ads, config.block_trackers, config.cosmetic_hiding).hash(&mut h);
+    lists.and_then(|path| Some((path, lists_stamp(path)?))).hash(&mut h);
+    format!("mb-{:016x}", h.finish())
 }
 
 /// Stable identifier for a rule list; a new list means a new compiled filter.
@@ -1748,12 +1903,59 @@ struct CachedRuleCount {
     override_stamp: Option<(u64, Option<SystemTime>)>,
 }
 
+/// What a [`RuleEngine`] is made of. Making one takes from 15 ms (snapshot) to some hundreds
+/// (new lists), so the browser does it on another thread.
+struct RuleSource {
+    config: AdBlockConfig,
+    lists: Option<PathBuf>,
+    snapshot: Option<PathBuf>,
+}
+
+impl RuleSource {
+    fn load(&self) -> RuleEngine {
+        let key = rules_key(&self.config, self.lists.as_deref(), CACHE_VERSION);
+        if let Some(cached) = self.snapshot.as_deref().and_then(|path| RuleEngine::load_cached(path, &key)) {
+            tracing::debug!("adblock engine loaded from snapshot cache");
+            return cached;
+        }
+        let lists = self.lists.as_deref().and_then(read_rules_file).map(|text| enabled_sources(&self.config, text));
+        let engine = RuleEngine::from_config_with_override(&self.config, lists.as_deref());
+        if let Some(path) = &self.snapshot
+            && let Err(e) = engine.save_cached(path, &key)
+        {
+            tracing::debug!("could not persist adblock snapshot cache: {e}");
+        }
+        engine
+    }
+}
+
+/// Tells the UI thread that a load ended, also one that ended badly.
+struct WakeOnDrop(Option<Wake>);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        if let Some(wake) = &self.0 {
+            wake();
+        }
+    }
+}
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The rules in memory.
+enum Rules {
+    None,
+    Loading(Receiver<RuleEngine>),
+    Ready(FilterBackend),
+}
+
 /// The blocker used by the browser: matcher + config + per-site pauses +
 /// session counters. Lives on the UI thread (shared via `Rc`).
 ///
 /// Initialization is strictly lazy: [`new`](Self::new) and
 /// [`configure`](Self::configure) never build or load `adblock::Engine` until
-/// the first real web request requires it.
+/// the first website does: [`load`](Self::load) starts it on another thread and
+/// [`check_now`](Self::check_now) says when a request has to wait for it.
 pub struct AdBlocker {
     config: RefCell<AdBlockConfig>,
     blocked_network: Cell<u64>,
@@ -1763,8 +1965,12 @@ pub struct AdBlocker {
     cache_path: RefCell<Option<PathBuf>>,
     override_rules_path: RefCell<Option<PathBuf>>,
     cached_rule_count: Cell<Option<CachedRuleCount>>,
-    engine: RefCell<Option<FilterBackend>>,
+    engine: RefCell<Rules>,
     make: Option<fn() -> Box<dyn ContentFilter>>,
+    /// Called on the loading thread when the rules are there, see [`loaded`](Self::loaded).
+    wake: RefCell<Option<Wake>>,
+    /// Requests that wait for the rules.
+    waiting: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl AdBlocker {
@@ -1779,8 +1985,10 @@ impl AdBlocker {
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
             cached_rule_count: Cell::new(None),
-            engine: RefCell::new(None),
+            engine: RefCell::new(Rules::None),
             make: None,
+            wake: RefCell::new(None),
+            waiting: RefCell::new(Vec::new()),
         };
         blocker.set_paused_sites(paused_sites);
         blocker
@@ -1797,8 +2005,10 @@ impl AdBlocker {
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
             cached_rule_count: Cell::new(None),
-            engine: RefCell::new(None),
+            engine: RefCell::new(Rules::None),
             make: Some(make),
+            wake: RefCell::new(None),
+            waiting: RefCell::new(Vec::new()),
         };
         blocker.set_paused_sites(paused_sites);
         blocker
@@ -1812,8 +2022,7 @@ impl AdBlocker {
         *self.config.borrow_mut() = cfg.clone();
         self.set_paused_sites(paused_sites);
         if changed {
-            *self.engine.borrow_mut() = None;
-            self.cached_rule_count.set(None);
+            self.forget_rules();
         }
     }
 
@@ -1832,8 +2041,7 @@ impl AdBlocker {
         let changed = self.override_rules_path.borrow().as_ref() != Some(&path);
         *self.override_rules_path.borrow_mut() = Some(path);
         if changed {
-            *self.engine.borrow_mut() = None;
-            self.cached_rule_count.set(None);
+            self.forget_rules();
         }
     }
 
@@ -1986,63 +2194,144 @@ impl AdBlocker {
         paused.contains(&key)
     }
 
-    fn read_override_rules(&self) -> Option<String> {
-        let text = read_rules_file(self.override_rules_path.borrow().as_deref()?)?;
-        Some(enabled_sources(&self.config.borrow(), text))
-    }
-
     /// The filter WebKit should be using now, or `None` when the blocker is off.
     pub fn native_filter(&self) -> Option<NativeFilter> {
         let config = self.config.borrow().clone();
         config.enabled.then(|| NativeFilter::new(config, self.override_rules_path.borrow().clone()))
     }
 
-    fn build_backend(&self) -> FilterBackend {
-        if let Some(make) = self.make {
-            return FilterBackend::Custom(make());
+    fn source(&self) -> RuleSource {
+        RuleSource {
+            config: self.config.borrow().clone(),
+            lists: self.override_rules_path.borrow().clone(),
+            snapshot: self.cache_path.borrow().clone(),
         }
-        let cfg = self.config.borrow().clone();
-        let override_rules = self.read_override_rules();
-        let parse_cosmetic = cfg.cosmetic_hiding
-            && (cfg.effective_block_annoyances()
-                || has_cosmetic_rules(&cfg.custom_rules)
-                || override_rules.as_deref().is_some_and(has_cosmetic_rules));
-        let cache_path = self.cache_path.borrow().clone();
-
-        if let Some(ref path) = cache_path {
-            let full_rules = rules_for_config_with_override(&cfg, override_rules.as_deref());
-            let fp = fingerprint(&full_rules);
-            if let Some(cached) = RuleEngine::load_cached(path, &fp, parse_cosmetic) {
-                tracing::debug!("adblock engine loaded from snapshot cache");
-                return FilterBackend::Engine(Box::new(cached));
-            }
-            let engine = RuleEngine::from_config_with_override(&cfg, override_rules.as_deref());
-            if let Err(e) = engine.save_cached(path, &fp) {
-                tracing::debug!("could not persist adblock snapshot cache: {e}");
-            }
-            return FilterBackend::Engine(Box::new(engine));
-        }
-
-        FilterBackend::Engine(Box::new(RuleEngine::from_config_with_override(&cfg, override_rules.as_deref())))
     }
 
-    /// Forget the rules in memory while no site is open. The next request loads them again from
+    fn build_backend(&self) -> FilterBackend {
+        match self.make {
+            Some(make) => FilterBackend::Custom(make()),
+            None => FilterBackend::Engine(Box::new(self.source().load())),
+        }
+    }
+
+    /// Forget the rules in memory while no site is open. The next one loads them again from
     /// the snapshot, as after a start.
     pub fn release(&self) {
-        *self.engine.borrow_mut() = None;
+        *self.engine.borrow_mut() = Rules::None;
     }
 
-    fn ensure_engine(&self) {
-        if self.engine.borrow().is_none() {
-            let backend = self.build_backend();
-            *self.engine.borrow_mut() = Some(backend);
+    /// Who to tell when the rules are in memory; the answer is a call to [`loaded`](Self::loaded).
+    pub fn on_loaded(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *self.wake.borrow_mut() = Some(Arc::new(wake));
+    }
+
+    /// Bring the rules to memory on another thread, unless they are there or on their way.
+    pub fn load(&self) {
+        if self.make.is_some() || !self.is_enabled() || !matches!(*self.engine.borrow(), Rules::None) {
+            return;
         }
+        let source = self.source();
+        let wake = WakeOnDrop(self.wake.borrow().clone());
+        let (sender, receiver) = mpsc::channel();
+        let spawned = std::thread::Builder::new().name("adblock-load".into()).spawn(move || {
+            let started = Instant::now();
+            // In this order: the end of the channel comes before the news of it, also in a panic.
+            let _wake = wake;
+            let sender = sender;
+            let _ = sender.send(source.load());
+            tracing::debug!("blocker rules ready in {:?}", started.elapsed());
+        });
+        match spawned {
+            Ok(_) => *self.engine.borrow_mut() = Rules::Loading(receiver),
+            Err(e) => {
+                tracing::error!("no thread to load the blocker rules: {e}");
+                let rules = self.build_backend();
+                *self.engine.borrow_mut() = Rules::Ready(rules);
+            }
+        }
+    }
+
+    /// Whether the rules are in memory.
+    pub fn is_ready(&self) -> bool {
+        let mut engine = self.engine.borrow_mut();
+        if let Rules::Loading(receiver) = &*engine {
+            match receiver.try_recv() {
+                Ok(rules) => *engine = Rules::Ready(FilterBackend::Engine(Box::new(rules))),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => *engine = Rules::Ready(self.without_lists()),
+            }
+        }
+        matches!(*engine, Rules::Ready(_))
+    }
+
+    /// The rules arrived: answer the requests that waited for them. False when they are not for the
+    /// settings in use, which can have changed in the meantime.
+    pub fn loaded(&self) -> bool {
+        let ready = self.is_ready();
+        if !ready && self.is_enabled() {
+            if !self.waiting.borrow().is_empty() {
+                self.load();
+            }
+            return false;
+        }
+        // An answer can bring another request.
+        let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
+        for answer in waiting {
+            answer();
+        }
+        ready
+    }
+
+    /// Run `answer` once the rules are in memory.
+    pub fn when_loaded(&self, answer: Box<dyn FnOnce()>) {
+        self.waiting.borrow_mut().push(answer);
+        self.load();
+        if self.is_ready() {
+            self.loaded();
+        }
+    }
+
+    /// Other settings or lists. Requests that wait get the answer of the new ones.
+    fn forget_rules(&self) {
+        *self.engine.borrow_mut() = Rules::None;
+        self.cached_rule_count.set(None);
+        if !self.waiting.borrow().is_empty() {
+            self.loaded();
+        }
+    }
+
+    /// The built-in rules, for when the lists can't be used.
+    fn without_lists(&self) -> FilterBackend {
+        tracing::error!("the blocker rules could not be read; only the built-in ones are used");
+        FilterBackend::Engine(Box::new(RuleEngine::from_config(&self.config.borrow())))
+    }
+
+    /// Have the rules now, waiting for them if necessary.
+    fn ensure_engine(&self) {
+        if self.is_ready() {
+            return;
+        }
+        let mut engine = self.engine.borrow_mut();
+        let rules = match std::mem::replace(&mut *engine, Rules::None) {
+            Rules::Loading(receiver) => receiver.recv().map(|rules| FilterBackend::Engine(Box::new(rules))).ok(),
+            _ => Some(self.build_backend()),
+        };
+        *engine = Rules::Ready(rules.unwrap_or_else(|| self.without_lists()));
     }
 
     /// Returns true if the internal `adblock::Engine` has already been initialized.
     #[cfg(test)]
     fn is_initialized(&self) -> bool {
-        self.engine.borrow().is_some()
+        !matches!(*self.engine.borrow(), Rules::None)
+    }
+
+    fn with_engine<T>(&self, use_it: impl FnOnce(&FilterBackend) -> T) -> Option<T> {
+        self.ensure_engine();
+        match &*self.engine.borrow() {
+            Rules::Ready(rules) => Some(use_it(rules)),
+            _ => None,
+        }
     }
 
     /// Returns sanitized hide-selector CSS for `page_url`, or `None` when
@@ -2060,8 +2349,7 @@ impl AdBlocker {
         if !cfg.cosmetic_hiding || (!self.has_cosmetic_for(&cfg) && self.override_rules_path.borrow().is_none()) {
             return None;
         }
-        self.ensure_engine();
-        self.engine.borrow().as_ref().and_then(FilterBackend::as_engine).and_then(|e| e.cosmetic_rules_for(page_url))
+        self.with_engine(|e| e.as_engine()?.cosmetic_rules_for(page_url))?
     }
 
     /// Returns true (and counts it) if the request must be blocked.
@@ -2070,13 +2358,23 @@ impl AdBlocker {
         if kind == ResourceType::Document || self.is_inactive_on(source_url) || self.is_temporarily_allowed(url) {
             return false;
         }
-        self.ensure_engine();
-        let block = self.engine.borrow().as_ref().is_some_and(|e| e.should_block(url, source_url, kind));
+        let block = self.with_engine(|e| e.should_block(url, source_url, kind)).unwrap_or(false);
         if block {
             self.blocked_network.set(self.blocked_network.get().saturating_add(1));
             tracing::debug!("blocked {url}");
         }
         block
+    }
+
+    /// Like [`check`](Self::check), but `None` while the rules are still being read: the request
+    /// waits with [`when_loaded`](Self::when_loaded), and the UI thread goes on.
+    pub fn check_now(&self, url: &str, source_url: &str, kind: ResourceType) -> Option<bool> {
+        let decided = kind == ResourceType::Document
+            || self.is_inactive_on(source_url)
+            || self.is_temporarily_allowed(url)
+            || self.make.is_some()
+            || self.is_ready();
+        decided.then(|| self.check(url, source_url, kind))
     }
 
     /// Same decision as [`check`](Self::check) for counting requests the
@@ -2090,6 +2388,7 @@ impl AdBlocker {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::rc::Rc;
     use std::net::TcpListener;
 
     const PAGE: &str = "https://news.example.com/article";
@@ -2335,11 +2634,94 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("engine.cache");
-        let fp = fingerprint(&rules_for_config(&cfg));
-        orig.save_cached(&path, &fp).unwrap();
-        assert!(RuleEngine::load_cached(&path, &fp, orig.cosmetic_enabled()).is_some());
-        assert!(RuleEngine::load_cached(&path, "mb-different", orig.cosmetic_enabled()).is_none());
-        assert!(RuleEngine::load_cached(&path, &fp, !orig.cosmetic_enabled()).is_none());
+        orig.save_cached(&path, "mb-key").unwrap();
+        let cached = RuleEngine::load_cached(&path, "mb-key").unwrap();
+        assert_eq!(cached.cosmetic_enabled(), orig.cosmetic_enabled());
+        assert!(RuleEngine::load_cached(&path, "mb-different").is_none());
+    }
+
+    /// Settings and lists of a profile, and what it counts as a new load.
+    fn profile(dir: &Path) -> AdBlocker {
+        let lists = dir.join("lists.txt");
+        fs::write(
+            &lists,
+            format!("{SOURCE_START_PREFIX}easylist{SOURCE_MARKER_SUFFIX}\n||listed-ad.example^\n{SOURCE_END_PREFIX}easylist{SOURCE_MARKER_SUFFIX}\n"),
+        )
+        .unwrap();
+        let blocker = AdBlocker::new(true, &[]);
+        blocker.set_override_rules_path(lists);
+        blocker.set_cache_path(dir.join("rules.bin"));
+        blocker
+    }
+
+    #[test]
+    fn requests_wait_for_the_rules_and_the_interface_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = Rc::new(profile(dir.path()));
+        let (wake, woken) = mpsc::channel();
+        blocker.on_loaded(move || wake.send(()).unwrap());
+        let ad = "https://listed-ad.example/a.js";
+
+        // Nothing in memory yet: the request can't be answered, and starts the load.
+        assert_eq!(blocker.check_now(ad, PAGE, ResourceType::Script), None);
+        assert_eq!(blocker.check_now(PAGE, "", ResourceType::Document), Some(false), "a page never waits");
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        for url in [ad, "https://listed.example/a.js"] {
+            let (blocker, answers) = (Rc::downgrade(&blocker), Rc::clone(&answers));
+            blocker.upgrade().unwrap().when_loaded(Box::new(move || {
+                let answer = blocker.upgrade().unwrap().check_now(url, PAGE, ResourceType::Script);
+                answers.borrow_mut().push(answer);
+            }));
+        }
+        assert!(answers.borrow().is_empty());
+        woken.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(blocker.loaded());
+        assert_eq!(*answers.borrow(), [Some(true), Some(false)], "in order, each once");
+        assert_eq!(blocker.blocked_network_count(), 1);
+        assert!(blocker.loaded());
+        assert_eq!(answers.borrow().len(), 2);
+
+        // Other settings while a load is on its way: its rules are not used.
+        blocker.release();
+        let late = Rc::clone(&answers);
+        blocker.when_loaded(Box::new(move || late.borrow_mut().push(None)));
+        blocker.configure(&AdBlockConfig { block_ads: false, ..AdBlockConfig::default() }, &[]);
+        while !blocker.loaded() {
+            woken.recv_timeout(Duration::from_secs(30)).unwrap();
+        }
+        assert_eq!(answers.borrow().len(), 3, "answered with the new ones");
+        assert!(!blocker.check(ad, PAGE, ResourceType::Script), "ads are not blocked any more");
+
+        // The blocker is turned off while a request waits.
+        blocker.release();
+        let late = Rc::clone(&answers);
+        blocker.when_loaded(Box::new(move || late.borrow_mut().push(None)));
+        blocker.configure(&AdBlockConfig { enabled: false, ..AdBlockConfig::default() }, &[]);
+        assert_eq!(answers.borrow().len(), 4, "nobody waits for ever");
+    }
+
+    #[test]
+    fn the_snapshot_is_of_the_settings_and_lists_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let ad = "https://listed-ad.example/a.js";
+        let blocks = |blocker: &AdBlocker, url: &str| blocker.check(url, PAGE, ResourceType::Script);
+        assert!(blocks(&profile(dir.path()), ad));
+        let snapshot = fs::read(dir.path().join("rules.bin")).unwrap();
+        assert!(blocks(&profile(dir.path()), ad), "from the snapshot");
+
+        // New lists.
+        let blocker = profile(dir.path());
+        fs::write(dir.path().join("lists.txt"), "! list\n||another-ad.example^\n").unwrap();
+        assert!(!blocks(&blocker, ad));
+        assert!(blocks(&blocker, "https://another-ad.example/a.js"));
+        assert_ne!(fs::read(dir.path().join("rules.bin")).unwrap(), snapshot);
+        // Other settings.
+        let blocker = profile(dir.path());
+        blocker.configure(&AdBlockConfig { cosmetic_hiding: false, ..AdBlockConfig::default() }, &[]);
+        assert!(blocks(&blocker, ad));
+        // A damaged file.
+        fs::write(dir.path().join("rules.bin"), &snapshot[..snapshot.len() / 2]).unwrap();
+        assert!(blocks(&profile(dir.path()), ad));
     }
 
     #[test]
@@ -2475,9 +2857,8 @@ mod tests {
 
     #[test]
     fn webkit_content_blocker_json_is_generated() {
-        let json = content_blocker_json(BUILTIN_RULES, "").unwrap();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let rules = v.as_array().unwrap();
+        let json = content_blocker_lists(BUILTIN_RULES, "", MAX_LIST_RULES).pop().unwrap();
+        let rules: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
         assert!(rules.len() > 200, "{} rules", rules.len());
         assert!(rules.iter().any(|r| r["action"]["type"] == "block"));
         assert!(rules.iter().any(|r| r["action"]["type"] == "ignore-previous-rules"), "exceptions are kept");
@@ -2485,7 +2866,14 @@ mod tests {
     }
 
     fn native_rules(filter: &NativeFilter) -> Vec<serde_json::Value> {
-        filter.to_json().map_or_else(Vec::new, |json| serde_json::from_str(&json).unwrap())
+        let lists = filter.to_lists();
+        assert!(lists.len() < 2);
+        lists.first().map_or_else(Vec::new, |json| serde_json::from_str(json).unwrap())
+    }
+
+    /// The lists for `rules`, parsed.
+    fn native_lists(rules: &str, custom: &str, max: usize) -> Vec<Vec<serde_json::Value>> {
+        content_blocker_lists(rules, custom, max).iter().map(|json| serde_json::from_str(json).unwrap()).collect()
     }
 
     /// Whether some blocking rule is about `host`.
@@ -2548,15 +2936,14 @@ mod tests {
         assert!(!natively_blocks(&native_rules(&all.without_lists().unwrap()), "listed-tracker.test"));
 
         let nothing = with(|c| (c.block_ads, c.block_trackers) = (false, false)).unwrap().without_lists().unwrap();
-        assert_eq!(nothing.to_json(), None);
+        assert!(nothing.to_lists().is_empty());
         assert!(with(|c| c.enabled = false).is_none());
     }
 
     #[test]
     fn native_rules_match_whole_hosts_and_separators() {
         let filter_of = |rule: &str| {
-            let rules: Vec<serde_json::Value> = serde_json::from_str(&content_blocker_json(rule, "").unwrap()).unwrap();
-            rules[0]["trigger"]["url-filter"].as_str().unwrap().to_string()
+            native_lists(rule, "", 10)[0][0]["trigger"]["url-filter"].as_str().unwrap().to_string()
         };
         assert!(filter_of("||t.co^").ends_with("t\\.co[/:]"), "must not block t.com");
         assert!(filter_of("||t.co^$third-party").ends_with("t\\.co[/:]"));
@@ -2565,16 +2952,67 @@ mod tests {
     }
 
     #[test]
-    fn native_rules_keep_exceptions_and_custom_rules_within_the_limit() {
-        let mut lists: String = (0..MAX_NATIVE_RULES + 500).map(|i| format!("||h{i}.test^\n")).collect();
+    fn native_lists_hold_every_rule_and_each_keeps_the_exceptions() {
+        let mut lists: String = (0..250).map(|i| format!("||h{i}.test^\n")).collect();
         lists.push_str("@@||allowed.test^\n||é.test^\n||gone.test^\n||gone.test^$badfilter\n");
-        let json = content_blocker_json(&lists, "||my-rule.test^").unwrap();
-        let rules: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
-        assert!(rules.len() <= MAX_NATIVE_RULES, "{}", rules.len());
-        assert!(natively_blocks(&rules, "my-rule.test") && !natively_blocks(&rules, "gone.test"));
-        let at = |text: &str| rules.iter().position(|r| r.to_string().contains(text)).unwrap();
-        assert!(at("first-party") < at("my-rule"), "own rules also apply to the visited site");
-        assert!(at("my-rule") < at("allowed"), "exceptions come last");
+        let parts = native_lists(&lists, "||my-rule.test^\n@@||mine.test^", 100);
+        assert_eq!(parts.len(), 3);
+        let at = |rules: &[serde_json::Value], text: &str| rules.iter().position(|r| r.to_string().contains(text));
+        for rules in &parts {
+            assert!(rules.len() <= 100 && rules.len() > 80, "{}", rules.len());
+            // An exception only acts on the list it is in, and on the rules before it.
+            let last_block = rules.iter().rposition(|r| r["action"]["type"] == "block");
+            for exception in ["allowed", "mine", "document"] {
+                assert!(at(rules, exception) > last_block, "{exception}");
+            }
+            assert!(at(rules, "style-sheet") > at(rules, "h"), "files of the visited site itself");
+            assert!(!natively_blocks(rules, "gone.test"));
+        }
+        for i in 0..250 {
+            let holding = parts.iter().filter(|rules| natively_blocks(rules, &format!("?h{i}.test"))).count();
+            assert_eq!(holding, 1, "h{i}");
+        }
+        let last = parts.last().unwrap();
+        assert!(at(last, "style-sheet") < at(last, "my-rule"), "own rules also apply to the visited site");
+
+        // Only own rules: nothing to guard.
+        let own = native_lists("", "||my-rule.test^", 100);
+        assert_eq!(own[0].len(), 2);
+    }
+
+    #[test]
+    fn native_rules_that_change_nothing_are_left_out() {
+        let blocked = |rules: &str| -> Vec<String> {
+            let parts = native_lists(rules, "", 1000);
+            let blocks = parts[0].iter().filter(|r| r["action"]["type"] == "block");
+            blocks.map(|r| r["trigger"].to_string()).collect()
+        };
+        let count = |rules: &str| blocked(rules).len();
+        // The same rule twice, and a site under one that is blocked whole.
+        assert_eq!(count("||ads.test^\n||ads.test^\n||a.ads.test^\n||b.a.ads.test^"), 1);
+        assert_eq!(count("||b.a.ads.test^\n||ads.test/banner^\n||ads.test^"), 1);
+        assert!(blocked("||b.a.ads.test^\n||ads.test^")[0].contains("?ads"));
+        // A wider rule covers a narrower one, never the other way round.
+        assert_eq!(count("||ads.test^\n||ads.test^$third-party\n||x.ads.test^$script"), 1);
+        assert_eq!(count("||ads.test^$third-party\n||x.ads.test^"), 2);
+        assert_eq!(count("||ads.test^$script,image\n||x.ads.test^$script"), 1);
+        assert_eq!(count("||ads.test^$script\n||x.ads.test^$script,image"), 2);
+        assert_eq!(count("||ads.test^$domain=a.test\n||x.ads.test^"), 2);
+        assert_eq!(count("||ads.test^$domain=a.test\n||x.ads.test^$domain=a.test"), 1);
+        assert_eq!(count("||ads.test^$domain=a.test\n||x.ads.test^$domain=b.test"), 2);
+        // Not the same site, or not the whole site.
+        assert_eq!(count("||ads.test^\n||myads.test^\n||ads.test.example^"), 3);
+        assert_eq!(count("||ads.test/x\n||ads.test/xy\n||a.ads.test^"), 3);
+    }
+
+    #[test]
+    fn native_lists_have_names_of_their_own() {
+        let filter = NativeFilter::new(AdBlockConfig::default(), None);
+        assert!(filter.owns_list(&filter.list_name(0)) && filter.owns_list(&filter.list_name(12)));
+        let id = &filter.identifier;
+        for other in [id.clone(), format!("{id}-"), format!("{id}-x"), format!("{id}0-1"), "mb-0".into()] {
+            assert!(!filter.owns_list(&other), "{other}");
+        }
     }
 
     #[test]

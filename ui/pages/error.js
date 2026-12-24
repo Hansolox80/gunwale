@@ -25,6 +25,7 @@
     timeout: { title: "errorPage.timeoutTitle", body: "errorPage.timeoutBody", icon: "timeout", tips: true, back: false, diag: true },
     cert: { title: "errorPage.certTitle", body: "errorPage.certBody", icon: "cert", tips: false, back: true, diag: true },
     ad_redirect: { title: "errorPage.adRedirectTitle", body: "errorPage.adRedirectBody", icon: "ad_redirect", tips: false, back: true, diag: false },
+    blocked: { title: "errorPage.blockedTitle", body: "errorPage.blockedBody", icon: "broken-link", tips: false, back: true, diag: false },
     conn: { title: "errorPage.connTitle", body: "errorPage.connBody", icon: "broken-link", tips: true, back: false, diag: true },
   };
 
@@ -36,6 +37,7 @@
     if (c.indexOf("NAME_NOT_RESOLVED") !== -1 || c.indexOf("DNS") !== -1) return "dns";
     if (c.indexOf("TIMED_OUT") !== -1 || c.indexOf("TIMEOUT") !== -1) return "timeout";
     if (c.indexOf("CERT") !== -1 || c.indexOf("SSL") !== -1 || c.indexOf("TLS") !== -1) return "cert";
+    if (c.indexOf("UNSAFE_PORT") !== -1 || c.indexOf("ADDRESS_INVALID") !== -1) return "blocked";
     if (c.indexOf("BLOCKED_BY_CLIENT") !== -1 || c.indexOf("AD_REDIRECT") !== -1) return "ad_redirect";
     return "conn";
   }

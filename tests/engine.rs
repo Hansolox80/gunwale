@@ -1,11 +1,18 @@
 //! What only the real engine of each system can answer, in a real window: scroll bars, colour
-//! scheme, clipboard and page menu. `cargo test` skips it; run it with
+//! scheme, failed loads, clipboard and page menu. `cargo test` skips it; run it with
 //! `MB_ENGINE_TESTS=1 cargo test --test engine`. It uses the clipboard.
 
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gunwale::config::Paths;
+use gunwale::loads::LoadSeq;
 use gunwale::page_scripts::image_address_at;
-use gunwale::platform::{self, EngineOptions, WebViewHost, WindowThemeColors};
+use gunwale::platform::{
+    self, DownloadHooks, Engine, EngineOptions, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
+    WindowThemeColors,
+};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -58,12 +65,48 @@ fn style_bars(view: &WebView) {
     view.load_html(&page).expect("the page loads");
 }
 
+/// The hooks of a tab that only listens for failed loads.
+fn failure_hooks(report: impl Fn(String) + 'static) -> TabHooks {
+    TabHooks {
+        signal: Rc::new(move |signal| {
+            if let TabSignal::NavigationFailed { code, .. } = signal {
+                report(code);
+            }
+        }),
+        loads: LoadSeq::default(),
+        block: Rc::new(|_, _, _| Some(false)),
+        when_rules_ready: Rc::new(|answer| answer()),
+        filter_active: Rc::new(|_| false),
+        privacy_policy: Rc::new(PrivacyRequestPolicy::default),
+        text: Rc::new(str::to_string),
+    }
+}
+
+fn engine_without_downloads(chrome: &WebView, profile: &Path) -> Engine {
+    let downloads = DownloadHooks {
+        start: Rc::new(|_, _| None),
+        start_at: Rc::new(|_, _| 0),
+        progress: Rc::new(|_, _, _| false),
+        finish: Rc::new(|_, _, _| {}),
+        by_url: Rc::new(|_| None),
+        ask_before_download: Rc::new(|| false),
+        folder: Rc::new(PathBuf::new),
+    };
+    Engine::new(chrome, &Paths::under(profile), downloads, Rc::new(|| None))
+}
+
+/// An address where nothing listens.
+fn closed_port() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    format!("http://{}/", listener.local_addr().expect("its address"))
+}
+
 fn main() {
     if std::env::var_os("MB_ENGINE_TESTS").is_none() {
         println!("engine: skipped, MB_ENGINE_TESTS is not set");
         return;
     }
-    platform::prepare_environment(true);
+    platform::prepare_environment(true, std::path::Path::new(""));
     let event_loop = EventLoopBuilder::<Option<String>>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window =
@@ -94,6 +137,9 @@ fn main() {
         });
     let view = host.build(&window, builder).expect("a web view");
     platform::apply_window_theme(&window, WindowThemeColors::default());
+    // As in the browser: the engine first, the views of the tabs later.
+    let engine = engine_without_downloads(&view, profile.path());
+    let mut tab: Option<WebView> = None;
 
     let mut steps = steps().into_iter();
     let mut current: Option<Step> = None;
@@ -110,9 +156,17 @@ fn main() {
     };
     let deadline = Instant::now() + Duration::from_secs(60);
     event_loop.run(move |event, _, flow| {
-        let _alive = (&host, &profile, &context);
+        let _alive = &profile;
         match event {
             Event::UserEvent(answer) => {
+                if tab.is_some() {
+                    let Some(code) = answer else { return };
+                    tab = None;
+                    check("a page that fails to load is reported", &code, "ERR_CONNECTION_REFUSED");
+                    clipboard(&window, &view, &mut check);
+                    *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
+                    return;
+                }
                 match (current.take(), answer) {
                     // WebKit on macOS escapes the slashes of its answers.
                     (Some(step), Some(answer)) => drop(check(step.name, &answer.replace("\\/", "/"), &step.expected)),
@@ -127,8 +181,14 @@ fn main() {
                 match &current {
                     Some(step) => (step.before)(&window, &view),
                     None => {
-                        clipboard(&window, &view, &mut check);
-                        *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
+                        let builder = WebViewBuilder::new_with_web_context(&mut context).with_url(closed_port());
+                        let failing = host
+                            .build(&window, platform::configure_builder(builder, options))
+                            .expect("the web view of a tab");
+                        let report = proxy.clone();
+                        engine.attach_tab(&failing, failure_hooks(move |code| drop(report.send_event(Some(code)))));
+                        tab = Some(failing);
+                        *flow = ControlFlow::WaitUntil(deadline);
                         return;
                     }
                 }
@@ -182,7 +242,67 @@ fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
 }
 
 #[cfg(target_os = "linux")]
-fn page_menu(_: &Window, _: &WebView, _: &mut dyn FnMut(&str, &str, &str) -> i32) {}
+fn page_menu(_: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    file_input(view, check);
+}
+
+/// Click a file input and answer its dialog. The page writes what it is told in its title.
+#[cfg(target_os = "linux")]
+fn file_input(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use gtk::prelude::*;
+    use webkit2gtk::WebViewExt;
+    use wry::WebViewExtUnix;
+
+    fn wait_for(longest: Duration, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + longest;
+        while !done() && Instant::now() < deadline {
+            gtk::main_iteration_do(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let wait = |done: &dyn Fn() -> bool| wait_for(Duration::from_secs(10), done);
+    fn dialogs() -> Vec<gtk::FileChooserDialog> {
+        let dialogs = gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast().ok());
+        dialogs.filter(|d: &gtk::FileChooserDialog| d.is_visible()).collect()
+    }
+
+    const INPUT: &str = r#"<!doctype html><title>-</title><input type="file" accept="image/png"
+        oncancel="document.title += ' cancel'" onchange="document.title += ' ' + this.files[0].name">"#;
+    platform::attach_file_inputs(view, std::rc::Rc::new(str::to_string));
+    let title = || view.webview().title().unwrap_or_default().to_string();
+    let click = || view.evaluate_script("document.querySelector('input').click()").expect("the page runs scripts");
+    let open = || {
+        click();
+        wait(&|| !dialogs().is_empty());
+        dialogs().pop().expect("a dialog for the files")
+    };
+    view.load_html(INPUT).expect("the page loads");
+    wait(&|| title() == "-");
+
+    let dialog = open();
+    let filters: Vec<_> = dialog.list_filters().iter().filter_map(|f| f.name()).collect();
+    check("a file input offers all files too", &filters.join(" "), "fileChooser.accepted fileChooser.all");
+    dialog.response(gtk::ResponseType::Cancel);
+    wait(&|| title() != "-");
+    check("the page hears that the dialog was cancelled", &title(), "- cancel");
+
+    let file = tempfile::Builder::new().prefix("a%20b").suffix(".png").tempfile().expect("a file to choose");
+    let name = file.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let dialog = open();
+    dialog.set_filename(file.path());
+    wait(&|| dialog.filename().as_deref() == Some(file.path()));
+    dialog.response(gtk::ResponseType::Accept);
+    wait(&|| title() != "- cancel");
+    check("and gets the file that was chosen", &title(), &format!("- cancel {name}"));
+
+    open();
+    click();
+    wait_for(Duration::from_millis(500), || false);
+    check("a second click opens no other dialog", &dialogs().len().to_string(), "1");
+    view.load_html(PAGE).expect("the page loads");
+    wait(&|| dialogs().is_empty());
+    check("the dialog leaves with its page", &dialogs().len().to_string(), "0");
+}
 
 /// Right-click an image and choose "Copy image", then a field and choose "Paste".
 #[cfg(windows)]

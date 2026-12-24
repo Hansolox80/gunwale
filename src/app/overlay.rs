@@ -15,8 +15,9 @@ use crate::config::sanitize_hosts;
 use crate::ipc::Panel;
 use crate::navigation::{self, OmniboxTarget};
 use crate::page_scripts;
+use crate::platform;
 use crate::protocol;
-use crate::storage::{Bookmark, Job, Query, Suggestion, unix_now};
+use crate::storage::{Bookmark, InlineSuggestion, Job, Query, Suggestion, unix_now};
 use crate::tabs::TabId;
 use crate::webview::LogicalRect;
 
@@ -24,6 +25,9 @@ use crate::webview::LogicalRect;
 const SUGGESTIONS: usize = 6;
 /// Longer texts (bytes) are never searched in history: a paste, not something being typed.
 const SUGGEST_LIMIT: usize = 4 * 1024;
+/// Without an overlay, the list waits for a break this long in the typing. See
+/// [`platform::NEW_VIEW_MIXES_KEYS`].
+const TYPING_BREAK: Duration = Duration::from_millis(60);
 const FIND_WIDTH: f64 = 380.0;
 const TAB_SEARCH_WIDTH: f64 = 380.0;
 const HOVER_CARD_WIDTH: f64 = 280.0;
@@ -63,6 +67,10 @@ pub(super) struct OverlayState {
     pending: Option<String>,
     /// Latest text typed in the address bar (older answers are dropped).
     suggest_text: String,
+    /// When that text was typed.
+    typed_at: Option<Instant>,
+    /// The list that waits for a break in the typing.
+    first_list: Option<(LogicalRect, serde_json::Value)>,
     /// Latest query typed inside Tab Search.
     tab_search_query: String,
     /// Where the suggestion list goes (under the address bar).
@@ -83,6 +91,17 @@ impl OverlayState {
     /// shows first was collected before the data that changed.
     fn take_refresh(&mut self) -> bool {
         self.ready && std::mem::take(&mut self.refresh_pending)
+    }
+
+    /// What the `kind` panel shows is out of date.
+    pub fn data_changed(&mut self, kind: PanelKind) {
+        self.refresh_pending |= self.panel == Some(kind);
+    }
+
+    /// Until when the first list waits: a break counts from the last letter, not from the answer.
+    fn first_list_at(&self) -> Option<Instant> {
+        self.first_list.as_ref()?;
+        Some(self.typed_at? + TYPING_BREAK)
     }
 
     fn should_ignore_close(&self, focus: bool, now: Instant) -> bool {
@@ -109,9 +128,31 @@ fn panel_width(panel: Panel) -> f64 {
     }
 }
 
+fn suggestion_row(page: &Suggestion) -> serde_json::Value {
+    json!({
+        "kind": if page.bookmarked { "bookmark" } else { "history" },
+        "title": page.title,
+        "url": page.url,
+        "favicon": page.favicon.as_deref().map(protocol::favicon_url),
+    })
+}
+
 impl Browser {
+    /// Create the overlay before it is asked for, so the panel shows with the click. One that
+    /// nobody opens is dropped again a few seconds later.
+    pub(super) fn prepare_overlay(&mut self) {
+        if self.overlay.panel.is_some() {
+            return;
+        }
+        match self.views.ensure_overlay(false) {
+            Ok(true) => self.overlay.ready = false,
+            Ok(false) => {}
+            Err(e) => tracing::debug!("could not prepare the overlay: {e}"),
+        }
+    }
+
     fn show_panel(&mut self, kind: PanelKind, anchor: LogicalRect, mut content: serde_json::Value) {
-        match self.views.ensure_overlay() {
+        match self.views.ensure_overlay(true) {
             Ok(true) => self.overlay.ready = false,
             Ok(false) => {}
             Err(e) => {
@@ -124,9 +165,10 @@ impl Browser {
             // Hide the previous panel until the new one reports its size.
             self.views.hide_overlay();
             if prev_kind == Some(PanelKind::ContextMenu) {
-                crate::platform::close_page_menu();
+                platform::close_page_menu();
             }
         }
+        self.overlay.first_list = None;
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
         self.overlay.opened_at = Some(Instant::now());
@@ -314,6 +356,9 @@ impl Browser {
     pub(super) fn hide_overlay(&mut self) {
         // An answer still on its way must not open the list again, maybe over another tab.
         self.overlay.suggest_text.clear();
+        if self.overlay.first_list.take().is_some() {
+            self.views.eval_chrome("window.mb && window.mb.suggestionsClosed();");
+        }
         let Some(kind) = self.overlay.panel.take() else { return };
         self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.opened_at = None;
@@ -334,7 +379,7 @@ impl Browser {
             PanelKind::Downloads | PanelKind::Shield | PanelKind::Bookmark => {
                 self.chrome_dirty = true;
             }
-            PanelKind::ContextMenu => crate::platform::close_page_menu(),
+            PanelKind::ContextMenu => platform::close_page_menu(),
             _ => {}
         }
     }
@@ -343,9 +388,10 @@ impl Browser {
     // Suggestions
     // ------------------------------------------------------------------
 
-    pub(super) fn suggest(&mut self, text: String, x: f64, y: f64, width: f64) {
+    pub(super) fn suggest(&mut self, text: String, x: f64, y: f64, width: f64, inline: bool) {
         if text.trim().is_empty() || text.len() > SUGGEST_LIMIT {
             self.overlay.suggest_text.clear();
+            self.overlay.first_list = None;
             if self.overlay.panel == Some(PanelKind::Suggestions) {
                 self.hide_overlay();
             }
@@ -359,41 +405,70 @@ impl Browser {
         let width = width.clamp(200.0, (w - x).max(200.0));
         self.overlay.anchor_hint = Some(LogicalRect { x, y: (y + 4.0).min(h), width, height: 0.0 });
         self.overlay.suggest_text = text.clone();
+        self.overlay.typed_at = Some(Instant::now());
         if self.is_private() {
             // Private windows never read persistent history/bookmarks for suggestions.
-            self.show_suggestions(&text, Vec::new());
+            self.show_suggestions(&text, Vec::new(), None);
             return;
         }
-        self.query(QueryTarget::Suggest, Query::Suggest { text, limit: SUGGESTIONS });
+        self.query(QueryTarget::Suggest, Query::Suggest { text, limit: SUGGESTIONS, inline });
     }
 
-    pub(super) fn show_suggestions(&mut self, text: &str, items: Vec<Suggestion>) {
+    pub(super) fn show_suggestions(&mut self, text: &str, items: Vec<Suggestion>, inline: Option<InlineSuggestion>) {
         if text != self.overlay.suggest_text || text.is_empty() {
             return; // stale answer: the user kept typing
         }
         let Some(anchor) = self.overlay.anchor_hint else { return };
         let search = &self.config.search;
-        let mut list = Vec::with_capacity(items.len() + 1);
+        let mut list = Vec::with_capacity(items.len() + 2);
+        // The first row is what Enter opens: the address completed in the bar, when there is one.
+        let completed = inline.as_ref().map(|i| json!({ "text": i.text, "url": i.page.url }));
+        if let Some(InlineSuggestion { text, page }) = inline {
+            list.push(if page.title.is_empty() {
+                json!({
+                    "kind": "url",
+                    "title": text,
+                    "url": page.url,
+                    "favicon": page.favicon.as_deref().map(protocol::favicon_url),
+                })
+            } else {
+                suggestion_row(&page)
+            });
+        }
         if let Some(target) = navigation::resolve_input(text, search.engine, &search.custom_url) {
             let kind = if matches!(target, OmniboxTarget::Search(_)) { "search" } else { "url" };
             let url = target.into_url();
-            list.push(json!({ "kind": kind, "title": text.trim(), "url": url, "engine": search.engine }));
+            if !list.iter().any(|v| v["url"] == url) {
+                list.push(json!({ "kind": kind, "title": text.trim(), "url": url, "engine": search.engine }));
+            }
         }
         for s in items {
             if list.iter().any(|v| v["url"] == s.url) {
                 continue;
             }
-            let favicon = s.favicon.as_deref().map(protocol::favicon_url);
-            list.push(json!({
-                "kind": if s.bookmarked { "bookmark" } else { "history" },
-                "title": s.title,
-                "url": s.url,
-                "favicon": favicon,
-            }));
+            list.push(suggestion_row(&s));
         }
         let items = serde_json::Value::Array(list);
-        self.views.eval_chrome(&format!("window.mb && window.mb.setSuggestions({items});"));
-        self.show_panel(PanelKind::Suggestions, anchor, json!({ "panel": "suggestions", "items": items }));
+        let completed = completed.unwrap_or_default();
+        let asked = json!(text);
+        self.views.eval_chrome(&format!("window.mb && window.mb.setSuggestions({items}, {completed}, {asked});"));
+        let content = json!({ "panel": "suggestions", "items": items });
+        if platform::NEW_VIEW_MIXES_KEYS && !self.views.overlay_exists() {
+            self.overlay.first_list = Some((anchor, content));
+        } else {
+            self.show_panel(PanelKind::Suggestions, anchor, content);
+        }
+    }
+
+    /// Show the list that waited for a break in the typing. Returns when to look again.
+    pub(super) fn show_first_list(&mut self, now: Instant) -> Option<Instant> {
+        let at = self.overlay.first_list_at()?;
+        if now < at {
+            return Some(at);
+        }
+        let (anchor, content) = self.overlay.first_list.take()?;
+        self.show_panel(PanelKind::Suggestions, anchor, content);
+        None
     }
 
     // ------------------------------------------------------------------
@@ -654,7 +729,10 @@ impl Browser {
 
     pub(super) fn hide_tab_hover(&mut self) {
         if self.overlay.panel == Some(PanelKind::HoverCard) {
+            // The pointer leaves a tab while an address is typed: its suggestions still come.
+            let typing = std::mem::take(&mut self.overlay.suggest_text);
             self.hide_overlay();
+            self.overlay.suggest_text = typing;
         }
     }
 
@@ -905,6 +983,18 @@ mod tests {
     }
 
     #[test]
+    fn the_first_list_waits_for_a_break_in_the_typing() {
+        let t0 = Instant::now();
+        let mut state = OverlayState { typed_at: Some(t0), ..OverlayState::default() };
+        assert!(state.first_list_at().is_none(), "nothing waits");
+        state.first_list = Some((LogicalRect { x: 0.0, y: 0.0, width: 200.0, height: 0.0 }, json!("g")));
+        assert_eq!(state.first_list_at(), Some(t0 + TYPING_BREAK), "the answer took part of the break");
+        let second = t0 + TYPING_BREAK / 2;
+        state.typed_at = Some(second);
+        assert_eq!(state.first_list_at(), Some(second + TYPING_BREAK), "another letter came");
+    }
+
+    #[test]
     fn data_that_arrives_while_the_panel_loads_is_shown_once_it_is_ready() {
         let mut state = OverlayState { refresh_pending: true, ..OverlayState::default() };
         assert!(!state.take_refresh(), "the page can't draw yet");
@@ -912,5 +1002,16 @@ mod tests {
         state.ready = true;
         assert!(state.take_refresh());
         assert!(!state.take_refresh(), "once");
+    }
+
+    #[test]
+    fn a_download_that_changes_or_goes_away_redraws_the_open_downloads_panel() {
+        let mut state = OverlayState { ready: true, panel: Some(PanelKind::Downloads), ..OverlayState::default() };
+        assert!(!state.take_refresh(), "nothing new");
+        state.data_changed(PanelKind::Downloads);
+        assert!(state.take_refresh());
+        state.panel = Some(PanelKind::Shield);
+        state.data_changed(PanelKind::Downloads);
+        assert!(!state.take_refresh(), "another panel is open");
     }
 }

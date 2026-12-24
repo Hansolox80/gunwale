@@ -44,9 +44,9 @@ function Element(tag, id) {
   this.maxLength = -1;
   this.textContent = "";
   this.className = "";
-  this.scrollLeft = 0;
-  this.selected = "";
+  this.scrollLeft = this.scrollTop = 0;
   this._value = "";
+  this.selectionStart = this.selectionEnd = 0;
   var vars = {};
   this.style = {
     setProperty: function (k, v) { vars[k] = v; },
@@ -99,6 +99,7 @@ Object.assign(Element.prototype, {
     return el === this || this.children.some(function (c) { return c.contains && c.contains(el); });
   },
   closest: function () { return null; },
+  matches: function (q) { return q === ":hover" && document.hovered === this; },
   querySelector: function (q) { return (this.found = this.found || {})[q] || (this.found[q] = new Element("div")); },
   getBoundingClientRect: function () { return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 }; },
   scrollIntoView: function () {},
@@ -115,8 +116,8 @@ Object.assign(Element.prototype, {
     document.activeElement = document.body;
     if (document.focused) fire(this, "blur");
   },
-  select: function () { this.selected = this._value; },
-  setSelectionRange: function (a, b) { this.selected = this._value.slice(a, b); },
+  select: function () { this.setSelectionRange(0, this._value.length); },
+  setSelectionRange: function (a, b) { this.selectionStart = a; this.selectionEnd = b; },
 });
 ["firstElementChild", "firstChild"].forEach(function (k) {
   Object.defineProperty(Element.prototype, k, { get: function () { return this.children[0] || null; } });
@@ -156,7 +157,10 @@ window.MutationObserver = function (fn) {
 Object.defineProperty(Element.prototype, "parentElement", { get: function () { return this.parentNode || null; } });
 Object.defineProperty(Element.prototype, "value", {
   get: function () { return this._value; },
-  set: function (v) { this._value = String(v); this.selected = ""; },
+  set: function (v) { this._value = String(v); this.setSelectionRange(this._value.length, this._value.length); },
+});
+Object.defineProperty(Element.prototype, "selected", {
+  get: function () { return this._value.slice(this.selectionStart, this.selectionEnd); },
 });
 
 var win = new Target();
@@ -168,6 +172,7 @@ var ids = {};
 Object.assign(document, {
   readyState: "complete",
   focused: true,
+  hovered: null,
   hidden: false,
   documentElement: new Element("html"),
   body: new Element("body"),
@@ -219,26 +224,32 @@ function wait(ms) {
   now = end;
 }
 
-// Text goes over the selection, or to the end.
-function insert(el, text) {
-  var all = el.selected && el.selected === el._value;
-  el._value = (all ? "" : el._value) + text;
-  el.selected = "";
-  fire(el, "input");
+// Text goes over the selection, or where the caret is.
+function insert(el, text, how) {
+  var at = el.selectionStart;
+  el._value = el._value.slice(0, at) + text + el._value.slice(el.selectionEnd);
+  el.setSelectionRange(at + text.length, at + text.length);
+  fire(el, "input", { inputType: how || "insertText" });
 }
 function type(text) {
   for (var i = 0; i < text.length; i++) insert(document.activeElement, text[i]);
 }
 function erase() {
-  document.activeElement._value = "";
-  fire(document.activeElement, "input");
+  document.activeElement.select();
+  insert(document.activeElement, "", "deleteContentBackward");
+}
+function backspace() {
+  var el = document.activeElement;
+  if (press("Backspace").prevented) return;
+  if (el.selectionStart === el.selectionEnd) el.selectionStart = Math.max(0, el.selectionStart - 1);
+  insert(el, "", "deleteContentBackward");
 }
 function press(key, mods) {
   return fire(document.activeElement, "keydown", Object.assign({ key: key, code: "" }, mods));
 }
 function paste(text) {
   var e = fire(document.activeElement, "paste", { clipboardData: { getData: function () { return text; } } });
-  if (!e.prevented) insert(document.activeElement, text);
+  if (!e.prevented) insert(document.activeElement, text, "insertFromPaste");
 }
 // The window, or this web view, loses and gets the keyboard; the focused element stays.
 function leave() {

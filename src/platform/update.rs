@@ -1,6 +1,7 @@
 //! What installing an update needs from each system: running programs quietly, asking for
 //! administrator rights, and starting the browser again the way the person had started it.
 
+#[cfg(target_os = "linux")]
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
@@ -38,28 +39,28 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The environment this process was started with, without what the browser set for its own engine
-/// and what belonged to that one launch. `None` where the browser changes nothing.
-pub fn launch_environment() -> Option<Vec<(OsString, OsString)>> {
+/// Give a program the environment this process was started with, without what the browser set for
+/// its own engine and what belonged to that one launch. The browser changes nothing elsewhere.
+pub fn as_launched(command: &mut Command) -> &mut Command {
     #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::ffi::OsStringExt;
-        const ONE_LAUNCH: [&str; 6] =
-            ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "APPIMAGE", "APPDIR", "ARGV0", "OWD"];
-        let raw = std::fs::read("/proc/self/environ").ok()?;
-        let vars = raw
-            .split(|&b| b == 0)
-            .filter_map(|entry| {
-                let at = entry.iter().position(|&b| b == b'=')?;
-                let name = OsString::from_vec(entry[..at].to_vec());
-                (at > 0 && !ONE_LAUNCH.iter().any(|v| name == **v))
-                    .then(|| (name, OsString::from_vec(entry[at + 1..].to_vec())))
-            })
-            .collect();
-        Some(vars)
+    if let Ok(raw) = std::fs::read("/proc/self/environ") {
+        command.env_clear().envs(launch_environment(&raw));
     }
-    #[cfg(not(target_os = "linux"))]
-    None
+    command
+}
+
+/// `NAME=value` texts, each ending in zero, as the kernel keeps them from the start of a process.
+#[cfg(target_os = "linux")]
+fn launch_environment(raw: &[u8]) -> impl Iterator<Item = (OsString, OsString)> {
+    use std::os::unix::ffi::OsStringExt;
+    const ONE_LAUNCH: [&str; 6] =
+        ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+    raw.split(|&b| b == 0).filter_map(|entry| {
+        let at = entry.iter().position(|&b| b == b'=')?;
+        let name = OsString::from_vec(entry[..at].to_vec());
+        (at > 0 && !ONE_LAUNCH.iter().any(|v| name == **v))
+            .then(|| (name, OsString::from_vec(entry[at + 1..].to_vec())))
+    })
 }
 
 /// Runs an installer that needs administrator rights and waits for it. Windows asks the person first.
@@ -100,4 +101,27 @@ pub fn run_as_administrator(program: &Path, args: &str) -> io::Result<u32> {
 #[cfg(not(target_os = "windows"))]
 pub fn run_as_administrator(_program: &Path, _args: &str) -> io::Result<u32> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_get_the_environment_of_the_launch() {
+        let raw = b"HOME=/home/a\0GDK_GL=gles\0EMPTY=\0A=b=c\0APPIMAGE=/x\0DESKTOP_STARTUP_ID=1\0=odd\0noise\0";
+        let vars: Vec<_> = launch_environment(raw).map(|(n, v)| format!("{n:?}{v:?}").replace('"', " ")).collect();
+        assert_eq!(vars, [" HOME  /home/a ", " GDK_GL  gles ", " EMPTY   ", " A  b=c "]);
+    }
+
+    #[test]
+    fn what_was_set_since_the_launch_stays_here() {
+        let mut command = Command::new("env");
+        // As if this process had set it: a child gets it only through the command.
+        command.env("GDK_GL", "disable").env("__EGL_VENDOR_LIBRARY_FILENAMES", "/x.json");
+        let out = as_launched(&mut command).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("PATH="), "{text}");
+        assert!(!text.contains("__EGL_VENDOR_LIBRARY_FILENAMES") && !text.contains("GDK_GL=disable"), "{text}");
+    }
 }

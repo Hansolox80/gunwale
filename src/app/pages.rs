@@ -376,7 +376,7 @@ impl Browser {
                     self.send_to_page(tab, cap, &json!({ "type": "importUndone", "ok": true, "result": undone }));
                 }
             }
-            Answer::Suggest { text, items } => self.show_suggestions(&text, items),
+            Answer::Suggest { text, items, inline } => self.show_suggestions(&text, items, inline),
             Answer::Bookmarked { .. } => {}
             Answer::Downloads(records) => {
                 self.stored_downloads = records;
@@ -906,9 +906,7 @@ impl Browser {
     /// Push download progress to open popovers and Downloads pages.
     pub(super) fn flush_downloads(&mut self) {
         self.downloads_dirty = false;
-        if self.overlay.panel == Some(super::overlay::PanelKind::Downloads) {
-            self.refresh_panel();
-        }
+        self.overlay.data_changed(super::overlay::PanelKind::Downloads);
         let items: Vec<serde_json::Value> = self.downloads.borrow().items().iter().map(download_json).collect();
         let msg = json!({ "type": "progress", "items": items });
         for tab in self.tabs_showing(InternalPage::Downloads) {
@@ -952,6 +950,8 @@ impl Browser {
                 self.downloads.borrow_mut().remove(n);
                 self.prune_download_requests();
                 if let Some(db) = db {
+                    // The same download can also be in the list read from disk: it must not come back from there.
+                    self.stored_downloads.retain(|r| r.id != db);
                     self.storage.send(Job::RemoveDownload { id: db });
                 }
             }

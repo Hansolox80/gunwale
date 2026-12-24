@@ -414,7 +414,7 @@ fn helper_path(dir: &Path) -> PathBuf {
 fn probe(program: &Path, version: &str) -> Result<(), InstallError> {
     let mut command = Command::new(program);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = system::quiet(&mut command).spawn().map_err(|e| {
+    let mut child = system::quiet(system::as_launched(&mut command)).spawn().map_err(|e| {
         tracing::error!("the new version does not start: {e}");
         InstallError::Broken
     })?;
@@ -512,10 +512,7 @@ impl Prepared {
         if let Some(dir) = self.dir.parent() {
             command.current_dir(dir);
         }
-        if let Some(vars) = system::launch_environment() {
-            command.env_clear().envs(vars);
-        }
-        match system::detach(&mut command).spawn() {
+        match system::detach(system::as_launched(&mut command)).spawn() {
             Ok(child) => Ok(Helper(child)),
             Err(e) => {
                 tracing::error!("could not start the updater: {e}");

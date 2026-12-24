@@ -352,7 +352,7 @@ pub fn launch_uninstall(delete_data: bool, config_dir: &Path, data_dir: &Path) -
         std::fs::write(&script_path, script)
             .map_err(|e| format!("could not write uninstall helper {}: {e}", script_path.display()))?;
 
-        Command::new("/bin/sh")
+        crate::platform::update::as_launched(&mut Command::new("/bin/sh"))
             .arg(&script_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

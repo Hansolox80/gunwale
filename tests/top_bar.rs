@@ -58,7 +58,7 @@ fn a_huge_paste_is_cut_before_the_engine_sees_it_and_is_never_sent() {
         paste(megabyte); wait(500);
         same(ADDRESS.value.length <= 16384 && ADDRESS.value.length > 13000, true, "cut to the field's limit");
         same(/[\r\n]/.test(ADDRESS.value), false, "one line");
-        same(messages("suggest").map(function (m) { return m.text; }), [""], "the list closes, nothing is searched");
+        same(messages("suggest").map(function (m) { return m.text; }), [], "nothing is searched");
         same(sent.every(function (m) { return JSON.stringify(m).length < 9000; }), true, "no huge message while typing");
         type("x"); wait(500);
         same(messages("suggest").every(function (m) { return m.text === ""; }), true, "still nothing after one more key");
@@ -234,7 +234,7 @@ fn the_suggestion_list_follows_the_keyboard() {
         var asked = function () {{ return messages("suggest").map(function (m) {{ return m.text; }}); }};
         ADDRESS.focus(); wait(1); type("ca"); wait(100);
         // Escape before the answer arrives: the list must not open afterwards.
-        press("Escape"); same(asked(), ["ca", ""], "cancelled while it was on its way");
+        press("Escape"); same(asked(), ["c", "ca", ""], "cancelled while it was on its way");
 
         ADDRESS.focus(); wait(1); type("ca"); wait(100); mb.setSuggestions([{{ url: B }}, {{ url: A }}]);
         press("ArrowDown"); same(ADDRESS.value, A, "the arrows show the address");
@@ -253,6 +253,157 @@ fn the_suggestion_list_follows_the_keyboard() {
         mb.suggestionsClosed(); show(1, A); same(ADDRESS.value, A, "what was chosen stays");
     "#
     ));
+}
+
+/// What the storage knows, and Rust's answer to every question about it.
+const KNOWN: &str = r#"
+    var A = "https://a.example/", GITHUB = { text: "github.com", url: "https://github.com/" };
+    var KNOWN = ["github.com", "gitlab.example", "example.org/page"];
+    var bar = function () { return [ADDRESS.value, ADDRESS.selected]; };
+    var asks = function () { return messages("suggest"); };
+    var opened = function () { return (messages("navigate").pop() || {}).input; };
+    var drafts = function () { return messages("saveDraft").map(function (m) { return m.text; }); };
+    function answer() {
+        var ask = asks().pop();
+        var found = ask.inline && KNOWN.find(function (k) { return k !== ask.text && k.startsWith(ask.text.toLowerCase()); });
+        var rows = found ? [{ url: "https://" + found }] : [];
+        mb.setSuggestions(rows.concat([{ url: "https://search.example/?q=" + ask.text }, { url: "https://other.example/" }]),
+            found ? { text: ask.text + found.slice(ask.text.length), url: "https://" + found + "/" } : null, ask.text);
+    }
+    function enterKey() { if (!press("Enter").prevented) fire(document.getElementById("omnibox"), "submit"); }
+    show(1, A); ADDRESS.focus(); wait(1);
+"#;
+
+fn completes(scenario: &str) {
+    run(&format!("{KNOWN}{scenario}"));
+}
+
+#[test]
+fn a_known_address_is_completed_from_the_first_letter() {
+    completes(
+        r#"
+        type("g"); same(bar(), ["g", ""], "the letter shows at once"); same(asks().length, 1, "asked without a pause");
+        answer(); same(bar(), ["github.com", "ithub.com"], "the rest is selected");
+        type("i"); same(bar(), ["github.com", "thub.com"], "the next letter needs no answer: no flicker");
+        answer(); same(bar(), ["github.com", "thub.com"], "and the answer changes nothing");
+        type("tl"); same(bar(), ["gitl", ""], "another address");
+        answer(); same(bar(), ["gitlab.example", "ab.example"], "completed again");
+        show(1, A, { omniboxDraft: "gitl" }); same(bar(), ["gitlab.example", "ab.example"], "news of the tab leaves it alone");
+        enterKey(); same(opened(), "https://gitlab.example/", "Enter opens the completed address");
+        same(drafts().pop(), null, "and ends the draft");
+    "#,
+    );
+}
+
+#[test]
+fn an_answer_for_older_text_is_ignored() {
+    completes(
+        r#"
+        type("g"); answer(); type("i");
+        mb.setSuggestions([{ url: "https://gone.example/" }], { text: "gone.example", url: "https://gone.example/" }, "g");
+        same(bar(), ["github.com", "thub.com"], "the answer for g comes after gi");
+        type("x"); answer(); same(bar(), ["gix", ""], "nothing known"); enterKey(); same(opened(), "gix", "opens what was typed");
+    "#,
+    );
+}
+
+#[test]
+fn backspace_and_delete_erase_without_completing_again() {
+    completes(
+        r#"
+        type("git"); answer(); same(bar(), ["github.com", "hub.com"], "completed");
+        backspace(); same([bar(), asks().pop().inline], [["git", ""], false], "only the completed part goes");
+        answer(); same(bar(), ["git", ""], "and does not come back");
+        backspace(); answer(); same(bar(), ["gi", ""], "then the letters");
+        enterKey(); same(opened(), "gi", "Enter opens what the bar shows");
+        ADDRESS.focus(); wait(1); type("git"); answer(); backspace(); answer();
+        type("h"); answer(); same(bar(), ["github.com", "ub.com"], "a new letter completes again");
+        insert(ADDRESS, "", "deleteContentForward"); same(bar(), ["gith", ""], "Delete does the same");
+        type("u"); insert(ADDRESS, "", "historyUndo"); same(asks().pop().inline, false, "so does Undo");
+    "#,
+    );
+}
+
+#[test]
+fn the_draft_never_has_the_completed_part() {
+    completes(
+        r#"
+        type("git"); answer(); same(ADDRESS.value, "github.com", "completed");
+        same(drafts(), ["g", "gi", "git"], "only what was typed");
+        // Ctrl+T, then back; and Ctrl+Shift+T, which gives the tab another id.
+        show(2, "https://b.example/"); same(ADDRESS.value, "b.example", "nothing of the other tab");
+        show(1, A, { omniboxDraft: "git" }); same(bar(), ["git", ""], "typed text only");
+        show(9, A, { omniboxDraft: "git" }); same(bar(), ["git", ""], "opened again");
+        ADDRESS.focus(); wait(1); type("h"); answer(); same(ADDRESS.value, "github.com", "completes from there");
+        leave(); wait(500); same([ADDRESS.value, drafts().pop()], ["gith", "gith"], "leaving the bar keeps what was typed");
+    "#,
+    );
+}
+
+#[test]
+fn the_keyboard_accepts_walks_and_gives_up() {
+    completes(
+        r#"
+        ["ArrowRight", "End"].forEach(function (key) {
+            erase(); type("git"); answer();
+            same(press(key).prevented, true, key);
+            same([bar(), drafts().pop(), asks().pop().inline], [["github.com", ""], "github.com", false], key + " accepts");
+            type("/x"); same(ADDRESS.value, "github.com/x", "and typing goes on after it");
+        });
+        erase(); type("git"); answer(); press("Home"); same(drafts().pop(), "github.com", "moving the caret back accepts too");
+
+        erase(); type("git"); answer();
+        press("ArrowDown"); same(bar(), ["https://search.example/?q=git", ""], "down the list");
+        press("ArrowDown"); same(ADDRESS.value, "https://other.example/", "further");
+        press("ArrowDown"); same(bar(), ["github.com", "hub.com"], "around to the completed address");
+        press("ArrowUp"); same(ADDRESS.value, "https://other.example/", "and up");
+        enterKey(); same(opened(), "https://other.example/", "Enter opens the row");
+
+        ADDRESS.focus(); wait(1); type("git"); answer();
+        press("Escape"); same([bar(), asks().pop().text], [["git", ""], ""], "Escape: the text stays, the list and the rest go");
+        press("Escape"); same(drafts().pop(), null, "again: the address of the page");
+    "#,
+    );
+}
+
+#[test]
+fn accents_and_input_methods_are_never_interrupted() {
+    completes(
+        r#"
+        fire(ADDRESS, "compositionstart"); insert(ADDRESS, "g", "insertCompositionText");
+        same(asks().pop().inline, false, "still composing");
+        mb.setSuggestions([], GITHUB, "g"); same(bar(), ["g", ""], "the bar is left alone");
+        fire(ADDRESS, "compositionend"); same(asks().pop().inline, true, "done");
+        answer(); same(bar(), ["github.com", "ithub.com"], "now it completes");
+        fire(ADDRESS, "compositionstart"); press("ArrowRight"); same(ADDRESS.selected, "ithub.com", "keys belong to the input method");
+    "#,
+    );
+}
+
+#[test]
+fn pasted_text_is_never_completed() {
+    completes(
+        r#"
+        erase(); paste("git"); same(asks().pop().inline, false, "a short paste only gets suggestions"); answer();
+        same(bar(), ["git", ""], "as pasted");
+        erase(); sent.length = 0; paste("g".repeat(513)); wait(500);
+        same(asks(), [], "a long one is not even searched");
+        type("i"); same(asks(), [], "nor with one more letter");
+    "#,
+    );
+}
+
+#[test]
+fn a_letter_of_another_case_keeps_the_completed_address() {
+    completes(
+        r#"
+        type("G"); answer(); same(bar(), ["Github.com", "ithub.com"], "typed letters stay");
+        type("IT"); same(bar(), ["GIThub.com", "hub.com"], "in a host");
+        enterKey(); same(opened(), "https://github.com/", "the address is right");
+        ADDRESS.focus(); wait(1); type("example.org/p"); answer(); same(ADDRESS.value, "example.org/page", "a page");
+        backspace(); backspace(); type("P"); same(bar(), ["example.org/P", ""], "a path has its case");
+    "#,
+    );
 }
 
 #[test]
@@ -309,5 +460,50 @@ fn no_tooltip_shows_over_an_open_panel() {
         bar(0, true); same([list.children[0].title, downloads.title], ["", label], "the tab has a card");
         mb.quietTips(true); bar(0, false); mb.quietTips(false);
         same(list.children[0].title, "One", "no card, a tooltip again");
+    "#);
+}
+
+#[test]
+fn a_tooltip_that_is_showing_gets_its_new_text() {
+    run(r#"
+        var pill = document.getElementById("sleep-indicator"), reload = document.getElementById("reload");
+        var layer = document.getElementById("tip-layer"), looks = [], at = 0;
+        Object.defineProperty(layer, "scrollTop", { get: function () { return at; }, set: function (y) { at = y; looks.push(y); } });
+        function bar(count, loading) {
+            show(1, "https://a.example/", { sleepingCount: count, memorySaver: true, loading: loading,
+                appearance: { layout: "standard", showMemoryIndicator: true } });
+        }
+        bar(0);
+        var none = pill.title; same([none !== "", looks], [true, []], "the pointer is somewhere else");
+        document.hovered = pill;
+        bar(0); same(looks, [], "the same text");
+        bar(1); same([pill.title !== none, looks], [true, [1]], "the engine looks again, once");
+        bar(1, true); same(looks, [1], "not for the label of something else");
+        bar(2, true); same(looks, [1, 0], "the layer goes back and forth");
+        document.hovered = reload; bar(2, false); same(looks, [1, 0], "a click on a button hides its tooltip for good");
+
+        // Under an open panel the label only waits.
+        document.hovered = pill; mb.quietTips(true); bar(1);
+        same([pill.title, pill.dataset.tip !== none, looks.length], ["", true, 2], "no tooltip above a panel");
+        bar(2); mb.quietTips(false); same([pill.title, looks.length], [none, 2], "it is back");
+    "#);
+}
+
+#[test]
+fn a_panel_is_prepared_when_the_pointer_rests_on_its_button() {
+    run(r#"
+        var button = document.getElementById("downloads");
+        var asked = function () { return messages("prepareOverlay").length; };
+        function bar(panel) {
+            show(1, "https://a.example/", { activePanel: panel, downloads: { visible: true, active: 0, progress: null } });
+        }
+        bar(null);
+        fire(button, "mouseenter"); wait(20); fire(button, "mouseleave"); wait(200);
+        same(asked(), 0, "the pointer only passed");
+        fire(button, "mouseenter"); wait(60); same(asked(), 1, "it rests");
+        wait(500); same(asked(), 1, "once");
+        fire(button, "mouseleave");
+        bar("downloads"); fire(button, "mouseenter"); wait(60); same(asked(), 1, "a panel is open already");
+        bar(null); fire(ADDRESS, "mousedown"); same(asked(), 2, "suggestions are next");
     "#);
 }

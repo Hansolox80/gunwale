@@ -48,6 +48,24 @@ body {
   -webkit-user-select: none;
 }
 
+/* Draws nothing. `refreshSleepTip` in app.js scrolls it by its one spare pixel. Only as large as its
+   button and above it: under the page it would cost a second picture of the whole window. */
+#sleep-indicator {
+  position: relative;
+}
+
+#tip-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#tip-layer i {
+  display: block;
+  height: calc(100% + 1px);
+}
+
 #top {
   position: relative;
   height: var(--chrome-h);
@@ -465,6 +483,7 @@ button.pill:hover {
 }
 
 .internal-logo {
+  display: block;
   width: 100%;
   height: 100%;
 }
@@ -1708,6 +1727,7 @@ button.pill:hover {
 }
 
 .wordmark-logo {
+  flex: none;
   width: 36px;
   height: 36px;
 }
@@ -1970,11 +1990,17 @@ button.pill:hover {
   opacity: 0;
 }
 
+/* The default links: drawn by this page, without a picture to load. */
+.link .mono .mark {
+  width: 28px;
+  height: 28px;
+}
+
 /* The GitHub mark is white; flip it wherever it sits on a light surface. */
 :root[data-theme="clean-light"] .tab-icon img[src$="github.svg"],
 :root[data-polarity="light"] .tab-icon img[src$="github.svg"],
-:root[data-theme="clean-light"] #ntp:not([data-bg="image"]) .mono img[src$="github.svg"],
-:root[data-polarity="light"] #ntp:not([data-bg="image"]) .mono img[src$="github.svg"] {
+:root[data-theme="clean-light"] #ntp:not([data-bg="image"]) .mark.github,
+:root[data-polarity="light"] #ntp:not([data-bg="image"]) .mark.github {
   filter: invert(0.88);
 }
 

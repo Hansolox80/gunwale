@@ -325,6 +325,9 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
         width: f64,
+        /// The text may be completed in place (not after Backspace, a paste or while composing).
+        #[serde(default)]
+        inline: bool,
     },
     /// What is being typed in tab `id`, sent with every change; `None` when it was given up.
     SaveDraft {
@@ -346,6 +349,8 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
     },
+    /// The pointer rests on something that opens a popover: get its view ready.
+    PrepareOverlay,
     /// Reset the active tab's zoom (click on the zoom badge).
     ZoomReset,
     /// Quick Links on the New Tab page (drawn by the top bar).
@@ -562,6 +567,10 @@ pub enum IpcMessage {
         action: Shortcut,
         #[serde(default)]
         token: Option<String>,
+    },
+    /// The page of a tab that was hidden has drawn a frame (any tab, with its token).
+    PageDrawn {
+        token: String,
     },
     // --- internal pages ----------------------------------------------------
     /// Ask for the page's state (config, stats, quick links...).
@@ -854,7 +863,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
     if cap == Capability::Web {
         let given = match &msg {
             IpcMessage::Shortcut { token, .. } => token.as_deref(),
-            IpcMessage::LoginEvent { token, .. } => Some(token.as_str()),
+            IpcMessage::LoginEvent { token, .. } | IpcMessage::PageDrawn { token } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
         match (given, tab_token) {
@@ -868,6 +877,9 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
 /// The capability table.
 pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
+    if matches!(msg, M::PageDrawn { .. }) {
+        return !matches!(cap, Capability::Chrome | Capability::Overlay);
+    }
     match cap {
         Capability::Chrome => matches!(
             msg,
@@ -898,6 +910,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::NewTabShown { .. }
                 | M::SuggestSelect { .. }
                 | M::OpenPanel { .. }
+                | M::PrepareOverlay
                 | M::ZoomReset
                 | M::SaveQuickLinks { .. }
                 | M::OpenPage { .. }
@@ -1181,6 +1194,7 @@ mod tests {
             r#"{"cmd":"moveTab","id":1,"index":0}"#,
             r#"{"cmd":"suggest","text":"a","x":0,"y":0,"width":10}"#,
             r#"{"cmd":"openPanel","panel":"downloads","x":0,"y":0}"#,
+            r#"{"cmd":"prepareOverlay"}"#,
             r#"{"cmd":"openPage","page":"history"}"#,
             r#"{"cmd":"overlayReady"}"#,
             r#"{"cmd":"overlaySize","height":10}"#,
@@ -1348,6 +1362,18 @@ mod tests {
         assert_eq!(authorize(Capability::Web, ok, None), Err(Denied::BadToken));
         let missing = r#"{"cmd":"shortcut","action":"new-tab"}"#;
         assert_eq!(authorize(Capability::Web, missing, Some("secret")), Err(Denied::BadToken));
+    }
+
+    #[test]
+    fn a_page_of_a_tab_says_that_it_was_drawn_with_its_token() {
+        let msg = r#"{"cmd":"pageDrawn","token":"secret"}"#;
+        assert!(authorize(Capability::Web, msg, Some("secret")).is_ok());
+        assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
+        assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
+        assert_eq!(authorize(Capability::Web, r#"{"cmd":"pageDrawn"}"#, Some("secret")), Err(Denied::Malformed));
+        assert!(authorize(Capability::Settings, msg, None).is_ok());
+        assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
+        assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
     }
 
     #[test]

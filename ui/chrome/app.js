@@ -58,6 +58,7 @@
     spacer: $("tab-spacer"),
     toolSpacerLeft: $("tool-spacer-left"),
     toolSpacerRight: $("tool-spacer-right"),
+    tipLayer: $("tip-layer"),
   };
 
   // Popovers and the button each one hangs from.
@@ -75,6 +76,21 @@
 
   function tipOf(el) {
     return el.title || el.dataset.tip || "";
+  }
+
+  // True when the text changed.
+  function setTip(el, text) {
+    if (tipOf(el) === text) return false;
+    delete el.dataset.tip;
+    el.title = text;
+    return true;
+  }
+
+  // The engine reads a tooltip when the pointer moves, so one that is showing would keep its old
+  // text. A scroll of the empty layer over the button makes it look again. After a click it also
+  // brings the tooltip back, which is only wanted here, where the text says what the click did.
+  function refreshSleepTip() {
+    if (!tipWatch && els.sleep.matches(":hover")) els.tipLayer.scrollTop = els.tipLayer.scrollTop ? 0 : 1;
   }
 
   function hideTip(el) {
@@ -129,7 +145,6 @@
   var metricsTimer = null;
   var barKey = "";
   var resizeTimer = null;
-  var suggestTimer = null;
   var progressCleanupTimer = null;
   var winDrag = null;
   var sidebarDrag = null;
@@ -143,8 +158,15 @@
   // so the bar shows the tab's address). Rust keeps the drafts of the other tabs.
   var addressTab = null;
   var draft = null;
+  // The rest of an address the browser knows, selected after what was typed: { text, url }.
+  // `completion` is the answer for the text in the bar, `ghost` the same while the bar shows it.
+  var completion = null;
+  var ghost = null;
+  var mayComplete = false; // the last change was a typed character
+  var composing = false; // an accent or an input method is not done with the text
+  var typing = false; // a key arrived since the bar last lost the keyboard
 
-  var ICON_INTERNAL_LOGO = '<span class="internal-logo ship-mark small" aria-hidden="true"></span>';
+  var ICON_INTERNAL_LOGO = '<svg class="internal-logo" aria-hidden="true"><use href="#ship-mark-small"/></svg>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
@@ -341,7 +363,7 @@
         chip._count.hidden = !group.collapsed;
         if (group.collapsed) chip._count.textContent = String(cnt);
         var gTooltip = group.collapsed ? (gName + " (" + cnt + ")") : gName;
-        if (chip.title !== gTooltip) chip.title = gTooltip;
+        setTip(chip, gTooltip);
         var expectedChip = prev ? prev.nextSibling : els.tabs.firstChild;
         if (expectedChip !== chip) els.tabs.insertBefore(chip, expectedChip);
         prev = chip;
@@ -375,10 +397,7 @@
       // The preview card says the same and more.
       var tooltip = hasCard ? "" : title;
       if (tooltip && tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
-      if (tipOf(el) !== tooltip) {
-        delete el.dataset.tip;
-        el.title = tooltip;
-      }
+      setTip(el, tooltip);
       if (el._title.textContent !== title) el._title.textContent = title;
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
@@ -500,7 +519,7 @@
 
   function updateMaximizeLabel() {
     var label = MB.t(state && state.maximized ? "chrome.restore" : "chrome.maximize");
-    els.winMax.title = label;
+    setTip(els.winMax, label);
     els.winMax.setAttribute("aria-label", label);
   }
 
@@ -530,10 +549,7 @@
     els.reload.hidden = !showReload;
     els.reload.classList.toggle("loading", !!state.loading);
     var reloadLabel = MB.t(state.loading ? "chrome.stop" : "chrome.reload");
-    if (els.reload.title !== reloadLabel) {
-      els.reload.title = reloadLabel;
-      els.reload.setAttribute("aria-label", reloadLabel);
-    }
+    if (setTip(els.reload, reloadLabel)) els.reload.setAttribute("aria-label", reloadLabel);
     els.reload.disabled = !!state.newTab;
     els.home.hidden = !showHome;
     els.navGroup.hidden = !showBackFwd && !showReload && !showHome;
@@ -547,15 +563,14 @@
     }
     var secKey = { secure: "chrome.secure", insecure: "chrome.insecure", internal: "chrome.internal", none: "chrome.search" }[secState];
     var secTitle = MB.t(secKey || "chrome.search");
-    if (els.security.title !== secTitle) els.security.title = secTitle;
+    setTip(els.security, secTitle);
 
     // Zoom badge.
     els.zoom.hidden = state.zoom == null;
     if (state.zoom != null) {
       var zoomText = state.zoom + "%";
       if (els.zoom.textContent !== zoomText) els.zoom.textContent = zoomText;
-      var zoomTitle = MB.t("chrome.zoom", { percent: state.zoom });
-      if (els.zoom.title !== zoomTitle) els.zoom.title = zoomTitle;
+      setTip(els.zoom, MB.t("chrome.zoom", { percent: state.zoom }));
     }
 
     // Saved passwords key icon (visible only when site has saved logins).
@@ -569,10 +584,7 @@
       var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
       if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
-      if (tipOf(els.shield) !== label) {
-        els.shield.title = label;
-        els.shield.setAttribute("aria-label", label);
-      }
+      if (setTip(els.shield, label)) els.shield.setAttribute("aria-label", label);
     }
 
     // Star (always visible unless hidden by toolbar customization; subtle/disabled on non-bookmarkable pages).
@@ -581,10 +593,7 @@
     els.star.disabled = !canBookmark;
     els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
     var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
-    if (tipOf(els.star) !== starLabel) {
-      els.star.title = starLabel;
-      els.star.setAttribute("aria-label", starLabel);
-    }
+    if (setTip(els.star, starLabel)) els.star.setAttribute("aria-label", starLabel);
 
     // Downloads.
     var dl = state.downloads || { visible: false, active: 0, progress: null };
@@ -602,18 +611,14 @@
       els.ring.style.strokeDashoffset = ringOffset;
     }
     var dlLabel = dl.active > 0 ? MB.plural("chrome.downloadsActive", dl.active) : MB.t("chrome.downloads");
-    if (tipOf(els.downloads) !== dlLabel) {
-      els.downloads.title = dlLabel;
-      els.downloads.setAttribute("aria-label", dlLabel);
-    }
+    if (setTip(els.downloads, dlLabel)) els.downloads.setAttribute("aria-label", dlLabel);
 
     var showIndicator = showSleepBtn && !!state.memorySaver;
     els.sleep.hidden = !showIndicator;
     els.sleep.classList.toggle("empty", state.sleepingCount === 0);
     var sleepText = String(state.sleepingCount);
     if (els.sleepCount.textContent !== sleepText) els.sleepCount.textContent = sleepText;
-    var sleepTitle = MB.plural("chrome.sleepingTabs", state.sleepingCount);
-    if (els.sleep.title !== sleepTitle) els.sleep.title = sleepTitle;
+    if (setTip(els.sleep, MB.plural("chrome.sleepingTabs", state.sleepingCount))) refreshSleepTip();
 
     // Private badge, split view controls & energy saver indicator.
     els.privateBadge.hidden = !state.isPrivate;
@@ -1439,7 +1444,6 @@
 
   function openPanel(name, el) {
     if (!el || el.hidden || el.disabled) return;
-    clearTimeout(suggestTimer);
     clearTimeout(blurTimer);
     suggestions = [];
     selected = -1;
@@ -1448,7 +1452,19 @@
     if (r.width === 0) r = els.settings.getBoundingClientRect();
     MB.send({ cmd: "openPanel", panel: name, x: r.right, y: r.bottom });
   }
+  // The view that shows the panels exists only while it is used, and a new one takes a moment.
+  // A pointer that rests on a button is about to click: the moment passes meanwhile.
+  var PREPARE_AFTER = 40;
+  function prepareOverlay() {
+    if (!lastActivePanel) MB.send({ cmd: "prepareOverlay" });
+  }
+  function prepareOnHover(el) {
+    var timer = 0;
+    el.addEventListener("mouseenter", function () { timer = setTimeout(prepareOverlay, PREPARE_AFTER); });
+    el.addEventListener("mouseleave", function () { clearTimeout(timer); });
+  }
   function bindPopoverButton(btn, panelName) {
+    prepareOnHover(btn);
     btn.addEventListener("mousedown", function (e) {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -1466,11 +1482,11 @@
   // ------------------------------------------------------------------
 
   // Nobody searches history for this much text: the list just closes.
-  var SUGGEST_LIMIT = 1024;
+  var SUGGEST_LIMIT = 512;
 
   // The bar keeps its focused element while a page or another window has the keyboard.
   function hasKeyboard() {
-    return document.hasFocus() && document.activeElement === els.address;
+    return document.activeElement === els.address && (typing || document.hasFocus());
   }
 
   // Sent with every change, so nothing is lost when the tab closes right after the last key.
@@ -1486,14 +1502,14 @@
     if (!state) return;
     if (state.activeId !== addressTab) {
       addressTab = state.activeId;
-      clearTimeout(suggestTimer);
       suggestions = [];
       selected = -1;
+      completion = ghost = null;
       draft = typeof state.omniboxDraft === "string" ? state.omniboxDraft : null;
       // The page of the tab gets the keyboard, but the news arrives a few frames later.
       if (!state.newTab) els.address.blur();
-    } else if (selected > 0) {
-      return; // the arrow keys show a suggestion
+    } else if (selected > 0 || (ghost && hasKeyboard())) {
+      return; // the arrow keys show a suggestion, or the bar a completed address
     }
     var text = draft !== null ? draft : addressText(state.url, hasKeyboard());
     if (els.address.value === text) return;
@@ -1506,45 +1522,94 @@
   function requestSuggestions() {
     var text = els.address.value;
     if (text.length > SUGGEST_LIMIT) text = "";
+    if (!text.trim() && !listAsked) return; // nothing to close
     listAsked = !!text.trim();
     var r = els.omnibox.getBoundingClientRect();
-    MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width });
+    MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width, inline: mayComplete });
   }
 
-  function onAddressInput() {
-    clearTimeout(suggestTimer);
+  // Letters are compared without case, except in the path of an address.
+  function continues(full, typed) {
+    var start = full.slice(0, typed.length);
+    return full.length > typed.length &&
+      (start === typed || (start.toLowerCase() === typed.toLowerCase() && !/[^:/]\//.test(typed)));
+  }
+
+  // Show the completed address, its new part selected: the next key replaces it.
+  function showGhost() {
+    var typed = draft || "";
+    ghost = null;
+    if (!completion || !mayComplete || composing || !continues(completion.text, typed)) return;
+    if (els.address.value !== typed || els.address.selectionStart !== typed.length) return;
+    ghost = { text: typed + completion.text.slice(typed.length), url: completion.url };
+    els.address.value = ghost.text;
+    els.address.setSelectionRange(typed.length, ghost.text.length);
+  }
+
+  // Back to exactly what was typed.
+  function showTyped() {
+    ghost = null;
+    els.address.value = draft || "";
+    if (hasKeyboard()) els.address.setSelectionRange(els.address.value.length, els.address.value.length);
+  }
+
+  function dropGhost() {
+    if (ghost) showTyped();
+  }
+
+  // The completed address becomes what was typed.
+  function acceptGhost() {
+    if (!ghost) return false;
+    ghost = completion = null;
+    mayComplete = false;
     setDraft(els.address.value);
-    if (!els.address.value.trim()) {
-      requestSuggestions();
-      return;
-    }
-    suggestTimer = setTimeout(requestSuggestions, 60);
+    return true;
+  }
+
+  function onAddressInput(e) {
+    // Only typing is completed: not what Backspace, Delete, Undo or a paste leaves.
+    typing = true;
+    mayComplete = !composing && (!e || /^insert(Text|CompositionText|FromComposition)$/.test(e.inputType));
+    ghost = null;
+    setDraft(els.address.value);
+    // The answer for "gi" also continues "git": no flicker until the next one is here.
+    if (completion && !continues(completion.text, els.address.value)) completion = null;
+    showGhost();
+    requestSuggestions();
   }
 
   function closeSuggestions() {
-    clearTimeout(suggestTimer);
     // Asking for nothing closes the list, also one that is still on its way.
-    if (listAsked) MB.send({ cmd: "suggest", text: "", x: 0, y: 0, width: 0 });
+    if (listAsked) MB.send({ cmd: "suggest", text: "", x: 0, y: 0, width: 0, inline: false });
     listAsked = false;
     suggestions = [];
     selected = -1;
+    completion = null;
+    dropGhost();
   }
 
   function moveSelection(delta) {
     if (!suggestions.length) return false;
     selected = (selected + delta + suggestions.length) % suggestions.length;
-    els.address.value = selected <= 0 ? draft || "" : suggestions[selected].url;
+    ghost = null;
+    if (selected > 0) {
+      els.address.value = suggestions[selected].url;
+    } else {
+      showTyped();
+      showGhost();
+    }
     MB.send({ cmd: "suggestSelect", index: selected });
     return true;
   }
 
   els.omnibox.addEventListener("submit", function (e) {
     e.preventDefault();
-    clearTimeout(suggestTimer);
     var input = els.address.value.trim();
     if (selected > 0 && suggestions[selected]) input = suggestions[selected].url;
+    else if (ghost) input = ghost.url;
     suggestions = [];
     selected = -1;
+    completion = ghost = null;
     if (!input) return;
     setDraft(null);
     MB.send({ cmd: "navigate", input: input });
@@ -1552,6 +1617,19 @@
   });
 
   els.address.addEventListener("input", onAddressInput);
+
+  els.address.addEventListener("compositionstart", function () { composing = true; });
+  els.address.addEventListener("compositionend", function () {
+    composing = false;
+    // Engines disagree on whether the last `input` comes before or after this.
+    if (els.address.value) onAddressInput(null);
+  });
+
+  // A click puts the caret in the completed address: from there on it is text like any other.
+  els.address.addEventListener("mousedown", function () {
+    acceptGhost();
+    prepareOverlay(); // the list of suggestions comes with the first letter
+  });
 
   els.address.addEventListener("focus", function () {
     clearTimeout(blurTimer);
@@ -1566,11 +1644,18 @@
       if (moveSelection(1)) e.preventDefault();
     } else if (e.key === "ArrowUp") {
       if (moveSelection(-1)) e.preventDefault();
+    } else if (ghost && /^(Arrow(Left|Right)|Home|End)$/.test(e.key) && !composing) {
+      var forward = (e.key === "ArrowRight" || e.key === "End") && !e.shiftKey;
+      acceptGhost();
+      if (!forward) return; // the caret goes where the key says
+      e.preventDefault();
+      els.address.setSelectionRange(els.address.value.length, els.address.value.length);
+      requestSuggestions();
     } else if (e.key === "Escape") {
       e.preventDefault();
-      clearTimeout(suggestTimer);
-      if (suggestions.length) {
-        els.address.value = draft || "";
+      if (suggestions.length || ghost) {
+        showTyped();
+        mayComplete = false;
         closeSuggestions();
         return;
       }
@@ -1584,7 +1669,7 @@
 
   els.address.addEventListener("blur", function () {
     // A click on a suggestion moves focus to the list first; give it time.
-    clearTimeout(suggestTimer);
+    typing = false;
     clearTimeout(blurTimer);
     blurTimer = setTimeout(function () {
       if (hasKeyboard()) return;
@@ -1705,18 +1790,29 @@
       syncAddress();
     },
     blurAddress: function () {
-      clearTimeout(suggestTimer);
       suggestions = [];
       selected = -1;
+      completion = null;
+      dropGhost();
       els.address.blur();
     },
-    setSuggestions: function (items) {
+    // The answer for the text `asked`. `found` is the address to complete in the bar, if any: { text, url }.
+    setSuggestions: function (items, found, asked) {
       if (!hasKeyboard()) {
         closeSuggestions();
         return;
       }
+      if (asked !== undefined && asked !== draft) return; // the next answer is on its way
+      if (selected > 0) showTyped();
       suggestions = Array.isArray(items) ? items : [];
       selected = suggestions.length ? 0 : -1;
+      completion = found && mayComplete ? found : null;
+      if (ghost && completion && completion.text === ghost.text) {
+        ghost.url = completion.url;
+        return;
+      }
+      dropGhost();
+      showGhost();
     },
     suggestionsClosed: function () {
       if (selected > 0) setDraft(els.address.value); // what the bar shows is what Enter opens

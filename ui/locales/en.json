@@ -1011,6 +1011,8 @@
     "certBody": "The security certificate for {host} is invalid, expired or belongs to another site. Someone could be reading or changing what you send.",
     "connTitle": "The connection was interrupted",
     "connBody": "{host} refused or closed the connection before the page finished loading.",
+    "blockedTitle": "This address can’t be opened",
+    "blockedBody": "{host} uses an address or port that browsers block for security.",
     "adRedirectTitle": "Ad or tracking link blocked",
     "adRedirectBody": "This link goes through {host}, an ad or tracking address that was blocked or didn’t respond.",
     "goToCleanTarget": "Go straight there",
@@ -1190,6 +1192,11 @@
     "private": "Open a private window",
     "version": "Show the version",
     "help": "Show this help"
+  },
+  "fileChooser": {
+    "folder": "Select folder",
+    "accepted": "Accepted files",
+    "all": "All files"
   },
   "permissions": {
     "location": "{site} wants to know your location",

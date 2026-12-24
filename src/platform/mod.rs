@@ -19,17 +19,22 @@
 //! * [`release_freed_memory`] — what this process freed goes back to the system.
 //! * [`is_profile_busy`] — the engine of a copy that just closed still has the profile.
 //! * [`on_quit_signal`] — the system asks the program to end.
+//! * [`engine_ended`] — the last window closed: whether the engine is gone too, so that a removed
+//!   private folder stays gone.
 //! * [`system_power`] and [`PowerWatch`] — battery and charger, and when they change.
 //! * [`system_prefers_dark`] — OS dark/light theme preference.
 //! * [`pick_folder`] / [`pick_save_file`] — native folder and save-file dialogs.
+//! * [`attach_file_inputs`] — the dialog of `<input type="file">`, where the engine's needs help.
 //! * [`keyring`] — the system keyring that holds the vault key (Linux only:
 //!   Windows seals the key file with DPAPI, macOS keeps a private file).
 //! * [`tab_memory_mb`] — optional on-demand per-tab renderer memory hook.
 //! * [`set_default_background`] — override an engine view's canvas colour.
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
+//! * [`share_engine`] — a new view uses the engine object of the top bar instead of its own.
 //! * [`show_context_menu`] — pops up a native menu at a window position.
 //! * [`allow_tooltip`] — no tooltip over an open popover.
+//! * [`stop_loading`] — end the load of a view, whatever it got so far.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
@@ -55,6 +60,7 @@ use crate::adblock::{NativeFilter, ResourceType};
 mod instance;
 pub use instance::*;
 
+pub mod elevation;
 pub mod update;
 
 #[cfg(target_os = "linux")]
@@ -62,13 +68,23 @@ mod keyring;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod linux_chooser;
+#[cfg(target_os = "linux")]
 mod linux_copy;
+#[cfg(target_os = "linux")]
+mod linux_egl;
+#[cfg(target_os = "linux")]
+mod linux_engine_end;
 #[cfg(target_os = "linux")]
 pub use keyring::keyring;
 #[cfg(target_os = "linux")]
 pub use linux::*;
 #[cfg(target_os = "linux")]
+pub use linux_chooser::attach_file_inputs;
+#[cfg(target_os = "linux")]
 pub use linux_copy::{clear_copied_text, close_page_menu, copy_image, copy_text};
+#[cfg(target_os = "linux")]
+pub use linux_engine_end::engine_ended;
 
 #[cfg(target_os = "windows")]
 mod windows;
@@ -78,10 +94,16 @@ pub use windows::*;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod macos_loads;
+#[cfg(target_os = "macos")]
 pub use macos::*;
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
+
+/// The engine (WebView2) or `wry` (macOS) does all of it.
+#[cfg(not(target_os = "linux"))]
+pub fn attach_file_inputs(_view: &wry::WebView, _text: Rc<dyn Fn(&str) -> String>) {}
 
 /// Options that affect how a web view is created.
 #[derive(Debug, Clone, Copy)]
@@ -164,6 +186,9 @@ pub enum TabSignal {
     CloseRequested,
     /// The engine changed the zoom by itself (WebView2's Ctrl+Scroll / keys).
     ZoomChanged(f64),
+    /// The engine asks for a page, or still waits for it after the end of the one before. The page
+    /// on screen stays until the answer comes. (WKWebView does not tell.)
+    LoadStarted(LoadId),
     /// A page was still loading when another navigation replaced it. The next
     /// "finished" event is about that page, although it carries the new address.
     LoadReplaced,
@@ -193,8 +218,11 @@ pub enum TabSignal {
     },
 }
 
-/// `(url, page_url, type) -> block?` (also counts blocked requests).
-pub type BlockFn = Rc<dyn Fn(&str, &str, ResourceType) -> bool>;
+/// `(url, page_url, type) -> block?` (also counts blocked requests). `None`: the rules are still
+/// being read, ask again with [`WaitFn`].
+pub type BlockFn = Rc<dyn Fn(&str, &str, ResourceType) -> Option<bool>>;
+/// Runs the callback on the UI thread once the blocker's rules are in memory.
+pub type WaitFn = Rc<dyn Fn(Box<dyn FnOnce()>)>;
 /// `(url, suggested file name)` -> session id and destination, or `None` to cancel.
 pub type DownloadStartFn = Rc<dyn Fn(&str, &str) -> Option<(u64, PathBuf)>>;
 /// `(url, explicit destination path)` -> session id.
@@ -213,6 +241,7 @@ pub struct TabHooks {
     pub loads: LoadSeq,
     /// Should this request be blocked? `(url, page_url, type)`. Counts it.
     pub block: BlockFn,
+    pub when_rules_ready: WaitFn,
     /// Should the content filter be active on this page URL?
     pub filter_active: Rc<dyn Fn(&str) -> bool>,
     /// Current live privacy request/permission policy.

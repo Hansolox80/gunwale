@@ -5,6 +5,7 @@
  * by `build.rs` and embedded in the browser.
  */
 #include <webkit2/webkit-web-extension.h>
+#include <webkitdom/webkitdom.h>
 
 /* Same values as in `linux.rs`. */
 enum { SEND_GPC = 1, SEND_DNT = 2, STRICT_REFERRER = 4 };
@@ -77,6 +78,35 @@ static gboolean on_context_menu(WebKitWebPage *page, WebKitContextMenu *menu, We
     return FALSE;
 }
 
+/* WebKit doesn't say in its request for files that the page wants a folder: tell the browser before
+ * every click, whose own handlers run later. The listener is of WebKit's DOM and not a script, so
+ * the page can't see or change it, and a frame costs no script world (200 KB). It misses inputs
+ * outside the document or in a shadow tree: their clicks don't get here, or without the input. */
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+static void on_click(WebKitDOMEventTarget *window, WebKitDOMEvent *event, WebKitWebPage *page) {
+    g_autoptr(GObject) target = G_OBJECT(webkit_dom_event_get_target(event));
+    gboolean folder = WEBKIT_DOM_IS_HTML_INPUT_ELEMENT(target)
+        && webkit_dom_element_matches(WEBKIT_DOM_ELEMENT(target), "[type=file i][webkitdirectory]", NULL);
+    webkit_web_page_send_message_to_view(
+        page, webkit_user_message_new("folder-input", g_variant_new_boolean(folder)), NULL, NULL, NULL);
+}
+
+/* A new document in a frame, before its scripts run. */
+static void on_window(WebKitScriptWorld *world, WebKitWebPage *page, WebKitFrame *frame, gpointer data) {
+    g_autoptr(JSCContext) context = webkit_frame_get_js_context(frame);
+    g_autoptr(JSCValue) value = jsc_context_get_value(context, "document");
+    WebKitDOMNode *document = webkit_dom_node_for_js_value(value);
+    if (!WEBKIT_DOM_IS_DOCUMENT(document))
+        return;
+    WebKitDOMDOMWindow *window = webkit_dom_document_get_default_view(WEBKIT_DOM_DOCUMENT(document));
+    if (!window)
+        return;
+    webkit_dom_event_target_add_event_listener(WEBKIT_DOM_EVENT_TARGET(window), "click", G_CALLBACK(on_click), TRUE, page);
+    /* The listener lives as long as this reference, and WebKit lets go of the document in time. */
+    g_object_set_data_full(G_OBJECT(document), "window", window, g_object_unref);
+}
+G_GNUC_END_IGNORE_DEPRECATIONS
+
 static void on_page_created(WebKitWebExtension *extension, WebKitWebPage *page, gpointer data) {
     g_signal_connect(page, "context-menu", G_CALLBACK(on_context_menu), NULL);
     g_signal_connect(page, "send-request", G_CALLBACK(on_send_request), NULL);
@@ -93,5 +123,6 @@ G_MODULE_EXPORT void webkit_web_extension_initialize_with_user_data(WebKitWebExt
     if (flags && g_variant_is_of_type(flags, G_VARIANT_TYPE_UINT32))
         policy = g_variant_get_uint32(flags);
     g_signal_connect(extension, "page-created", G_CALLBACK(on_page_created), NULL);
+    g_signal_connect(webkit_script_world_get_default(), "window-object-cleared", G_CALLBACK(on_window), NULL);
     g_signal_connect(extension, "user-message-received", G_CALLBACK(on_message), NULL);
 }

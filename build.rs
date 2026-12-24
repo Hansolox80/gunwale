@@ -11,7 +11,7 @@ fn main() {
 
     asset_minify::build_all();
     suffix_table::build();
-    web_extension::build();
+    web_process_libraries::build();
 
     #[cfg(windows)]
     windows_rc::embed_resources();
@@ -22,17 +22,19 @@ mod minify;
 #[path = "build/suffix_hash.rs"]
 mod suffix_hash;
 
-/// The library WebKitGTK loads into its web processes (Linux only). Compiled with the C
+/// The libraries that go into the web processes of WebKitGTK (Linux only). Compiled with the C
 /// compiler that Rust already links with; WebKit's headers come with its development package.
-mod web_extension {
+mod web_process_libraries {
     use std::env;
     use std::path::Path;
     use std::process::Command;
 
-    const SOURCE: &str = "src/platform/linux_extension.c";
+    const EXTENSION: &str = "src/platform/linux_extension.c";
+    const EGL: &str = "src/platform/linux_egl.c";
 
     pub fn build() {
-        println!("cargo:rerun-if-changed={SOURCE}");
+        println!("cargo:rerun-if-changed={EXTENSION}");
+        println!("cargo:rerun-if-changed={EGL}");
         println!("cargo:rerun-if-env-changed=CC");
         if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
             return;
@@ -42,17 +44,31 @@ mod web_extension {
             .output()
             .unwrap_or_else(|e| panic!("could not run pkg-config: {e}"));
         assert!(flags.status.success(), "{}", String::from_utf8_lossy(&flags.stderr));
-        let out = Path::new(&env::var("OUT_DIR").unwrap_or_default()).join("web_extension.so");
+        compile(EXTENSION, "web_extension.so", &String::from_utf8_lossy(&flags.stdout));
+
+        // Needs no development package. The file says why only these; an empty library is never used.
+        if matches!(env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64" | "aarch64")) {
+            compile(EGL, "egl.so", "-ldl -lpthread");
+        } else {
+            std::fs::write(out("egl.so"), "").expect("the output folder is writable");
+        }
+    }
+
+    fn out(name: &str) -> std::path::PathBuf {
+        Path::new(&env::var("OUT_DIR").unwrap_or_default()).join(name)
+    }
+
+    fn compile(source: &str, library: &str, flags: &str) {
         let compiler = env::var("CC").unwrap_or_else(|_| "cc".into());
         let mut words = compiler.split_whitespace();
         let status = Command::new(words.next().unwrap_or("cc"))
             .args(words)
-            .args(["-shared", "-fPIC", "-Os", "-s", "-Wall", SOURCE, "-o"])
-            .arg(&out)
-            .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+            .args(["-shared", "-fPIC", "-Os", "-s", "-Wall", source, "-o"])
+            .arg(out(library))
+            .args(flags.split_whitespace())
             .status()
             .unwrap_or_else(|e| panic!("could not run {compiler}: {e}"));
-        assert!(status.success(), "could not compile {SOURCE}");
+        assert!(status.success(), "could not compile {source}");
     }
 }
 
@@ -186,11 +202,42 @@ mod asset_minify {
         let src_path = manifest.join(rel);
         let raw = fs::read_to_string(&src_path)
             .unwrap_or_else(|e| panic!("failed to read asset {}: {e}", src_path.display()));
-        let minified = minifier(&raw);
+        let minified = minifier(&draw_marks(manifest, raw));
         let mut packed = u32::try_from(minified.len()).expect("UI files are small").to_le_bytes().to_vec();
         packed.extend(miniz_oxide::deflate::compress_to_vec(minified.as_bytes(), 10));
         write(&min_root.join(rel), minified.as_bytes());
         write(&min_root.join(format!("{rel}.z")), &packed);
+    }
+
+    /// Pictures that the top bar draws itself. The engine opens a hidden page for each SVG file
+    /// that an `<img>` or a CSS mask loads, about 0.5 MB each for as long as it is shown.
+    const MARKS: &[(&str, &str)] = &[
+        ("ship-mark", "assets/icons/ship-mark.svg"),
+        ("ship-mark-small", "assets/icons/ship-mark-small.svg"),
+        ("ql-wikipedia", "assets/icons/quicklinks/wikipedia.svg"),
+        ("ql-github", "assets/icons/quicklinks/github.svg"),
+        ("ql-youtube", "assets/icons/quicklinks/youtube.svg"),
+        ("ql-hackernews", "assets/icons/quicklinks/hackernews.svg"),
+    ];
+
+    /// Put the files of [`MARKS`] in place of the comment `<!-- marks -->`, as symbols for `<use>`.
+    fn draw_marks(manifest: &Path, page: String) -> String {
+        const PLACE: &str = "<!-- marks -->";
+        if !page.contains(PLACE) {
+            return page;
+        }
+        let symbols: String = MARKS
+            .iter()
+            .map(|(id, rel)| {
+                println!("cargo:rerun-if-changed={rel}");
+                let svg = fs::read_to_string(manifest.join(rel)).unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+                let svg = svg.trim().strip_prefix("<svg xmlns=\"http://www.w3.org/2000/svg\"").and_then(|s| s.strip_suffix("</svg>"));
+                let body = svg.unwrap_or_else(|| panic!("{rel} is not a plain SVG file"));
+                // The ship takes the colour of the text around it.
+                format!("<symbol id=\"{id}\"{}</symbol>", body.replace("#eef1f6", "currentColor"))
+            })
+            .collect();
+        page.replace(PLACE, &symbols)
     }
 
     fn write(dst_path: &Path, bytes: &[u8]) {
