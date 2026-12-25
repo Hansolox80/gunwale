@@ -2492,6 +2492,7 @@
     if (mounted[id]) return;
     var section = $(id);
     var template = section.querySelector("template");
+    entriesOf(id);
     template.replaceWith(template.content);
     expand(section);
     mounted[id] = SECTIONS[id]();
@@ -2526,6 +2527,117 @@
     if (mounted[id].show) mounted[id].show();
   }
 
+  // ------------------------------------------------------------------
+  // Search: reads the shorthand of each section, so none has to be mounted
+  // ------------------------------------------------------------------
+
+  var entries = {}; // section id -> [{ key, keys }]: a title and the texts that also match
+  var query = $("settings-query");
+  var results = $("settings-results");
+  var noResults = $("settings-no-results");
+
+  function entriesOf(id) {
+    if (entries[id]) return entries[id];
+    var root = $(id).querySelector("template").content;
+    var list = [];
+    root.querySelectorAll("[data-title], [data-label], h3[data-i18n]").forEach(function (node) {
+      var data = node.dataset;
+      var key = data.label || data.title || data.i18n;
+      if (key.indexOf(".") === -1) return;
+      var keys = [data.hint, data.note];
+      if (data.options) eachOption(data.options, function (value, option) { keys.push(option); });
+      var group = data.label && node.closest("[data-title]");
+      if (group) keys.push(group.dataset.title);
+      list.push({ key: key, keys: keys.filter(function (k) { return k && k.indexOf(".") !== -1; }) });
+    });
+    return (entries[id] = list);
+  }
+
+  // "Économie" is found with "economie".
+  function plain(text) {
+    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function findSettings(text) {
+    var words = plain(text).split(/\s+/).filter(Boolean);
+    var found = [];
+    document.querySelectorAll("#settings-nav a").forEach(function (a) {
+      var id = a.hash.slice(1);
+      var section = a.textContent.trim();
+      var seen = {};
+      function add(entry, title, rest) {
+        var name = plain(title);
+        var own = name + " " + plain(rest);
+        var all = own + " " + plain(section);
+        if (seen[title] || !words.every(function (w) { return all.indexOf(w) !== -1; })) return;
+        // The name of the section narrows a search, but alone it finds only the section.
+        if (!words.some(function (w) { return own.indexOf(w) !== -1; })) return;
+        seen[title] = true;
+        var inName = words.every(function (w) { return name.indexOf(w) !== -1; });
+        found.push({ id: id, key: entry, title: title, section: section, rank: inName ? (name.indexOf(words[0]) === 0 ? 0 : 1) : 2 });
+      }
+      add(null, section, "");
+      entriesOf(id).forEach(function (entry) {
+        add(entry.key, MB.t(entry.key), entry.keys.map(function (k) { return MB.t(k); }).join(" "));
+      });
+    });
+    return found.sort(function (a, b) { return a.rank - b.rank; }).slice(0, 20);
+  }
+
+  function goToSetting(found) {
+    if (location.hash !== "#" + found.id) location.hash = found.id;
+    showSection();
+    var node = found.key && $(found.id).querySelector('[data-i18n="' + found.key + '"]');
+    if (!node) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    var row = node.closest(".setting, .choice, .group-head") || node;
+    row.scrollIntoView({ block: "center" });
+    row.classList.add("setting-found");
+    setTimeout(function () { row.classList.remove("setting-found"); }, 1600);
+  }
+
+  function renderSearch() {
+    var searching = !!query.value.trim();
+    var found = searching ? findSettings(query.value) : [];
+    results.textContent = "";
+    found.forEach(function (item) {
+      var b = button("settings-result", item.title, function () { goToSetting(item); });
+      if (item.key) b.appendChild(el("span", "", item.section));
+      results.appendChild(b);
+    });
+    $("settings-nav").hidden = searching;
+    results.hidden = !found.length;
+    noResults.hidden = !searching || !!found.length;
+    setText(noResults, noResults.hidden ? "" : MB.t("settings.search.empty"));
+  }
+
+  function clearSearch() {
+    query.value = "";
+    renderSearch();
+    query.focus();
+  }
+
+  query.addEventListener("input", renderSearch);
+  query.addEventListener("keydown", function (e) {
+    if (e.isComposing) return;
+    var first = results.querySelector("button");
+    if (e.key === "Escape" && query.value) clearSearch();
+    else if (e.key === "Enter" && first) first.click();
+    else if (e.key === "ArrowDown" && first) first.focus();
+    else return;
+    e.preventDefault();
+  });
+  results.addEventListener("keydown", function (e) {
+    var at = document.activeElement;
+    if (e.key === "Escape") clearSearch();
+    else if (e.key === "ArrowDown") (at.nextElementSibling || at).focus();
+    else if (e.key === "ArrowUp") (at.previousElementSibling || query).focus();
+    else return;
+    e.preventDefault();
+  });
+
   // Entrances play once: drop the class so later style changes can't replay it.
   document.addEventListener("animationend", function (e) {
     e.target.classList.remove("mb-section-enter", "mb-fade-enter", "mb-modal-enter");
@@ -2539,6 +2651,7 @@
   window.mbOnLocaleChange = function () {
     document.title = MB.t("settings.title");
     renderSection(activeSection);
+    renderSearch();
   };
 
   handlers.locale = function (msg) {

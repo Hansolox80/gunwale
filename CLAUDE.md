@@ -53,7 +53,7 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,114 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`; unpacked on first use), live locale metadata, 100% key-parity tests (1,116 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
@@ -76,7 +76,7 @@ assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick L
 packaging/         Windows NSIS (`/REMOVE_DATA=1|0`) + portable zip, Linux .desktop/.deb/AppImage, macOS .app/.dmg
 .github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds)
 ui/
-  locales/         en.json + pt-BR.json (100% key parity)
+  locales/         en.json + pt-BR.json + fr.json (100% key parity)
   shared/          tokens.css (10 themes + custom + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, shortcuts.js
   chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), redesigned Tab Groups with drag-and-drop, Split View, window controls (`− □ ×`), clean NTP + hover-reveal drawer
   overlay/         shared child view for popovers (368px Downloads popover w/ search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
@@ -132,8 +132,8 @@ ui/
 - **Branding:** never write the product name or the scheme literally. Use
   `branding::*` in Rust, `{app}` in locale files and `MB.meta` in JS. Tests in
   `protocol.rs` and `i18n.rs` fail if the name leaks into UI files.
-- **Language:** the UI supports `en` and `pt-BR` via `ui/locales/en.json` and
-  `ui/locales/pt-BR.json` (100% key parity verified by `cargo test`), with live
+- **Language:** the UI supports `en`, `pt-BR` and `fr` via `ui/locales/en.json`,
+  `ui/locales/pt-BR.json` and `ui/locales/fr.json` (100% key parity verified by `cargo test`), with live
   switching via `MB.setLocale()` without restarting. Never hard-code
   user-visible text in HTML/JS/Rust; add a key to all locales instead.
 - **Tone:** clear, familiar browser terms (Hardware Acceleration, Memory Saver,

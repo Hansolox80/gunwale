@@ -125,6 +125,10 @@
   "settings": {
     "title": "Settings",
     "saved": "Saved",
+    "search": {
+      "placeholder": "Search settings",
+      "empty": "No settings match your search."
+    },
     "nav": {
       "appearance": "Appearance",
       "toolbarTabs": "Toolbar & tabs",

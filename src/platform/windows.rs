@@ -146,7 +146,9 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 ///   and no spare renderer kept warm,
 /// * no background networking, crash reporting, domain reliability, sync,
 ///   component updates, default apps/extensions, or `<a ping>`,
-/// * no reload of an error page 1 s later: ours takes its place.
+/// * no reload of an error page 1 s later: ours takes its place,
+/// * no video in a hardware overlay: the screen draws those on its own, so a recording
+///   or a shared screen shows a black box. The graphics card still decodes the video.
 const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
@@ -154,7 +156,7 @@ InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention \
 --disable-background-networking --disable-component-update --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
 --disable-client-side-phishing-detection --no-first-run --disable-default-apps --disable-extensions \
---disable-speech-api --disable-auto-reload";
+--disable-speech-api --disable-auto-reload --disable-direct-composition-video-overlays";
 
 pub struct WebViewHost;
 
@@ -2526,6 +2528,13 @@ fn classify_blocked_as_tracker(uri: &str, kind: ResourceType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn videos_can_be_captured_with_hardware_acceleration_on() {
+        assert!(DEFAULT_BROWSER_ARGS.contains("--disable-direct-composition-video-overlays"));
+        assert!(!DEFAULT_BROWSER_ARGS.contains("--disable-accelerated-video-decode"));
+        assert!(!DEFAULT_BROWSER_ARGS.contains("--disable-gpu"));
+    }
 
     #[test]
     fn f6_maps_to_focus_address_bar_without_modifiers() {

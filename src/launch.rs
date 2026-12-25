@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn help_is_translated() {
-        for lang in ["en", "pt-BR"] {
+        for lang in ["en", "pt-BR", "fr"] {
             let help = help_text(lang);
             assert!(help.starts_with(&version_text()) && help.contains("--private"), "{help}");
             assert!(!help.contains("cli.") && !help.contains('{'), "{help}");

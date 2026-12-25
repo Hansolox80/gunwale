@@ -129,3 +129,13 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.5-windows-x64-setup.exe
 - **O painel de Downloads volta a funcionar:** na 1.0-b4 ele podia ficar parado em `0 B`, e o X de um item não fazia nada.
 - **Todas as regras do bloqueador no Linux:** conjuntos com mais de 150 mil regras são divididos em várias listas, com a mesma memória.
 -->
+
+<!-- fr
+**Gunwale 1.0-b5** répond plus vite : onglets, panneaux et téléchargements ne vous font plus attendre, et la barre d'adresse complète les sites que vous visitez. Il répare aussi le panneau Téléchargements qui se figeait dans la 1.0-b4 et utilise toutes les règles du bloqueur sous Linux.
+
+- **Changement d'onglet sous Windows :** la page que vous quittez reste affichée jusqu'à ce que la suivante soit dessinée, sans l'attente ni le flash noir de la 1.0-b4.
+- **Les adresses se complètent seules :** tapez les premières lettres d'un site que vous visitez, puis Entrée. Seuls l'historique et les favoris de votre ordinateur sont utilisés.
+- **Les téléchargements démarrent plus tôt :** la première réponse du serveur apporte déjà le fichier, au lieu de trois requêtes avant le premier octet.
+- **Le panneau Téléchargements refonctionne :** dans la 1.0-b4, il pouvait rester à `0 B`, et le X d'une ligne ne faisait rien.
+- **Toutes les règles du bloqueur sous Linux :** les ensembles de plus de 150 000 règles sont répartis en plusieurs listes, avec la même mémoire.
+-->

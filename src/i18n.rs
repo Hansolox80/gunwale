@@ -21,6 +21,7 @@ use crate::protocol::InternalPage;
 pub const LOCALES: &[(&str, &str, Packed)] = &[
     ("en", "English", packed!("ui/locales/en.json")),
     ("pt-BR", "Português (Brasil)", packed!("ui/locales/pt-BR.json")),
+    ("fr", "Français", packed!("ui/locales/fr.json")),
 ];
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -268,6 +269,24 @@ mod tests {
         let extra_in_pt: Vec<_> = pt_keys.difference(&en_keys).collect();
         assert!(missing_in_pt.is_empty(), "keys missing in pt-BR.json: {missing_in_pt:?}");
         assert!(extra_in_pt.is_empty(), "extra keys in pt-BR.json: {extra_in_pt:?}");
+    }
+
+    #[test]
+    fn fr_has_the_keys_and_placeholders_of_en() {
+        fn placeholders(text: &str) -> Vec<&str> {
+            let mut found: Vec<_> =
+                text.split('{').skip(1).filter_map(|part| part.split_once('}').map(|(name, _)| name)).collect();
+            found.sort_unstable();
+            found
+        }
+        let (mut en_keys, mut fr_keys) = (BTreeSet::new(), BTreeSet::new());
+        collect_keys(locale("en"), "", &mut en_keys);
+        collect_keys(locale("fr"), "", &mut fr_keys);
+        assert_eq!(en_keys, fr_keys);
+        for key in &en_keys {
+            assert_eq!(placeholders(&t("en", key)), placeholders(&t("fr", key)), "{key}");
+        }
+        assert_eq!(language_name("FR"), "Français");
     }
 
     #[test]

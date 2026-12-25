@@ -175,6 +175,7 @@ mod asset_minify {
     const JSON_FILES: &[&str] = &[
         "ui/locales/en.json",
         "ui/locales/pt-BR.json",
+        "ui/locales/fr.json",
     ];
 
     pub fn build_all() {

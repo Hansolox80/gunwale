@@ -153,6 +153,7 @@
     return [
       { code: "en", name: "English" },
       { code: "pt-BR", name: "Português (Brasil)" },
+      { code: "fr", name: "Français" },
     ];
   }
 
@@ -191,6 +192,13 @@
       stars.forEach(function (pt) {
         svg.appendChild(svgEl("circle", { cx: pt[0], cy: pt[1], r: 0.52, fill: "#ffffff" }));
       });
+      return svg;
+    }
+
+    if (code === "fr") {
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 20, height: 14, rx: 2, fill: "#f4f6fa" }));
+      svg.appendChild(svgEl("path", { d: "M2 0h4.67v14H2a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2Z", fill: "#1f3c88" }));
+      svg.appendChild(svgEl("path", { d: "M13.33 0H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4.67Z", fill: "#d63b47" }));
       return svg;
     }
 

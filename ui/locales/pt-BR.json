@@ -125,6 +125,10 @@
   "settings": {
     "title": "Configurações",
     "saved": "Salvo",
+    "search": {
+      "placeholder": "Pesquisar configurações",
+      "empty": "Nenhuma configuração encontrada."
+    },
     "nav": {
       "appearance": "Aparência",
       "toolbarTabs": "Barra e abas",
