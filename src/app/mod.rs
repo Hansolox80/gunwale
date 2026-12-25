@@ -1189,6 +1189,11 @@ impl Browser {
     }
 
     pub fn relayout(&mut self) {
+        // A minimized window has no size. Views that shrink to nothing are drawn again from the
+        // start when it comes back, and it stayed black meanwhile. Its return is a resize too.
+        if self.views.is_minimized() {
+            return;
+        }
         let layout = self.layout();
         self.views.relayout(layout, &self.leaving.tabs);
         self.sync_titlebar_metrics();

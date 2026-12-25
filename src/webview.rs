@@ -475,6 +475,10 @@ impl Views {
         platform::set_titlebar_metrics(&self.window, metrics);
     }
 
+    pub fn is_minimized(&self) -> bool {
+        self.window.is_minimized()
+    }
+
     pub fn minimize(&self) {
         platform::minimize_window(&self.window);
     }

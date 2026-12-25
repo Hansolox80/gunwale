@@ -39,7 +39,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -314,9 +314,19 @@ fn has_autohide_bar(edge: u32) -> bool {
 }
 
 fn monitor_info(hwnd: HWND) -> Option<MONITORINFO> {
-    // SAFETY: valid top-level HWND; `cbSize` is initialized before calling.
+    // SAFETY: valid top-level HWND.
+    read_monitor(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// The monitor that shows most of `rect`, in screen coordinates.
+fn monitor_info_at(rect: &RECT) -> Option<MONITORINFO> {
+    // SAFETY: `rect` is a valid reference.
+    read_monitor(unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) })
+}
+
+fn read_monitor(monitor: HMONITOR) -> Option<MONITORINFO> {
+    // SAFETY: `cbSize` is initialized before calling.
     unsafe {
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -452,7 +462,9 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
                 // SAFETY: `hwnd` is our live top-level window.
                 let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
                 if zoomed {
-                    if let Some(info) = monitor_info(hwnd) {
+                    // A window that comes back from the taskbar is still at -32000 here: the monitor
+                    // nearest to it can be another one, and the views would be drawn there.
+                    if let Some(info) = monitor_info_at(rect) {
                         let mut work = info.rcWork;
                         let mon = info.rcMonitor;
                         // Leave 1px on edges with an auto-hide taskbar when work == monitor.
