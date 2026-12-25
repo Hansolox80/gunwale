@@ -85,7 +85,7 @@ pub fn run_as_administrator(program: &Path, args: &str) -> io::Result<u32> {
     };
     // SAFETY: the strings live until the call returns; the process handle is closed once below.
     unsafe {
-        ShellExecuteExW(&mut info).map_err(io::Error::other)?;
+        ShellExecuteExW(&mut info).map_err(system_error)?;
         if info.hProcess.is_invalid() {
             return Err(io::Error::other("the installer did not start"));
         }
@@ -93,8 +93,17 @@ pub fn run_as_administrator(program: &Path, args: &str) -> io::Result<u32> {
         let mut code = 1;
         let read = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
-        read.map_err(io::Error::other)?;
+        read.map_err(system_error)?;
         Ok(code)
+    }
+}
+
+/// Keeps the number of the error: 1223 means that the person said no to the question of Windows.
+#[cfg(target_os = "windows")]
+fn system_error(e: windows::core::Error) -> io::Error {
+    match windows::Win32::Foundation::WIN32_ERROR::from_error(&e) {
+        Some(code) => io::Error::from_raw_os_error(code.0 as i32),
+        None => io::Error::other(e),
     }
 }
 
@@ -123,5 +132,17 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("PATH="), "{text}");
         assert!(!text.contains("__EGL_VENDOR_LIBRARY_FILENAMES") && !text.contains("GDK_GL=disable"), "{text}");
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_VIRUS_INFECTED};
+
+    #[test]
+    fn errors_of_windows_keep_their_number() {
+        for code in [ERROR_CANCELLED, ERROR_VIRUS_INFECTED] {
+            assert_eq!(super::system_error(code.into()).raw_os_error(), Some(code.0 as i32));
+        }
     }
 }

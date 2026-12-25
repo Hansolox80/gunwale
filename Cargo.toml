@@ -1,6 +1,6 @@
 [package]
 name = "gunwale"
-version = "1.0.0-beta.5"
+version = "1.0.0-beta.6"
 edition = "2024"
 rust-version = "1.89"
 description = "A lightweight, minimalist desktop web browser built on the operating system's native web engine."
@@ -37,6 +37,10 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 
 [build-dependencies]
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+# `O_NOFOLLOW` for files in the downloads folder (already in the tree).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -79,7 +83,7 @@ block2 = "0.6"
 # Back to the main thread after converting the filter lists (already in the tree through `tao`).
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSSavePanel", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["block2", "NSAppearance", "NSApplication", "NSEvent", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSError", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKPreferences", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }

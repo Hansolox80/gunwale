@@ -37,50 +37,72 @@ static BEING_CLEANED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Every private profile this process made. They are never orphans while it runs.
 static OURS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// Call when the program ends, with every window already closed: the cleanup thread ends with it,
-/// so the last checks happen here. Returns at once when no private window was closed recently.
+/// The last cleanup, once every window is closed: the threads of [`PrivateProfile::cleanup_async`]
+/// end with the program. Over at once when no private window was closed recently.
 ///
-/// `engine_ended` is [`crate::platform::engine_ended`].
-pub fn finish_cleanup(engine_ended: impl Fn(Duration) -> Option<bool>) {
-    let recent = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
-    let mut dirs = OURS.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
-    // Those of long ago are gone. Look once: nothing else would remove them today.
-    dirs.retain(|d| recent.contains(d) || d.exists());
-    if !remove_for_good(&dirs, GONE_FOR, FINISH_LIMIT, engine_ended) {
-        tracing::warn!("a private profile is still in use; the next start removes it");
-    }
-}
-
-/// Remove `dirs` until the engine has ended or, when that is not known, until none has come back
-/// for `quiet`. False when time ran out first.
-fn remove_for_good(
-    dirs: &[PathBuf],
+/// The engine needs the event loop of this process to end (WebView2 waits for it when a site had
+/// opened a window of its own), so call [`Self::step`] from the loop instead of blocking it.
+pub struct Ending {
+    dirs: Vec<PathBuf>,
     quiet: Duration,
     limit: Duration,
-    engine_ended: impl Fn(Duration) -> Option<bool>,
-) -> bool {
-    let start = Instant::now();
-    let mut last_seen = start;
-    while !dirs.is_empty() {
+    start: Instant,
+    last_seen: Instant,
+    next: Instant,
+}
+
+impl Ending {
+    pub fn start() -> Self {
+        let recent = BEING_CLEANED.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
+        let mut dirs = OURS.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default();
+        // Those of long ago are gone. Look once: nothing else would remove them today.
+        dirs.retain(|d| recent.contains(d) || d.exists());
+        Self::of(dirs, GONE_FOR, FINISH_LIMIT)
+    }
+
+    fn of(dirs: Vec<PathBuf>, quiet: Duration, limit: Duration) -> Self {
+        let start = Instant::now();
+        Self { dirs, quiet, limit, start, last_seen: start, next: start }
+    }
+
+    /// Remove the folders until the engine has ended or, when that is not known, until none has
+    /// come back for a while. Says when to call it again, or `None` when it is over.
+    ///
+    /// `engine_ended` is [`crate::platform::engine_ended`].
+    pub fn step(&mut self, engine_ended: impl Fn(Duration) -> Option<bool>) -> Option<Instant> {
+        if self.dirs.is_empty() {
+            return None;
+        }
+        if Instant::now() < self.next {
+            return Some(self.next);
+        }
         // Before the folders are removed: what the engine wrote last goes with them.
-        let ended = engine_ended(start.elapsed());
-        for dir in dirs.iter().filter(|d| d.exists()) {
-            last_seen = Instant::now();
+        let ended = engine_ended(self.start.elapsed());
+        for dir in self.dirs.iter().filter(|d| d.exists()) {
+            self.last_seen = Instant::now();
             let _ = fs::remove_dir_all(dir);
         }
         let done = match ended {
-            Some(ended) => ended && !dirs.iter().any(|d| d.exists()),
-            None => last_seen.elapsed() >= quiet,
+            Some(ended) => ended && !self.dirs.iter().any(|d| d.exists()),
+            None => self.last_seen.elapsed() >= self.quiet,
         };
-        if done {
-            break;
+        if !done && self.start.elapsed() < self.limit {
+            self.next = Instant::now() + Duration::from_millis(20);
+            return Some(self.next);
         }
-        if start.elapsed() >= limit {
-            return false;
+        if !done {
+            tracing::warn!("a private profile is still in use; the next start removes it");
         }
-        thread::sleep(Duration::from_millis(20));
+        self.dirs.clear();
+        None
     }
-    true
+
+    /// All of it at once, when the system ends the program and with it the loop.
+    pub fn finish(&mut self, engine_ended: impl Fn(Duration) -> Option<bool>) {
+        while let Some(next) = self.step(&engine_ended) {
+            thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
 }
 
 /// Prefix shared by every ephemeral private browsing profile directory.
@@ -566,13 +588,37 @@ mod tests {
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
 
+    /// Whether `limit` was enough.
+    fn finish(dirs: &[PathBuf], quiet: Duration, limit: Duration, ended: impl Fn(Duration) -> Option<bool>) -> bool {
+        let mut ending = Ending::of(dirs.to_vec(), quiet, limit);
+        ending.finish(ended);
+        ending.start.elapsed() < limit
+    }
+
+    #[test]
+    fn ending_leaves_the_event_loop_to_the_engine() {
+        let base = tempfile::tempdir().unwrap();
+        let (dir, _) = late_engine(base.path(), |_| None);
+        let mut ending = Ending::of(vec![dir.clone()], MS(0), MS(60_000));
+        // The engine ends only after the loop has worked for it a few times.
+        for _ in 0..3 {
+            assert_eq!(ending.step(|_| Some(false)), Some(ending.next), "it has to look again");
+            // Other events come in between, before it is time.
+            ending.next = Instant::now() + MS(60_000);
+            assert_eq!(ending.step(|_| unreachable!()), Some(ending.next));
+            ending.next = ending.start;
+        }
+        assert!(ending.step(|_| Some(true)).is_none() && !dir.exists());
+        assert!(ending.step(|_| unreachable!()).is_none(), "it is over");
+    }
+
     #[test]
     fn ending_waits_until_the_engine_has_ended() {
         let base = tempfile::tempdir().unwrap();
         // Quiet for longer than a folder has to stay gone, and then it writes.
         let (dir, ended) = late_engine(base.path(), |n| (n == 0).then_some(GONE_FOR.as_millis() as u64 + 100));
         let asked = |_| Some(ended.load(Ordering::SeqCst));
-        assert!(remove_for_good(std::slice::from_ref(&dir), GONE_FOR, MS(5_000), asked));
+        assert!(finish(std::slice::from_ref(&dir), GONE_FOR, MS(5_000), asked));
         assert!(ended.load(Ordering::SeqCst) && !dir.exists(), "it left before the engine was done");
     }
 
@@ -581,10 +627,10 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let (dir, _) = late_engine(base.path(), |_| None);
         let (start, long) = (Instant::now(), MS(60_000));
-        assert!(remove_for_good(std::slice::from_ref(&dir), long, long, |_| Some(true)));
+        assert!(finish(std::slice::from_ref(&dir), long, long, |_| Some(true)));
         assert!(!dir.exists() && start.elapsed() < MS(5_000));
         // No private window was closed: nobody is even asked, let alone killed.
-        assert!(remove_for_good(&[], long, long, |_| unreachable!()));
+        assert!(finish(&[], long, long, |_| unreachable!()));
     }
 
     #[test]
@@ -593,9 +639,9 @@ mod tests {
         let (dir, _) = late_engine(base.path(), |_| None);
         let left = std::slice::from_ref(&dir);
         // It ends only because somebody kills it after a while.
-        assert!(remove_for_good(left, MS(0), MS(5_000), |waited| Some(waited >= MS(100))));
+        assert!(finish(left, MS(0), MS(5_000), |waited| Some(waited >= MS(100))));
         let start = Instant::now();
-        assert!(!remove_for_good(left, MS(0), MS(100), |_| Some(false)), "nothing helped");
+        assert!(!finish(left, MS(0), MS(100), |_| Some(false)), "nothing helped");
         assert!(start.elapsed() >= MS(100));
     }
 
@@ -605,8 +651,8 @@ mod tests {
         let (dir, ended) = late_engine(base.path(), |n| (n < 8).then_some(40));
         let left = std::slice::from_ref(&dir);
         // Far longer than the pauses: on a busy machine a write can come much later than asked.
-        assert!(!remove_for_good(left, MS(1_500), MS(100), |_| None), "still being written");
-        assert!(remove_for_good(left, MS(1_500), MS(20_000), |_| None));
+        assert!(!finish(left, MS(1_500), MS(100), |_| None), "still being written");
+        assert!(finish(left, MS(1_500), MS(20_000), |_| None));
         assert!(ended.load(Ordering::SeqCst) && !dir.exists(), "it left before the engine was done");
     }
 

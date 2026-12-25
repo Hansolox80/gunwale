@@ -8,6 +8,8 @@
 //! also stored in SQLite (`storage.rs`) for the Downloads page history.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -23,12 +25,24 @@ const RESERVED: [&str; 22] = [
     "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+/// Longest name (bytes). File systems take 255, and ` (10000)` and `.gwpart` can still follow.
+const NAME_LIMIT: usize = 200;
+/// Longest extension kept when a name is cut (bytes).
+const EXTENSION_LIMIT: usize = 32;
+
+/// Marks that show the rest of a text in another direction: `annexe\u{202e}gpj.exe` looks like a
+/// picture. Also the byte order mark, which nobody sees.
+pub fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
 /// Make a suggested name safe on every OS: no folders, no control or
 /// reserved characters, no reserved device names, bounded length.
 pub fn sanitize_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
     let mut out: String = last
         .chars()
+        .filter(|&c| !is_direction_mark(c))
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
         .collect();
     out = out.trim().trim_end_matches(['.', ' ']).trim_start_matches('.').to_string();
@@ -36,10 +50,13 @@ pub fn sanitize_file_name(name: &str) -> String {
     if RESERVED.contains(&stem.as_str()) {
         out = format!("_{out}");
     }
-    if out.chars().count() > 200 {
-        let (base, ext) = split_ext(&out);
-        let keep = 200usize.saturating_sub(ext.chars().count());
-        out = base.chars().take(keep).collect::<String>() + ext;
+    if out.len() > NAME_LIMIT {
+        let (base, ext) = match split_ext(&out) {
+            (_, ext) if ext.len() > EXTENSION_LIMIT => (out.as_str(), ""),
+            parts => parts,
+        };
+        // In bytes, which is what file systems count, and never inside a character.
+        out = crate::tabs::cut(base, NAME_LIMIT - ext.len()).trim_end_matches(['.', ' ']).to_string() + ext;
     }
     if out.is_empty() { "download".to_string() } else { out }
 }
@@ -73,27 +90,118 @@ pub fn file_name_from_url(url: &str) -> String {
     sanitize_file_name(&name)
 }
 
+/// A header as text. Engines give the bytes of a header one character each, so a name that a server
+/// sent as UTF-8 arrives as `Ã©`.
+fn header_text(header: &str) -> std::borrow::Cow<'_, str> {
+    let bytes: Option<Vec<u8>> = header.chars().map(|c| u8::try_from(c).ok()).collect();
+    match bytes.map(String::from_utf8) {
+        Some(Ok(text)) if !header.is_ascii() => text.into(),
+        _ => header.into(),
+    }
+}
+
+/// The parts of a header between `;`, except inside quotes.
+fn header_parts(header: &str) -> impl Iterator<Item = &str> {
+    let (mut quoted, mut escaped) = (false, false);
+    header.split(move |c| {
+        let ends = c == ';' && !quoted;
+        quoted ^= c == '"' && !escaped;
+        escaped = quoted && c == '\\' && !escaped;
+        ends
+    })
+}
+
+/// The value of a parameter without its quotes. A backslash keeps the quote after it; anywhere else
+/// it stays, because some servers send Windows paths.
+fn unquote(value: &str) -> String {
+    match value.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"').unwrap_or(rest).replace("\\\"", "\""),
+        None => value.to_string(),
+    }
+}
+
 /// File name offered by a `Content-Disposition` header (`filename*=` wins
 /// over `filename=`), sanitized; empty when the header has none.
 pub fn file_name_from_disposition(header: &str) -> String {
     let mut plain = None;
     let mut extended = None;
-    for part in header.split(';').skip(1) {
+    let header = header_text(header);
+    for part in header_parts(&header).skip(1) {
         let Some((key, value)) = part.split_once('=') else { continue };
         let value = value.trim();
         match key.trim().to_ascii_lowercase().as_str() {
             "filename*" => {
                 // RFC 5987: charset'language'percent-encoded
-                let encoded = value.splitn(3, '\'').nth(2).unwrap_or(value);
-                extended = Some(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned());
+                let value = unquote(value);
+                let (charset, encoded) = match value.splitn(3, '\'').collect::<Vec<_>>()[..] {
+                    [charset, _, encoded] => (charset, encoded),
+                    _ => ("", value.as_str()),
+                };
+                let bytes = percent_encoding::percent_decode_str(encoded);
+                extended = Some(if charset.eq_ignore_ascii_case("iso-8859-1") {
+                    bytes.map(char::from).collect()
+                } else {
+                    bytes.decode_utf8_lossy().into_owned()
+                });
             }
-            "filename" => plain = Some(value.trim_matches('"').to_string()),
+            "filename" => plain = Some(unquote(value)),
             _ => {}
         }
     }
     match extended.or(plain) {
         Some(name) if !name.trim().is_empty() => sanitize_file_name(&name),
         _ => String::new(),
+    }
+}
+
+/// Whether something has this name. A link counts, also one that leads nowhere: writing to it would
+/// create the file it points at, outside the folder.
+pub fn is_taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Create a file that nobody has yet. Never writes through a link that is already there.
+/// `secret` keeps other people of this computer out of it.
+pub fn create_new(path: &Path, secret: bool) -> io::Result<File> {
+    let mut options = File::options();
+    // Together with `create_new`, no system follows a link here.
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if secret {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = secret; // The folder of the person is already closed to others.
+    options.open(path)
+}
+
+/// Write a new file in `dir`, under `file_name` or the next free name.
+pub fn save_new(dir: &Path, file_name: &str, bytes: &[u8], secret: bool) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let mut attempts = 0;
+    loop {
+        let path = unique_path(dir, file_name, is_taken, &HashSet::new());
+        match create_new(&path, secret) {
+            Ok(mut file) => {
+                return file.write_all(bytes).and_then(|()| file.sync_all()).map(|()| path.clone()).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                });
+            }
+            // Someone else took the name in between.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempts < 16 => attempts += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Make sure that files can be saved in `dir`, creating it if it is missing.
+pub fn prepare_folder(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let probe = dir.join(format!(".{}-{}.tmp", env!("CARGO_PKG_NAME"), std::process::id()));
+    match create_new(&probe, true) {
+        Ok(_) => std::fs::remove_file(&probe),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
     }
 }
 
@@ -318,6 +426,18 @@ impl Downloads {
         self.reserved.remove(&item.path);
         item.speed_bps = 0;
         item.eta_secs = None;
+        let path = final_path.as_ref().unwrap_or(&item.path);
+        // Some engines call it done when the server closed the connection too soon.
+        let cut_short = success
+            && item.total.is_some_and(|total| {
+                item.received < total && std::fs::metadata(path).is_ok_and(|meta| meta.len() < total)
+            });
+        if cut_short {
+            // Half a file under its final name would pass for the whole one.
+            let _ = std::fs::remove_file(path);
+            tracing::warn!("a download ended before its last byte");
+        }
+        let success = success && !cut_short;
         if item.state != DownloadState::Cancelled {
             item.state = if success { DownloadState::Completed } else { DownloadState::Failed };
         }
@@ -393,6 +513,13 @@ mod tests {
             "naïve café.txt"
         );
         assert_eq!(file_name_from_disposition(r#"attachment; filename="../../etc/passwd""#), "passwd");
+        assert_eq!(file_name_from_disposition("attachment; filename*=\"UTF-8''%C3%A9.txt\""), "é.txt");
+        assert_eq!(file_name_from_disposition("attachment; filename*=iso-8859-1'en'%E9.txt"), "é.txt");
+        assert_eq!(file_name_from_disposition("attachment; filename=\"\u{c3}\u{a9}.txt\""), "é.txt", "raw UTF-8");
+        assert_eq!(file_name_from_disposition("attachment; filename=\"\u{e9}.txt\""), "é.txt", "raw Latin-1");
+        assert_eq!(file_name_from_disposition("attachment; filename=\"日本.txt\""), "日本.txt");
+        assert_eq!(file_name_from_disposition(r#"attachment; filename="a;b=\"c\".txt"; size=3"#), "a;b=_c_.txt");
+        assert_eq!(file_name_from_disposition(r#"attachment; filename="C:\dir\a.txt""#), "a.txt");
         assert_eq!(file_name_from_disposition("inline"), "");
         assert_eq!(file_name_from_disposition(""), "");
     }
@@ -408,7 +535,82 @@ mod tests {
         assert_eq!(sanitize_file_name("a\u{0}b"), "a_b");
         let long = format!("{}.zip", "x".repeat(400));
         let s = sanitize_file_name(&long);
-        assert!(s.ends_with(".zip") && s.chars().count() == 200);
+        assert!(s.ends_with(".zip") && s.len() == 200);
+    }
+
+    #[test]
+    fn long_names_are_cut_by_bytes_between_characters() {
+        for (letter, ending) in [("é", ".pdf"), ("日", ".tar.gz"), ("😀", ".pdf"), ("x", ""), ("a\u{301}", ".é")] {
+            let name = sanitize_file_name(&(letter.repeat(150) + ending));
+            assert!(name.len() <= 200 && name.ends_with(ending) && name.starts_with(letter), "{name}");
+            assert!(name.len() > 190 || letter.len() * 150 < 190, "{name}");
+        }
+        let endless = sanitize_file_name(&format!("a.{}", "é".repeat(300)));
+        assert!(endless.len() <= 200 && endless.starts_with("a.é"), "{endless}");
+
+        // The longest name still fits a file system, with everything that can follow it.
+        let dir = tempfile::tempdir().unwrap();
+        let long = "é".repeat(150) + ".pdf";
+        for n in ["", " (1)", " (2)"] {
+            let path = save_new(dir.path(), &long, b"x", false).unwrap();
+            assert!(path.to_string_lossy().ends_with(&format!("é{n}.pdf")), "{}", path.display());
+            let mut part = path.into_os_string();
+            part.push(".gwpart");
+            File::create(part).unwrap();
+        }
+    }
+
+    #[test]
+    fn names_cannot_hide_their_extension() {
+        assert_eq!(sanitize_file_name("annexe\u{202e}gpj.exe"), "annexegpj.exe");
+        assert_eq!(sanitize_file_name("\u{2066}a\u{2069}\u{200f}.txt\u{feff}"), "a.txt");
+        assert_eq!(sanitize_file_name("\u{202e}"), "download");
+        assert_eq!(sanitize_file_name("👩\u{200d}💻.txt"), "👩\u{200d}💻.txt", "joined emoji stay");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_never_followed() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let target = outside.path().join("target");
+        std::os::unix::fs::symlink(&target, dir.path().join("bookmarks.html")).unwrap();
+        for secret in [false, true] {
+            let saved = save_new(dir.path(), "bookmarks.html", b"mine", secret).unwrap();
+            let name = format!("bookmarks ({}).html", 1 + u8::from(secret));
+            assert_eq!(saved, dir.path().join(name));
+            use std::os::unix::fs::PermissionsExt;
+            let mode = saved.metadata().unwrap().permissions().mode();
+            assert!(!secret || mode & 0o077 == 0, "{mode:o}");
+        }
+        assert!(!target.exists());
+        assert!(create_new(&dir.path().join("bookmarks.html"), false).is_err() && !target.exists());
+    }
+
+    #[test]
+    fn a_folder_that_takes_no_files_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(prepare_folder(&dir.path().join("a/b")).is_ok());
+        assert_eq!(std::fs::read_dir(dir.path().join("a/b")).unwrap().count(), 0);
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        assert!(prepare_folder(&dir.path().join("file")).is_err());
+        assert!(prepare_folder(&dir.path().join("file/inside")).is_err());
+    }
+
+    #[test]
+    fn half_a_file_is_not_a_finished_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut downloads = Downloads::new();
+        let mut finish = |on_disk: usize, received: u64, total: Option<u64>| {
+            let (id, path) = downloads.start("https://a.test/cut.bin", dir.path(), "cut.bin", is_taken);
+            std::fs::write(&path, vec![0; on_disk]).unwrap();
+            downloads.progress(id, received, total);
+            let state = downloads.finish(id, true, None).unwrap().state;
+            (state, path.exists())
+        };
+        assert_eq!(finish(200, 200, Some(5000)), (DownloadState::Failed, false));
+        assert_eq!(finish(5000, 200, Some(5000)), (DownloadState::Completed, true), "the last report was early");
+        assert_eq!(finish(200, 200, None), (DownloadState::Completed, true), "the server gave no size");
+        assert_eq!(finish(0, 0, None), (DownloadState::Completed, true));
     }
 
     #[test]

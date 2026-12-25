@@ -484,11 +484,25 @@
     if (limit && e.target.maxLength !== limit) e.target.maxLength = limit;
   });
 
+  // An address copied from a document or a terminal can come in pieces, one on each line. The field
+  // would put spaces between them, which makes a search of it. Rust joins them by the same rule
+  // (`navigation::unbroken`).
+  function joinAddress(text) {
+    var pieces = text.split(/[\r\n\t]/).map(function (p) { return p.trim(); }).filter(Boolean);
+    var joined = pieces.join("");
+    var address = /^([a-z][a-z0-9+.-]*:\/\/|localhost\b|[^\s/?#]+\.[^\s/?#]{2,}([/?#]|$)|\d+\.\d+\.\d+\.\d+)/i;
+    var one = !/\s/.test(joined) && address.test(pieces[0] || "") &&
+      !pieces.slice(1).some(function (p) { return p.indexOf("://") !== -1; });
+    return one ? joined : pieces.join(" ");
+  }
+
   document.addEventListener("paste", function (e) {
     var limit = pasteLimit(e.target);
     var text = limit && e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-    if (!limit || text.length <= limit) return;
+    var broken = "address" in e.target.dataset && /[\r\n\t]/.test(text.trim());
+    if (!limit || (text.length <= limit && !broken)) return;
     e.preventDefault();
+    if (broken) text = joinAddress(cutText(text, limit));
     text = cutText(text, limit);
     if (e.target.tagName === "INPUT") text = text.replace(/[\r\n]+/g, " ");
     document.execCommand("insertText", false, text); // keeps undo and the input event
@@ -526,7 +540,21 @@
       lower.indexOf("http://" + META.scheme + ".") === 0;
   }
 
+  // Read a file that the person chose. Every failure says so: Rust refuses larger ones too.
+  var MAX_IMPORT_BYTES = 16 * 1024 * 1024;
+  function readFile(file, onText, onError) {
+    if (file.size > MAX_IMPORT_BYTES) {
+      onError(t("settings.migration.importTooLarge"));
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () { onText(String(reader.result || "")); };
+    reader.onerror = function () { onError(t("settings.migration.importUnreadable")); };
+    reader.readAsText(file);
+  }
+
   window.MB = {
+    readFile: readFile,
     t: t,
     plural: plural,
     applyI18n: applyI18n,

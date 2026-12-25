@@ -12,6 +12,7 @@
 //!   writes: reads return empty collections and writes return an explicit error.
 //! - Payment methods **never** store CVV codes.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -843,31 +844,33 @@ impl Vault {
         let mut out = String::from(CSV_HEADER);
         for entry in entries {
             let name = display_name_for_origin(&entry.origin);
-            out.push_str(&csv_escape(&name));
+            out.push_str(&csv_escape(&as_text(&name)));
             out.push(',');
-            out.push_str(&csv_escape(&entry.origin));
+            out.push_str(&csv_escape(&as_text(&entry.origin)));
             out.push(',');
-            out.push_str(&csv_escape(&entry.username));
+            out.push_str(&csv_escape(&as_text(&entry.username)));
             out.push(',');
+            // As it is: another browser that imports the file would keep the wrong password.
             out.push_str(&csv_escape(&entry.password));
             out.push(',');
-            out.push_str(&csv_escape(&entry.note));
+            out.push_str(&csv_escape(&as_text(&entry.note)));
             out.push('\n');
         }
         Ok(out)
     }
 
     /// Parse passwords from a Chrome/Edge/Brave/Firefox/Bitwarden CSV string.
-    pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
+    pub fn parse_passwords_csv(csv: &str) -> Option<Vec<PasswordEntry>> {
         parse_passwords_csv(csv)
     }
 
     /// Import passwords from a standard CSV string, skipping exact duplicates.
     ///
-    /// Returns `Ok((imported, skipped_duplicates))`.
-    pub fn import_passwords_csv(&self, csv: &str) -> Result<(usize, usize), String> {
+    /// Returns `Ok((imported, skipped_duplicates))`, or `None` for a file whose first line does not
+    /// name the columns.
+    pub fn import_passwords_csv(&self, csv: &str) -> Result<Option<(usize, usize)>, String> {
         let _ = self.require_writable()?;
-        let parsed = parse_passwords_csv(csv);
+        let Some(parsed) = parse_passwords_csv(csv) else { return Ok(None) };
         let existing = self.list_passwords()?;
         let mut seen: HashSet<(String, String, String)> = existing
             .into_iter()
@@ -889,7 +892,7 @@ impl Vault {
             self.save_password(&entry)?;
             imported += 1;
         }
-        Ok((imported, skipped))
+        Ok(Some((imported, skipped)))
     }
 
     fn delete_by_kind(&self, id: i64, kind: &str) -> Result<bool, String> {
@@ -970,14 +973,12 @@ pub fn detect_card_brand(number: &str) -> &'static str {
 /// Maps headers case-insensitively (`url`/`origin`/`login_uri`,
 /// `username`/`login_username`, `password`/`login_password`, `name`/`title`,
 /// `note`/`notes`) and supports RFC 4180 quoted multiline fields and escaped
-/// `""` quotes.
-pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
+/// `""` quotes. `None` when the first line has no column for the address or the password.
+pub fn parse_passwords_csv(csv: &str) -> Option<Vec<PasswordEntry>> {
     let input = csv.strip_prefix('\u{feff}').unwrap_or(csv);
     let records = parse_rfc4180_records(input);
     let mut iter = records.into_iter().filter(|r| !r.iter().all(|c| c.trim().is_empty()));
-    let Some(header) = iter.next() else {
-        return Vec::new();
-    };
+    let header = iter.next()?;
 
     let mut url_col: Option<usize> = None;
     let mut user_col: Option<usize> = None;
@@ -1010,8 +1011,9 @@ pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
         }
     }
 
-    let (Some(url_idx), Some(pass_idx)) = (url_col, pass_col) else {
-        return Vec::new();
+    let (url_idx, pass_idx) = (url_col?, pass_col?);
+    let text = |row: &[String], col: Option<usize>| {
+        col.and_then(|i| row.get(i)).map(|cell| from_text(cell).to_string()).unwrap_or_default()
     };
 
     let mut out = Vec::new();
@@ -1024,9 +1026,9 @@ pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
         }
 
         let raw_url = row.get(url_idx).map(|s| s.trim()).unwrap_or("");
-        let username = user_col.and_then(|i| row.get(i)).cloned().unwrap_or_default();
+        let username = text(&row, user_col);
         let password = row.get(pass_idx).cloned().unwrap_or_default();
-        let note = note_col.and_then(|i| row.get(i)).cloned().unwrap_or_default();
+        let note = text(&row, note_col);
         let _name = name_col.and_then(|i| row.get(i));
 
         if raw_url.is_empty() {
@@ -1049,7 +1051,7 @@ pub fn parse_passwords_csv(csv: &str) -> Vec<PasswordEntry> {
             updated_at: 0,
         });
     }
-    out
+    Some(out)
 }
 
 fn normalize_csv_origin(raw: &str) -> Option<String> {
@@ -1113,6 +1115,28 @@ fn parse_rfc4180_records(input: &str) -> Vec<Vec<String>> {
         records.push(row);
     }
     records
+}
+
+/// Whether a spreadsheet would run the cell as a formula instead of showing it. A phone number
+/// (`+55 11 98765-4321`) or a name (`@someone`) does nothing there and must stay as it is.
+fn is_formula(cell: &str) -> bool {
+    match cell.as_bytes().first() {
+        Some(b'=' | b'\t' | b'\r') => true,
+        Some(b'+' | b'-' | b'@') => {
+            !cell[1..].chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        }
+        _ => false,
+    }
+}
+
+/// The cell with an apostrophe in front when it is a formula, or looks like one marked this way
+/// already: [`from_text`] always gives back what was there.
+fn as_text(cell: &str) -> Cow<'_, str> {
+    if is_formula(cell.trim_start_matches('\'')) { Cow::Owned(format!("'{cell}")) } else { Cow::Borrowed(cell) }
+}
+
+fn from_text(cell: &str) -> &str {
+    cell.strip_prefix('\'').filter(|rest| is_formula(rest.trim_start_matches('\''))).unwrap_or(cell)
 }
 
 fn csv_escape(field: &str) -> String {
@@ -1736,6 +1760,26 @@ mod tests {
     }
 
     #[test]
+    fn exported_cells_are_no_formulas_and_come_back_as_they_were() {
+        for cell in ["=2+5", "=cmd|'/C calc'!A0", "@SUM(1)", "+A1+B2", "-1+cmd|x", "\t=1", "\r=1", "'=1", "''=1"] {
+            let marked = as_text(cell);
+            assert!(marked.starts_with('\'') && marked.len() == cell.len() + 1, "{marked}");
+            assert_eq!(from_text(&marked), cell);
+        }
+        for cell in ["", "me@a.test", "+55 11 98765-4321", "-abc", "@someone", "'quoted'", "'"] {
+            assert_eq!(as_text(cell), cell);
+            assert_eq!(from_text(cell), cell);
+        }
+    }
+
+    #[test]
+    fn a_csv_without_known_columns_is_not_an_empty_one() {
+        assert_eq!(parse_passwords_csv("https://a.test,me,secret\n"), None);
+        assert_eq!(parse_passwords_csv(""), None);
+        assert_eq!(parse_passwords_csv("url,password\n"), Some(vec![]));
+    }
+
+    #[test]
     fn csv_export_import_roundtrip_with_quotes_commas_and_multiline() {
         let dir = tempdir().expect("tempdir");
         let vault1 = Vault::open_with_key(&dir.path().join("v1.sqlite3"), test_key(0x31))
@@ -1765,11 +1809,11 @@ mod tests {
 
         let vault2 = Vault::open_with_key(&dir.path().join("v2.sqlite3"), test_key(0x32))
             .expect("open v2");
-        let (imported, skipped) = vault2.import_passwords_csv(&csv).expect("import 1");
+        let (imported, skipped) = vault2.import_passwords_csv(&csv).expect("import 1").expect("known columns");
         assert_eq!((imported, skipped), (2, 0));
 
         // Re-importing the exact same CSV skips all duplicates.
-        let (imported2, skipped2) = vault2.import_passwords_csv(&csv).expect("import 2");
+        let (imported2, skipped2) = vault2.import_passwords_csv(&csv).expect("import 2").expect("known columns");
         assert_eq!((imported2, skipped2), (0, 2));
 
         let listed = vault2.list_passwords().expect("list");
@@ -1785,7 +1829,7 @@ mod tests {
         // Firefox logins.csv format (with BOM and CRLF)
         let firefox_csv = "\u{feff}\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\"\r\n\
 \"https://mozilla.org/login\",\"fox\",\"secret123\",\"\",\"https://mozilla.org\"\r\n";
-        let fx = parse_passwords_csv(firefox_csv);
+        let fx = parse_passwords_csv(firefox_csv).unwrap();
         assert_eq!(fx.len(), 1);
         assert_eq!(fx[0].origin, "https://mozilla.org");
         assert_eq!(fx[0].username, "fox");
@@ -1795,7 +1839,7 @@ mod tests {
         let bitwarden_csv = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
 Work,0,login,GitLab,\"my, note\",,0,https://gitlab.com/users/sign_in,dev@co.io,bwPass!,\n\
 Personal,0,note,WiFi,\"home wifi\",,0,,,,\n";
-        let bw = parse_passwords_csv(bitwarden_csv);
+        let bw = parse_passwords_csv(bitwarden_csv).unwrap();
         assert_eq!(bw.len(), 1);
         assert_eq!(bw[0].origin, "https://gitlab.com");
         assert_eq!(bw[0].username, "dev@co.io");
@@ -1806,7 +1850,7 @@ Personal,0,note,WiFi,\"home wifi\",,0,,,,\n";
         let chrome_csv = "NAME,URL,USERNAME,PASSWORD,NOTE\n\
 App,android://hash@com.app,u,p,\n\
 Site,https://brave.com/login,user1,pass1,note1\n";
-        let ch = parse_passwords_csv(chrome_csv);
+        let ch = parse_passwords_csv(chrome_csv).unwrap();
         assert_eq!(ch.len(), 1);
         assert_eq!(ch[0].origin, "https://brave.com");
         assert_eq!(ch[0].username, "user1");

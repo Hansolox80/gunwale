@@ -1,8 +1,8 @@
 //! High-speed pure-Rust HTTP/HTTPS multi-part download engine.
 //!
 //! Features:
-//! * Probes the server (`HEAD` with `GET Range: bytes=0-0` fallback) to discover
-//!   `Content-Length` and byte-range support (`Accept-Ranges: bytes` / `206`).
+//! * No probe: the first request (`GET` with `Range: bytes=0-`) is already the download, and its
+//!   answer tells the size and whether the server sends parts.
 //! * When enabled and the server supports byte ranges for files at or above
 //!   `min_multipart_bytes` (default 2 MiB), splits the transfer into parallel
 //!   segments (up to 16 workers, resolved via [`DownloadAccelConnections`])
@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::config::DownloadAccelConnections;
+use crate::i18n;
 
 /// Default minimum file size before enabling parallel multi-part segments (2 MiB).
 pub const MIN_MULTIPART_BYTES: u64 = 2 * 1024 * 1024;
@@ -234,15 +235,15 @@ struct Opened {
     answer: Option<Answer>,
 }
 
-fn short_error_reason(raw: &str) -> String {
-    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if compact.chars().count() <= 140 {
-        compact
-    } else {
-        let mut out: String = compact.chars().take(139).collect();
-        out.push('…');
-        out
+/// What the download list says about a failure, in the person's language. `error` is our own text
+/// for the log, which has the details.
+pub fn reason_text(language: &str, error: &str) -> String {
+    if let Some((_, status)) = error.rsplit_once("HTTP status ") {
+        return i18n::t(language, "downloads.reasonServer").replace("{status}", status);
     }
+    let what = error.split(':').next().unwrap_or_default();
+    let disk = what.contains("part file") || what.starts_with("disk write") || what.starts_with("could not");
+    i18n::t(language, if disk { "downloads.reasonDisk" } else { "downloads.reasonConnection" })
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -435,6 +436,30 @@ fn write_all_at(file: &File, mut offset: u64, mut buf: &[u8]) -> io::Result<()> 
     Ok(())
 }
 
+/// An empty `<dest>.gwpart`. One left by a download that was killed goes away, and so does a link
+/// somebody put there: the file it points at stays as it is.
+fn create_part(path: &Path) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    crate::downloads::create_new(path, false)
+}
+
+/// The part file again, for one more worker. Never through a link.
+fn open_part(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    {
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
 /// Atomically finalize `<dest>.gwpart` -> `<dest>` (handling Windows overwrite semantics).
 fn finalize_part_file(part: &Path, dest: &Path) -> io::Result<()> {
     match fs::rename(part, dest) {
@@ -599,7 +624,7 @@ fn run_download(
             cancelled: false,
             final_path: None,
             total: None,
-            error: Some(short_error_reason(&format!("could not create download folder: {e}"))),
+            error: Some(format!("could not create download folder: {e}")),
         });
         return;
     }
@@ -668,7 +693,7 @@ fn run_download(
                                 cancelled: false,
                                 final_path: None,
                                 total: Some(total),
-                                error: Some(short_error_reason(&format!("could not save file: {e}"))),
+                                error: Some(format!("could not save file: {e}")),
                             });
                         }
                     }
@@ -695,7 +720,7 @@ fn run_download(
                         cancelled: false,
                         final_path: None,
                         total: Some(total),
-                        error: Some(short_error_reason(&err)),
+                        error: Some(err),
                     });
                     return;
                 }
@@ -734,7 +759,7 @@ fn run_download(
                     cancelled: false,
                     final_path: None,
                     total: final_total,
-                    error: Some(short_error_reason(&format!("could not save file: {e}"))),
+                    error: Some(format!("could not save file: {e}")),
                 });
             }
         },
@@ -758,7 +783,7 @@ fn run_download(
                 cancelled: false,
                 final_path: None,
                 total,
-                error: Some(short_error_reason(&err)),
+                error: Some(err),
             });
         }
     }
@@ -778,7 +803,7 @@ fn run_multipart(
     // Pre-allocate exact target size once so every worker can write to its offset
     // through an independent OS file handle with zero lock contention.
     {
-        let file = match File::create(part_path) {
+        let file = match create_part(part_path) {
             Ok(f) => f,
             Err(e) => return MultipartOutcome::Failed(format!("create part file: {e}")),
         };
@@ -921,7 +946,7 @@ fn multipart_worker(
     received: &Arc<AtomicU64>,
     control: &DownloadControl,
 ) {
-    let file = match OpenOptions::new().write(true).open(part_path) {
+    let file = match open_part(part_path) {
         Ok(f) => f,
         Err(e) => {
             if let Ok(mut p) = pool.lock() {
@@ -1124,7 +1149,7 @@ fn run_single_stream(
     control: &DownloadControl,
     on_event: &Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
 ) -> SingleOutcome {
-    let file = match File::create(part_path) {
+    let file = match create_part(part_path) {
         Ok(f) => f,
         Err(e) => return SingleOutcome::Failed(format!("create part file: {e}"), opened.total),
     };
@@ -1614,6 +1639,22 @@ mod tests {
         let agent = build_agent();
         let limits = agent.config().timeouts();
         assert_eq!((limits.global, limits.per_call, limits.recv_body), (None, None, None));
+    }
+
+    #[test]
+    fn a_failure_is_told_in_words() {
+        let say = |error: &str| reason_text("pt-BR", error);
+        let (lost, disk) = (say("stream error: Peer disconnected"), say("create part file: denied"));
+        assert!(lost != disk && !lost.contains("Peer") && !disk.contains("denied"), "{lost} {disk}");
+        for error in ["network error: could not connect", "short read: 1/2", "stream truncated before range end"] {
+            assert_eq!(say(error), lost, "{error}");
+        }
+        for error in ["preallocate part file: x", "disk write failed: x", "could not save file: x"] {
+            assert_eq!(say(error), disk, "{error}");
+        }
+        for error in ["HTTP status 404", "unexpected range HTTP status 404"] {
+            assert!(say(error).contains("404") && !say(error).contains("HTTP"), "{error}");
+        }
     }
 
     #[test]

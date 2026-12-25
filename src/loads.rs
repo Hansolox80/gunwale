@@ -78,6 +78,7 @@ struct Load {
     engine_id: u64,
     url: String,
     id: LoadId,
+    redirects: u32,
     error_page: bool,
 }
 
@@ -102,15 +103,21 @@ impl LoadTracker {
         match &mut self.current {
             Some(load) if load.engine_id == engine_id => {
                 load.url = url.to_string();
+                load.redirects += 1;
                 None
             }
             current => {
                 let id = self.seq.begin();
                 self.failed = None;
-                *current = Some(Load { engine_id, url: url.to_string(), id: id.clone(), error_page: false });
+                *current = Some(Load { engine_id, url: url.to_string(), id: id.clone(), redirects: 0, error_page: false });
                 Some(id)
             }
         }
+    }
+
+    /// How often the load was redirected so far.
+    pub fn redirects(&self, engine_id: u64) -> u32 {
+        self.current.as_ref().filter(|l| l.engine_id == engine_id).map_or(0, |l| l.redirects)
     }
 
     /// The load still under way when the one of `engine_id` ended.
@@ -310,7 +317,9 @@ mod tests {
     fn redirects_keep_the_load_and_change_the_address() {
         let mut t = LoadTracker::default();
         t.started(7, "http://example.com/");
+        assert_eq!(t.redirects(7), 0);
         t.started(7, PAGE);
+        assert_eq!((t.redirects(7), t.redirects(8)), (1, 0));
         assert_eq!(t.finished(7, LoadEnd::Failed).unwrap().0, PAGE);
         assert!(t.finished(8, LoadEnd::Failed).is_none(), "a load nobody started");
     }

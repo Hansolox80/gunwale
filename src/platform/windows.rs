@@ -70,9 +70,9 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, GA_ROOT, GWL_STYLE, GWLP_WNDPROC, GetAncestor,
-    GetClientRect, GetCursorPos, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsZoomed, MINMAXINFO,
+    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
+    GetAncestor, GetClientRect, GetCursorPos, GetWindowLongW, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsWindowVisible, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
@@ -183,6 +183,7 @@ pub fn is_profile_busy(error: &wry::Error) -> bool {
 pub fn on_quit_signal(_quit: impl Fn() + 'static) {}
 
 /// Not known, and not needed: WebView2 keeps the files of its folder locked until it has ended.
+/// With a window that a site opened, that takes the event loop of this process.
 pub fn engine_ended(_waited: Duration) -> Option<bool> {
     None
 }
@@ -765,6 +766,35 @@ pub fn close_window(window: &Window) {
     let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
+/// Close the windows that sites opened (`window.open` with a size), and say how many there were.
+/// They belong to the engine: left alone they stay on the screen after the browser, with the
+/// engine running and the profile in use. Each window of ours has an engine process of its own.
+pub fn close_popups(view: &WebView) -> usize {
+    unsafe extern "system" fn close(window: HWND, engine: LPARAM) -> BOOL {
+        // SAFETY: `close_popups` passes a live pair and waits for the last window.
+        let (process, closed) = unsafe { &mut *(engine.0 as *mut (u32, usize)) };
+        let mut owner = 0;
+        // SAFETY: plain calls; a window that is gone by now belongs to nobody.
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner == *process && IsWindowVisible(window).as_bool() {
+                let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                *closed += 1;
+            }
+        }
+        true.into()
+    }
+    let mut engine = (0, 0);
+    // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread, and
+    // `EnumWindows` returns after its last call to `close`.
+    unsafe {
+        if view.webview().BrowserProcessId(&mut engine.0).is_ok() && engine.0 != 0 {
+            let _ = EnumWindows(Some(close), LPARAM(&raw mut engine as isize));
+        }
+    }
+    engine.1
+}
+
 /// Initiate native OS caption dragging synchronously while the mouse button is down,
 /// preserving Aero Snap and Snap Layouts.
 pub fn start_drag_window(window: &Window) {
@@ -1118,6 +1148,11 @@ pub fn stop_loading(view: &WebView) {
     if let Err(e) = unsafe { view.webview().Stop() } {
         tracing::debug!("could not stop loading: {e}");
     }
+}
+
+/// The tab closed or went to sleep: the engine ends the page, also one stuck in a script.
+pub fn let_go(view: WebView) {
+    drop(view);
 }
 
 /// Ask for the first page of a view again. The engine ignores that while it asks for the same address.
@@ -1787,8 +1822,11 @@ fn load_end(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> LoadEnd {
     }
 }
 
-fn web_error_code(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
-    match status {
+/// `redirects`: how often the load was redirected before it failed. `http`: the status that the
+/// server answered with, or 0. WebView2 159 says "unknown" when a server refuses the connection,
+/// has no TLS, or answers with an error and an empty page: only `http` tells the last one apart.
+fn web_error_code(status: COREWEBVIEW2_WEB_ERROR_STATUS, redirects: u32, http: i32) -> String {
+    let code = match status {
         COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "ERR_NAME_NOT_RESOLVED",
         COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "ERR_INTERNET_DISCONNECTED",
         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "ERR_CONNECTION_TIMED_OUT",
@@ -1801,10 +1839,15 @@ fn web_error_code(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED => "ERR_CERT_REVOKED",
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS => "ERR_CERT_AUTHORITY_INVALID",
+        // Chromium gives up after 20. With fewer, the last one led to an address that sites may not
+        // open (`file:`, `data:`): the engine has one word for both.
+        COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED if redirects < 10 => "ERR_UNSAFE_REDIRECT",
         COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED => "ERR_TOO_MANY_REDIRECTS",
         COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE => "ERR_INVALID_RESPONSE",
+        _ if http >= 400 => return format!("HTTP ERROR {http}"),
         _ => "ERR_FAILED",
-    }
+    };
+    code.to_string()
 }
 
 fn is_download_response(content_disposition: Option<&str>, content_type: Option<&str>) -> bool {
@@ -2106,9 +2149,8 @@ fn attach(
             }
         }
 
-        // HTTPS-Only fallback detection: track the starting navigation URI by
-        // id so TLS/connection failures report the exact failing `https://` URL
-        // even before `Source()` updates.
+        // Track the starting navigation URI by id so failures report the exact
+        // failing address even before `Source()` updates.
         let loads = Rc::new(RefCell::new(LoadTracker::new(hooks.loads.clone())));
         {
             let loads = Rc::clone(&loads);
@@ -2144,6 +2186,7 @@ fn attach(
         }
         {
             let loads = Rc::clone(&loads);
+            let signal = Rc::clone(&hooks.signal);
             webview.add_ContentLoading(
                 &ContentLoadingEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
@@ -2152,6 +2195,7 @@ fn attach(
                     args.IsErrorPage(&mut is_error)?;
                     if is_error.as_bool() {
                         loads.borrow_mut().error_page(nav_id);
+                        signal(TabSignal::EngineErrorPage);
                     }
                     Ok(())
                 })),
@@ -2186,8 +2230,13 @@ fn attach(
                     }
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     args.WebErrorStatus(&mut status)?;
+                    let mut http = 0;
+                    if let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                        let _ = args.HttpStatusCode(&mut http);
+                    }
+                    tracing::debug!("load {nav_id} ended: WebErrorStatus {}, http {http}", status.0);
+                    let redirects = loads.borrow().redirects(nav_id);
                     let Some((uri, load)) = loads.borrow_mut().finished(nav_id, load_end(status)) else {
-                        tracing::debug!("load {nav_id} ended without an error to show: {}", status.0);
                         return Ok(());
                     };
                     if !(uri.starts_with("http://") || uri.starts_with("https://")) {
@@ -2201,26 +2250,9 @@ fn attach(
                             return Ok(());
                         }
                     }
-                    let tls_or_conn = matches!(
-                        status,
-                        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
-                            | COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE
-                    );
-                    if tls_or_conn && uri.starts_with("https://") {
-                        signal(TabSignal::HttpsUpgradeFailed { url: uri.clone(), load: load.clone() });
-                    }
                     signal(TabSignal::NavigationFailed {
                         url: uri,
-                        code: web_error_code(status).to_string(),
+                        code: web_error_code(status, redirects, http),
                         load,
                     });
                     Ok(())
@@ -2571,6 +2603,18 @@ mod tests {
     fn download_filename_percent_decodes_before_sanitizing() {
         assert_eq!(decode_and_sanitize_download_name("Firefox%20Installer.exe"), "Firefox Installer.exe");
         assert_eq!(decode_and_sanitize_download_name("dir%2F..%2Fevil%3F.exe"), "evil_.exe");
+    }
+
+    #[test]
+    fn a_refused_redirect_is_not_an_endless_one() {
+        let code = |redirects| web_error_code(COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED, redirects, 302);
+        assert_eq!([code(0), code(1), code(20)], ["ERR_UNSAFE_REDIRECT", "ERR_UNSAFE_REDIRECT", "ERR_TOO_MANY_REDIRECTS"]);
+    }
+
+    #[test]
+    fn an_error_of_the_site_is_not_one_of_the_connection() {
+        let code = |http| web_error_code(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0, http);
+        assert_eq!([code(0), code(404), code(500)], ["ERR_FAILED", "HTTP ERROR 404", "HTTP ERROR 500"]);
     }
 
     #[test]

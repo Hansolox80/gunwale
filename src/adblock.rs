@@ -1035,18 +1035,22 @@ pub struct NativeFilter {
     pub identifier: String,
     config: AdBlockConfig,
     lists: Option<PathBuf>,
+    /// Compile into this folder, not into the profile's: a private window changed the rules.
+    pub store_dir: Option<PathBuf>,
 }
 
 impl NativeFilter {
     fn new(config: AdBlockConfig, lists: Option<PathBuf>) -> Self {
         let lists = lists.filter(|path| lists_stamp(path).is_some());
         let identifier = rules_key(&config, lists.as_deref(), NATIVE_FILTER_VERSION);
-        Self { identifier, config, lists }
+        Self { identifier, config, lists, store_dir: None }
     }
 
     /// The same settings without the downloaded lists, for when WebKit refuses to compile them.
     pub fn without_lists(&self) -> Option<Self> {
-        self.lists.is_some().then(|| Self::new(self.config.clone(), None))
+        self.lists
+            .is_some()
+            .then(|| Self { store_dir: self.store_dir.clone(), ..Self::new(self.config.clone(), None) })
     }
 
     /// Name of the list number `index` in WebKit's store. They are stored from the last one to the
@@ -1909,6 +1913,7 @@ struct RuleSource {
     config: AdBlockConfig,
     lists: Option<PathBuf>,
     snapshot: Option<PathBuf>,
+    may_save: bool,
 }
 
 impl RuleSource {
@@ -1920,7 +1925,8 @@ impl RuleSource {
         }
         let lists = self.lists.as_deref().and_then(read_rules_file).map(|text| enabled_sources(&self.config, text));
         let engine = RuleEngine::from_config_with_override(&self.config, lists.as_deref());
-        if let Some(path) = &self.snapshot
+        if self.may_save
+            && let Some(path) = &self.snapshot
             && let Err(e) = engine.save_cached(path, &key)
         {
             tracing::debug!("could not persist adblock snapshot cache: {e}");
@@ -1964,6 +1970,8 @@ pub struct AdBlocker {
     temp_allowed: RefCell<HashMap<String, Instant>>,
     cache_path: RefCell<Option<PathBuf>>,
     override_rules_path: RefCell<Option<PathBuf>>,
+    /// See [`leave_no_trace`](Self::leave_no_trace).
+    disposable: RefCell<Option<(AdBlockConfig, PathBuf)>>,
     cached_rule_count: Cell<Option<CachedRuleCount>>,
     engine: RefCell<Rules>,
     make: Option<fn() -> Box<dyn ContentFilter>>,
@@ -1984,6 +1992,7 @@ impl AdBlocker {
             temp_allowed: RefCell::new(HashMap::new()),
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
+            disposable: RefCell::new(None),
             cached_rule_count: Cell::new(None),
             engine: RefCell::new(Rules::None),
             make: None,
@@ -2004,6 +2013,7 @@ impl AdBlocker {
             temp_allowed: RefCell::new(HashMap::new()),
             cache_path: RefCell::new(None),
             override_rules_path: RefCell::new(None),
+            disposable: RefCell::new(None),
             cached_rule_count: Cell::new(None),
             engine: RefCell::new(Rules::None),
             make: Some(make),
@@ -2034,6 +2044,19 @@ impl AdBlocker {
     /// Sets the on-disk binary snapshot cache path (read/written lazily).
     pub fn set_cache_path(&self, path: PathBuf) {
         *self.cache_path.borrow_mut() = Some(path);
+    }
+
+    /// For a private window: rules that differ from the current ones were typed there. They never
+    /// reach the files of the normal profile, and what WebKit compiles from them goes to `dir`.
+    pub fn leave_no_trace(&self, dir: PathBuf) {
+        *self.disposable.borrow_mut() = Some((self.config.borrow().clone(), dir));
+    }
+
+    /// Where compiled rules go when they must not stay.
+    fn disposable_dir(&self) -> Option<PathBuf> {
+        let disposable = self.disposable.borrow();
+        let (saved, dir) = disposable.as_ref()?;
+        saved.rule_key_differs(&self.config.borrow()).then(|| dir.clone())
     }
 
     /// Sets an optional downloaded filter-list override file (loaded lazily).
@@ -2197,7 +2220,10 @@ impl AdBlocker {
     /// The filter WebKit should be using now, or `None` when the blocker is off.
     pub fn native_filter(&self) -> Option<NativeFilter> {
         let config = self.config.borrow().clone();
-        config.enabled.then(|| NativeFilter::new(config, self.override_rules_path.borrow().clone()))
+        config.enabled.then(|| {
+            let filter = NativeFilter::new(config, self.override_rules_path.borrow().clone());
+            NativeFilter { store_dir: self.disposable_dir(), ..filter }
+        })
     }
 
     fn source(&self) -> RuleSource {
@@ -2205,6 +2231,7 @@ impl AdBlocker {
             config: self.config.borrow().clone(),
             lists: self.override_rules_path.borrow().clone(),
             snapshot: self.cache_path.borrow().clone(),
+            may_save: self.disposable_dir().is_none(),
         }
     }
 
@@ -2638,6 +2665,29 @@ mod tests {
         let cached = RuleEngine::load_cached(&path, "mb-key").unwrap();
         assert_eq!(cached.cosmetic_enabled(), orig.cosmetic_enabled());
         assert!(RuleEngine::load_cached(&path, "mb-different").is_none());
+    }
+
+    #[test]
+    fn rules_of_a_private_window_stay_out_of_the_profile() {
+        let (profile, private) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let snapshot = profile.path().join("rules.bin");
+        let blocker = AdBlocker::new(true, &[]);
+        blocker.set_cache_path(snapshot.clone());
+        let saved = AdBlockConfig::default();
+        blocker.configure(&saved, &[]);
+        blocker.leave_no_trace(private.path().to_path_buf());
+
+        let typed = AdBlockConfig { custom_rules: "||secret.example^".into(), ..saved.clone() };
+        blocker.configure(&typed, &[]);
+        assert!(blocker.source().load().should_block("https://secret.example/a.js", PAGE, ResourceType::Script));
+        assert!(!snapshot.exists());
+        assert_eq!(blocker.native_filter().unwrap().store_dir.as_deref(), Some(private.path()));
+
+        // The rules of the profile are no secret, and compiling them each time would be slow.
+        blocker.configure(&saved, &[]);
+        assert_eq!(blocker.native_filter().unwrap().store_dir, None);
+        blocker.source().load();
+        assert!(snapshot.exists());
     }
 
     /// Settings and lists of a profile, and what it counts as a new load.

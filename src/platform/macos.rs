@@ -29,7 +29,8 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSMenu,
     NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSSavePanel,
     NSUserInterfaceItemIdentification, NSWindow,
 };
@@ -121,8 +122,71 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
 }
 
-/// No-op on macOS (window activation/zoom come through tao events).
-pub fn install_window_hooks(_window: &Window, _proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {}
+/// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
+/// can't. The others go through the page (`ui/shared/shortcuts.js`).
+fn shortcut_for(event: &NSEvent) -> Option<&'static str> {
+    // Positions of the keys, the same on every layout.
+    const TAB: u16 = 48;
+    const PAGE_UP: u16 = 116;
+    const PAGE_DOWN: u16 = 121;
+    let held = event.modifierFlags();
+    let has = |flag| held.contains(flag);
+    let shift = has(NSEventModifierFlags::Shift);
+    if has(NSEventModifierFlags::Option) {
+        return None;
+    }
+    match (has(NSEventModifierFlags::Control), has(NSEventModifierFlags::Command)) {
+        (true, false) => match event.keyCode() {
+            TAB => Some(if shift { "previous-tab" } else { "next-tab" }),
+            PAGE_DOWN if !shift => Some("next-tab"),
+            PAGE_UP if !shift => Some("previous-tab"),
+            _ => None,
+        },
+        (false, true) if !shift => {
+            let letter = event.charactersIgnoringModifiers()?.to_string();
+            letter.eq_ignore_ascii_case("w").then_some("close-tab")
+        }
+        _ => None,
+    }
+}
+
+/// Watches the keys of the window for the shortcuts that must always work, and when it is used.
+/// Window activation and zoom come through tao events.
+pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let ptr = window.ns_window() as *const NSWindow;
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
+    let ours = Weak::new(unsafe { &*ptr });
+    let on_key = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit passes a live event for the duration of the block.
+        let key = unsafe { event.as_ref() };
+        let here = ours.load().is_some_and(|w| key.window(mtm).is_some_and(|of| std::ptr::eq(&*of, &*w)));
+        if here {
+            super::note_input();
+        }
+        match shortcut_for(key).filter(|_| here) {
+            Some(action) => {
+                proxy_cb(WindowEventSignal::Shortcut(action.to_string()));
+                std::ptr::null_mut() // nobody else gets the key
+            }
+            None => event.as_ptr(),
+        }
+    });
+    let on_mouse = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        super::note_input();
+        event.as_ptr()
+    });
+    let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    let mouse = clicks | NSEventMask::ScrollWheel;
+    // SAFETY: the block returns the event it got.
+    let _ = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &on_mouse) };
+    // SAFETY: the block returns the event it got, or null. It stays for the life of the program and
+    // does nothing once the window is gone.
+    let _ = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &on_key) };
+}
 
 /// No-op on macOS (titlebar dragging uses native AppKit hit-testing / drag).
 pub fn set_titlebar_metrics(_window: &Window, _metrics: TitlebarMetrics) {}
@@ -199,6 +263,11 @@ pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
 pub fn stop_loading(view: &WebView) {
     // SAFETY: a live view, on the main thread.
     unsafe { view.webview().stopLoading() };
+}
+
+/// The tab closed or went to sleep.
+pub fn let_go(view: WebView) {
+    drop(view);
 }
 
 /// Ask for the first page of a view again.
@@ -727,8 +796,16 @@ fn start_filter_load(state: SharedState, rules: NativeFilter, wanted: String) {
         return;
     };
     // SAFETY: called on the main thread (witnessed by `mtm`).
-    let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
-        tracing::warn!("WKContentRuleListStore::defaultStore returned nil");
+    let store = match &rules.store_dir {
+        Some(dir) => {
+            let _ = crate::owner_only::create_dir(dir);
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+            unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }
+        }
+        None => unsafe { WKContentRuleListStore::defaultStore(mtm) },
+    };
+    let Some(store) = store else {
+        tracing::warn!("WebKit gave no store for the content rules");
         return;
     };
     RuleLoad { state, store, rules, wanted, lists: Vec::new(), left: Vec::new() }.look_up();

@@ -110,6 +110,10 @@ pub enum ScriptKind {
     BlockProbe,
     /// How many elements the ad-hiding style sheet matched.
     CosmeticHidden,
+    /// Whether a restart would lose something the person wrote (automatic updates).
+    Unsaved,
+    /// The title of the page that stayed.
+    Title,
 }
 
 /// Tabs already replaced by another one, where views can be put over each other.
@@ -171,7 +175,7 @@ impl Leaving {
 }
 
 /// Metadata for an HTTP(S) download intercepted natively and queued for the Rust downloader.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PendingDownloadRequest {
     pub url: String,
     pub suggested_name: String,
@@ -187,6 +191,10 @@ pub enum DownloadNotice {
     Started(u64),
     Progress(u64),
     Finished(u64),
+    /// The downloads folder takes no files.
+    NoFolder {
+        request: PendingDownloadRequest,
+    },
     SaveChosen {
         request: PendingDownloadRequest,
         chosen_path: Option<PathBuf>,
@@ -441,8 +449,12 @@ pub struct Browser {
     https_upgraded: HashMap<TabId, (String, String)>,
     /// Per-tab native error page state (`gunwale://error`); cleaned on close or navigation.
     tab_errors: HashMap<TabId, TabErrorInfo>,
+    /// Addresses with a user name or a password in them, which only the engine gets.
+    login_addresses: HashMap<TabId, String>,
     /// Tabs whose next "finished" event belongs to a page that another navigation cut short.
     replaced_loads: HashSet<TabId>,
+    /// Tabs where the engine shows its own error page. Ours follows; it is not a visit.
+    engine_errors: HashSet<TabId>,
     /// Tabs whose web view has not shown any page yet.
     blank_views: HashSet<TabId>,
     /// Tabs that went back or forward: the page they load is not a new visit.
@@ -624,15 +636,28 @@ fn sidebar_side_for(mode: LayoutMode) -> SidebarSide {
     }
 }
 
+/// Longest address in the session file (bytes).
+const SESSION_URL_LIMIT: usize = 32 * 1024;
+
 fn categorize_error_code(code: &str) -> &'static str {
     match code {
         "ERR_NAME_NOT_RESOLVED" => "dns",
         "ERR_INTERNET_DISCONNECTED" => "offline",
         "ERR_CONNECTION_TIMED_OUT" => "timeout",
         "ERR_UNSAFE_PORT" | "ERR_ADDRESS_INVALID" => "blocked",
+        "ERR_UNKNOWN_URL_SCHEME" => "scheme",
+        "ERR_UNSAFE_REDIRECT" => "redirect",
+        "ERR_BLOCKED_BY_RESPONSE" => "refused",
+        "ERR_PAGE_CRASHED" => "crashed",
         c if c.starts_with("ERR_CERT_") => "cert",
+        c if c.starts_with("HTTP ERROR ") => "http",
         _ => "conn",
     }
+}
+
+/// Whether an address that failed over https may open without it: HTTPS-Only Mode asks then.
+fn may_open_over_http(category: &str) -> bool {
+    matches!(category, "conn" | "timeout" | "cert")
 }
 
 fn request_policy(p: &PrivacySettings) -> PrivacyRequestPolicy {
@@ -710,6 +735,9 @@ impl Browser {
         adblock.set_cache_path(paths.filters_dir().join(adblock::tier_snapshot_filename(tier)));
         adblock.set_override_rules_path(paths.filters_dir().join(adblock::tier_rules_filename(tier)));
         adblock.configure(&config.adblock, &config.privacy.paused_sites);
+        if let Some(private) = &private_profile {
+            adblock.leave_no_trace(private.dir().join("content-filters"));
+        }
         let shared_privacy = Rc::new(RefCell::new(config.privacy.clone()));
         let downloads = Rc::new(RefCell::new(Downloads::new()));
         let download_folder = Rc::new(RefCell::new(config.downloads.folder.clone()));
@@ -769,11 +797,20 @@ impl Browser {
             DownloadHooks {
                 start: Rc::new(move |url, suggested| {
                     let dir = downloads::download_dir(&f_start.borrow());
-                    if let Err(e) = std::fs::create_dir_all(&dir) {
-                        tracing::warn!("could not create {}: {e}", dir.display());
+                    if let Err(e) = downloads::prepare_folder(&dir) {
+                        tracing::warn!("no files can be saved in the downloads folder: {e}");
+                        if let Some(window) = w_start.get() {
+                            let request = PendingDownloadRequest {
+                                url: url.to_string(),
+                                suggested_name: suggested.to_string(),
+                                ..Default::default()
+                            };
+                            let _ = p_start
+                                .send_event(UserEvent::Download { window, notice: DownloadNotice::NoFolder { request } });
+                        }
                         return None;
                     }
-                    let (id, path) = m_start.borrow_mut().start(url, &dir, suggested, |p| p.exists());
+                    let (id, path) = m_start.borrow_mut().start(url, &dir, suggested, downloads::is_taken);
                     if let Some(window) = w_start.get() {
                         let _ = p_start.send_event(UserEvent::Download { window, notice: DownloadNotice::Started(id) });
                     }
@@ -878,7 +915,9 @@ impl Browser {
             temp_http_allowed: HashSet::new(),
             https_upgraded: HashMap::new(),
             tab_errors: HashMap::new(),
+            login_addresses: HashMap::new(),
             replaced_loads: HashSet::new(),
+            engine_errors: HashSet::new(),
             blank_views: HashSet::new(),
             history_moves: HashMap::new(),
             downloads,
@@ -943,6 +982,7 @@ impl Browser {
         };
         browser.sync_titlebar_metrics();
         browser.sync_power_watch();
+        browser.watch_first_use();
         browser.open_first_tabs(session, launch_urls);
         browser.start_updates();
         if !is_private {
@@ -1248,7 +1288,9 @@ impl Browser {
         if stripped_params > 0 {
             self.stats.record_params_stripped(stripped_params);
         }
-        let id = self.tabs.open(&final_url, "", placement, false, true, Instant::now());
+        let shown = navigation::without_credentials(&final_url).into_owned();
+        let id = self.tabs.open(&shown, "", placement, false, true, Instant::now());
+        self.keep_login_address(id, &shown, &final_url);
         self.stats.record_tab_opened(self.tabs.len());
         if let Some(orig) = upgraded_from {
             self.stats.record_https_upgrade();
@@ -1257,6 +1299,29 @@ impl Browser {
         self.refresh_favicon(id);
         self.activate_tab(id);
         id
+    }
+
+    /// `full` is the address typed for the tab and `shown` the same one without its user name and
+    /// password. Only the memory of this process keeps the full one, while the tab is on that site.
+    fn keep_login_address(&mut self, id: TabId, shown: &str, full: &str) {
+        if shown != full {
+            self.login_addresses.insert(id, full.to_string());
+        } else if self
+            .login_addresses
+            .get(&id)
+            .is_some_and(|kept| favicons::origin_of(kept) != favicons::origin_of(shown))
+        {
+            self.login_addresses.remove(&id);
+            maybe_shrink_map(&mut self.login_addresses);
+        }
+    }
+
+    /// The address the engine loads for the one that the tab shows.
+    fn address_to_load(&self, id: TabId, shown: &str) -> String {
+        self.login_addresses
+            .get(&id)
+            .filter(|full| navigation::without_credentials(full) == shown)
+            .map_or_else(|| shown.to_string(), String::clone)
     }
 
     fn activate_tab(&mut self, id: TabId) {
@@ -1291,6 +1356,10 @@ impl Browser {
         if is_new_tab(url) {
             return false;
         }
+        if !navigation::can_open(url) {
+            self.show_navigation_error(id, url.to_string(), "ERR_UNKNOWN_URL_SCHEME".to_string());
+            return true;
+        }
         // An error belongs to the view that shows it.
         if protocol::page_of(url) != Some(InternalPage::Error) {
             self.tab_errors.remove(&id);
@@ -1316,7 +1385,7 @@ impl Browser {
             !self.is_private() && (self.config.autofill.passwords_enabled || self.config.autofill.offer_save_passwords);
         if let Err(e) = self.views.create_tab_view(
             id,
-            url,
+            &self.address_to_load(id, url),
             visible,
             layout,
             hooks,
@@ -1419,7 +1488,7 @@ impl Browser {
     /// Take the view of a tab off the screen, for good when the tab was closed.
     fn put_away(&mut self, id: TabId) {
         let Some(tab) = self.tabs.get(id) else {
-            self.views.destroy_tab_view(id);
+            self.views.close_tab_view(id);
             return;
         };
         if self.tabs.active_id() == Some(id) || self.tabs.is_in_split(id) {
@@ -1594,8 +1663,10 @@ impl Browser {
         self.blocked_network_by_tab.remove(&id);
         self.blocked_cosmetic_by_tab.remove(&id);
         self.https_upgraded.remove(&id);
+        self.login_addresses.remove(&id);
         self.tab_errors.remove(&id);
         self.replaced_loads.remove(&id);
+        self.engine_errors.remove(&id);
         self.blank_views.remove(&id);
         self.history_moves.remove(&id);
         self.tab_has_saved_passwords.remove(&id);
@@ -1615,7 +1686,7 @@ impl Browser {
                 // The closed page goes once the next tab is in its place.
                 self.apply_activation(Activation { previous: Some(id), ..act });
             } else {
-                self.views.destroy_tab_view(id);
+                self.views.close_tab_view(id);
             }
             if outcome.activation.is_none()
                 && let Some(sv) = old_split
@@ -1670,7 +1741,7 @@ impl Browser {
             tab.scroll = (p.scroll.0 > 0.0 || p.scroll.1 > 0.0).then_some(p.scroll);
         }
         if self.tabs.set_sleeping(id) {
-            self.views.destroy_tab_view(id);
+            self.views.close_tab_view(id);
             self.stats.record_tab_slept(45);
             tracing::debug!("tab {id} is now sleeping");
             self.mark_changed();
@@ -1767,11 +1838,13 @@ impl Browser {
         if stripped_params > 0 {
             self.stats.record_params_stripped(stripped_params);
         }
-        let display_url = processed_url.as_str();
         let Some(id) = tab.filter(|id| self.tabs.get(*id).is_some()) else {
-            self.open_tab(display_url, Placement::End);
+            self.open_tab(&processed_url, Placement::End);
             return;
         };
+        let shown = navigation::without_credentials(&processed_url);
+        self.keep_login_address(id, &shown, &processed_url);
+        let display_url = &*shown;
         self.pending_aborts.remove(&id);
         maybe_shrink_map(&mut self.pending_aborts);
         self.history_moves.remove(&id);
@@ -1814,10 +1887,13 @@ impl Browser {
             self.views.destroy_tab_view(id);
             self.tabs.set_loading(id, false);
             self.tabs.set_history(id, false, false);
-        } else if current_kind == Some(target_kind) && !(target_kind == ViewKind::Web && host_changed && has_site_ex) {
+        } else if current_kind == Some(target_kind)
+            && navigation::can_open(display_url)
+            && !(target_kind == ViewKind::Web && host_changed && has_site_ex)
+        {
             self.views.new_load(id);
             if let Some(view) = self.views.view(id)
-                && let Err(e) = view.load_url(&protocol::to_load_url(display_url))
+                && let Err(e) = view.load_url(&protocol::to_load_url(&self.address_to_load(id, display_url)))
             {
                 tracing::warn!("load failed: {e}");
             }
@@ -1960,7 +2036,7 @@ impl Browser {
         let blank = self.blank_views.contains(&id) && !self.tab_errors.contains_key(&id);
         let asked = self.tabs.get(id).filter(|_| blank);
         let result = match asked {
-            Some(tab) => platform::load_again(view, &protocol::to_load_url(&tab.url)),
+            Some(tab) => platform::load_again(view, &protocol::to_load_url(&self.address_to_load(id, &tab.url))),
             None => view.reload(),
         };
         if let Err(e) = result {
@@ -2205,9 +2281,16 @@ impl Browser {
                 self.on_deferred_navigation_abort(tab, url, code, &load);
             }
             UserEvent::WindowSignal { signal, .. } => match signal {
-                WindowEventSignal::NavigateBack => self.go_back(),
-                WindowEventSignal::NavigateForward => self.go_forward(),
+                WindowEventSignal::NavigateBack => {
+                    self.note_action();
+                    self.go_back();
+                }
+                WindowEventSignal::NavigateForward => {
+                    self.note_action();
+                    self.go_forward();
+                }
                 WindowEventSignal::Shortcut(name) => {
+                    self.note_action();
                     if let Ok(action) = serde_json::from_value::<Shortcut>(serde_json::Value::String(name)) {
                         self.shortcut(action);
                     }
@@ -2235,7 +2318,7 @@ impl Browser {
         // Single-page apps change the URL without a page load; the title
         // change is a cheap moment to resync it.
         if let Some(Ok(url)) = self.views.view(tab).map(|v| v.url()) {
-            let display = protocol::to_display_url(&url);
+            let display = protocol::to_display_url(&navigation::without_credentials(&url));
             let keep_error_url =
                 protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
             if !display.is_empty() && display != "about:blank" && !keep_error_url {
@@ -2246,6 +2329,9 @@ impl Browser {
             && let Some(t) = self.tabs.get(tab)
             && is_web(&t.url)
             && !title.is_empty()
+            // The title of an error page is not the one of the address that failed.
+            && !self.tab_errors.contains_key(&tab)
+            && !self.engine_errors.contains(&tab)
         {
             self.storage.send(Job::SetTitle { url: t.url.clone(), title: title.to_string() });
         }
@@ -2256,11 +2342,14 @@ impl Browser {
         if self.tabs.get(tab).is_none() || !self.views.has_view(tab) {
             return;
         }
+        if !finished {
+            self.engine_errors.remove(&tab);
+        }
         // The previous page was cut short by this navigation, which only starts now.
         if self.replaced_loads.remove(&tab) && finished {
             return;
         }
-        let display = protocol::to_display_url(url);
+        let display = protocol::to_display_url(&navigation::without_credentials(url));
         let is_error_page =
             protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
         // The view with the failed load is gone, but its last events can still arrive (with the
@@ -2279,6 +2368,10 @@ impl Browser {
             return;
         }
         self.tabs.set_loading(tab, !finished);
+        if finished && has_page && self.tabs.get(tab).is_some_and(|t| t.load_pending && t.title.is_empty()) {
+            // Stopped, or nothing to show: the page from before stays, and no engine tells its title again.
+            self.views.eval_tab_with_result(tab, "document.title", ScriptKind::Title);
+        }
         if has_page && !is_error_page {
             self.show_address(tab, &display);
             if !finished {
@@ -2319,7 +2412,7 @@ impl Browser {
             let scroll = t.scroll;
             // While an error shows, the tab keeps the address that failed: nothing was visited.
             // Nor when the first load of the tab was stopped or had nothing to show.
-            if has_page && is_web(&url) && !self.tab_errors.contains_key(&tab) {
+            if has_page && is_web(&url) && !self.tab_errors.contains_key(&tab) && !self.engine_errors.contains(&tab) {
                 // HTTPS upgrade succeeded cleanly.
                 if url.starts_with("https://") {
                     self.https_upgraded.remove(&tab);
@@ -2391,7 +2484,9 @@ impl Browser {
                 if stripped_params > 0 {
                     self.stats.record_params_stripped(stripped_params);
                 }
-                let id = self.tabs.open(&final_url, "", placement, false, true, Instant::now());
+                let shown = navigation::without_credentials(&final_url).into_owned();
+                let id = self.tabs.open(&shown, "", placement, false, true, Instant::now());
+                self.keep_login_address(id, &shown, &final_url);
                 self.stats.record_tab_opened(self.tabs.len());
                 if let Some(orig) = upgraded_from {
                     self.stats.record_https_upgrade();
@@ -2441,6 +2536,7 @@ impl Browser {
                 }
             }
             TabSignal::OpenTab(url) => self.on_new_window(id, &url),
+            TabSignal::PopupOpened => self.note_popup(),
             TabSignal::CloseRequested => self.close_tab(id),
             TabSignal::LoadStarted(load) => {
                 // The answer can take long: from now on there is something to stop.
@@ -2452,19 +2548,10 @@ impl Browser {
             TabSignal::LoadReplaced => {
                 self.replaced_loads.insert(id);
             }
-            TabSignal::BecameDownload => self.leave_download(id),
-            TabSignal::HttpsUpgradeFailed { url: failed_url, load } => {
-                if !(load.is_current() && load.is_settled()) {
-                    return;
-                }
-                if let Some((orig_http, upgraded)) = self.https_upgraded.remove(&id)
-                    && (failed_url == upgraded || navigation::host_of(&failed_url) == navigation::host_of(&upgraded))
-                {
-                    let encoded = utf8_percent_encode(&orig_http, NON_ALPHANUMERIC).to_string();
-                    let warn_url = format!("{}?url={encoded}", InternalPage::HttpsWarning.display_url());
-                    self.load_in_tab(Some(id), &warn_url);
-                }
+            TabSignal::EngineErrorPage => {
+                self.engine_errors.insert(id);
             }
+            TabSignal::BecameDownload => self.leave_download(id),
             TabSignal::NavigationFailed { url, code, load } => {
                 self.on_navigation_failed(id, url, code, load);
             }
@@ -2585,8 +2672,12 @@ impl Browser {
 
     fn show_navigation_error(&mut self, id: TabId, url: String, code: String) {
         // Each engine has its own error, or none, for these.
+        let url = navigation::without_credentials(&url).into_owned();
         let code = if navigation::is_blocked_port(&url) { "ERR_UNSAFE_PORT".to_string() } else { code };
-        let host = navigation::host_of(&url).unwrap_or_default();
+        let host = match url.split_once(':') {
+            Some((scheme, _)) if code == "ERR_UNKNOWN_URL_SCHEME" => scheme.to_ascii_lowercase(),
+            _ => navigation::host_of(&url).unwrap_or_default(),
+        };
         let is_ad_redirect = adblock::is_ad_click_url(&url);
         let (category, clean_target_url, clean_target_host) = if is_ad_redirect {
             let target = adblock::extract_clean_redirect_target(&url);
@@ -2598,6 +2689,15 @@ impl Browser {
         } else {
             (categorize_error_code(&code).to_string(), None, None)
         };
+        if let Some((original, upgraded)) = self.https_upgraded.remove(&id)
+            && url.starts_with("https://")
+            && navigation::host_of(&url) == navigation::host_of(&upgraded)
+            && may_open_over_http(&category)
+        {
+            let encoded = utf8_percent_encode(&navigation::without_credentials(&original), NON_ALPHANUMERIC).to_string();
+            self.load_in_tab(Some(id), &format!("{}?url={encoded}", InternalPage::HttpsWarning.display_url()));
+            return;
+        }
 
         let prev_url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
         // An address that only redirected here was never shown: going back to it would fail again.
@@ -2659,6 +2759,14 @@ impl Browser {
             ScriptKind::Find => self.on_find_result(tab, result),
             ScriptKind::BlockProbe => self.on_block_probe(tab, result),
             ScriptKind::CosmeticHidden => self.on_cosmetic_hidden(tab, result),
+            ScriptKind::Unsaved => self.on_unsaved_probe(tab, result),
+            ScriptKind::Title => {
+                if self.tabs.get(tab).is_some_and(|t| !t.loading && t.title.is_empty())
+                    && let Ok(title) = serde_json::from_str::<String>(result)
+                {
+                    self.on_title(tab, &title);
+                }
+            }
         }
     }
 
@@ -2783,8 +2891,23 @@ impl Browser {
             Source::Chrome | Source::Overlay => None,
         };
         match ipc::authorize(cap, body, token) {
-            Ok(msg) => self.dispatch(source, cap, msg),
-            Err(reason) => tracing::warn!("rejected IPC message from {source:?} ({url}): {reason:?}"),
+            Ok(msg) => {
+                if msg.is_action() {
+                    self.note_action();
+                }
+                self.dispatch(source, cap, msg);
+            }
+            Err(reason) => {
+                tracing::warn!("rejected IPC message from {source:?} ({url}): {reason:?}");
+                // A file that was never read must not look imported.
+                if let Source::Tab(id) = source
+                    && matches!(cap, Capability::Settings | Capability::Passwords)
+                    && ipc::is_import(body)
+                {
+                    let key = if reason == ipc::Denied::TooLarge { "importTooLarge" } else { "importUnreadable" };
+                    self.import_failed(id, cap, key);
+                }
+            }
         }
     }
 
@@ -2821,6 +2944,8 @@ impl Browser {
             IpcMessage::OpenUpdateRelease => self.open_update_release(),
             IpcMessage::ShowUpdate => self.show_update(),
             IpcMessage::InstallUpdate => self.install_update(),
+            IpcMessage::RestartForUpdate => self.restart_for_update(),
+            IpcMessage::UpdateLater => self.leave_update_for_later(),
             IpcMessage::DismissUpdate { version } | IpcMessage::SkipUpdateVersion { version } => {
                 self.skip_update_version(&version);
             }
@@ -3109,6 +3234,11 @@ impl Browser {
             IpcMessage::PageDrawn { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     self.on_tab_drawn(id);
+                }
+            }
+            IpcMessage::PageUsed { token } => {
+                if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    self.note_page_use(id);
                 }
             }
             IpcMessage::SuggestSelect { index } => {
@@ -4473,11 +4603,15 @@ impl Browser {
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.ask_before_download.set(next.downloads.ask_before_download);
-        let auto_check_changed = next.updates.auto_check != self.config.updates.auto_check;
+        let auto_check_changed = next.updates.auto_check != self.config.updates.auto_check
+            || next.updates.auto_install != self.config.updates.auto_install;
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         self.config = next;
         if auto_check_changed {
             self.schedule_update_check(updater::STARTUP_DELAY_SECS);
+            if !self.config.updates.is_automatic() {
+                self.call_off_staged();
+            }
         }
         if energy_mode_changed {
             // Decide with the battery as it is now, not as it was at the last look.
@@ -4690,6 +4824,7 @@ impl Browser {
         if self.storage_policy.allows_session_write() {
             self.save_session(now);
         }
+        self.views.close_popups();
     }
 }
 
@@ -4888,6 +5023,20 @@ fn restores_tabs(config: &Config, session: &Session) -> bool {
         || (config.startup_behavior == StartupBehavior::Restore && config.performance.restore_tabs)
 }
 
+/// The address of a tab as the session file keeps it: nothing for a kind that can't be opened again
+/// (that tab doesn't return) and at most `SESSION_URL_LIMIT`, as the whole file is written at once.
+fn session_address(url: &str) -> String {
+    if !navigation::can_open(url) {
+        return String::new();
+    }
+    if url.len() <= SESSION_URL_LIMIT {
+        return url.to_string();
+    }
+    // Half an address opens nothing: leave out whole parts, from the end.
+    let shorter = url.split(['?', '#']).next().filter(|u| u.len() <= SESSION_URL_LIMIT).map(str::to_string);
+    shorter.or_else(|| favicons::origin_of(url)).unwrap_or_default()
+}
+
 /// What `session.json` keeps. Text that was typed and not sent only goes to the disk for the few
 /// seconds of a restart.
 fn session_of(tabs: &TabManager, restart: bool) -> Session {
@@ -4897,7 +5046,7 @@ fn session_of(tabs: &TabManager, restart: bool) -> Session {
             .tabs()
             .iter()
             .map(|t| SessionTab {
-                url: t.url.clone(),
+                url: session_address(&t.url),
                 title: t.title.clone(),
                 pinned: t.pinned,
                 scroll: t.scroll.map(|(x, y)| [x, y]),
@@ -4976,6 +5125,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn addresses_in_the_session_file_are_short_and_can_be_opened_again() {
+        assert_eq!(session_address("https://a.test/x?y"), "https://a.test/x?y");
+        assert_eq!(session_address("javascript:alert(1)"), "");
+        assert_eq!(session_address("data:text/html,private"), "");
+        let long = "x".repeat(SESSION_URL_LIMIT);
+        assert_eq!(session_address(&format!("https://a.test/x?{long}")), "https://a.test/x");
+        assert_eq!(session_address(&format!("https://a.test/{long}")), "https://a.test");
+    }
+
+    #[test]
     fn a_restart_brings_tabs_groups_and_typed_text_back() {
         let now = Instant::now();
         let mut tabs = TabManager::new();
@@ -5019,14 +5178,29 @@ mod tests {
             ("ERR_CONNECTION_RESET", "conn"),
             ("ERR_CONNECTION_CLOSED", "conn"),
             ("ERR_FAILED", "conn"),
+            // A server that hangs up without an answer (WebView2).
+            ("ERR_INVALID_RESPONSE", "conn"),
             ("ERR_NAME_NOT_RESOLVED", "dns"),
             ("ERR_CONNECTION_TIMED_OUT", "timeout"),
             ("ERR_INTERNET_DISCONNECTED", "offline"),
             ("ERR_CERT_AUTHORITY_INVALID", "cert"),
             ("ERR_UNSAFE_PORT", "blocked"),
             ("ERR_ADDRESS_INVALID", "blocked"),
+            ("ERR_BLOCKED_BY_RESPONSE", "refused"),
+            ("HTTP ERROR 404", "http"),
         ] {
             assert_eq!(categorize_error_code(code), category, "{code}");
+        }
+    }
+
+    #[test]
+    fn http_is_offered_only_where_it_may_work() {
+        let offered = |code| may_open_over_http(categorize_error_code(code));
+        for code in ["ERR_FAILED", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_TIMED_OUT", "ERR_CERT_DATE_INVALID"] {
+            assert!(offered(code), "{code}");
+        }
+        for code in ["ERR_NAME_NOT_RESOLVED", "ERR_INTERNET_DISCONNECTED", "ERR_UNSAFE_PORT", "HTTP ERROR 404"] {
+            assert!(!offered(code), "{code}");
         }
     }
 

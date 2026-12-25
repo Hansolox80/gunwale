@@ -148,7 +148,7 @@ struct TabView {
     view: WebView,
     token: String,
     kind: ViewKind,
-    loads: LoadSeq,
+    loads: ViewLoads,
     /// Whether the engine draws it, and where: asking again costs a call to another process.
     shown: Cell<bool>,
     bounds: Cell<Rect>,
@@ -165,10 +165,12 @@ fn place(view: &WebView, last: &Cell<Rect>, bounds: Rect) {
     }
 }
 
-impl Drop for TabView {
-    /// Reports of this view can still be on their way.
+/// The loads of a view. They are over when it goes: reports of it can still be on their way.
+struct ViewLoads(LoadSeq);
+
+impl Drop for ViewLoads {
     fn drop(&mut self) {
-        self.loads.begin();
+        self.0.begin();
     }
 }
 
@@ -209,6 +211,8 @@ pub struct Views {
     downloads: DownloadHooks,
     /// Whether this window refuses permission requests; the open pages read it too.
     refuse_permissions: Arc<AtomicBool>,
+    /// Until when new pages say that they are used (Unix milliseconds).
+    used_until: u64,
     /// When to give back the memory that a view (or the start of the window) left behind.
     tidy_at: Option<Instant>,
     chrome_bounds: Cell<Rect>,
@@ -265,13 +269,38 @@ const DRAWN_SCRIPT: &str = r#"
   document.addEventListener("visibilitychange", drawn, true);
   drawn();"#;
 
+/// Part of [`shortcut_script`] where the program doesn't see the clicks, keys and scrolling of a page
+/// (`platform::SEES_INPUT`): the page tells, at most once a second and only `until` that time (Unix
+/// milliseconds). After it no update restarts the browser by itself any more.
+fn used_script(until: u64) -> String {
+    format!(
+        r#"
+  var now = Date.now, off = window.removeEventListener.bind(window), told = 0;
+  var types = ["pointerdown", "keydown", "wheel"], how = {{ capture: true, passive: true }};
+  function used(e) {{
+    var at = now();
+    if (at > {until}) {{
+      for (var i = 0; i < 3; i++) off(types[i], used, how);
+    }} else if (e.isTrusted && at - told >= 1000) {{
+      told = at;
+      send('{{"cmd":"pageUsed","token":"' + TOKEN + '"}}');
+    }}
+  }}
+  for (var i = 0; i < 3; i++) window.addEventListener(types[i], used, how);"#
+    )
+}
+
+fn unix_millis() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Initialization script for website tabs: installs the shortcut listener
 /// with the tab's token sealed in a closure. It captures the native message
 /// function at document start, so later page scripts cannot intercept the
 /// token, and it ignores synthetic (untrusted) key events. Escape is reported
 /// without being swallowed (pages use it too). Popup windows (which have an
-/// opener) get no shortcuts.
-fn shortcut_script(token: &str) -> String {
+/// opener) get no shortcuts. `used_until`: see [`used_script`]; nothing is added once it is over.
+fn shortcut_script(token: &str, used_until: u64) -> String {
     format!(
         r#"(function () {{
   "use strict";
@@ -298,9 +327,10 @@ fn shortcut_script(token: &str) -> String {
       e.stopImmediatePropagation();
     }}
     send('{{"cmd":"shortcut","action":"' + action + '","token":"' + TOKEN + '"}}');
-  }}, true);{drawn}
+  }}, true);{drawn}{used}
 }})();"#,
-        drawn = if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" }
+        drawn = if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" },
+        used = if used_until > unix_millis() { used_script(used_until) } else { String::new() }
     )
 }
 
@@ -431,6 +461,7 @@ impl Views {
             storage,
             downloads,
             refuse_permissions: Arc::new(AtomicBool::new(true)),
+            used_until: 0,
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
             chrome_bounds: Cell::default(),
             chrome_shown: true,
@@ -443,6 +474,11 @@ impl Views {
 
     pub fn window_id(&self) -> WindowId {
         self.window_id
+    }
+
+    /// The pages made from now on tell for this long that the person uses them.
+    pub fn ask_for_use(&mut self, time: Duration) {
+        self.used_until = unix_millis() + time.as_millis() as u64;
     }
 
     pub fn set_window_theme(&mut self, colors: WindowThemeColors) {
@@ -585,6 +621,7 @@ impl Views {
     ) -> Result<(), ViewError> {
         let kind = ViewKind::for_url(display_url);
         let token = new_token();
+        let shortcuts = shortcut_script(&token, self.used_until);
         let options = EngineOptions {
             hardware_acceleration: self.hardware_acceleration,
             is_chrome: false,
@@ -642,7 +679,7 @@ impl Views {
             ViewKind::Internal => {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
-                    .with_initialization_script_for_main_only(shortcut_script(&token), true)
+                    .with_initialization_script_for_main_only(shortcuts, true)
                     .with_navigation_handler(move |url| {
                         // Internal views only ever show internal pages; anything
                         // else (a link to a website, the New Tab page) moves the
@@ -660,7 +697,7 @@ impl Views {
                 let window_proxy = self.proxy.clone();
                 let mut builder = builder
                     .with_devtools(true)
-                    .with_initialization_script_for_main_only(shortcut_script(&token), true)
+                    .with_initialization_script_for_main_only(shortcuts, true)
                     // Websites can never navigate to our internal pages.
                     .with_navigation_handler(|url| !protocol::is_internal(&url));
                 // Performance rule: inject zero bytes when privacy script is empty.
@@ -674,10 +711,12 @@ impl Views {
                     }
                 }
                 if !platform::NATIVE_POPUPS {
+                    let signal = Rc::clone(&hooks.signal);
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         // A sized window.open() (sign-in popups) keeps a real
                         // popup with window.opener; everything else is a tab.
                         if features.size.is_some() && cfg!(target_os = "windows") {
+                            signal(TabSignal::PopupOpened);
                             return NewWindowResponse::Allow;
                         }
                         let _ = window_proxy.send_event(UserEvent::NewWindowRequested {
@@ -701,7 +740,7 @@ impl Views {
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
-        let loads = hooks.loads.clone();
+        let loads = ViewLoads(hooks.loads.clone());
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
@@ -718,8 +757,19 @@ impl Views {
 
     /// Drop a tab's web view, releasing the engine resources behind it.
     pub fn destroy_tab_view(&mut self, id: TabId) -> bool {
-        let removed = self.tabs.remove(&id).is_some();
-        if removed {
+        self.remove_tab_view(id, drop)
+    }
+
+    /// The tab closed or sleeps: its page must end too, also one that does not answer.
+    pub fn close_tab_view(&mut self, id: TabId) -> bool {
+        self.remove_tab_view(id, platform::let_go)
+    }
+
+    fn remove_tab_view(&mut self, id: TabId, end: fn(WebView)) -> bool {
+        let view = self.tabs.remove(&id).map(|t| t.view);
+        let removed = view.is_some();
+        if let Some(view) = view {
+            end(view);
             self.tidy_at = Some(Instant::now() + TIDY_AFTER_CLOSE);
         }
         if removed && self.tabs.capacity() > self.tabs.len().saturating_mul(4) + 16 {
@@ -731,7 +781,7 @@ impl Views {
     /// The browser is about to load something else: failures reported until then are old news.
     pub fn new_load(&self, id: TabId) {
         if let Some(t) = self.tabs.get(&id) {
-            t.loads.begin();
+            t.loads.0.begin();
         }
     }
 
@@ -915,6 +965,14 @@ impl Views {
             && o.visible
         {
             platform::raise(&o.view);
+        }
+    }
+
+    /// The windows that sites opened end with this one.
+    pub fn close_popups(&self) {
+        let closed = platform::close_popups(&self.chrome);
+        if closed > 0 {
+            tracing::info!("closed {closed} window(s) of sites");
         }
     }
 
@@ -1342,11 +1400,15 @@ mod tests {
 
     #[test]
     fn shortcut_script_embeds_token_and_table() {
-        let s = shortcut_script("abc123");
+        let s = shortcut_script("abc123", 0);
         assert!(s.contains("\"abc123\""));
         assert!(s.contains("function mbResolveShortcut"));
         assert!(s.contains("isTrusted"));
         assert!(s.contains("window.opener"), "popups get no shortcuts");
+        // Nothing listens for clicks once no update may restart the browser by itself.
+        for (until, tells) in [(0, false), (unix_millis() - 1, false), (unix_millis() + 60_000, true)] {
+            assert_eq!(shortcut_script("abc123", until).contains("pageUsed"), tells, "{until}");
+        }
     }
 
     #[test]

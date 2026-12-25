@@ -1,5 +1,10 @@
 {
   "chrome": {
+    "updateReady": "{version} is ready",
+    "updateRestartsIn": "{version} is ready. Restarting in {seconds} s",
+    "updateRestartNow": "Restart now",
+    "updateLater": "Apply on close",
+    "updateLaterTitle": "Installs the next time you open {app}",
     "newTab": "New tab",
     "back": "Back",
     "forward": "Forward",
@@ -347,6 +352,7 @@
       "energyPluggedPct": "Plugged in, battery at {pct}%."
     },
     "privacy": {
+      "privateNotice": "Not available in private windows. Open a normal window to do this.",
       "search": "Search engine",
       "searchEngine": "Search with",
       "searchEngineHint": "Used when what you type isn't a web address.",
@@ -470,6 +476,12 @@
       "inUse": "Lists in use"
     },
     "migration": {
+      "importNoColumns": "This file can’t be imported: its first line must name the columns, such as url, username and password.",
+      "importTooLarge": "The file is larger than 16 MB.",
+      "importUnreadable": "The file couldn't be read.",
+      "importNoBookmarks": "There are no bookmarks in this file.",
+      "importNotBackup": "This file isn't a settings backup.",
+      "privateNotice": "Importing isn't available in private windows. Open a normal window to do this.",
       "description": "Bring your bookmarks and history from another browser, or back up your settings.",
       "detectButton": "Look again",
       "detecting": "Looking for browsers on this computer…",
@@ -530,6 +542,7 @@
       "uninstallHint": "Export what you want to keep first."
     },
     "scripts": {
+      "privateNotice": "Site scripts and styles don't run in private windows. Open a normal window to add or change them.",
       "description": "Change how specific sites look and work with your own CSS and JavaScript.",
       "securityNotice": "Scripts run only on the sites you choose and can't reach {app}'s settings. They can read what you type on those sites, so only add code you trust.",
       "addButton": "New rule",
@@ -546,6 +559,15 @@
       "delete": "Delete"
     },
     "about": {
+      "autoInstall": "Automatically update {app} on launch",
+      "autoInstallHint": "Downloads a new version in the background, checks it, and installs it with your tabs kept. If the system asks for a password, you choose when.",
+      "updateStaged": "The update is ready. It will be installed the next time you open {app}.",
+      "updateNeedsPermission": "The update is downloaded and checked. Your system will ask for permission to install it.",
+      "updateRestartNow": "Restart now",
+      "updateErrorCode": "Code: {code}. Details are in update.log, in your profile folder.",
+      "installErrNoAccess": "The system didn’t let {app} change its own files. Your version was not changed.",
+      "installErrAntivirus": "The antivirus blocked a file of the update. Your version was not changed.",
+      "installErrInUse": "Couldn’t replace {app} because one of its processes was still open. Close it and try again.",
       "version": "Version",
       "license": "License",
       "licenseValue": "MIT License",
@@ -557,7 +579,7 @@
       "resetButton": "Reset…",
       "updatesGroup": "Updates",
       "autoUpdate": "Check for updates automatically",
-      "autoUpdateHint": "Asks GitHub at most once a day. Nothing is downloaded until you choose to update.",
+      "autoUpdateHint": "Asks GitHub each time {app} opens if it updates automatically, or once a day if not.",
       "checkUpdatesButton": "Check now",
       "checkingUpdates": "Checking…",
       "updateReady": "{name} is available",
@@ -585,7 +607,7 @@
       "updateOpenedDisk": "The new version is open in Finder. Drag {app} over the old one in Applications, then open it again.",
       "installErrInterrupted": "The download stopped halfway. Try again; your version was not changed.",
       "installErrNoFile": "This version has no file for your system yet. Try again later, or get it on GitHub.",
-      "installErrMismatch": "The downloaded file is not the one that was published, so it was deleted. Your version was not changed.",
+      "installErrMismatch": "The integrity check (SHA-256) failed: the downloaded file is not the one that was published, so it was deleted. Your version was not changed.",
       "installErrDisk": "Couldn’t save the update. Check the free space and try again.",
       "installErrDenied": "The update needs administrator permission, which was not given. Your version was not changed.",
       "installErrBroken": "The new version did not start on this computer. Your previous version is still in use.",
@@ -870,7 +892,11 @@
     "openWhenDone": "Opens when done",
     "openWhenDoneHint": "Double-click the name to open the file when it finishes",
     "retry": "Try again",
+    "folderUnavailable": "Can't save files in {folder}. Choose another folder in Settings.",
     "failedReason": "Failed: {reason}",
+    "reasonConnection": "The connection was lost.",
+    "reasonServer": "Server error {status}.",
+    "reasonDisk": "The file couldn't be saved. Check the folder and the free space.",
     "search": "Search downloads",
     "noResults": "No downloads match your search."
   },
@@ -1006,6 +1032,16 @@
     "stepOf": "Step {n} of {total}"
   },
   "errorPage": {
+    "refusedTitle": "This page can’t be opened",
+    "refusedBody": "{host} answered with something that isn’t allowed, such as sending you to a file on this computer.",
+    "httpTitle": "This page isn’t working",
+    "httpBody": "{host} answered with an error and didn’t send a page.",
+    "crashedTitle": "This page stopped working",
+    "crashedBody": "The page of {host} closed unexpectedly. It may have used too much memory. Your other tabs are fine.",
+    "schemeTitle": "This address can’t be opened",
+    "schemeBody": "{app} doesn’t open addresses of the type {host}. Nothing was sent to the internet.",
+    "redirectTitle": "This redirect was blocked",
+    "redirectBody": "{host} tried to send you to an address that websites aren’t allowed to open.",
     "pageTitle": "Can't reach this page",
     "offlineTitle": "You’re offline",
     "offlineBody": "This computer isn’t connected to the internet right now.",
@@ -1201,6 +1237,12 @@
     "folder": "Select folder",
     "accepted": "Accepted files",
     "all": "All files"
+  },
+  "dialogs": {
+    "from": "{site} says",
+    "ok": "OK",
+    "cancel": "Cancel",
+    "stop": "Don’t show any more messages from this page"
   },
   "permissions": {
     "location": "{site} wants to know your location",

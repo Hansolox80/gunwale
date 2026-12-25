@@ -317,6 +317,14 @@ button.pill:hover {
   background: transparent;
 }
 
+.update-pill.ready {
+  padding-right: 6px;
+}
+
+#update-now {
+  color: var(--accent);
+}
+
 .update-open:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1551,7 +1559,11 @@ button.pill:hover {
 }
 
 @media (max-width: 1000px) {
-  :root[data-layout="compact"] #update-pill {
+  .update-pill.ready #update-open {
+    display: none;
+  }
+
+  :root[data-layout="compact"] #update-pill:not(.ready) {
     display: none;
   }
 }
@@ -1560,7 +1572,7 @@ button.pill:hover {
   :root[data-layout="compact"] :is(#forward, #tab-search, #shield, #split-swap, #downloads:not(.active)),
   #energy-indicator,
   #sleep-indicator,
-  #update-pill {
+  #update-pill:not(.ready) {
     display: none;
   }
 

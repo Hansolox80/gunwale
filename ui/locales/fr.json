@@ -1,5 +1,10 @@
 {
   "chrome": {
+    "updateReady": "{version} est prête",
+    "updateRestartsIn": "{version} est prête. Redémarrage dans {seconds} s",
+    "updateRestartNow": "Redémarrer maintenant",
+    "updateLater": "À la fermeture",
+    "updateLaterTitle": "S'installe à la prochaine ouverture de {app}",
     "newTab": "Nouvel onglet",
     "back": "Précédent",
     "forward": "Suivant",
@@ -347,6 +352,7 @@
       "energyPluggedPct": "Sur secteur, batterie à {pct} %."
     },
     "privacy": {
+      "privateNotice": "Non disponible en navigation privée. Ouvrez une fenêtre normale pour le faire.",
       "search": "Moteur de recherche",
       "searchEngine": "Rechercher avec",
       "searchEngineHint": "Utilisé quand votre saisie n'est pas une adresse web.",
@@ -470,6 +476,12 @@
       "inUse": "Listes utilisées"
     },
     "migration": {
+      "importNoColumns": "Ce fichier ne peut pas être importé : sa première ligne doit nommer les colonnes, par exemple url, username et password.",
+      "importTooLarge": "Le fichier dépasse 16 Mo.",
+      "importUnreadable": "Impossible de lire le fichier.",
+      "importNoBookmarks": "Ce fichier ne contient aucun favori.",
+      "importNotBackup": "Ce fichier n'est pas une sauvegarde des paramètres.",
+      "privateNotice": "L'importation n'est pas disponible en navigation privée. Ouvrez une fenêtre normale pour le faire.",
       "description": "Récupérez vos favoris et votre historique depuis un autre navigateur, ou sauvegardez vos paramètres.",
       "detectButton": "Relancer",
       "detecting": "Recherche de navigateurs sur cet ordinateur…",
@@ -530,6 +542,7 @@
       "uninstallHint": "Exportez d'abord ce que vous voulez conserver."
     },
     "scripts": {
+      "privateNotice": "Les scripts et styles de sites ne s'exécutent pas en navigation privée. Ouvrez une fenêtre normale pour les ajouter ou les modifier.",
       "description": "Changez l'apparence et le fonctionnement de certains sites avec votre propre code CSS et JavaScript.",
       "securityNotice": "Les scripts s'exécutent uniquement sur les sites que vous choisissez et n'ont pas accès aux paramètres de {app}. Ils peuvent lire ce que vous saisissez sur ces sites : n'ajoutez que du code auquel vous faites confiance.",
       "addButton": "Nouvelle règle",
@@ -546,6 +559,15 @@
       "delete": "Supprimer"
     },
     "about": {
+      "autoInstall": "Mettre à jour {app} automatiquement au démarrage",
+      "autoInstallHint": "Télécharge la nouvelle version en arrière-plan, la vérifie et l'installe en gardant vos onglets. Si le système demande un mot de passe, vous choisissez le moment.",
+      "updateStaged": "La mise à jour est prête. Elle sera installée à la prochaine ouverture de {app}.",
+      "updateNeedsPermission": "La mise à jour est téléchargée et vérifiée. Votre système demandera l'autorisation de l'installer.",
+      "updateRestartNow": "Redémarrer maintenant",
+      "updateErrorCode": "Code : {code}. Les détails sont dans update.log, dans le dossier de votre profil.",
+      "installErrNoAccess": "Le système n'a pas laissé {app} modifier ses propres fichiers. Votre version n'a pas été modifiée.",
+      "installErrAntivirus": "L'antivirus a bloqué un fichier de la mise à jour. Votre version n'a pas été modifiée.",
+      "installErrInUse": "Impossible de remplacer {app} : un de ses processus était encore ouvert. Fermez-le et réessayez.",
       "version": "Version",
       "license": "Licence",
       "licenseValue": "Licence MIT",
@@ -557,7 +579,7 @@
       "resetButton": "Réinitialiser…",
       "updatesGroup": "Mises à jour",
       "autoUpdate": "Rechercher automatiquement les mises à jour",
-      "autoUpdateHint": "Interroge GitHub au maximum une fois par jour. Rien n'est téléchargé tant que vous ne choisissez pas de mettre à jour.",
+      "autoUpdateHint": "Interroge GitHub à chaque ouverture de {app} si la mise à jour est automatique, sinon une fois par jour.",
       "checkUpdatesButton": "Vérifier",
       "checkingUpdates": "Vérification…",
       "updateReady": "{name} est disponible",
@@ -585,7 +607,7 @@
       "updateOpenedDisk": "La nouvelle version est ouverte dans le Finder. Faites glisser {app} sur l'ancienne version dans Applications, puis ouvrez à nouveau l'application.",
       "installErrInterrupted": "Le téléchargement s'est interrompu en cours de route. Réessayez ; votre version n'a pas été modifiée.",
       "installErrNoFile": "Cette version n'a pas encore de fichier pour votre système. Réessayez plus tard ou téléchargez-la sur GitHub.",
-      "installErrMismatch": "Le fichier téléchargé n'est pas celui qui a été publié. Il a donc été supprimé. Votre version n'a pas été modifiée.",
+      "installErrMismatch": "La vérification d'intégrité (SHA-256) a échoué : le fichier téléchargé n'est pas celui qui a été publié. Il a donc été supprimé. Votre version n'a pas été modifiée.",
       "installErrDisk": "Impossible d'enregistrer la mise à jour. Vérifiez l'espace disponible et réessayez.",
       "installErrDenied": "La mise à jour nécessite une autorisation d'administrateur, qui n'a pas été accordée. Votre version n'a pas été modifiée.",
       "installErrBroken": "La nouvelle version n'a pas démarré sur cet ordinateur. Votre version précédente est toujours utilisée.",
@@ -870,7 +892,11 @@
     "openWhenDone": "S'ouvre une fois terminé",
     "openWhenDoneHint": "Double-cliquez sur le nom pour ouvrir le fichier une fois terminé",
     "retry": "Réessayer",
+    "folderUnavailable": "Impossible d'enregistrer des fichiers dans {folder}. Choisissez un autre dossier dans les Paramètres.",
     "failedReason": "Échec : {reason}",
+    "reasonConnection": "La connexion a été perdue.",
+    "reasonServer": "Erreur {status} du serveur.",
+    "reasonDisk": "Impossible d'enregistrer le fichier. Vérifiez le dossier et l'espace libre.",
     "search": "Rechercher un téléchargement",
     "noResults": "Aucun téléchargement ne correspond à votre recherche."
   },
@@ -1006,6 +1032,16 @@
     "stepOf": "Étape {n} sur {total}"
   },
   "errorPage": {
+    "refusedTitle": "Impossible d'ouvrir cette page",
+    "refusedBody": "{host} a répondu par quelque chose qui n'est pas autorisé, comme un renvoi vers un fichier de cet ordinateur.",
+    "httpTitle": "Cette page ne fonctionne pas",
+    "httpBody": "{host} a répondu par une erreur et n'a envoyé aucune page.",
+    "crashedTitle": "Cette page a cessé de fonctionner",
+    "crashedBody": "La page de {host} s'est fermée de façon inattendue. Elle a peut-être utilisé trop de mémoire. Vos autres onglets vont bien.",
+    "schemeTitle": "Impossible d'ouvrir cette adresse",
+    "schemeBody": "{app} n'ouvre pas les adresses de type {host}. Rien n'a été envoyé sur Internet.",
+    "redirectTitle": "Cette redirection a été bloquée",
+    "redirectBody": "{host} a essayé de vous envoyer vers une adresse que les sites n'ont pas le droit d'ouvrir.",
     "pageTitle": "Page inaccessible",
     "offlineTitle": "Vous êtes hors ligne",
     "offlineBody": "Cet ordinateur n'est pas connecté à Internet pour le moment.",
@@ -1201,6 +1237,12 @@
     "folder": "Sélectionner un dossier",
     "accepted": "Fichiers acceptés",
     "all": "Tous les fichiers"
+  },
+  "dialogs": {
+    "from": "Message de {site}",
+    "ok": "OK",
+    "cancel": "Annuler",
+    "stop": "Ne plus afficher de messages de cette page"
   },
   "permissions": {
     "location": "{site} souhaite connaître votre position",
