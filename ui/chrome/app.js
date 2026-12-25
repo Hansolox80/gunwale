@@ -778,13 +778,15 @@
       return;
     }
     var b = e.target.closest(".bm");
-    if (b) MB.send({ cmd: "navigate", input: b.dataset.url });
+    if (!b) return;
+    if (MB.isMac ? e.metaKey : e.ctrlKey) MB.send({ cmd: "newTab", url: b.dataset.url, behind: true });
+    else MB.send({ cmd: "navigate", input: b.dataset.url });
   });
   els.bookmarksBar.addEventListener("auxclick", function (e) {
     var b = e.target.closest(".bm");
     if (b && e.button === 1) {
       e.preventDefault();
-      MB.send({ cmd: "newTab", url: b.dataset.url });
+      MB.send({ cmd: "newTab", url: b.dataset.url, behind: true });
     }
   });
 

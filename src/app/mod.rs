@@ -94,6 +94,8 @@ const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 const LEAVING_LIMIT: Duration = Duration::from_millis(250);
 /// From a page's word that it drew a frame until the frame is on the screen.
 const FRAME_ON_SCREEN: Duration = Duration::from_millis(16);
+/// A new tab that a page asks for this soon after a middle click or Ctrl+click is the link clicked.
+const CLICK_OPENS_WITHIN: Duration = Duration::from_secs(1);
 /// How long a tab that was just left is still drawn under the next one: going back to it shows it
 /// at once. After that it is hidden and suspended, so nothing is drawn while the browser is idle.
 const WARM_FOR: Duration = Duration::from_secs(10);
@@ -539,6 +541,10 @@ pub struct Browser {
     overlay: OverlayState,
     find: FindState,
     leaving: Leaving,
+    /// The tab on screen and the last one that a link of it opened behind it.
+    opened_behind: Option<(TabId, TabId)>,
+    /// The tab whose page had the last middle click or Ctrl+click.
+    clicked_behind: Option<(TabId, Instant)>,
     pending_sleep: HashMap<TabId, PendingSleep>,
     queries: HashMap<Tag, QueryTarget>,
     next_tag: Tag,
@@ -973,6 +979,8 @@ impl Browser {
             overlay: OverlayState::default(),
             find: FindState::default(),
             leaving: Leaving::default(),
+            opened_behind: None,
+            clicked_behind: None,
             pending_sleep: HashMap::new(),
             queries: HashMap::new(),
             next_tag: 1,
@@ -1279,6 +1287,32 @@ impl Browser {
     }
 
     fn open_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
+        let id = self.add_tab(display_url, placement);
+        self.activate_tab(id);
+        id
+    }
+
+    /// A tab that loads while the active one stays on screen. Those opened one after the other from
+    /// the same tab keep that order.
+    fn open_behind(&mut self, opener: TabId, display_url: &str, placement: Placement) {
+        let last = self.opened_behind.filter(|&(from, id)| from == opener && self.tabs.get(id).is_some());
+        let placement = match (placement, last) {
+            (Placement::After(tab), Some((_, id))) if tab == opener => Placement::After(id),
+            _ => placement,
+        };
+        let id = self.add_tab(display_url, placement);
+        self.opened_behind = Some((opener, id));
+        let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        if self.create_view(id, &url, false)
+            && let Some(t) = self.tabs.get_mut(id)
+        {
+            t.state = TabState::Background;
+        }
+        self.mark_changed();
+    }
+
+    /// Put a tab in the strip, asleep.
+    fn add_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
         let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(display_url);
         if stripped_params > 0 {
             self.stats.record_params_stripped(stripped_params);
@@ -1292,7 +1326,6 @@ impl Browser {
             self.https_upgraded.insert(id, (orig, final_url));
         }
         self.refresh_favicon(id);
-        self.activate_tab(id);
         id
     }
 
@@ -1411,6 +1444,7 @@ impl Browser {
             self.close_find();
         }
         self.hide_overlay();
+        self.opened_behind = None;
         let stay_in_split = self.tabs.split_view().is_some_and(|sv| sv.primary == act.current || sv.secondary == act.current);
         let mut previous: Vec<TabId> = Vec::new();
         if !stay_in_split
@@ -2472,22 +2506,12 @@ impl Browser {
                 NewTabPlacement::Next if self.tabs.get(opener).is_some() => Placement::After(opener),
                 _ => Placement::End,
             };
-            if self.config.tabs.focus_new_tab {
+            if self.clicked_behind.is_some_and(|(tab, at)| tab == opener && at.elapsed() < CLICK_OPENS_WITHIN) {
+                self.open_behind(opener, &display, placement);
+            } else if self.config.tabs.focus_new_tab {
                 self.open_tab(&display, placement);
             } else {
-                let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(&display);
-                if stripped_params > 0 {
-                    self.stats.record_params_stripped(stripped_params);
-                }
-                let shown = navigation::without_credentials(&final_url).into_owned();
-                let id = self.tabs.open(&shown, "", placement, false, true, Instant::now());
-                self.keep_login_address(id, &shown, &final_url);
-                self.stats.record_tab_opened(self.tabs.len());
-                if let Some(orig) = upgraded_from {
-                    self.stats.record_https_upgrade();
-                    self.https_upgraded.insert(id, (orig, final_url));
-                }
-                self.refresh_favicon(id);
+                self.add_tab(&display, placement);
                 self.mark_changed();
             }
         }
@@ -2926,12 +2950,17 @@ impl Browser {
                 }
                 _ => {}
             },
-            IpcMessage::NewTab { url } => {
+            IpcMessage::NewTab { url, behind } => {
                 let target = url.as_deref().and_then(|u| {
                     navigation::resolve_input(u, self.config.search.engine, &self.config.search.custom_url)
                 });
                 let url = target.map_or_else(|| InternalPage::NewTab.display_url(), |t| t.into_url());
-                self.open_tab(&url, Placement::End);
+                match self.tabs.active_id().filter(|_| behind) {
+                    Some(opener) => self.open_behind(opener, &url, Placement::End),
+                    None => {
+                        self.open_tab(&url, Placement::End);
+                    }
+                }
             }
             IpcMessage::NewPrivateWindow => {
                 let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
@@ -3234,6 +3263,11 @@ impl Browser {
             IpcMessage::PageUsed { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     self.note_page_use(id);
+                }
+            }
+            IpcMessage::ClickedBehind { token } => {
+                if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    self.clicked_behind = Some((id, Instant::now()));
                 }
             }
             IpcMessage::SuggestSelect { index } => {
@@ -4187,7 +4221,12 @@ impl Browser {
                     self.mark_changed();
                 }
             }
-            "openLinkNewTab" | "openImageNewTab" => {
+            "openLinkNewTab" => {
+                if let (Some(target), Some(opener)) = (url.filter(|u| is_web(u)), self.tabs.active_id()) {
+                    self.open_behind(opener, &target, Placement::After(opener));
+                }
+            }
+            "openImageNewTab" => {
                 if let Some(target) = url.filter(|u| is_web(u)) {
                     self.open_tab(&target, Placement::AfterActive);
                 }
