@@ -1922,6 +1922,10 @@ fn attach(
         if let Ok(settings) = webview.Settings() {
             let _ = settings.SetIsBuiltInErrorPageEnabled(false);
         }
+        // The address of the link under the pointer, at the bottom left: `wry` turns it off.
+        if let Ok(settings) = webview.Settings() {
+            let _ = settings.SetIsStatusBarEnabled(true);
+        }
         // Content blocker: every subresource, including frames and workers.
         let filter = HSTRING::from("*");
         match webview.cast::<ICoreWebView2_22>() {

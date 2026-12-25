@@ -99,6 +99,9 @@ ui/
   `build_as_child`. Never put `#[cfg(target_os)]` code outside `src/platform/`
   except trivial URL-form differences in `protocol.rs`.
 
+- "Open link in new tab" of the page menu loads the tab behind the active one (`open_behind`); it is suspended once loaded, like any hidden tab. Links opened in a row keep their order.
+- On Windows the engine shows the address of the link under the pointer (`SetIsStatusBarEnabled`, off in `wry`). It is a window of the engine, so nothing of ours runs for it.
+
 ### Memory Saver
 
 - `tabs.rs` holds the state machine (`Active` / `Background` / `Sleeping`);

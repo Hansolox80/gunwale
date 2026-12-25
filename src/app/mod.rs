@@ -539,6 +539,8 @@ pub struct Browser {
     overlay: OverlayState,
     find: FindState,
     leaving: Leaving,
+    /// The tab on screen and the last one that a link of it opened behind it.
+    opened_behind: Option<(TabId, TabId)>,
     pending_sleep: HashMap<TabId, PendingSleep>,
     queries: HashMap<Tag, QueryTarget>,
     next_tag: Tag,
@@ -973,6 +975,7 @@ impl Browser {
             overlay: OverlayState::default(),
             find: FindState::default(),
             leaving: Leaving::default(),
+            opened_behind: None,
             pending_sleep: HashMap::new(),
             queries: HashMap::new(),
             next_tag: 1,
@@ -1279,6 +1282,29 @@ impl Browser {
     }
 
     fn open_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
+        let id = self.add_tab(display_url, placement);
+        self.activate_tab(id);
+        id
+    }
+
+    /// A tab that loads while the active one stays on screen. Those opened one after the other from
+    /// the same tab keep that order.
+    fn open_behind(&mut self, display_url: &str) {
+        let active = self.tabs.active_id();
+        let last = self.opened_behind.filter(|&(opener, id)| Some(opener) == active && self.tabs.get(id).is_some());
+        let id = self.add_tab(display_url, last.map_or(Placement::AfterActive, |(_, id)| Placement::After(id)));
+        self.opened_behind = active.map(|opener| (opener, id));
+        let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        if self.create_view(id, &url, false)
+            && let Some(t) = self.tabs.get_mut(id)
+        {
+            t.state = TabState::Background;
+        }
+        self.mark_changed();
+    }
+
+    /// Put a tab in the strip, asleep.
+    fn add_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
         let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(display_url);
         if stripped_params > 0 {
             self.stats.record_params_stripped(stripped_params);
@@ -1292,7 +1318,6 @@ impl Browser {
             self.https_upgraded.insert(id, (orig, final_url));
         }
         self.refresh_favicon(id);
-        self.activate_tab(id);
         id
     }
 
@@ -1411,6 +1436,7 @@ impl Browser {
             self.close_find();
         }
         self.hide_overlay();
+        self.opened_behind = None;
         let stay_in_split = self.tabs.split_view().is_some_and(|sv| sv.primary == act.current || sv.secondary == act.current);
         let mut previous: Vec<TabId> = Vec::new();
         if !stay_in_split
@@ -2475,19 +2501,7 @@ impl Browser {
             if self.config.tabs.focus_new_tab {
                 self.open_tab(&display, placement);
             } else {
-                let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(&display);
-                if stripped_params > 0 {
-                    self.stats.record_params_stripped(stripped_params);
-                }
-                let shown = navigation::without_credentials(&final_url).into_owned();
-                let id = self.tabs.open(&shown, "", placement, false, true, Instant::now());
-                self.keep_login_address(id, &shown, &final_url);
-                self.stats.record_tab_opened(self.tabs.len());
-                if let Some(orig) = upgraded_from {
-                    self.stats.record_https_upgrade();
-                    self.https_upgraded.insert(id, (orig, final_url));
-                }
-                self.refresh_favicon(id);
+                self.add_tab(&display, placement);
                 self.mark_changed();
             }
         }
@@ -4187,7 +4201,12 @@ impl Browser {
                     self.mark_changed();
                 }
             }
-            "openLinkNewTab" | "openImageNewTab" => {
+            "openLinkNewTab" => {
+                if let Some(target) = url.filter(|u| is_web(u)) {
+                    self.open_behind(&target);
+                }
+            }
+            "openImageNewTab" => {
                 if let Some(target) = url.filter(|u| is_web(u)) {
                     self.open_tab(&target, Placement::AfterActive);
                 }
