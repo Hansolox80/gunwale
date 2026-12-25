@@ -147,13 +147,15 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 /// * no background networking, crash reporting, domain reliability, sync,
 ///   component updates, default apps/extensions, or `<a ping>`,
 /// * no reload of an error page 1 s later: ours takes its place.
-const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
+///
+/// SmartScreen stays on: wry's defaults turn it off, so never copy them back whole.
+const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
 InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention \
 --disable-background-networking --disable-component-update --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
---disable-client-side-phishing-detection --no-first-run --disable-default-apps --disable-extensions \
+--no-first-run --disable-default-apps --disable-extensions \
 --disable-speech-api --disable-auto-reload";
 
 pub struct WebViewHost;
@@ -1773,6 +1775,12 @@ fn load_end(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> LoadEnd {
     }
 }
 
+/// WebView2 has no status of its own for a page SmartScreen blocked: it reports
+/// `UNKNOWN`. Its warning must stay on screen, never our "Can't reach this page".
+fn keeps_engine_page(status: COREWEBVIEW2_WEB_ERROR_STATUS, uri: &str) -> bool {
+    status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && !crate::navigation::is_blocked_port(uri)
+}
+
 fn web_error_code(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match status {
         COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "ERR_NAME_NOT_RESOLVED",
@@ -1875,9 +1883,10 @@ fn attach(
     // SAFETY: all calls below are on live COM objects owned by this web view,
     // made on the UI thread that created it.
     unsafe {
-        // Never show Microsoft Edge's built-in error page; Gunwale renders `gunwale://error`.
+        // Gunwale replaces the engine's error pages with `gunwale://error`, except security warnings.
         if let Ok(settings) = webview.Settings() {
-            let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+            // The SmartScreen warning is one of these pages: off, a blocked site is a blank page.
+            let _ = settings.SetIsBuiltInErrorPageEnabled(true);
         }
         // Content blocker: every subresource, including frames and workers.
         let filter = HSTRING::from("*");
@@ -2186,6 +2195,10 @@ fn attach(
                         if should_suppress_webview_download_abort(&recent, &uri, status, now) {
                             return Ok(());
                         }
+                    }
+                    if keeps_engine_page(status, &uri) {
+                        tracing::debug!("load {nav_id} keeps the page of the engine: {}", status.0);
+                        return Ok(());
                     }
                     let tls_or_conn = matches!(
                         status,
@@ -2526,6 +2539,20 @@ fn classify_blocked_as_tracker(uri: &str, kind: ResourceType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_args_keep_smartscreen_and_phishing_detection_on() {
+        assert!(!DEFAULT_BROWSER_ARGS.contains("msSmartScreenProtection"));
+        assert!(!DEFAULT_BROWSER_ARGS.contains("--disable-client-side-phishing-detection"));
+    }
+
+    #[test]
+    fn smartscreen_warning_is_not_replaced_by_our_error_page() {
+        let page = "https://demo.smartscreen.msft.net/phishingdemo.html";
+        assert!(keeps_engine_page(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, page));
+        assert!(!keeps_engine_page(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED, page));
+        assert!(!keeps_engine_page(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, "http://example.com:25/"));
+    }
 
     #[test]
     fn f6_maps_to_focus_address_bar_without_modifiers() {

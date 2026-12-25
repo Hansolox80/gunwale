@@ -435,8 +435,35 @@ fn write_all_at(file: &File, mut offset: u64, mut buf: &[u8]) -> io::Result<()> 
     Ok(())
 }
 
+/// Mark a file as coming from the Internet ("Mark of the Web"), so Windows and
+/// SmartScreen check it before it is opened. The address is left out: it can hold
+/// private tokens, and anyone who gets the file could read it.
+#[cfg(windows)]
+fn mark_from_internet(path: &Path) -> io::Result<()> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let mut tries = 0;
+    loop {
+        match fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:internet\r\n") {
+            // An antivirus may still be reading the new file.
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Atomically finalize `<dest>.gwpart` -> `<dest>` (handling Windows overwrite semantics).
 fn finalize_part_file(part: &Path, dest: &Path) -> io::Result<()> {
+    // Before the rename, which keeps the mark: the final name never exists without it.
+    // Disks such as FAT32 can't hold a mark; the download is still good there.
+    #[cfg(windows)]
+    if let Err(e) = mark_from_internet(part) {
+        tracing::warn!("could not mark {} as downloaded: {e}", dest.display());
+    }
     match fs::rename(part, dest) {
         Ok(()) => Ok(()),
         Err(first_err) => {
@@ -1646,6 +1673,29 @@ mod tests {
         assert!(finished.load(Ordering::SeqCst));
         assert_eq!(fs::read(&dest).unwrap(), *payload);
         assert!(!part_path_for(&dest).exists());
+        #[cfg(windows)]
+        assert!(zone_of(&dest).contains("ZoneId=3"));
+    }
+
+    #[cfg(windows)]
+    fn zone_of(path: &Path) -> String {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        fs::read_to_string(stream).unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_finished_file_is_marked_from_the_internet_even_over_an_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("setup é.exe");
+        let part = part_path_for(&dest);
+        fs::write(&dest, "old").unwrap();
+        fs::write(&part, "new").unwrap();
+        finalize_part_file(&part, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert!(zone_of(&dest).contains("ZoneId=3"));
+        assert!(!zone_of(&dest).contains("http"));
     }
 
     #[test]
