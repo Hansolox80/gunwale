@@ -43,6 +43,8 @@
           <div id="update-pill" class="pill update-pill" hidden>
             <span class="update-dot" aria-hidden="true"></span>
             <button id="update-open" class="update-open" type="button"></button>
+            <button id="update-now" class="update-open" type="button" data-i18n="chrome.updateRestartNow" hidden></button>
+            <button id="update-later" class="update-open" type="button" data-i18n="chrome.updateLater" data-i18n-title="chrome.updateLaterTitle" hidden></button>
             <button id="update-dismiss" class="pill-btn" type="button" data-i18n-title="chrome.dismissUpdate">
               <svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
             </button>
@@ -92,7 +94,7 @@
             <svg class="icon sec-warn" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8v.01"/></svg>
             <svg class="icon sec-search" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
           </span>
-          <input id="address" type="text" maxlength="16384" spellcheck="false" autocapitalize="off" autocorrect="off"
+          <input id="address" type="text" data-address maxlength="16384" spellcheck="false" autocapitalize="off" autocorrect="off"
                  data-i18n-placeholder="chrome.addressPlaceholder">
           <button id="zoom" class="omni-btn" type="button" hidden></button>
           <button id="pw-key" class="omni-btn" type="button" data-i18n-title="chrome.keyPasswordTitle" hidden>
@@ -153,7 +155,7 @@
       </div>
       <form class="search" id="ntp-search" autocomplete="off">
         <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
-        <input id="ntp-query" type="text" maxlength="16384" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder">
+        <input id="ntp-query" type="text" data-address maxlength="16384" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder">
         <button type="button" id="ntp-clear" class="ntp-clear" data-i18n-title="newtab.clearSearch" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
         </button>

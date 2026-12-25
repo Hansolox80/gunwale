@@ -503,6 +503,7 @@
         </div>
 
         <div class="group" data-title="settings.privacy.eraseGroup" data-note="settings.privacy.eraseNote">
+          <p class="private-note" id="erase-private-notice" data-i18n="settings.privacy.privateNotice" hidden></p>
           <div class="card">
             <div class="setting" data-label="settings.privacy.deleteAllBookmarks" data-hint="settings.privacy.deleteAllBookmarksHint">
               <button class="btn" id="delete-all-bookmarks" type="button" data-i18n="settings.privacy.deleteAllBookmarksButton"></button>
@@ -618,6 +619,8 @@
           </div>
           <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
         </header>
+
+        <p class="private-note" id="scripts-private-notice" data-i18n="settings.scripts.privateNotice" hidden></p>
 
         <div class="card form" id="script-editor" hidden>
           <div class="form-grid">
@@ -787,6 +790,7 @@
                 <div class="progress"><span id="update-progress-bar"></span></div>
               </div>
               <div class="hint" id="update-message" role="status" hidden></div>
+              <div class="hint code" id="update-code" hidden></div>
               <code class="update-command" id="update-command" hidden></code>
               <div class="btn-row">
                 <button class="btn primary" id="update-install" type="button"></button>
@@ -795,6 +799,7 @@
               </div>
             </div>
             <label class="setting" data-switch="updates.autoCheck" data-label="settings.about.autoUpdate" data-hint="settings.about.autoUpdateHint"></label>
+            <label class="setting" id="auto-install" data-switch="updates.autoInstall" data-label="settings.about.autoInstall" data-hint="settings.about.autoInstallHint"></label>
             <div class="setting" data-label="settings.about.updateChannel">
               <select class="field" id="update-channel">
                 <option value="stable" data-i18n="settings.about.channelStable"></option>

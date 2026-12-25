@@ -21,7 +21,7 @@ pub const TAB_HISTORY_LIMIT: usize = 100;
 
 /// Longest page title kept (bytes). A page can set a title of megabytes, and every title goes
 /// to the top bar with each update.
-pub const TITLE_LIMIT: usize = 1024;
+pub const TITLE_LIMIT: usize = 512;
 
 /// Longest text kept for a tab's unfinished address or search (bytes).
 pub const DRAFT_LIMIT: usize = 8 * 1024;
@@ -412,7 +412,7 @@ impl TabManager {
         let tab = Tab {
             id,
             url: url.to_string(),
-            title: title.to_string(),
+            title: cut(title, TITLE_LIMIT).to_string(),
             pinned,
             last_active_at: now,
             state: if sleeping { TabState::Sleeping } else { TabState::Background },

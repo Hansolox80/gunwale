@@ -35,6 +35,7 @@
 //! * [`show_context_menu`] — pops up a native menu at a window position.
 //! * [`allow_tooltip`] — no tooltip over an open popover.
 //! * [`stop_loading`] — end the load of a view, whatever it got so far.
+//! * [`last_input`] — when the person last clicked, typed or scrolled in one of our windows.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
@@ -101,9 +102,33 @@ pub use macos::*;
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
 
+/// Whether the clicks, keys and scrolling that a page takes are seen here. On Windows its window
+/// belongs to the engine's process: there a script in each page tells (`webview::used_script`).
+pub const SEES_INPUT: bool = cfg!(not(target_os = "windows"));
+
+static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The last click, key or scrolling in a window of this program, where [`SEES_INPUT`].
+pub fn last_input() -> Option<std::time::Instant> {
+    LAST_INPUT.lock().ok().and_then(|at| *at)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn note_input() {
+    if let Ok(mut at) = LAST_INPUT.lock() {
+        *at = Some(std::time::Instant::now());
+    }
+}
+
 /// The engine (WebView2) or `wry` (macOS) does all of it.
 #[cfg(not(target_os = "linux"))]
 pub fn attach_file_inputs(_view: &wry::WebView, _text: Rc<dyn Fn(&str) -> String>) {}
+
+/// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
+#[cfg(not(target_os = "windows"))]
+pub fn close_popups(_view: &wry::WebView) -> usize {
+    0
+}
 
 /// Options that affect how a web view is created.
 #[derive(Debug, Clone, Copy)]
@@ -182,6 +207,8 @@ pub enum TabSignal {
     ZoomStep(i8),
     /// A link asked for a new window but should open as a tab.
     OpenTab(String),
+    /// The page opened a small window of its own (a sign-in).
+    PopupOpened,
     /// The page called `window.close()`.
     CloseRequested,
     /// The engine changed the zoom by itself (WebView2's Ctrl+Scroll / keys).
@@ -192,8 +219,9 @@ pub enum TabSignal {
     /// A page was still loading when another navigation replaced it. The next
     /// "finished" event is about that page, although it carries the new address.
     LoadReplaced,
-    /// An HTTPS-Only upgrade failed (TLS/connection error); offer HTTP fallback warning.
-    HttpsUpgradeFailed { url: String, load: LoadId },
+    /// The engine shows its own error page (WebView2). The "finished" event of that load comes
+    /// next, like that of a good page, and `NavigationFailed` only after it.
+    EngineErrorPage,
     /// A top-level HTTP(S) navigation failed (non-canceled); show `gunwale://error`.
     NavigationFailed {
         url: String,

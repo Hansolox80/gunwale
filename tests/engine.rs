@@ -1,7 +1,9 @@
 //! What only the real engine of each system can answer, in a real window: scroll bars, colour
-//! scheme, failed loads, clipboard and page menu. `cargo test` skips it; run it with
-//! `MB_ENGINE_TESTS=1 cargo test --test engine`. It uses the clipboard.
+//! scheme, failed loads, clipboard, page menu and the windows of sites. `cargo test` skips it; run
+//! it with `MB_ENGINE_TESTS=1 cargo test --test engine`. It uses the clipboard;
+//! `MB_KEEP_CLIPBOARD=1` leaves out what does.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Window, WindowBuilder};
-use wry::{WebContext, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 /// Taller than the window, with an image in its middle and no colour scheme of its own.
 const PAGE: &str = r#"<!doctype html><body style="margin:0;height:5000px">
@@ -65,13 +67,19 @@ fn style_bars(view: &WebView) {
     view.load_html(&page).expect("the page loads");
 }
 
+/// What the engine told about a load, in order.
+type Told = Rc<RefCell<Vec<&'static str>>>;
+
 /// The hooks of a tab that only listens for failed loads.
-fn failure_hooks(report: impl Fn(String) + 'static) -> TabHooks {
+fn failure_hooks(told: Told, report: impl Fn(String) + 'static) -> TabHooks {
     TabHooks {
-        signal: Rc::new(move |signal| {
-            if let TabSignal::NavigationFailed { code, .. } = signal {
+        signal: Rc::new(move |signal| match signal {
+            TabSignal::EngineErrorPage => told.borrow_mut().push("error page"),
+            TabSignal::NavigationFailed { code, .. } => {
+                told.borrow_mut().push("failed");
                 report(code);
             }
+            _ => {}
         }),
         loads: LoadSeq::default(),
         block: Rc::new(|_, _, _| Some(false)),
@@ -130,6 +138,8 @@ fn main() {
             size: LogicalSize::new(800, 600).into(),
         })
         .with_html(PAGE)
+        // What a tab answers when a site opens a window with a size.
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Allow)
         .with_on_page_load_handler(move |event, _| {
             if matches!(event, wry::PageLoadEvent::Finished) {
                 let _ = loaded.send_event(None);
@@ -140,6 +150,7 @@ fn main() {
     // As in the browser: the engine first, the views of the tabs later.
     let engine = engine_without_downloads(&view, profile.path());
     let mut tab: Option<WebView> = None;
+    let told = Told::default();
 
     let mut steps = steps().into_iter();
     let mut current: Option<Step> = None;
@@ -162,8 +173,21 @@ fn main() {
                 if tab.is_some() {
                     let Some(code) = answer else { return };
                     tab = None;
-                    check("a page that fails to load is reported", &code, "ERR_CONNECTION_REFUSED");
-                    clipboard(&window, &view, &mut check);
+                    // WebView2 has no status for a refused connection.
+                    let refused = if cfg!(windows) { "ERR_FAILED" } else { "ERR_CONNECTION_REFUSED" };
+                    check("a page that fails to load is reported", &code, refused);
+                    // The end of the failed load comes before its failure: without the error page in
+                    // front of it the browser took that end for a visit.
+                    if cfg!(windows) {
+                        let order = told.borrow().join(", ");
+                        check("and known as an error page before it ends", &order, "error page, finished, failed");
+                    }
+                    if std::env::var_os("MB_KEEP_CLIPBOARD").is_none() {
+                        clipboard(&window, &view, &mut check);
+                    }
+                    // On macOS sites get tabs instead.
+                    #[cfg(not(target_os = "macos"))]
+                    popup(&engine, &view, &mut check);
                     *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
                     return;
                 }
@@ -181,12 +205,20 @@ fn main() {
                 match &current {
                     Some(step) => (step.before)(&window, &view),
                     None => {
-                        let builder = WebViewBuilder::new_with_web_context(&mut context).with_url(closed_port());
+                        let ends = Rc::clone(&told);
+                        let builder = WebViewBuilder::new_with_web_context(&mut context)
+                            .with_url(closed_port())
+                            .with_on_page_load_handler(move |event, _| {
+                                if matches!(event, wry::PageLoadEvent::Finished) {
+                                    ends.borrow_mut().push("finished");
+                                }
+                            });
                         let failing = host
                             .build(&window, platform::configure_builder(builder, options))
                             .expect("the web view of a tab");
                         let report = proxy.clone();
-                        engine.attach_tab(&failing, failure_hooks(move |code| drop(report.send_event(Some(code)))));
+                        let report = move |code| drop(report.send_event(Some(code)));
+                        engine.attach_tab(&failing, failure_hooks(Rc::clone(&told), report));
                         tab = Some(failing);
                         *flow = ControlFlow::WaitUntil(deadline);
                         return;
@@ -246,6 +278,78 @@ fn page_menu(_: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str)
     file_input(view, check);
 }
 
+/// Let the engine work until `done`.
+#[cfg(target_os = "linux")]
+fn wait_for(longest: Duration, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + longest;
+    while !done() && Instant::now() < deadline {
+        gtk::main_iteration_do(false);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[cfg(windows)]
+fn wait_for(longest: Duration, done: impl Fn() -> bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+
+    let limit = Instant::now() + longest;
+    while !done() && Instant::now() < limit {
+        let mut message = MSG::default();
+        // SAFETY: the usual message loop, on the thread of the window.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What a site does to open a window, for example to sign in.
+#[cfg(not(target_os = "macos"))]
+const OPEN_WINDOW: &str = "open('about:blank', 'popup', 'width=300,height=200')";
+
+/// It must not stay on the screen after the window of its page.
+#[cfg(target_os = "linux")]
+fn popup(engine: &Engine, _: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use gtk::prelude::*;
+    use wry::WebViewBuilderExtUnix;
+
+    let windows = || gtk::Window::list_toplevels().iter().filter(|w| w.is_visible()).count();
+    let before = windows();
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(800, 600);
+    let page = WebViewBuilder::new().with_html(PAGE).build_gtk(&window).expect("a web view");
+    engine.attach_tab(&page, failure_hooks(Told::default(), |_| {}));
+    window.show_all();
+    page.evaluate_script(OPEN_WINDOW).expect("the page runs scripts");
+    wait_for(Duration::from_secs(10), || windows() == before + 2);
+    check("a site opens a window of its own", &(windows() - before).to_string(), "2");
+    // As the browser does: the views first.
+    drop(page);
+    // SAFETY: nothing uses the window after this.
+    unsafe { window.destroy() };
+    wait_for(Duration::from_secs(5), || windows() == before);
+    check("and it closes with the window of its page", &(windows() - before).to_string(), "0");
+}
+
+#[cfg(windows)]
+fn popup(_: &Engine, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    let closed = std::cell::Cell::new(0);
+    view.evaluate_script(OPEN_WINDOW).expect("the page runs scripts");
+    wait_for(Duration::from_secs(10), || {
+        closed.set(platform::close_popups(view));
+        closed.get() > 0
+    });
+    check("a site opens a window of its own", &closed.get().to_string(), "1");
+    if closed.get() == 0 {
+        return;
+    }
+    wait_for(Duration::from_secs(5), || platform::close_popups(view) == 0);
+    check("and it closes with the window of its page", &platform::close_popups(view).to_string(), "0");
+}
+
 /// Click a file input and answer its dialog. The page writes what it is told in its title.
 #[cfg(target_os = "linux")]
 fn file_input(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
@@ -253,13 +357,6 @@ fn file_input(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     use webkit2gtk::WebViewExt;
     use wry::WebViewExtUnix;
 
-    fn wait_for(longest: Duration, done: impl Fn() -> bool) {
-        let deadline = Instant::now() + longest;
-        while !done() && Instant::now() < deadline {
-            gtk::main_iteration_do(false);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
     let wait = |done: &dyn Fn() -> bool| wait_for(Duration::from_secs(10), done);
     fn dialogs() -> Vec<gtk::FileChooserDialog> {
         let dialogs = gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast().ok());
@@ -314,26 +411,10 @@ fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
     use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler};
     use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
     use windows::Win32::System::Ole::CF_DIB;
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
     use windows::core::{HSTRING, w};
     use wry::WebViewExtWindows;
 
-    /// Let the engine work until `done`, 5 seconds at most.
-    fn wait(done: impl Fn() -> bool) {
-        let limit = Instant::now() + Duration::from_secs(5);
-        while !done() && Instant::now() < limit {
-            let mut message = MSG::default();
-            // SAFETY: the usual message loop, on the thread of the window.
-            unsafe {
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    let _ = TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
+    let wait = |done: &dyn Fn() -> bool| wait_for(Duration::from_secs(5), done);
     let menu = Rc::new(RefCell::new(None));
     let seen = Rc::clone(&menu);
     platform::attach_page_menu(
@@ -354,7 +435,7 @@ fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
             }
             .expect("a click");
         }
-        wait(|| menu.borrow().is_some());
+        wait(&|| menu.borrow().is_some());
         menu.take()
     };
     let info = right_click(300, 200);
@@ -363,7 +444,7 @@ fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
     platform::copy_image(view, IMAGE, "");
     // SAFETY: no preconditions.
     let copied = || unsafe { IsClipboardFormatAvailable(CF_DIB.0.into()) }.is_ok();
-    wait(copied);
+    wait(&copied);
     check("the image reaches the clipboard", &copied().to_string(), "true");
 
     assert!(platform::copy_text(window, "pasted"));
@@ -383,7 +464,7 @@ fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
         // SAFETY: a live web view, on its thread.
         unsafe { view.webview().ExecuteScript(w!("document.querySelector('textarea').value"), &handler) }
             .expect("the page runs scripts");
-        wait(|| answered.get());
+        wait(&|| answered.get());
     }
     check("the text reaches the page without a question", &text.borrow(), "\"pasted\"");
 }

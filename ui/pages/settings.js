@@ -152,11 +152,6 @@
     });
   }
 
-  function readText(file, onText) {
-    var reader = new FileReader();
-    reader.onload = function () { onText(String(reader.result || "")); };
-    reader.readAsText(file);
-  }
 
   var toastTimer = null;
   function toast(text) {
@@ -693,7 +688,7 @@
     };
 
     pickFile("ct-import", "ct-import-file", function (file) {
-      readText(file, function (text) {
+      MB.readFile(file, function (text) {
         var theme = null;
         try { theme = JSON.parse(text); } catch (_) { /* reported below */ }
         if (!theme || !colors.every(function (c) { return isHexColor(theme[c.key]); })) {
@@ -708,7 +703,7 @@
           accentColor: theme.accentColor.toLowerCase(),
           borderIntensity: ["none", "subtle", "crisp"].indexOf(theme.borderIntensity) !== -1 ? theme.borderIntensity : "subtle",
         });
-      });
+      }, toast);
     });
 
     onClick("ct-reset", function () {
@@ -1338,6 +1333,8 @@
         }
         if (document.activeElement !== rules) rules.value = config.adblock.customRules || "";
         if (state.stats) setText($("blocked-count"), MB.t("settings.privacy.blockedCount", { count: state.stats.blocked }));
+        $("erase-private-notice").hidden = !state.isPrivate;
+        $("delete-all-bookmarks").disabled = $("factory-reset").disabled = !!state.isPrivate;
         renderUrlHint();
         renderClearHint();
         renderLists();
@@ -1349,9 +1346,17 @@
   function clearedToast(doneKey) {
     return function (msg) { toast(MB.t(msg.ok ? doneKey : "settings.privacy.clearFailed")); };
   }
+  // Files and passwords share this answer: the section that is open shows it.
+  handlers.importFailed = function (msg) {
+    if (activeSection === "migration") handlers.importResult(Object.assign({ ok: false }, msg));
+    else toast(MB.t("settings.migration.importFailed", { error: msg.error || "" }));
+  };
   handlers.cleared = clearedToast("settings.privacy.cleared");
   handlers.bookmarksDeleted = clearedToast("settings.privacy.bookmarksDeleted");
-  handlers.factoryResetDone = clearedToast("settings.privacy.profileErased");
+  handlers.factoryResetDone = function (msg) {
+    if (msg.private) toast(MB.t("settings.privacy.privateNotice"));
+    else clearedToast("settings.privacy.profileErased")(msg);
+  };
 
   // ------------------------------------------------------------------
   // 7. Autofill & vault (asked from Rust only when the section opens)
@@ -1713,7 +1718,7 @@
 
     onClick("vault-open-dedicated", function () { MB.send({ cmd: "openPage", page: "passwords" }); });
     pickFile("vp-import-csv", "vp-import-csv-file", function (file) {
-      readText(file, function (csv) { MB.send({ cmd: "vaultImportPasswordsCsv", csv: csv }); });
+      MB.readFile(file, function (csv) { MB.send({ cmd: "vaultImportPasswordsCsv", csv: csv }); }, vaultImportFailed);
     });
     onClick("vp-export-csv", function () {
       confirmAction({
@@ -1802,9 +1807,12 @@
       }
       toast(MB.t(msg.ok ? "settings.autofill.vaultErased" : "settings.autofill.actionFailed"));
     };
+    function vaultImportFailed(error) {
+      toast(MB.t("settings.migration.importFailed", { error: error || "" }));
+    }
     handlers.vaultImportResult = function (msg) {
       if (!msg.ok) {
-        toast(MB.t("settings.migration.importFailed", { error: msg.error || "" }));
+        vaultImportFailed(msg.error);
         return;
       }
       toast(MB.t("settings.autofill.csvImported", { added: msg.imported || 0, skipped: msg.skipped || 0 }));
@@ -1964,6 +1972,13 @@
     function render() {
       var list = $("script-list");
       list.textContent = "";
+      $("scripts-private-notice").hidden = !state.isPrivate;
+      $("add-script").disabled = !!state.isPrivate;
+      list.hidden = !!state.isPrivate;
+      if (state.isPrivate) {
+        closeEditor();
+        return;
+      }
       rules.forEach(function (rule) { list.appendChild(buildRow(rule)); });
       if (!rules.length) list.appendChild(el("p", "empty", MB.t("settings.scripts.empty")));
     }
@@ -1996,6 +2011,7 @@
 
     handlers.userscripts = function (msg) {
       rules = Array.isArray(msg.rules) ? msg.rules : [];
+      if (msg.private) toast(MB.t("settings.scripts.privateNotice"));
       render();
     };
 
@@ -2255,8 +2271,10 @@
       var error = msg.error || (Array.isArray(msg.errors) ? msg.errors.join("; ") : "");
       if (msg.ok === false || (error && msg.ok !== true)) {
         var failed = MB.t("settings.migration.importFailed", { error: error });
-        if (fromFile) setStatus($("files-status"), failed, "error");
-        else showResult(failed, "error", []);
+        if (fromFile) {
+          setStatus($("files-status"), failed, "error");
+          toast(failed);
+        } else showResult(failed, "error", []);
         return;
       }
       if (kind === "html") {
@@ -2287,23 +2305,30 @@
     };
 
     // Files
-    function importHtml(text) {
-      pendingFile = "html";
-      MB.send({ cmd: "importBookmarksHtml", html: text });
+    function fileFailed(error) {
+      handleImport({ kind: "html", ok: false, error: error });
     }
-    function importJson(text) {
-      pendingFile = "json";
-      MB.send({ cmd: "importPortableConfig", json: text });
+    function importHtml(file) {
+      MB.readFile(file, function (text) {
+        pendingFile = "html";
+        MB.send({ cmd: "importBookmarksHtml", html: text });
+      }, fileFailed);
+    }
+    function importJson(file) {
+      MB.readFile(file, function (text) {
+        pendingFile = "json";
+        MB.send({ cmd: "importPortableConfig", json: text });
+      }, fileFailed);
     }
     function importAnyFile(file) {
-      if (/\.json$/i.test(file.name)) readText(file, importJson);
-      else if (/\.html?$/i.test(file.name)) readText(file, importHtml);
+      if (/\.json$/i.test(file.name)) importJson(file);
+      else if (/\.html?$/i.test(file.name)) importHtml(file);
       else setStatus($("files-status"), MB.t("settings.migration.wrongFile"), "error");
     }
 
     pickFile("mig-dropzone", "mig-drop-file", importAnyFile);
-    pickFile("import-html", "import-html-file", function (file) { readText(file, importHtml); });
-    pickFile("import-json", "import-json-file", function (file) { readText(file, importJson); });
+    pickFile("import-html", "import-html-file", importHtml);
+    pickFile("import-json", "import-json-file", importJson);
     onClick("export-html", function () { MB.send({ cmd: "exportBookmarksHtml" }); });
     onClick("export-json", function () { MB.send({ cmd: "exportPortableConfig" }); });
     handlers.exportResult = function (msg) {
@@ -2433,18 +2458,35 @@
       var message = failed ? MB.t(update.errorKey)
         : stage === "openedDisk" ? MB.t("settings.about.updateOpenedDisk")
         : stage === "askRestart" ? askRestart()
+        : stage === "staged" ? MB.t("settings.about.updateStaged")
+        : stage === "needsPermission" ? MB.t("settings.about.updateNeedsPermission")
         : "";
       setStatus($("update-message"), message, failed ? "error" : "");
+      setText($("update-code"), failed ? MB.t("settings.about.updateErrorCode", { code: update.errorCode }) : "");
+      $("update-code").hidden = !failed;
       setText($("update-command"), update.command || "");
       $("update-command").hidden = !update.command;
 
       var install = $("update-install");
       install.hidden = !found.canInstall;
       install.disabled = !!step;
-      setText(install, MB.t("settings.about." + (stage === "askRestart" ? "updateRestartAnyway" : failed ? "updateRetry" : "updateInstall")));
+      setText(install, MB.t("settings.about." + (stage === "askRestart" ? "updateRestartAnyway" : stage === "staged" ? "updateRestartNow" : failed ? "updateRetry" : "updateInstall")));
       $("update-github").classList.toggle("primary", !found.canInstall);
       $("update-skip").disabled = !!step;
     }
+
+    // Without the checks there is nothing to install.
+    function renderAutoInstall() {
+      var off = !config.updates.autoCheck;
+      $("auto-install").querySelector("input").disabled = off;
+      $("auto-install").classList.toggle("off", off);
+    }
+    $("about").addEventListener("change", function (e) {
+      if (config && e.target.dataset.bind === "updates.autoCheck") {
+        config.updates.autoCheck = e.target.checked;
+        renderAutoInstall();
+      }
+    });
 
     function askRestart() {
       var parts = [];
@@ -2458,6 +2500,7 @@
       var found = update.available;
       var status = $("update-status");
       renderLanguage();
+      renderAutoInstall();
       channel.value = update.channel || config.updates.channel || "stable";
       $("check-updates").disabled = stage === "checking" || stage in STEPS;
       status.classList.toggle("error", stage === "checkFailed");

@@ -26,6 +26,11 @@
     cert: { title: "errorPage.certTitle", body: "errorPage.certBody", icon: "cert", tips: false, back: true, diag: true },
     ad_redirect: { title: "errorPage.adRedirectTitle", body: "errorPage.adRedirectBody", icon: "ad_redirect", tips: false, back: true, diag: false },
     blocked: { title: "errorPage.blockedTitle", body: "errorPage.blockedBody", icon: "broken-link", tips: false, back: true, diag: false },
+    scheme: { title: "errorPage.schemeTitle", body: "errorPage.schemeBody", icon: "broken-link", tips: false, back: true, diag: false },
+    redirect: { title: "errorPage.redirectTitle", body: "errorPage.redirectBody", icon: "broken-link", tips: false, back: true, diag: false },
+    crashed: { title: "errorPage.crashedTitle", body: "errorPage.crashedBody", icon: "broken-link", tips: false, back: true, diag: false },
+    refused: { title: "errorPage.refusedTitle", body: "errorPage.refusedBody", icon: "broken-link", tips: false, back: true, diag: false },
+    http: { title: "errorPage.httpTitle", body: "errorPage.httpBody", icon: "broken-link", tips: false, back: true, diag: false },
     conn: { title: "errorPage.connTitle", body: "errorPage.connBody", icon: "broken-link", tips: true, back: false, diag: true },
   };
 
@@ -38,6 +43,11 @@
     if (c.indexOf("TIMED_OUT") !== -1 || c.indexOf("TIMEOUT") !== -1) return "timeout";
     if (c.indexOf("CERT") !== -1 || c.indexOf("SSL") !== -1 || c.indexOf("TLS") !== -1) return "cert";
     if (c.indexOf("UNSAFE_PORT") !== -1 || c.indexOf("ADDRESS_INVALID") !== -1) return "blocked";
+    if (c.indexOf("URL_SCHEME") !== -1) return "scheme";
+    if (c.indexOf("CRASHED") !== -1) return "crashed";
+    if (c.indexOf("BLOCKED_BY_RESPONSE") !== -1) return "refused";
+    if (c.indexOf("HTTP ERROR") === 0) return "http";
+    if (c.indexOf("UNSAFE_REDIRECT") !== -1) return "redirect";
     if (c.indexOf("BLOCKED_BY_CLIENT") !== -1 || c.indexOf("AD_REDIRECT") !== -1) return "ad_redirect";
     return "conn";
   }
@@ -148,6 +158,7 @@
       $("btn-clean").title = state.cleanTargetUrl;
     }
 
+    $("btn-retry").hidden = cat === "scheme"; // it can only fail again
     $("btn-retry").classList.toggle("primary", !hasClean);
     $("btn-back").hidden = !spec.back;
     $("btn-allow-fallback").hidden = !(state.isAdRedirect && !hasClean);

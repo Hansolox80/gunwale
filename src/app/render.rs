@@ -84,6 +84,10 @@ struct BarItem<'a> {
 struct UpdatePill<'a> {
     version: &'a str,
     display_version: String,
+    /// An automatic update is ready and offers to restart.
+    ready: bool,
+    /// Until it does so by itself.
+    seconds: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -216,8 +220,11 @@ impl Browser {
         let update = if is_private {
             None
         } else {
+            let notice = self.update_notice();
             self.visible_update()
                 .map(|info| UpdatePill {
+                    ready: notice.is_some(),
+                    seconds: notice.flatten(),
                     version: &info.version,
                     display_version: branding::format_display_version(&info.version),
                 })

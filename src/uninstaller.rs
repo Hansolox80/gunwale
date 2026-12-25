@@ -434,6 +434,31 @@ fn uninstall_subkey() -> String {
     format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", branding::APP_NAME)
 }
 
+/// Say in Windows' list of installed applications that `version` is the one in place, where this
+/// person's installation is in that list. The installer of an update that was undone wrote its own.
+#[cfg(target_os = "windows")]
+pub fn list_version(version: &str) -> std::io::Result<()> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    use windows::core::{HSTRING, w};
+
+    let subkey = uninstall_subkey();
+    if read_registry_string(HKEY_CURRENT_USER, &subkey, "DisplayVersion").is_none() {
+        return Ok(());
+    }
+    let text: Vec<u16> = version.encode_utf16().chain([0]).collect();
+    let (data, size) = (text.as_ptr().cast(), size_of_val(text.as_slice()) as u32);
+    // SAFETY: both names end in zero, and `text` lives through the call and is `size` bytes long.
+    let result = unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(subkey), w!("DisplayVersion"), REG_SZ.0, Some(data), size)
+    };
+    result.ok().map_err(Into::into)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn list_version(_version: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 fn find_registered_uninstaller_windows() -> Option<PathBuf> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};

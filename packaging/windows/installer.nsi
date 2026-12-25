@@ -64,6 +64,8 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 
+Var UpdateMode
+
 Name "${APP_NAME} ${VERSION}"
 OutFile "${OUTFILE}"
 BrandingText "${APP_NAME} ${VERSION}"
@@ -182,6 +184,7 @@ Function .onInit
   SetRegView 64
   !insertmacro MULTIUSER_INIT
   !insertmacro MUI_LANGDLL_DISPLAY
+  Call RollBack
   Call PrepareUpdate
 FunctionEnd
 
@@ -225,7 +228,15 @@ Section "$(SecCoreTitle)" SecCore
   SetRegView 64
   SetOutPath "$INSTDIR"
 
+  Call MoveOldProgram
   File "/oname=${APP_EXE}" "${BINARY}"
+  ${If} ${Errors}
+    ; Not written, or removed by an antivirus in the same moment.
+    Call RestoreOldProgram
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
+  Call DropOldProgram
   File "/oname=LICENSE" "${LICENSE_FILE}"
   File "/oname=THIRD-PARTY-NOTICES.md" "${NOTICES_FILE}"
   File "/oname=gunwale.ico" "${ICON_FILE}"
@@ -302,6 +313,81 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
 
+; Windows lets a running program be renamed, but not replaced. The browser that updates itself runs
+; this installer from ${APP_EXE}, and it keeps ${APP_EXE}.old to go back to if the new version does
+; not start. Exit codes for the browser (update_install.rs): 3 the program is in use, 4 the new one
+; was not written. In both cases the old one stays.
+Function MoveOldProgram
+  ClearErrors
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+    Return
+  ${EndIf}
+  ; An antivirus can hold the file for some seconds.
+  StrCpy $2 0
+  ${Do}
+    ClearErrors
+    Delete "$INSTDIR\${APP_EXE}.old"
+    ClearErrors
+    Rename "$INSTDIR\${APP_EXE}" "$INSTDIR\${APP_EXE}.old"
+    ${IfNot} ${Errors}
+      Return
+    ${EndIf}
+    IntOp $2 $2 + 1
+    Sleep 250
+  ${LoopUntil} $2 >= 40
+  ${If} ${Silent}
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+  ; With a window, the installer asks to close the program and try again.
+  ClearErrors
+FunctionEnd
+
+Function RestoreOldProgram
+  ${If} ${FileExists} "$INSTDIR\${APP_EXE}.old"
+    Delete "$INSTDIR\${APP_EXE}"
+    Rename "$INSTDIR\${APP_EXE}.old" "$INSTDIR\${APP_EXE}"
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+; The browser removes the old program at its next start, when it is allowed to. For an installation
+; for everyone it is not, so Windows does it at the next start of the computer.
+Function DropOldProgram
+  ${If} $UpdateMode != "1"
+    Delete "$INSTDIR\${APP_EXE}.old"
+  ${ElseIf} $MultiUser.InstallMode == "AllUsers"
+    Delete /REBOOTOK "$INSTDIR\${APP_EXE}.old"
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+; "/S /ROLLBACK=1.0.0": the new version did not start. For an installation for everyone the browser
+; needs the installer to put the old one back, and to list that version (1.0.0) again.
+Function RollBack
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/ROLLBACK" $1
+  ${IfNot} ${Errors}
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}.old"
+      SetErrorLevel 4
+      Quit
+    ${EndIf}
+    Call RestoreOldProgram
+    ${If} ${FileExists} "$INSTDIR\${APP_EXE}.old"
+      SetErrorLevel 3
+    ${Else}
+      ${GetOptions} "$0" "/ROLLBACK=" $1
+      ${IfNot} ${Errors}
+        WriteRegStr SHCTX "${UNINST_KEY}" "DisplayVersion" "$1"
+      ${EndIf}
+      SetErrorLevel 0
+    ${EndIf}
+    Quit
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
 ; The installer can be running as administrator, and the browser must not be: the Explorer, which
 ; runs as the person, opens it.
 Function OpenApp
@@ -315,6 +401,7 @@ Function PrepareUpdate
   ${GetParameters} $0
   ${GetOptions} "$0" "/UPDATE" $1
   ${IfNot} ${Errors}
+    StrCpy $UpdateMode "1"
     !insertmacro UnselectSection ${SecDesktop}
     !insertmacro UnselectSection ${SecStartMenu}
     !insertmacro UnselectSection ${SecDefaultBrowser}
@@ -350,6 +437,7 @@ Section "Uninstall"
 
   ; Remove installed files
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\${APP_EXE}.old"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\gunwale.ico"

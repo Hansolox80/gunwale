@@ -13,7 +13,8 @@ use gunwale::app::{Browser, UserEvent};
 use gunwale::config::{self, Config, Paths, Session};
 use gunwale::favicons::{self, Fetcher, SharedFavicons};
 use gunwale::launch::{self, Launch, LaunchRequest};
-use gunwale::{owner_only, private_mode};
+use gunwale::owner_only;
+use gunwale::private_mode::{self, Ending};
 use gunwale::storage::{self, StorageHandle, StorageThread};
 use gunwale::update_install::{self, Helper};
 use gunwale::{branding, platform};
@@ -196,6 +197,14 @@ fn main() {
         }
     };
     let config = config::load_config(&paths.config_file());
+    if !request.private
+        && let Some(update) = update_install::take_staged(&paths.data_dir, &config.updates, &request.urls)
+        && let Ok(helper) = update.start_helper()
+    {
+        // The helper opens the new version. It waits until this process has left the profile.
+        helper.go();
+        return;
+    }
     platform::prepare_environment(config.performance.hardware_acceleration, &paths.data_dir);
 
     init_logging();
@@ -272,10 +281,15 @@ fn main() {
     };
 
     let mut restart: Option<Helper> = None;
+    let mut ending: Option<Ending> = None;
 
     event_loop.run(move |event, target, control_flow| {
         let mut quit = false;
+        let last_event = matches!(event, Event::LoopDestroyed);
         match event {
+            // Every window is closed. A launch that comes now gets no answer: that copy opens a
+            // window of its own as soon as this one has left the profile.
+            _ if ending.is_some() => {}
             Event::Opened { urls } => {
                 let urls = urls.into_iter().map(Into::into).collect();
                 let request = LaunchRequest { urls, ..Default::default() };
@@ -366,12 +380,24 @@ fn main() {
         }
 
         if windows.is_empty() {
-            profile.shutdown();
-            private_mode::finish_cleanup(platform::engine_ended);
-            if let Some(helper) = restart.take() {
-                helper.go();
+            let ending = ending.get_or_insert_with(|| {
+                profile.shutdown();
+                Ending::start()
+            });
+            if last_event {
+                ending.finish(platform::engine_ended);
             }
-            *control_flow = ControlFlow::Exit;
+            let next = ending.step(platform::engine_ended);
+            platform::wake_at(next);
+            *control_flow = match next {
+                Some(when) => ControlFlow::WaitUntil(when),
+                None => {
+                    if let Some(helper) = restart.take() {
+                        helper.go();
+                    }
+                    ControlFlow::Exit
+                }
+            };
             return;
         }
 

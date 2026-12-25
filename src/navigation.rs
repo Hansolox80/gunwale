@@ -3,6 +3,7 @@
 //!
 //! Everything here is pure and covered by unit tests.
 
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
@@ -44,12 +45,15 @@ pub enum OmniboxTarget {
     Url(String),
     /// Run a search; the value is the full search URL.
     Search(String),
+    /// An address the browser doesn't open, such as `javascript:` or `chrome://settings`. It
+    /// gets a local error page: what was typed must not reach the search engine.
+    Refused(String),
 }
 
 impl OmniboxTarget {
     pub fn into_url(self) -> String {
         match self {
-            OmniboxTarget::Url(u) | OmniboxTarget::Search(u) => u,
+            OmniboxTarget::Url(u) | OmniboxTarget::Search(u) | OmniboxTarget::Refused(u) => u,
         }
     }
 }
@@ -104,14 +108,101 @@ pub fn whole_address<'a>(input: &'a str, current: &'a str) -> &'a str {
 
 /// Resolve omnibox input. Returns `None` for empty input.
 pub fn resolve_input(input: &str, engine: SearchEngine, custom_template: &str) -> Option<OmniboxTarget> {
-    let text = input.trim();
+    let text = &unbroken(input);
     if text.is_empty() {
         return None;
     }
     if let Some(url) = normalize_url(text) {
         return Some(OmniboxTarget::Url(url));
     }
+    if is_refused(text) {
+        return Some(OmniboxTarget::Refused(text.to_string()));
+    }
     Some(OmniboxTarget::Search(search_url(engine, custom_template, text)))
+}
+
+/// The input without line breaks and tabs. Text copied from a document or a terminal can break an
+/// address in two: the pieces are joined when they make one address, and are words otherwise.
+fn unbroken(input: &str) -> Cow<'_, str> {
+    const BREAKS: [char; 3] = ['\r', '\n', '\t'];
+    let text = input.trim();
+    if !text.contains(BREAKS) {
+        return Cow::Borrowed(text);
+    }
+    let mut pieces = text.split(BREAKS).map(str::trim).filter(|p| !p.is_empty());
+    let first = pieces.next().unwrap_or_default();
+    let rest: Vec<&str> = pieces.collect();
+    let starts_address = first.contains("://") || normalize_url(first).is_some();
+    // Two addresses on two lines are not one.
+    if starts_address && !rest.iter().any(|p| p.contains("://")) {
+        let joined = first.to_string() + &rest.concat();
+        if normalize_url(&joined).is_some() || is_refused(&joined) {
+            return Cow::Owned(joined);
+        }
+    }
+    Cow::Owned(std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" "))
+}
+
+/// The address with its scheme and host in lower case, as engines give them. Imported ones may
+/// have capitals there, and would then never match the same page.
+pub fn lower_host(url: &str) -> Cow<'_, str> {
+    let Some(start) = url.find("://").map(|at| at + 3) else { return Cow::Borrowed(url) };
+    let end = url[start..].find(['/', '?', '#']).map_or(url.len(), |at| start + at);
+    // The name and the password before the host keep their capitals.
+    let host = url[start..end].rfind('@').map_or(start, |at| start + at + 1);
+    if !url[..start].bytes().chain(url[host..end].bytes()).any(|b| b.is_ascii_uppercase()) {
+        return Cow::Borrowed(url);
+    }
+    let lower = |part: &str| part.to_ascii_lowercase();
+    Cow::Owned(format!("{}{}{}{}", lower(&url[..start]), &url[start..host], lower(&url[host..end]), &url[end..]))
+}
+
+/// Whether the text is an address of a kind that the browser doesn't open. Text that only looks a
+/// bit like one (`define:word`, `about: the book`) is a search, as in other browsers.
+fn is_refused(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once(':') else { return false };
+    let scheme = scheme.to_ascii_lowercase();
+    if !scheme.starts_with(|c: char| c.is_ascii_lowercase())
+        || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return false;
+    }
+    match scheme.as_str() {
+        "http" | "https" | "file" => false,
+        "javascript" | "vbscript" => true,
+        "data" | "blob" | "filesystem" => rest.starts_with(|c: char| !c.is_whitespace()),
+        "about" | "view-source" => !rest.is_empty() && !rest.contains(char::is_whitespace),
+        _ => rest.starts_with("//"),
+    }
+}
+
+/// Whether a tab can load the address. The others get the error page.
+pub fn can_open(url: &str) -> bool {
+    let is = |scheme: &str| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme));
+    url.is_empty()
+        || url.eq_ignore_ascii_case("about:blank")
+        || is("http:")
+        || is("https:")
+        || is("file:")
+        || (is(PROTOCOL_SCHEME) && url[PROTOCOL_SCHEME.len()..].starts_with(':'))
+}
+
+/// The address without the user name and the password it may carry (`https://user:password@site/`).
+/// Only the engine gets those: they are never shown nor saved.
+pub fn without_credentials(url: &str) -> Cow<'_, str> {
+    // The common case, without parsing: no `@` before the path.
+    let authority = url.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#', '\\']).next().unwrap_or_default());
+    if !authority.contains('@') {
+        return Cow::Borrowed(url);
+    }
+    match Url::parse(url) {
+        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            Cow::Owned(parsed.to_string())
+        }
+        _ => Cow::Borrowed(url),
+    }
 }
 
 /// Build a search URL for `query`.
@@ -312,6 +403,70 @@ mod tests {
 
     fn url(input: &str) -> Option<String> {
         normalize_url(input)
+    }
+
+    fn target(input: &str) -> OmniboxTarget {
+        resolve_input(input, SearchEngine::DuckDuckGo, "").unwrap()
+    }
+
+    #[test]
+    fn addresses_of_other_kinds_never_become_searches() {
+        for text in [
+            "javascript:alert(1)",
+            "JavaScript: alert(1)",
+            "data:text/html,<h1>a b</h1>",
+            "about:config",
+            "chrome://settings",
+            "foo+bar://x y",
+            "view-source:https://a.test/",
+        ] {
+            assert_eq!(target(text), OmniboxTarget::Refused(text.to_string()));
+            assert!(!can_open(text), "{text}");
+        }
+        for text in ["define:word", "about: the book", "data: what is it", "éé:/", "a b://c", "site:a.test x"] {
+            assert!(matches!(target(text), OmniboxTarget::Search(_)), "{text}");
+        }
+        let internal = crate::branding::internal_url("settings");
+        for url in ["", "about:blank", "https://a.test/", "HTTP://a.test", "file:///tmp/x", &internal] {
+            assert!(can_open(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_address_broken_in_lines_is_one_address() {
+        let joined = |s: &str| OmniboxTarget::Url(s.to_string());
+        assert_eq!(target("http://127.0.0.1:8080/\ne\tcho\r\n"), joined("http://127.0.0.1:8080/echo"));
+        assert_eq!(target("https://\nexample.com/a"), joined("https://example.com/a"));
+        assert_eq!(target("example.com/long-\r\n  path"), joined("https://example.com/long-path"));
+        let search = |q: &str| OmniboxTarget::Search(search_url(SearchEngine::DuckDuckGo, "", q));
+        assert_eq!(target("two\nwords"), search("two words"));
+        assert_eq!(target("https://a.test/\nhttps://b.test/"), search("https://a.test/ https://b.test/"));
+    }
+
+    #[test]
+    fn hosts_are_compared_in_lower_case() {
+        for (url, lower) in [
+            ("HTTPS://GitHub.COM/Rust-Lang?Q=A", "https://github.com/Rust-Lang?Q=A"),
+            ("https://Me:Pass@A.test", "https://Me:Pass@a.test"),
+            ("https://a.test/B", "https://a.test/B"),
+            ("Café", "Café"),
+        ] {
+            assert_eq!(lower_host(url), lower);
+        }
+    }
+
+    #[test]
+    fn credentials_are_taken_out_of_addresses() {
+        for (url, clean) in [
+            ("http://user:pass@127.0.0.1:81/a?b#c", "http://127.0.0.1:81/a?b#c"),
+            ("https://user@a.test/", "https://a.test/"),
+            ("https://us%40er:p%3A@a.test/", "https://a.test/"),
+            ("https://a.test/@me?x=a:b@c", "https://a.test/@me?x=a:b@c"),
+            ("https://a.test", "https://a.test"),
+            ("not an address", "not an address"),
+        ] {
+            assert_eq!(without_credentials(url), clean);
+        }
     }
 
     #[test]

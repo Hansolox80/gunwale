@@ -368,6 +368,9 @@ pub enum IpcMessage {
     ShowUpdate,
     /// Download, check and install the update that was found, then restart.
     InstallUpdate,
+    /// An automatic update is ready: restart now, or install it at the next start.
+    RestartForUpdate,
+    UpdateLater,
     /// Dismiss the top-bar update pill for a version.
     DismissUpdate {
         version: String,
@@ -570,6 +573,10 @@ pub enum IpcMessage {
     },
     /// The page of a tab that was hidden has drawn a frame (any tab, with its token).
     PageDrawn {
+        token: String,
+    },
+    /// The person clicked, typed or scrolled in the page of a tab (any tab, with its token).
+    PageUsed {
         token: String,
     },
     // --- internal pages ----------------------------------------------------
@@ -835,12 +842,59 @@ impl PageName {
     }
 }
 
+impl IpcMessage {
+    /// The person did something. Pages also send some messages by themselves, or while the pointer
+    /// only passes over them.
+    pub fn is_action(&self) -> bool {
+        !matches!(
+            self,
+            Self::Ready
+                | Self::PageDrawn { .. }
+                // Counts once its token is checked.
+                | Self::PageUsed { .. }
+                | Self::NewTabShown { .. }
+                | Self::TabHover { .. }
+                | Self::TabHoverEnd
+                | Self::DetectBrowsers
+                | Self::VaultList
+                | Self::SetTitlebarMetrics { .. }
+                | Self::PrepareOverlay
+                | Self::OverlayReady
+                | Self::OverlaySize { .. }
+                | Self::OpenPanel { panel: Panel::HoverCard, .. }
+                | Self::GetState
+                | Self::GetStats { .. }
+                | Self::GetPowerStatus
+                | Self::GetUserscripts
+                | Self::GetHistory { .. }
+                | Self::GetBookmarks { .. }
+                | Self::GetBookmarkFolders
+                | Self::GetLatestImportBatch
+                | Self::GetDownloads
+                | Self::RestartForUpdate
+                | Self::UpdateLater
+        )
+    }
+}
+
 /// Why a message was refused (logged, never shown to pages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Denied {
     Malformed,
+    TooLarge,
     NotAllowed,
     BadToken,
+}
+
+/// Largest file that a page may import: bookmarks, settings or passwords.
+pub const IMPORT_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Whether the message carries a whole file. The command is always its first field.
+pub fn is_import(body: &str) -> bool {
+    let start = &body.as_bytes()[..body.len().min(48)];
+    ["importBookmarksHtml", "importPortableConfig", "vaultImportPasswordsCsv"]
+        .iter()
+        .any(|cmd| start.windows(cmd.len()).any(|part| part == cmd.as_bytes()))
 }
 
 /// Parse and authorise a raw message. `tab_token` is the secret of the
@@ -849,12 +903,15 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
     // Settings/Welcome may import Netscape HTML, portable config JSON, or a local wallpaper image;
     // Chrome stays bounded at 64 KB except for `setNewTabWallpaper`.
     let limit = match cap {
+        // Quotes and line ends take two bytes each in a message.
+        Capability::Settings | Capability::Passwords if is_import(body) => 2 * IMPORT_LIMIT,
         Capability::Settings | Capability::Welcome | Capability::Passwords => 4 * 1024 * 1024,
-        Capability::Chrome if body.contains("\"setNewTabWallpaper\"") => 4 * 1024 * 1024,
+        // The New Tab page takes pictures of up to 8 MB, a third more as text.
+        Capability::Chrome if body.contains("\"setNewTabWallpaper\"") => 12 * 1024 * 1024,
         _ => 64 * 1024,
     };
     if body.len() > limit {
-        return Err(Denied::Malformed);
+        return Err(Denied::TooLarge);
     }
     let msg: IpcMessage = serde_json::from_str(body).map_err(|_| Denied::Malformed)?;
     if !is_allowed(cap, &msg) {
@@ -863,7 +920,9 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
     if cap == Capability::Web {
         let given = match &msg {
             IpcMessage::Shortcut { token, .. } => token.as_deref(),
-            IpcMessage::LoginEvent { token, .. } | IpcMessage::PageDrawn { token } => Some(token.as_str()),
+            IpcMessage::LoginEvent { token, .. }
+            | IpcMessage::PageDrawn { token }
+            | IpcMessage::PageUsed { token } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
         match (given, tab_token) {
@@ -877,7 +936,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
 /// The capability table.
 pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
-    if matches!(msg, M::PageDrawn { .. }) {
+    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     match cap {
@@ -887,6 +946,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::NewTab { .. }
                 | M::NewPrivateWindow
                 | M::ShowUpdate
+                | M::RestartForUpdate
+                | M::UpdateLater
                 | M::DismissUpdate { .. }
                 | M::ActivateTab { .. }
                 | M::CloseTab { .. }
@@ -1010,6 +1071,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SkipUpdateVersion { .. }
                 | M::OpenUpdateRelease
                 | M::InstallUpdate
+                | M::RestartForUpdate
+                | M::UpdateLater
                 | M::SleepInactiveTabs
                 | M::PickDownloadFolder
                 | M::SetAutostart { .. }
@@ -1132,6 +1195,23 @@ mod tests {
 
     fn internal(host: &str) -> String {
         InternalPage::from_host(host).unwrap().load_url()
+    }
+
+    #[test]
+    fn whole_files_can_be_imported() {
+        let message = |cmd: &str, field: &str, bytes: usize| format!(r#"{{"cmd":"{cmd}","{field}":"{}"}}"#, "x".repeat(bytes));
+        let files = [("importBookmarksHtml", "html"), ("importPortableConfig", "json"), ("vaultImportPasswordsCsv", "csv")];
+        for (cmd, field) in files {
+            let body = message(cmd, field, 9 * 1024 * 1024);
+            assert!(authorize(Capability::Settings, &body, None).is_ok(), "{cmd}");
+            assert_eq!(authorize(Capability::Web, &body, Some("t")), Err(Denied::TooLarge));
+        }
+        let huge = message("importBookmarksHtml", "html", 2 * IMPORT_LIMIT);
+        assert_eq!(authorize(Capability::Settings, &huge, None), Err(Denied::TooLarge));
+        // The name of the command elsewhere opens nothing.
+        let other = message("saveNotes", "importBookmarksHtml", 5 * 1024 * 1024);
+        assert!(!is_import(&other[..10]) && authorize(Capability::About, &other, None).is_err());
+        assert!(!is_import("é".repeat(40).as_str()));
     }
 
     #[test]
@@ -1365,15 +1445,19 @@ mod tests {
     }
 
     #[test]
-    fn a_page_of_a_tab_says_that_it_was_drawn_with_its_token() {
-        let msg = r#"{"cmd":"pageDrawn","token":"secret"}"#;
-        assert!(authorize(Capability::Web, msg, Some("secret")).is_ok());
-        assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
-        assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
-        assert_eq!(authorize(Capability::Web, r#"{"cmd":"pageDrawn"}"#, Some("secret")), Err(Denied::Malformed));
-        assert!(authorize(Capability::Settings, msg, None).is_ok());
-        assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
-        assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
+    fn a_page_of_a_tab_tells_about_itself_with_its_token() {
+        // That it was drawn, and that the person used it.
+        for cmd in ["pageDrawn", "pageUsed"] {
+            let msg = &format!(r#"{{"cmd":"{cmd}","token":"secret"}}"#);
+            assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| !msg.is_action()));
+            assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
+            assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
+            let bare = format!(r#"{{"cmd":"{cmd}"}}"#);
+            assert_eq!(authorize(Capability::Web, &bare, Some("secret")), Err(Denied::Malformed));
+            assert!(authorize(Capability::Settings, msg, None).is_ok());
+            assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
+            assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
+        }
     }
 
     #[test]
@@ -1400,7 +1484,7 @@ mod tests {
             assert_eq!(authorize(Capability::Chrome, body, None), Err(Denied::Malformed), "{body}");
         }
         let huge = format!(r#"{{"cmd":"navigate","input":"{}"}}"#, "a".repeat(70_000));
-        assert_eq!(authorize(Capability::Chrome, &huge, None), Err(Denied::Malformed));
+        assert_eq!(authorize(Capability::Chrome, &huge, None), Err(Denied::TooLarge));
     }
 
     #[test]
@@ -1457,6 +1541,15 @@ mod tests {
     fn only_settings_installs_updates() {
         let install = r#"{"cmd":"installUpdate"}"#;
         assert_eq!(authorize(Capability::Settings, install, None), Ok(IpcMessage::InstallUpdate));
+        for restart in [r#"{"cmd":"restartForUpdate"}"#, r#"{"cmd":"updateLater"}"#] {
+            for cap in [Capability::Chrome, Capability::Settings] {
+                assert!(authorize(cap, restart, None).is_ok_and(|msg| !msg.is_action()), "{restart}");
+            }
+            assert_eq!(authorize(Capability::Web, restart, Some("tok")), Err(Denied::NotAllowed));
+        }
+        // The top bar sends this when the notice of the update itself changes its width.
+        let width = r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":575}"#;
+        assert!(authorize(Capability::Chrome, width, None).is_ok_and(|msg| !msg.is_action()));
         for cap in [
             Capability::Web,
             Capability::Chrome,

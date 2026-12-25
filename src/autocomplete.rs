@@ -49,7 +49,9 @@ impl<'a> Typed<'a> {
             .into_iter()
             .find_map(|scheme| {
                 let (typed, address) = text.split_at_checked(scheme.len() + 3)?;
-                (typed[..scheme.len()].eq_ignore_ascii_case(scheme) && typed.ends_with("://"))
+                // As bytes: the end of the scheme can be inside a letter of what was typed.
+                let (name, separator) = typed.as_bytes().split_at(scheme.len());
+                (name.eq_ignore_ascii_case(scheme.as_bytes()) && separator == b"://")
                     .then_some((Some(scheme), address))
             })
             .unwrap_or((None, text));
@@ -267,6 +269,10 @@ mod tests {
     fn searches_and_long_texts_are_left_alone() {
         for text in ["", "rust lang", " git", "git ", "https://", "https:/", "https:", "?git", "/home", "a@b", "é", "a//b", "\u{0}"] {
             assert!(complete(text, &[("https://github.com/", 1, Some(0))]).is_none(), "{text:?}");
+        }
+        // As long as `http` or `https` in bytes, and cut in the middle of a letter: this ended the program.
+        for text in ["éé:/", "😀😀:", "abcé:/", "éé://", "httpé//", "日本:/", "\u{301}\u{301}:///"] {
+            assert!(Typed::parse(text).is_none(), "{text:?}");
         }
         assert!(Typed::parse(&"a".repeat(LIMIT)).is_some());
         assert!(Typed::parse(&"a".repeat(LIMIT + 1)).is_none());

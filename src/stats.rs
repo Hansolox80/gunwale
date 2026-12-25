@@ -282,6 +282,14 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (year, m, d)
 }
 
+/// The time now, for a log: `2026-12-24T20:06:29Z`.
+pub fn utc_stamp() -> String {
+    let now = unix_now_secs();
+    let (year, month, day) = civil_from_days(now.div_euclid(86_400));
+    let secs = now.rem_euclid(86_400);
+    format!("{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 /// Normalize a domain from a full HTTP(S) URL or bare host string.
 fn normalize_domain(raw: &str, require_http_url: bool) -> Option<String> {
     let trimmed = raw.trim();

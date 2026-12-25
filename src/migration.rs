@@ -34,8 +34,8 @@ const WEBKIT_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
 /// Safety cap for history rows imported in one operation.
 pub const MAX_IMPORT_HISTORY: usize = 5_000;
 
-/// Maximum `Preferences` / `Bookmarks` / backup JSON size accepted (8 MB).
-const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
+/// Maximum `Preferences` / `Bookmarks` / backup JSON size accepted (32 MB).
+const MAX_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Current version of the portable JSON backup format.
 pub const PORTABLE_FORMAT_VERSION: u32 = 1;
@@ -590,6 +590,11 @@ fn scan_chromium_root(
     }
 }
 
+/// As bytes: `text` comes from files of other programs, and the prefix can end inside a letter of it.
+fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
+    text.as_bytes().get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 fn parse_gecko_profiles_ini(root: &Path, ini: &str) -> Vec<(String, PathBuf)> {
     parse_gecko_profiles_ini_detailed(root, ini).into_iter().map(|(label, path, _)| (label, path)).collect()
 }
@@ -648,7 +653,7 @@ fn parse_gecko_profiles_ini_detailed(root: &Path, ini: &str) -> Vec<(String, Pat
                 flush(&mut results, &mut name, &mut path, &mut is_relative, &mut is_default);
             }
             let section = &line[1..line.len() - 1];
-            in_profile = section.len() >= 7 && section[..7].eq_ignore_ascii_case("profile");
+            in_profile = starts_with_ignore_case(section, "profile");
             continue;
         }
         if !in_profile {
@@ -786,7 +791,7 @@ fn platform_browser_roots() -> Vec<BrowserRoot> {
             for entry in entries.flatten() {
                 let fname = entry.file_name();
                 let Some(s) = fname.to_str() else { continue };
-                if s.len() >= 22 && s[..22].eq_ignore_ascii_case("TheBrowserCompany.Arc_") {
+                if starts_with_ignore_case(s, "TheBrowserCompany.Arc_") {
                     let arc_user_data = entry.path().join("LocalCache").join("Local").join("Arc").join("User Data");
                     if arc_user_data.is_dir() {
                         roots.push(BrowserRoot {
@@ -2657,9 +2662,6 @@ pub fn export_portable_json(config: &Config, userscripts_json: &serde_json::Valu
 
 /// Import and sanitize a portable settings + userscripts JSON bundle.
 pub fn import_portable_json(raw: &str) -> Result<(Config, serde_json::Value), String> {
-    if raw.len() as u64 > MAX_JSON_BYTES {
-        return Err(format!("backup exceeds {MAX_JSON_BYTES} byte limit"));
-    }
     let mut bundle: PortableBackup =
         serde_json::from_str(raw).map_err(|e| format!("invalid portable backup JSON: {e}"))?;
     if bundle.format_version > PORTABLE_FORMAT_VERSION {
@@ -3183,7 +3185,8 @@ mod tests {
         let ini = format!(
             "[Profile0]\nName=External\nIsRelative=0\nPath={}\n\n\
              [Profile1]\nName=Main\nIsRelative=1\nPath=Profiles/rel123.default-release\nDefault=1\n\n\
-             [Profile2]\nName=Escape\nIsRelative=1\nPath=../../evil\n",
+             [Profile2]\nName=Escape\nIsRelative=1\nPath=../../evil\n\n\
+             [abcdefé]\nPath=x\n[é]\n[]\n[",
             abs_prof.display()
         );
         let parsed = parse_gecko_profiles_ini(&ff_root, &ini);

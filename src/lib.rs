@@ -11,6 +11,7 @@ pub mod autofill;
 pub mod branding;
 pub mod config;
 pub mod downloader;
+pub mod dialogs;
 pub mod downloads;
 pub mod energy;
 pub mod favicons;
