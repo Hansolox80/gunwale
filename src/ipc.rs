@@ -228,6 +228,9 @@ pub enum IpcMessage {
     NewTab {
         #[serde(default)]
         url: Option<String>,
+        /// The active tab stays on screen.
+        #[serde(default)]
+        behind: bool,
     },
     ActivateTab {
         id: TabId,
@@ -579,6 +582,11 @@ pub enum IpcMessage {
     PageUsed {
         token: String,
     },
+    /// The person clicked in the page of a tab in the way that opens a link behind it: middle
+    /// button, or Ctrl (any tab, with its token).
+    ClickedBehind {
+        token: String,
+    },
     // --- internal pages ----------------------------------------------------
     /// Ask for the page's state (config, stats, quick links...).
     GetState,
@@ -922,7 +930,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             IpcMessage::Shortcut { token, .. } => token.as_deref(),
             IpcMessage::LoginEvent { token, .. }
             | IpcMessage::PageDrawn { token }
-            | IpcMessage::PageUsed { token } => Some(token.as_str()),
+            | IpcMessage::PageUsed { token }
+            | IpcMessage::ClickedBehind { token } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
         match (given, tab_token) {
@@ -936,7 +945,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
 /// The capability table.
 pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
-    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. }) {
+    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::ClickedBehind { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     match cap {
@@ -1446,10 +1455,10 @@ mod tests {
 
     #[test]
     fn a_page_of_a_tab_tells_about_itself_with_its_token() {
-        // That it was drawn, and that the person used it.
-        for cmd in ["pageDrawn", "pageUsed"] {
+        // That it was drawn, that the person used it, and how they clicked.
+        for (cmd, is_action) in [("pageDrawn", false), ("pageUsed", false), ("clickedBehind", true)] {
             let msg = &format!(r#"{{"cmd":"{cmd}","token":"secret"}}"#);
-            assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| !msg.is_action()));
+            assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| msg.is_action() == is_action));
             assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
             assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
             let bare = format!(r#"{{"cmd":"{cmd}"}}"#);

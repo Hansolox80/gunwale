@@ -298,7 +298,8 @@ fn unix_millis() -> u64 {
 /// with the tab's token sealed in a closure. It captures the native message
 /// function at document start, so later page scripts cannot intercept the
 /// token, and it ignores synthetic (untrusted) key events. Escape is reported
-/// without being swallowed (pages use it too). Popup windows (which have an
+/// without being swallowed (pages use it too). It also tells about a middle click or Ctrl+click: the
+/// engine asks for the new tab without saying which click it was. Popup windows (which have an
 /// opener) get no shortcuts. `used_until`: see [`used_script`]; nothing is added once it is over.
 fn shortcut_script(token: &str, used_until: u64) -> String {
     format!(
@@ -327,7 +328,13 @@ fn shortcut_script(token: &str, used_until: u64) -> String {
       e.stopImmediatePropagation();
     }}
     send('{{"cmd":"shortcut","action":"' + action + '","token":"' + TOKEN + '"}}');
-  }}, true);{drawn}{used}
+  }}, true);
+  function behind(e) {{
+    if (!e.isTrusted || e.shiftKey || !(e.button === 1 || (e.button === 0 && (isMac ? e.metaKey : e.ctrlKey)))) return;
+    send('{{"cmd":"clickedBehind","token":"' + TOKEN + '"}}');
+  }}
+  window.addEventListener("click", behind, true);
+  window.addEventListener("auxclick", behind, true);{drawn}{used}
 }})();"#,
         drawn = if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" },
         used = if used_until > unix_millis() { used_script(used_until) } else { String::new() }

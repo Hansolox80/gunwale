@@ -702,12 +702,13 @@
       a.addEventListener("click", function (e) {
         e.preventDefault();
         if (editing) return;
-        MB.send({ cmd: "navigate", input: link.url });
+        if (MB.isMac ? e.metaKey : e.ctrlKey) MB.send({ cmd: "newTab", url: link.url, behind: true });
+        else MB.send({ cmd: "navigate", input: link.url });
       });
       a.addEventListener("auxclick", function (e) {
         if (e.button !== 1 || editing) return;
         e.preventDefault();
-        MB.send({ cmd: "newTab", url: link.url });
+        MB.send({ cmd: "newTab", url: link.url, behind: true });
       });
       frag.appendChild(a);
     });
