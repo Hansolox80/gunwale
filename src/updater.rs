@@ -1,16 +1,17 @@
 //! Minimalist, privacy-respecting update checker with zero background daemon.
 //!
-//! * Never runs on cold start (`STARTUP_DELAY_SECS` gives the UI priority).
-//! * At most one automatic check every 24 hours (`CHECK_INTERVAL_SECS`), also in windows that stay
-//!   open for days, and fully opt-out via [`UpdatePrefs::auto_check`]. A check that failed (no
+//! * Never holds the start: the first check comes after the window is drawn.
+//! * With [`UpdatePrefs::auto_install`] (the default) one check at every start, and one every
+//!   24 hours (`CHECK_INTERVAL_SECS`) in windows that stay open for days. Without it, one every
+//!   24 hours at most. [`UpdatePrefs::auto_check`] turns all of it off. A check that failed (no
 //!   network) is tried again after `RETRY_SECS`.
 //! * Uses `If-None-Match` (`ETag`) so unchanged checks return `304 Not Modified`
 //!   with zero body bytes transferred.
 //! * Supports [`UpdateChannel::Stable`] (with automatic fallback from
 //!   `/releases/latest` to `/releases?per_page=10` on HTTP `404`) and
 //!   [`UpdateChannel::Beta`] (evaluating pre-releases via `/releases?per_page=10`).
-//! * Only finds releases. Downloading and installing one needs a click and lives in
-//!   `update_install.rs`.
+//! * Only finds releases. Downloading and installing one lives in `update_install.rs`, and when it
+//!   may happen without a click in `app/updates.rs`.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -27,6 +28,9 @@ pub const CHECK_INTERVAL_SECS: i64 = 24 * 3600;
 
 /// Delay after launch before an automatic check may fire so cold start is untouched.
 pub const STARTUP_DELAY_SECS: u64 = 10;
+
+/// The same when updates install themselves: the window is there, and few have started to use it.
+pub const AUTO_INSTALL_DELAY_SECS: u64 = 2;
 
 /// Wait after an automatic check that failed.
 pub const RETRY_SECS: u64 = 3600;
@@ -264,6 +268,12 @@ pub struct UpdatePrefs {
     pub last_checked: i64,
     pub etag: String,
     pub skipped_version: String,
+    /// Download a new version and install it without a click, soon after the browser opens.
+    pub auto_install: bool,
+    /// The version that could not be installed, and why. No version up to this one is installed
+    /// again by itself: only a newer one, or a click.
+    pub last_failed_auto_update_version: String,
+    pub last_failed_auto_update_reason: String,
     pub cached_latest: Option<UpdateInfo>,
     #[serde(default)]
     pub channel: UpdateChannel,
@@ -286,6 +296,25 @@ impl UpdatePrefs {
             self.checked_by = current_version.to_string();
             self.forget_check();
         }
+        // A later version is installed: the failure is history.
+        if !is_newer(current_version, &self.last_failed_auto_update_version) {
+            self.forget_failure();
+        }
+    }
+
+    /// Whether this copy updates itself. Without the checks there is nothing to install.
+    pub fn is_automatic(&self) -> bool {
+        self.auto_check && self.auto_install
+    }
+
+    pub fn remember_failure(&mut self, version: &str, reason: String) {
+        self.last_failed_auto_update_version = version.to_string();
+        self.last_failed_auto_update_reason = reason;
+    }
+
+    pub fn forget_failure(&mut self) {
+        self.last_failed_auto_update_version.clear();
+        self.last_failed_auto_update_reason.clear();
     }
 
     /// The next check asks GitHub for the whole answer again.
@@ -298,7 +327,7 @@ impl UpdatePrefs {
     /// The settings pages send back the whole configuration, as it was when they opened. What the
     /// checks wrote since then stays; only the choices on the page change.
     pub fn accept_choices(&self, from_page: &Self) -> Self {
-        let mut next = Self { auto_check: from_page.auto_check, ..self.clone() };
+        let mut next = Self { auto_check: from_page.auto_check, auto_install: from_page.auto_install, ..self.clone() };
         if from_page.channel != self.channel {
             next.choose_channel(from_page.channel);
             // Back to the defaults: follow the version again.
@@ -321,6 +350,9 @@ impl Default for UpdatePrefs {
             last_checked: 0,
             etag: String::new(),
             skipped_version: String::new(),
+            auto_install: true,
+            last_failed_auto_update_version: String::new(),
+            last_failed_auto_update_reason: String::new(),
             cached_latest: None,
             channel: UpdateChannel::default_for_version(crate::branding::APP_VERSION),
             channel_chosen: false,
@@ -371,6 +403,16 @@ pub fn next_auto_check(prefs: &UpdatePrefs, now_secs: i64) -> Option<u64> {
     }
     let since = now_secs.saturating_sub(prefs.last_checked);
     Some(if since < 0 { 0 } else { u64::try_from(CHECK_INTERVAL_SECS - since).unwrap_or(0) })
+}
+
+/// Whether `version` can be installed without a click: automatic updates are on, it was not skipped,
+/// and it is newer than the last one that failed.
+pub fn may_install_itself(prefs: &UpdatePrefs, current_version: &str, version: &str) -> bool {
+    let failed = &prefs.last_failed_auto_update_version;
+    let info = UpdateInfo { version: version.to_string(), ..UpdateInfo::default() };
+    prefs.is_automatic()
+        && is_visible_update(prefs, current_version, &info)
+        && (failed.is_empty() || is_newer(failed, version))
 }
 
 /// Whether `info` should be presented as an available update to the user.
@@ -710,6 +752,42 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn updates_install_themselves_unless_told_otherwise() {
+        // New profiles, and files of versions that did not know the setting.
+        let old: UpdatePrefs = serde_json::from_str(r#"{"autoCheck":true,"skippedVersion":""}"#).unwrap();
+        for prefs in [UpdatePrefs::default(), old] {
+            assert!(prefs.auto_install && prefs.is_automatic());
+            assert!(may_install_itself(&prefs, "1.0.0-beta.6", "1.0.0-beta.7"));
+            assert!(!may_install_itself(&prefs, "1.0.0-beta.6", "1.0.0-beta.6"));
+        }
+        let page = UpdatePrefs { auto_install: false, ..UpdatePrefs::default() };
+        assert!(!UpdatePrefs::default().accept_choices(&page).auto_install, "the switch is a choice of the page");
+        let no_checks = UpdatePrefs { auto_check: false, ..UpdatePrefs::default() };
+        assert!(!may_install_itself(&no_checks, "1.0.0", "1.0.1"));
+        let skipped = UpdatePrefs { skipped_version: "1.0.1".into(), ..UpdatePrefs::default() };
+        assert!(!may_install_itself(&skipped, "1.0.0", "1.0.1") && may_install_itself(&skipped, "1.0.0", "1.0.2"));
+    }
+
+    #[test]
+    fn a_version_that_failed_is_not_tried_again_by_itself() {
+        let mut prefs = UpdatePrefs::default();
+        prefs.remember_failure("1.0.0-beta.7", "helper-225".into());
+        let saved = serde_json::to_string(&prefs).unwrap();
+        assert!(saved.contains(r#""lastFailedAutoUpdateVersion":"1.0.0-beta.7""#), "{saved}");
+        let mut prefs: UpdatePrefs = serde_json::from_str(&saved).unwrap();
+        prefs.sanitize("1.0.0-beta.6");
+        assert!(!may_install_itself(&prefs, "1.0.0-beta.6", "1.0.0-beta.7"));
+        // A person still sees it, and the next version is another matter.
+        let info = UpdateInfo { version: "1.0.0-beta.7".into(), ..UpdateInfo::default() };
+        assert!(is_visible_update(&prefs, "1.0.0-beta.6", &info));
+        assert!(may_install_itself(&prefs, "1.0.0-beta.6", "1.0.0-beta.8"));
+        assert!(may_install_itself(&prefs, "1.0.0-beta.6", "1.0.0"));
+        // It was installed after all.
+        prefs.sanitize("1.0.0-beta.7");
+        assert_eq!(prefs.last_failed_auto_update_version, "");
+    }
 
     #[test]
     fn semver_parsing_and_ordering() {

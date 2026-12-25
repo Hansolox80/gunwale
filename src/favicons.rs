@@ -381,10 +381,11 @@ fn percent_decode(s: &str) -> Vec<u8> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%'
-            && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            // From the bytes: the address comes from the page, and a letter can start after the `%`.
+            && let Some(&[high, low]) = b.get(i + 1..i + 3)
+            && let Some((high, low)) = char::from(high).to_digit(16).zip(char::from(low).to_digit(16))
         {
-            out.push(v);
+            out.push((high * 16 + low) as u8);
             i += 3;
             continue;
         }
@@ -501,6 +502,13 @@ mod tests {
         assert_eq!(shrink_to_fit((256, 128), (64, 64)), Some((64, 32)));
         assert_eq!(shrink_to_fit((4000, 3000), (1920, 1080)), Some((1440, 1080)));
         assert_eq!(shrink_to_fit((5000, 1), (64, 64)), Some((64, 1)));
+    }
+
+    #[test]
+    fn letters_after_a_percent_sign_are_not_cut() {
+        // The page writes this address: cutting it in the middle of `é` ended the program.
+        assert_eq!(percent_decode("%aé%é%2"), "%aé%é%2".as_bytes());
+        assert_eq!(percent_decode("%41%c3%A9%+1"), "Aé%+1".as_bytes());
     }
 
     #[test]

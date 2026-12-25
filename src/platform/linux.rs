@@ -33,8 +33,9 @@ use webkit2gtk::{
     CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
     HitTestResultExt, LoadEvent,
     NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
-    PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
+    PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, SettingsExt, URIRequestExt, URIResponseExt,
     UserContentManagerExt, UserMediaPermissionRequestExt, UserMessage, WebContextExt,
+    WebProcessTerminationReason,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -46,6 +47,7 @@ use super::{
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
+use crate::dialogs::{self, Dialog, DialogGuard};
 use crate::energy::PowerStatus;
 use crate::loads::{LoadEnd, LoadTracker};
 
@@ -96,6 +98,30 @@ impl WebViewHost {
     pub fn build<'a>(&'a self, _window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
         builder.build_gtk(&self.fixed)
     }
+}
+
+/// How long a page may take to answer when its tab closes.
+const CLOSE_LIMIT: Duration = Duration::from_millis(1500);
+
+/// The tab closed or went to sleep. WebKit lets the process of the page end by itself, and a script
+/// in an endless loop never does: it kept a processor busy until the browser closed. So ask the
+/// page for a sign of life, out of sight, and end the process of one that gives none.
+pub fn let_go(view: WebView) {
+    let wv = view.webview();
+    let _ = view.set_visible(false);
+    wv.set_is_muted(true);
+    let waiting = Rc::new(Cell::new(Some(view)));
+    let answered = Rc::clone(&waiting);
+    wv.evaluate_javascript("0", None, None, gio::Cancellable::NONE, move |_| {
+        // Not from inside the engine's own call.
+        glib::idle_add_local_once(move || drop(answered.take()));
+    });
+    glib::timeout_add_local_once(CLOSE_LIMIT, move || {
+        if let Some(view) = waiting.take() {
+            tracing::info!("a closed page does not answer: ending its process");
+            view.webview().terminate_web_process();
+        }
+    });
 }
 
 /// Whether something in `/dev` (`dev`) can draw for the engine. Virtual
@@ -259,11 +285,43 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_decorations(false)
 }
 
-/// Connect GTK window signals for mouse back/forward buttons (8/9),
-/// maximize/restore state changes, and window focus activation.
+/// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
+/// or behind a message can't. The others go through the page (`ui/shared/shortcuts.js`).
+fn shortcut_for(event: &gdk::EventKey) -> Option<&'static str> {
+    use gdk::keys::constants as key;
+    let mods = event.state() & gtk::accelerator_get_default_mod_mask();
+    let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+    if mods - gdk::ModifierType::SHIFT_MASK != gdk::ModifierType::CONTROL_MASK {
+        return None;
+    }
+    let pressed = event.keyval();
+    match pressed {
+        key::Tab | key::ISO_Left_Tab | key::KP_Tab => Some(if shift { "previous-tab" } else { "next-tab" }),
+        key::Page_Down | key::KP_Page_Down if !shift => Some("next-tab"),
+        key::Page_Up | key::KP_Page_Up if !shift => Some("previous-tab"),
+        // With Caps Lock on it arrives as a capital.
+        key::w | key::W if !shift => Some("close-tab"),
+        _ => None,
+    }
+}
+
+/// Connect GTK window signals for the shortcuts that must always work, mouse back/forward buttons
+/// (8/9), maximize/restore state changes, and window focus activation.
 pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
     let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
     gtk_window.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+
+    let cb = Rc::clone(&proxy_cb);
+    gtk_window.connect_key_press_event(move |_, event| {
+        super::note_input();
+        match shortcut_for(event) {
+            Some(action) => {
+                cb(WindowEventSignal::Shortcut(action.to_string()));
+                glib::Propagation::Stop
+            }
+            None => glib::Propagation::Proceed,
+        }
+    });
 
     let cb = Rc::clone(&proxy_cb);
     gtk_window.connect_button_press_event(move |_, event| match event.button() {
@@ -909,6 +967,7 @@ unsafe extern "C" fn on_identifiers(
 }
 
 fn start_filter_load(filters_dir: &Path, state: SharedFilter, rules: NativeFilter) {
+    let filters_dir = rules.store_dir.as_deref().unwrap_or(filters_dir);
     if let Err(e) = crate::owner_only::create_dir(filters_dir) {
         tracing::warn!("could not create {}: {e}", filters_dir.display());
     }
@@ -1127,6 +1186,7 @@ impl Engine {
         });
 
         self.attach_menu(view, Rc::clone(&hooks.signal));
+        limit_dialogs(&wv, &hooks);
 
         // Permission guard: silently deny invasive permission requests when enabled, else ask.
         // (WebKitGTK has no prompt of its own: what nobody answers is refused.)
@@ -1144,12 +1204,15 @@ impl Engine {
             true
         });
 
-        // HTTPS-Only fallback detection and native error page on TLS or load errors.
+        // Our own error page on TLS or load errors.
         // WebKit has no ids for loads: count the ones that start. It reports the main frame only.
         let loads = Rc::new(RefCell::new((0u64, LoadTracker::new(hooks.loads.clone()))));
         let tracked = Rc::clone(&loads);
         let signal = Rc::clone(&hooks.signal);
+        let waiting = Rc::new(Cell::new(false));
+        let answered = Rc::clone(&waiting);
         wv.connect_load_changed(move |wv, event| {
+            answered.set(matches!(event, LoadEvent::Started | LoadEvent::Redirected));
             let (count, tracker) = &mut *tracked.borrow_mut();
             match event {
                 LoadEvent::Started => {
@@ -1166,14 +1229,13 @@ impl Engine {
         });
         let failed = move |end| {
             let (count, tracker) = &mut *loads.borrow_mut();
-            tracker.finished(*count, end).map(|(_, load)| load)
+            tracker.finished(*count, end)
         };
         let tls_failed = failed.clone();
         let signal = Rc::clone(&hooks.signal);
         wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, _| {
             if failing_uri.starts_with("https://") {
-                if let Some(load) = tls_failed(LoadEnd::Failed) {
-                    signal(TabSignal::HttpsUpgradeFailed { url: failing_uri.to_string(), load: load.clone() });
+                if let Some((_, load)) = tls_failed(LoadEnd::Failed) {
                     signal(TabSignal::NavigationFailed {
                         url: failing_uri.to_string(),
                         code: "ERR_CERT_AUTHORITY_INVALID".to_string(),
@@ -1198,10 +1260,7 @@ impl Engine {
                 {
                     return false;
                 }
-                let Some(load) = failed(LoadEnd::Failed) else { return true };
-                if failing_uri.starts_with("https://") {
-                    signal(TabSignal::HttpsUpgradeFailed { url: failing_uri.to_string(), load: load.clone() });
-                }
+                let Some((_, load)) = failed(LoadEnd::Failed) else { return true };
                 let code = load_error_code(err);
                 signal(TabSignal::NavigationFailed {
                     url: failing_uri.to_string(),
@@ -1210,7 +1269,46 @@ impl Engine {
                 });
                 return true;
             }
+            // A site can't send people to a file, a script or another program. WebKit writes its
+            // own text about that into the page, or nothing at all.
+            if !crate::protocol::is_internal(failing_uri) && !err.matches(NetworkError::Cancelled) {
+                let Some((url, load)) = failed(LoadEnd::Failed) else { return true };
+                signal(TabSignal::NavigationFailed {
+                    url,
+                    code: "ERR_UNSAFE_REDIRECT".to_string(),
+                    load,
+                });
+                return true;
+            }
             false
+        });
+
+        // The window doesn't get the clicks and the scrolling that a page takes.
+        wv.connect_button_press_event(|_, _| {
+            super::note_input();
+            glib::Propagation::Proceed
+        });
+        wv.connect_scroll_event(|_, _| {
+            super::note_input();
+            glib::Propagation::Proceed
+        });
+        wv.connect_touch_event(|_, _| {
+            super::note_input();
+            glib::Propagation::Proceed
+        });
+
+        // The process of the page is gone. Without this the tab would load, or stay blank, for good.
+        // WebKit also ends it when a site redirects to a file, and says no more than this: before
+        // the first answer was shown that is by far the likely reason.
+        let signal = Rc::clone(&hooks.signal);
+        let loads = hooks.loads.clone();
+        wv.connect_web_process_terminated(move |wv, reason| {
+            let url = wv.uri().unwrap_or_default().to_string();
+            if reason != WebProcessTerminationReason::TerminatedByApi && url.starts_with("http") {
+                tracing::warn!("the process of a page ended: {reason:?}");
+                let code = if waiting.get() { "ERR_BLOCKED_BY_RESPONSE" } else { "ERR_PAGE_CRASHED" };
+                signal(TabSignal::NavigationFailed { url, code: code.to_string(), load: loads.begin() });
+            }
         });
 
         // Audio.
@@ -1479,6 +1577,8 @@ fn create_popup(
         window.set_default_size(width, height);
         if let Some(parent) = &toplevel {
             window.set_transient_for(Some(parent));
+            // The end of a private window ends its session, also here.
+            window.set_destroy_with_parent(true);
             window.set_position(gtk::WindowPosition::CenterOnParent);
         }
         window.add(popup);
@@ -1487,6 +1587,7 @@ fn create_popup(
         let w = window.clone();
         popup.connect_title_notify(move |p| w.set_title(p.title().as_deref().unwrap_or("")));
         window.show_all();
+        tab_signal(TabSignal::PopupOpened);
     });
     // Nested popups from the popup itself.
     popup.connect_create(move |p, action| on_create(p, action, &signal, &text));
@@ -1582,6 +1683,107 @@ fn ask_where_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
 
 /// What the user answered to `(site, question)` since the window opened.
 type PermissionAnswers = Rc<RefCell<HashMap<(String, &'static str), bool>>>;
+
+/// The engine shows the messages of a page, one after the other for as long as the page wants.
+/// From the third in a row on they are ours, with the choice of refusing the rest.
+fn limit_dialogs(wv: &webkit2gtk::WebView, hooks: &TabHooks) {
+    let guard = Rc::new(RefCell::new(DialogGuard::default()));
+    let page = Rc::clone(&guard);
+    wv.connect_load_changed(move |_, event| {
+        if event == LoadEvent::Committed {
+            page.borrow_mut().new_page();
+        }
+    });
+    let text = Rc::clone(&hooks.text);
+    wv.connect_script_dialog(move |wv, dialog| {
+        if !matches!(dialog.dialog_type(), ScriptDialogType::Alert | ScriptDialogType::Confirm | ScriptDialogType::Prompt) {
+            return false;
+        }
+        let answer = guard.borrow_mut().opens(Instant::now());
+        match answer {
+            Dialog::Plain => return false,
+            Dialog::WithChoice => show_dialog(wv, dialog, &guard, &text),
+            // Closed without an answer: the same as "Cancel".
+            Dialog::Refused => {}
+        }
+        true
+    });
+}
+
+/// A message of the page with "stop showing more". The rest of the window keeps working meanwhile,
+/// so the tab can be closed or left.
+fn show_dialog(
+    view: &webkit2gtk::WebView,
+    page_dialog: &webkit2gtk::ScriptDialog,
+    guard: &Rc<RefCell<DialogGuard>>,
+    text: &Rc<dyn Fn(&str) -> String>,
+) {
+    let kind = page_dialog.dialog_type();
+    let site = view.uri().and_then(|uri| crate::navigation::host_of(&uri)).unwrap_or_default();
+    let window = view.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
+    let dialog = gtk::MessageDialog::new(
+        window.as_ref(),
+        gtk::DialogFlags::DESTROY_WITH_PARENT,
+        gtk::MessageType::Other,
+        gtk::ButtonsType::None,
+        &text("dialogs.from").replace("{site}", &site),
+    );
+    let message = page_dialog.message().unwrap_or_default();
+    dialog.set_secondary_text(Some(crate::tabs::cut(&message, dialogs::MESSAGE_LIMIT)));
+    if kind != ScriptDialogType::Alert {
+        dialog.add_button(&text("dialogs.cancel"), gtk::ResponseType::Cancel);
+    }
+    dialog.add_button(&text("dialogs.ok"), gtk::ResponseType::Ok);
+    dialog.set_default_response(gtk::ResponseType::Ok);
+    let area = dialog.content_area();
+    let answer = (kind == ScriptDialogType::Prompt).then(|| {
+        let entry = gtk::Entry::new();
+        entry.set_text(&page_dialog.prompt_get_default_text().unwrap_or_default());
+        entry.set_activates_default(true);
+        area.add(&entry);
+        entry
+    });
+    let stop = gtk::CheckButton::with_label(&text("dialogs.stop"));
+    area.add(&stop);
+    area.show_all();
+
+    // Only on screen with its tab, and gone with it. The page waits until the message is closed.
+    let (hidden, shown, gone) = (dialog.downgrade(), dialog.downgrade(), dialog.downgrade());
+    let handlers = Cell::new(Some([
+        view.connect_unmap(move |_| hidden.upgrade().iter().for_each(|d| d.hide())),
+        view.connect_map(move |_| shown.upgrade().iter().for_each(|d| d.show())),
+        view.connect_destroy(move |_| gone.upgrade().iter().for_each(|d| d.response(gtk::ResponseType::DeleteEvent))),
+    ]));
+    // The shortcuts to leave the tab work from here too.
+    dialog.connect_key_press_event(move |_, event| match (&window, shortcut_for(event)) {
+        (Some(window), Some(_)) => {
+            window.event(event);
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    });
+    let (guard, view, page_dialog) = (Rc::clone(guard), view.downgrade(), page_dialog.clone());
+    dialog.connect_response(move |dialog, response| {
+        let Some(handlers) = handlers.take() else { return };
+        if let Some(view) = view.upgrade() {
+            for handler in handlers {
+                view.disconnect(handler);
+            }
+        }
+        guard.borrow_mut().closed(Instant::now(), stop.is_active());
+        if response == gtk::ResponseType::Ok {
+            match (&answer, kind) {
+                (Some(entry), _) => page_dialog.prompt_set_text(&entry.text()),
+                (None, ScriptDialogType::Confirm) => page_dialog.confirm_set_confirmed(true),
+                _ => {}
+            }
+        }
+        page_dialog.close();
+        // SAFETY: the dialog is not used after this, its last event.
+        unsafe { dialog.destroy() };
+    });
+    dialog.show();
+}
 
 /// The locale key of the question for a request that people have to decide, as on Windows.
 fn permission_question(request: &webkit2gtk::PermissionRequest) -> Option<&'static str> {
@@ -1752,7 +1954,7 @@ fn connect_downloads(
         };
         download.connect_decide_destination(place);
 
-        let progress = Rc::clone(&hooks.progress);
+        let (progress, last_progress) = (Rc::clone(&hooks.progress), Rc::clone(&hooks.progress));
         let id_progress = Rc::clone(&id);
         let last_report = Rc::new(Cell::new(std::time::Instant::now()));
         download.connect_received_data(move |download, _| {
@@ -1762,8 +1964,7 @@ fn connect_downloads(
                 return;
             }
             last_report.set(std::time::Instant::now());
-            let total = download.response().map(|r| r.content_length()).filter(|&n| n > 0);
-            if !progress(local, download.received_data_length(), total) {
+            if !progress(local, download.received_data_length(), download_size(download)) {
                 download.cancel();
             }
         });
@@ -1786,10 +1987,23 @@ fn connect_downloads(
             }
             if let Some(local) = id.get() {
                 let path = download.destination().map(|d| PathBuf::from(d.as_str()));
+                // WebKit also ends here when the server closed the connection too soon: with the
+                // exact numbers the model tells half a file from a whole one.
+                last_progress(local, download.received_data_length(), download_size(download));
                 finish(local, true, path);
             }
         });
     });
+}
+
+/// The size that the server gave for the file as it is saved. A compressed answer is counted
+/// before it is unpacked, so its length says nothing.
+fn download_size(download: &webkit2gtk::Download) -> Option<u64> {
+    let response = download.response()?;
+    let packed = response.http_headers().and_then(|h| h.one("Content-Encoding")).is_some_and(|encoding| {
+        !encoding.is_empty() && !encoding.eq_ignore_ascii_case("identity")
+    });
+    Some(response.content_length()).filter(|&length| length > 0 && !packed)
 }
 
 #[cfg(test)]

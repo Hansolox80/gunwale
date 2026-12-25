@@ -12,8 +12,10 @@ mod unix {
     use std::fs;
     use std::io;
     use std::os::unix::fs::PermissionsExt;
+    use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     const SOCKET_FILE: &str = "instance.sock";
     /// Socket paths are limited to about 100 bytes, less than a path may have.
@@ -41,13 +43,40 @@ mod unix {
             Ok(Self(listener))
         }
 
-        pub fn accept(&mut self) -> io::Result<UnixStream> {
-            Ok(self.0.accept()?.0)
+        pub fn accept(&mut self) -> io::Result<InstanceStream> {
+            Ok(InstanceStream(self.0.accept()?.0))
         }
     }
 
-    pub fn connect_instance(profile: &Path) -> io::Result<UnixStream> {
-        UnixStream::connect(socket_path(profile))
+    /// One connection.
+    pub struct InstanceStream(UnixStream);
+
+    impl InstanceStream {
+        /// Like `read`, but waits at most `limit`.
+        pub fn read_within(&mut self, buf: &mut [u8], limit: Duration) -> io::Result<usize> {
+            self.0.set_read_timeout(Some(limit))?;
+            self.0.read(buf)
+        }
+    }
+
+    impl Read for InstanceStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for InstanceStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    pub fn connect_instance(profile: &Path) -> io::Result<InstanceStream> {
+        UnixStream::connect(socket_path(profile)).map(InstanceStream)
     }
 }
 
@@ -57,14 +86,18 @@ mod windows_pipe {
     use std::io::{self, Read, Write};
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
-    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE};
+    use windows::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE};
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe,
     };
     use windows::core::HSTRING;
+
+    /// How long the pipe may be busy: for a moment after each connection, until there is a new end.
+    const BUSY_LIMIT: Duration = Duration::from_millis(250);
 
     pub struct InstanceListener {
         name: HSTRING,
@@ -74,15 +107,34 @@ mod windows_pipe {
 
     /// One connection. Closing a pipe discards what the other side has not read
     /// yet, so `flush` waits for it.
-    pub struct PipeStream(File);
+    pub struct InstanceStream(File);
 
-    impl Read for PipeStream {
+    impl InstanceStream {
+        /// Like `read`, but waits at most `limit`. A pipe has no such thing of its own.
+        pub fn read_within(&mut self, buf: &mut [u8], limit: Duration) -> io::Result<usize> {
+            let deadline = Instant::now() + limit;
+            loop {
+                let mut ready = 0u32;
+                // SAFETY: the handle is open while `self` lives and `ready` outlives the call.
+                unsafe { PeekNamedPipe(HANDLE(self.0.as_raw_handle()), None, 0, None, Some(&mut ready), None) }?;
+                if ready > 0 {
+                    return self.0.read(buf);
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    impl Read for InstanceStream {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             self.0.read(buf)
         }
     }
 
-    impl Write for PipeStream {
+    impl Write for InstanceStream {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             self.0.write(buf)
         }
@@ -118,20 +170,30 @@ mod windows_pipe {
             Ok(Self { name, next })
         }
 
-        pub fn accept(&mut self) -> io::Result<PipeStream> {
+        pub fn accept(&mut self) -> io::Result<InstanceStream> {
             // SAFETY: the handle stays open for the whole (blocking) call.
             if let Err(e) = unsafe { ConnectNamedPipe(HANDLE(self.next.as_raw_handle()), None) }
-                && e.code() != ERROR_PIPE_CONNECTED.to_hresult()
+                // Someone came before this call, and may have left again: reading tells.
+                && ![ERROR_PIPE_CONNECTED, ERROR_NO_DATA].iter().any(|early| e.code() == early.to_hresult())
             {
                 return Err(e.into());
             }
             let next = create_pipe(&self.name, false)?;
-            Ok(PipeStream(std::mem::replace(&mut self.next, next)))
+            Ok(InstanceStream(std::mem::replace(&mut self.next, next)))
         }
     }
 
-    pub fn connect_instance(profile: &Path) -> io::Result<PipeStream> {
-        File::options().read(true).write(true).open(pipe_name(profile)).map(PipeStream)
+    pub fn connect_instance(profile: &Path) -> io::Result<InstanceStream> {
+        let name = pipe_name(profile);
+        let deadline = Instant::now() + BUSY_LIMIT;
+        loop {
+            match File::options().read(true).write(true).open(&name) {
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                result => return result.map(InstanceStream),
+            }
+        }
     }
 }
 

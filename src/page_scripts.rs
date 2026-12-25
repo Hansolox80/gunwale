@@ -150,6 +150,29 @@ pub struct SleepProbe {
     pub playing_media: bool,
 }
 
+/// Asks a page, before an automatic update, for what a restart would take from the person: text in a
+/// form, or perhaps in a frame, which can't be looked into. Answers 0 when there is nothing.
+///
+/// `touched`: the person used the page, or may have. Sites fill fields by themselves too. The engines
+/// count every script of ours as a gesture, so `navigator.userActivation` knows nothing about this.
+/// A site can only delay its own visitor's update.
+pub fn unsaved_probe(touched: bool) -> String {
+    format!(
+        "(function(){{try{{var d=document,a=d.activeElement;\
+if(a&&/^(I?FRAME|EMBED|OBJECT)$/.test(a.tagName))return 1;\
+if(!{touched})return 0;if(a&&a.isContentEditable)return 1;\
+var q=d.querySelectorAll('input,textarea');for(var i=0;i<q.length&&i<2000;i++){{var e=q[i];\
+if(/^(hidden|button|submit|reset|image)$/.test(e.type))continue;\
+if(e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.value!==e.defaultValue)return 1;}}\
+return 0;}}catch(_){{return 1;}}}})()"
+    )
+}
+
+/// Read the answer of [`unsaved_probe`]. Anything unclear counts as something unsaved.
+pub fn has_unsaved(json: &str) -> bool {
+    json.trim() != "0"
+}
+
 /// Hides the ads that the site's cosmetic rules name and answers how many
 /// elements they matched. A page that refuses our style sheet has nothing
 /// hidden, so it answers 0.
@@ -240,6 +263,16 @@ pub fn image_address_at(x: f64, y: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unclear_answer_about_a_page_counts_as_unsaved() {
+        assert!(!has_unsaved("0") && !has_unsaved(" 0 "));
+        for other in ["1", "", "null", "\"0\"", "-1", "{}"] {
+            assert!(has_unsaved(other), "{other}");
+        }
+        assert!(unsaved_probe(true).contains("if(!true)return 0") && unsaved_probe(false).contains("if(!false)return 0"));
+        assert!(!unsaved_probe(true).contains("userActivation"), "our own scripts count there");
+    }
 
     #[test]
     fn cosmetic_count_comes_from_the_page_and_is_bounded() {

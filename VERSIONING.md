@@ -9,18 +9,18 @@ Gunwale uses a **commercial-style display version paired with a nautical codenam
 | Channel | Purpose | GitHub Release Flag | Display Example |
 |---------|---------|---------------------|-----------------|
 | **Harbor** *(Stable)* | Tested, day-to-day releases. | *Latest* (not pre-release) | `Gunwale 1.0 — Keel` |
-| **Open Sea** *(Beta / RC)* | New features and testing before a Harbor release. | *Pre-release* | `Gunwale 1.0-b5 — Keel` |
+| **Open Sea** *(Beta / RC)* | New features and testing before a Harbor release. | *Pre-release* | `Gunwale 1.0-b6 — Keel` |
 | **Storm** *(Experimental / Nightly — planned)* | Fast continuous-integration builds for testing bleeding-edge work. | *Pre-release* (future) | — |
 
 ---
 
 ## Display Name vs. Technical SemVer Mapping
 
-`Cargo.toml` and Git tags always use strict SemVer. The friendly label (`1.0-b5 — Keel`) and channel name (**Harbor** / **Open Sea**) are presentation labels used in the UI and GitHub Release titles.
+`Cargo.toml` and Git tags always use strict SemVer. The friendly label (`1.0-b6 — Keel`) and channel name (**Harbor** / **Open Sea**) are presentation labels used in the UI and GitHub Release titles.
 
 | Channel | Display Name (UI / Release Title) | `Cargo.toml` | Git Tag | GitHub Pre-release |
 |---------|-----------------------------------|--------------|---------|--------------------|
-| **Open Sea** *(Beta)* | `Gunwale 1.0-b5 — Keel` | `1.0.0-beta.5` | `v1.0.0-beta.5` | Yes |
+| **Open Sea** *(Beta)* | `Gunwale 1.0-b6 — Keel` | `1.0.0-beta.6` | `v1.0.0-beta.6` | Yes |
 | **Open Sea** *(RC)* | `Gunwale 1.0-rc1 — Keel` | `1.0.0-rc.1` | `v1.0.0-rc.1` | Yes |
 | **Harbor** *(Stable)* | `Gunwale 1.0 — Keel` | `1.0.0` | `v1.0.0` | No (*Latest*) |
 | **Harbor** *(Patch)* | `Gunwale 1.0.1 — Keel` | `1.0.1` | `v1.0.1` | No |

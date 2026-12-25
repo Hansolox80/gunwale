@@ -116,9 +116,6 @@ unsafe extern "C-unwind" fn load_failed(
     // After a redirect, not the address that was asked for.
     let failing = error.userInfo().objectForKey(&*NSString::from_str("NSErrorFailingURLKey"));
     let url = failing.and_then(|url| address(url.downcast_ref::<NSURL>()?)).unwrap_or(asked);
-    if url.starts_with("https://") {
-        signal(TabSignal::HttpsUpgradeFailed { url: url.clone(), load: load.clone() });
-    }
     if url.starts_with("https://") || url.starts_with("http://") {
         signal(TabSignal::NavigationFailed { url, code: code.to_string(), load });
     }

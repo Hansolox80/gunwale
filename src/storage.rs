@@ -32,8 +32,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::autocomplete::{Candidates, Typed};
 use crate::favicons::{self, FaviconCache, SharedFavicons};
+use crate::navigation::{lower_host, without_credentials};
 
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
+
+/// A time from another program or a file (Unix seconds). Nothing was visited before 1970 or in the
+/// future, and the pages can't show a year far from now.
+fn sane_time(at: i64, now: i64) -> i64 {
+    at.clamp(0, now)
+}
+
+/// The address of a page as the history keeps it.
+fn history_address(url: &str) -> String {
+    lower_host(&without_credentials(url)).into_owned()
+}
 /// History rows kept (oldest visits are dropped first).
 pub const MAX_HISTORY: usize = 50_000;
 /// Download records kept on the Downloads page.
@@ -254,6 +266,36 @@ impl Store {
         Ok(store)
     }
 
+    /// Older versions kept passwords that were part of an address, and what an import said about
+    /// times and hosts, as it came. (The history has at most some ten thousand pages.)
+    fn repair_pages(&self, now: i64) -> rusqlite::Result<()> {
+        for (table, column) in [("history", "last_visit"), ("bookmarks", "added_at"), ("downloads", "started_at")] {
+            self.conn.execute(
+                &format!("UPDATE {table} SET {column} = MIN(MAX({column}, 0), ?1) WHERE {column} NOT BETWEEN 0 AND ?1"),
+                params![now],
+            )?;
+            let mut stmt = self.conn.prepare(&format!("SELECT id, url FROM {table}"))?;
+            let mut rows = stmt.query([])?;
+            let mut changed = Vec::new();
+            while let Some(row) = rows.next()? {
+                let url = row.get_ref(1)?.as_str().unwrap_or_default();
+                // A bookmark with a login in it is there because someone wanted it.
+                let clean = if table == "bookmarks" { lower_host(url).into_owned() } else { history_address(url) };
+                if clean != url {
+                    changed.push((row.get::<_, i64>(0)?, clean));
+                }
+            }
+            for (id, url) in changed {
+                // The same page can be there already, under its right address.
+                let sql = format!("UPDATE OR IGNORE {table} SET url = ?2 WHERE id = ?1");
+                if self.conn.execute(&sql, params![id, url])? == 0 {
+                    self.conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// SQLite knows the device's time zone; statistics are kept in local days.
     fn sync_local_offset(&self) {
         let offset = self.conn.query_row(
@@ -428,6 +470,16 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 5 {
+            self.conn.execute_batch("BEGIN")?;
+            let done = self.repair_pages(unix_now()).and_then(|()| {
+                self.conn.execute_batch("PRAGMA user_version = 5; COMMIT;")
+            });
+            if let Err(e) = done {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
         Ok(())
     }
 
@@ -442,6 +494,7 @@ impl Store {
         if !is_recordable(url) {
             return Ok(());
         }
+        let url = &*without_credentials(url);
         self.conn.execute(
             "INSERT INTO history (url, title, visit_count, last_visit) VALUES (?1, ?2, 1, ?3)
              ON CONFLICT(url) DO UPDATE SET
@@ -612,7 +665,7 @@ impl Store {
             self.conn.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM bookmarks", [], |r| r.get(0))?;
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position, folder_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![url, title, at, position, folder_id],
+            params![lower_host(url), title, at, position, folder_id],
         )?;
         Ok(n > 0)
     }
@@ -955,7 +1008,7 @@ impl Store {
                 self.conn.prepare_cached("UPDATE bookmarks SET title = ?2, folder_id = ?3 WHERE id = ?1")?;
 
             for bm in bookmarks {
-                let url = bm.url.trim();
+                let url = &*lower_host(bm.url.trim());
                 if !is_recordable(url) {
                     duplicates_skipped += 1;
                     continue;
@@ -971,7 +1024,7 @@ impl Store {
                         insert_stmt.execute(params![
                             url,
                             incoming_title,
-                            bm.added_at,
+                            sane_time(bm.added_at, unix_now()),
                             position,
                             incoming_folder,
                             batch_opt
@@ -1057,20 +1110,21 @@ impl Store {
                   WHERE url = ?1",
             )?;
             for entry in entries {
-                let url = entry.url.trim();
+                let url = &history_address(entry.url.trim());
                 if !is_recordable(url) {
                     skipped += 1;
                     continue;
                 }
+                let last_visit = sane_time(entry.last_visit, unix_now());
                 let visits = entry.visit_count.max(1);
                 let title = entry.title.trim();
                 let exists: bool = exists_stmt.query_row(params![url], |_| Ok(true)).optional()?.unwrap_or(false);
                 if !exists {
-                    insert_stmt.execute(params![url, title, visits, entry.last_visit, batch_opt])?;
+                    insert_stmt.execute(params![url, title, visits, last_visit, batch_opt])?;
                     added += 1;
                 } else {
                     if duplicate_policy == DuplicatePolicy::Merge {
-                        merge_stmt.execute(params![url, visits, entry.last_visit, title])?;
+                        merge_stmt.execute(params![url, visits, last_visit, title])?;
                     }
                     skipped += 1;
                 }
@@ -1216,6 +1270,7 @@ impl Store {
         if items.is_empty() {
             return Ok((0, 0));
         }
+        let now = unix_now();
         let mut inserted = 0usize;
         let mut skipped = 0usize;
         self.conn.execute_batch("BEGIN")?;
@@ -1226,6 +1281,7 @@ impl Store {
                 "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for (url, title, added_at) in items {
+                let (url, added_at) = (&*lower_host(url), sane_time(*added_at, now));
                 if !is_recordable(url) {
                     skipped += 1;
                     continue;
@@ -1257,6 +1313,7 @@ impl Store {
         if items.is_empty() {
             return Ok(0);
         }
+        let now = unix_now();
         let mut imported = 0usize;
         self.conn.execute_batch("BEGIN")?;
         let res = (|| -> rusqlite::Result<()> {
@@ -1268,6 +1325,7 @@ impl Store {
                      title = CASE WHEN title = '' AND excluded.title <> '' THEN excluded.title ELSE title END",
             )?;
             for (url, title, visits, last_visit) in items {
+                let (url, last_visit) = (&history_address(url), sane_time(*last_visit, now));
                 if !is_recordable(url) {
                     continue;
                 }
@@ -1321,6 +1379,7 @@ impl Store {
     // -------------------------------------------------------------- downloads
 
     pub fn add_download(&self, url: &str, path: &str, file_name: &str, at: i64) -> rusqlite::Result<i64> {
+        let url = &*without_credentials(url);
         self.conn.execute(
             "INSERT INTO downloads (url, path, file_name, state, started_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![url, path, file_name, DownloadState::InProgress.as_str(), at],
@@ -2332,7 +2391,7 @@ mod tests {
         }
         let s = Store::open(&path).unwrap(); // re-open: migration is idempotent
         let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(v, 4);
+        assert_eq!(v, SCHEMA_VERSION);
         assert_eq!(v, SCHEMA_VERSION);
         let mode: String = s.conn.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
         assert_eq!(mode.to_lowercase(), "wal");
@@ -2377,6 +2436,49 @@ mod tests {
         assert_eq!(page2[0].url, "https://site20.com/page");
         s.delete_history_url("https://rust-lang.org/").unwrap();
         assert!(s.history("rust", 10, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn logins_strange_times_and_capitals_never_reach_the_database() {
+        let s = Store::open_in_memory().unwrap();
+        let now = unix_now();
+        s.record_visit("https://me:secret@a.test/x", "A", now).unwrap();
+        let far = i64::MAX / 1_000_000;
+        s.import_history_batch(&[
+            ("HTTPS://B.Test/Path".into(), "B".into(), 1, far),
+            ("https://u:p@c.test/".into(), "C".into(), 1, -5),
+        ])
+        .unwrap();
+        s.import_bookmarks_batch(&[("https://GitHub.com/".into(), "G".into(), far)]).unwrap();
+        s.add_download("https://me:secret@a.test/f.zip", "/tmp/f.zip", "f.zip", now).unwrap();
+        let all = s.history("", 10, 0).unwrap();
+        let urls: Vec<&str> = all.iter().map(|e| e.url.as_str()).collect();
+        assert!(urls.contains(&"https://a.test/x") && urls.contains(&"https://b.test/Path"), "{urls:?}");
+        assert!(all.iter().all(|e| (0..=unix_now()).contains(&e.last_visit) && !e.url.contains('@')));
+        let download: String = s.conn.query_row("SELECT url FROM downloads", [], |r| r.get(0)).unwrap();
+        assert_eq!(download, "https://a.test/f.zip");
+        assert_eq!(s.complete("gith", now).unwrap().unwrap().text, "github.com");
+    }
+
+    #[test]
+    fn rows_of_older_versions_are_repaired_once() {
+        let s = Store::open_in_memory().unwrap();
+        s.conn
+            .execute_batch(
+                "INSERT INTO history (url, title, last_visit) VALUES
+                     ('https://me:secret@a.test/', 'A', 9000000000000), ('https://a.test/', 'A', 5), ('https://B.test/', 'B', -1);
+                 INSERT INTO bookmarks (url, title, added_at) VALUES ('https://Me:P@C.test/', 'C', 9000000000000);
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        s.migrate().unwrap();
+        let mut urls: Vec<String> = s.history("", 10, 0).unwrap().into_iter().map(|e| e.url).collect();
+        urls.sort();
+        assert_eq!(urls, ["https://a.test/", "https://b.test/"]);
+        let (url, at): (String, i64) =
+            s.conn.query_row("SELECT url, added_at FROM bookmarks", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(url, "https://Me:P@c.test/");
+        assert!(at <= unix_now());
     }
 
     #[test]
@@ -2822,7 +2924,7 @@ mod tests {
         }
         let mut s = Store::open(&path).unwrap();
         let v: i32 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(v, 4);
+        assert_eq!(v, SCHEMA_VERSION);
         assert_eq!(s.history_count().unwrap(), 1);
 
         // Verify v4 tables exist and accept writes immediately after upgrade.

@@ -16,7 +16,7 @@ use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
 use crate::energy;
 use crate::i18n;
-use crate::ipc::{Capability, ClearRange, Source};
+use crate::ipc::{self, Capability, ClearRange, Source};
 use crate::migration::{self, AdvancedImportOptions, BrowserFamily, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
 use crate::platform::{self, ClearKinds};
 use crate::protocol::{self, InternalPage};
@@ -560,11 +560,12 @@ impl Browser {
             });
             return;
         }
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            tracing::warn!("could not create download dir {}: {e}", dir.display());
+        if let Err(e) = downloads::prepare_folder(&dir) {
+            tracing::warn!("no files can be saved in the downloads folder: {e}");
+            self.on_download(DownloadNotice::NoFolder { request: req });
             return;
         }
-        let dest = self.downloads.borrow().reserve_unique_path(&dir, &req.suggested_name, &req.url, |p| p.exists());
+        let dest = self.downloads.borrow().reserve_unique_path(&dir, &req.suggested_name, &req.url, downloads::is_taken);
         self.start_accelerated_download(req, dest);
     }
 
@@ -673,6 +674,22 @@ impl Browser {
                 self.notify_download_started();
             }
             DownloadNotice::Progress(_) => {}
+            DownloadNotice::NoFolder { request } => {
+                let dir = downloads::download_dir(&self.config.downloads.folder);
+                let error = i18n::t(&self.config.language, "downloads.folderUnavailable")
+                    .replace("{folder}", &dir.display().to_string());
+                let id = {
+                    let mut model = self.downloads.borrow_mut();
+                    let (id, _) = model.start(&request.url, &dir, &request.suggested_name, |_| false);
+                    model.finish(id, false, None);
+                    model.set_error(id, Some(error));
+                    id
+                };
+                self.remember_download_request(id, request);
+                self.on_download(DownloadNotice::Started(id));
+                self.on_download(DownloadNotice::Finished(id));
+                return;
+            }
             DownloadNotice::Finished(id) => {
                 let (completed_stat, open_path) = {
                     let mut model = self.downloads.borrow_mut();
@@ -737,7 +754,8 @@ impl Browser {
                             model.progress(id, cur, Some(t));
                         }
                         model.finish(id, success, final_path);
-                        model.set_error(id, if success { None } else { error });
+                        let reason = error.filter(|_| !success);
+                        model.set_error(id, reason.map(|e| downloader::reason_text(&self.config.language, &e)));
                     }
                     if self.storage_policy.allows_download_history_write()
                         && let Some(item) = model.get(id)
@@ -1060,6 +1078,12 @@ impl Browser {
         }
     }
 
+    /// Tell a page that a file was not imported, with a text of `settings.migration`.
+    pub(super) fn import_failed(&self, tab: TabId, cap: Capability, key: &str) {
+        let error = i18n::t(&self.config.language, &format!("settings.migration.{key}"));
+        self.send_to_page(tab, cap, &json!({ "type": "importFailed", "error": error }));
+    }
+
     pub(super) fn delete_all_bookmarks(&mut self, reply: Option<(TabId, Capability)>, confirm: &str) {
         if confirm.trim() != "DELETE" {
             tracing::warn!("rejected deleteAllBookmarks without DELETE confirmation token");
@@ -1087,6 +1111,13 @@ impl Browser {
             tracing::warn!("rejected factoryReset without RESET confirmation token");
             return;
         }
+        // Settings, scripts, vault and wallpaper are files of the normal profile.
+        if self.is_private() {
+            if let Some((tab, cap)) = reply {
+                self.send_to_page(tab, cap, &json!({ "type": "factoryResetDone", "ok": false, "private": true }));
+            }
+            return;
+        }
         if self.clearing.is_some() {
             return;
         }
@@ -1105,23 +1136,19 @@ impl Browser {
         }
         self.apply_config(Config::default());
 
-        let db_pending = !self.is_private();
-        let pending = u8::from(db_pending) + 1;
-        self.clearing = Some(ClearJob { reply, pending, ok: true, is_factory_reset: true });
-        if db_pending {
-            let tag = self.new_tag(QueryTarget::Clear);
-            self.storage.send(Job::Clear {
-                tag,
-                what: ClearSelection {
-                    history: true,
-                    downloads: true,
-                    zoom: true,
-                    favicons: true,
-                    bookmarks: true,
-                    since: None,
-                },
-            });
-        }
+        self.clearing = Some(ClearJob { reply, pending: 2, ok: true, is_factory_reset: true });
+        let tag = self.new_tag(QueryTarget::Clear);
+        self.storage.send(Job::Clear {
+            tag,
+            what: ClearSelection {
+                history: true,
+                downloads: true,
+                zoom: true,
+                favicons: true,
+                bookmarks: true,
+                since: None,
+            },
+        });
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
         self.views.clear_data(
@@ -1211,7 +1238,7 @@ impl Browser {
         opts: AdvancedImportOptions,
     ) {
         if self.is_private() {
-            return;
+            return self.import_failed(tab, cap, "privateNotice");
         }
         if self.detected_browsers.is_empty() {
             self.detected_browsers = migration::detect_browsers();
@@ -1487,6 +1514,9 @@ impl Browser {
     }
 
     pub(super) fn clear_wallpaper(&mut self, tab: Option<(TabId, Capability)>) {
+        if self.is_private() {
+            return; // the picture belongs to the normal profile
+        }
         let _ = std::fs::remove_file(self.paths.wallpaper_file());
         self.views.set_wallpaper(None);
         let mut next = self.config.clone();
@@ -1574,7 +1604,7 @@ impl Browser {
         opts: ImportOptions,
     ) {
         if self.is_private() {
-            return;
+            return self.import_failed(tab, cap, "privateNotice");
         }
         if self.detected_browsers.is_empty() {
             self.detected_browsers = migration::detect_browsers();
@@ -1763,22 +1793,20 @@ impl Browser {
     /// Write a file for the person to the downloads folder, under a name that is free.
     /// `secret` keeps other people of this computer out of it.
     fn save_export(&self, name: &str, bytes: &[u8], secret: bool) -> std::io::Result<PathBuf> {
-        let dir = downloads::download_dir(&self.config.downloads.folder);
-        std::fs::create_dir_all(&dir)?;
-        let path = downloads::unique_path(&dir, name, |p| p.exists(), &std::collections::HashSet::new());
-        if secret {
-            crate::config::write_atomic(&path, bytes)?;
-        } else {
-            std::fs::write(&path, bytes)?;
-        }
-        Ok(path)
+        downloads::save_new(&downloads::download_dir(&self.config.downloads.folder), name, bytes, secret)
     }
 
     pub(super) fn import_bookmarks_html(&mut self, tab: TabId, cap: Capability, html: &str) {
         if self.is_private() {
-            return;
+            return self.import_failed(tab, cap, "privateNotice");
+        }
+        if html.len() > ipc::IMPORT_LIMIT {
+            return self.import_failed(tab, cap, "importTooLarge");
         }
         let tree = migration::import_netscape_html_tree(html);
+        if tree.bookmarks.is_empty() && tree.folders.is_empty() {
+            return self.import_failed(tab, cap, "importNoBookmarks");
+        }
         let batch_id = migration::generate_import_batch_id();
         let tag = self.new_tag(QueryTarget::ImportReplyV3 {
             tab,
@@ -1815,6 +1843,12 @@ impl Browser {
     }
 
     pub(super) fn import_portable_config(&mut self, tab: TabId, cap: Capability, raw: &str) {
+        if self.is_private() {
+            return self.import_failed(tab, cap, "privateNotice");
+        }
+        if raw.len() > ipc::IMPORT_LIMIT {
+            return self.import_failed(tab, cap, "importTooLarge");
+        }
         match migration::import_portable_json(raw) {
             Ok((imported_cfg, scripts_val)) => {
                 self.apply_config(imported_cfg);
@@ -1825,7 +1859,8 @@ impl Browser {
                 self.send_page_state(tab, cap);
             }
             Err(e) => {
-                self.send_to_page(tab, cap, &json!({ "type": "portableImported", "ok": false, "error": e }));
+                tracing::warn!("settings backup not imported: {e}");
+                self.import_failed(tab, cap, "importNotBackup");
             }
         }
     }
@@ -1839,6 +1874,11 @@ impl Browser {
     }
 
     pub(super) fn save_userscripts(&mut self, tab: TabId, cap: Capability, rules: Vec<UserScriptRule>) {
+        // A private window neither reads nor changes the scripts of the normal profile.
+        if self.is_private() {
+            self.send_to_page(tab, cap, &json!({ "type": "userscripts", "rules": [], "private": true }));
+            return;
+        }
         self.userscripts.rules = rules;
         self.userscripts.sanitize();
         if self.storage_policy.allows_config_write() {
@@ -2110,8 +2150,12 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
+        if csv.len() > ipc::IMPORT_LIMIT {
+            return self.import_failed(tab, cap, "importTooLarge");
+        }
         let payload = match self.ensure_vault().and_then(|v| Ok((v.import_passwords_csv(csv)?, v.counts()))) {
-            Ok(((imported, skipped), counts)) => json!({
+            Ok((None, _)) => return self.import_failed(tab, cap, "importNoColumns"),
+            Ok((Some((imported, skipped)), counts)) => json!({
                 "type": "vaultImportResult",
                 "ok": true,
                 "imported": imported,

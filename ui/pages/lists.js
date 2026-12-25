@@ -157,13 +157,19 @@
     return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   }
 
+  // A time that no calendar has would make the whole list fail: it counts as the oldest one.
+  function dateOf(seconds) {
+    var date = new Date(seconds * 1000);
+    return isNaN(date.getTime()) ? new Date(0) : date;
+  }
+
   function dayKey(seconds) {
-    return startOfDay(new Date(seconds * 1000));
+    return startOfDay(dateOf(seconds));
   }
 
   // Group label for a Unix time (seconds): Today, Yesterday or a date.
   function dayLabel(seconds) {
-    var date = new Date(seconds * 1000);
+    var date = dateOf(seconds);
     var now = new Date();
     var day = startOfDay(date);
     if (day === startOfDay(now)) return MB.t("history.today");
@@ -177,7 +183,7 @@
   }
 
   function timeLabel(seconds) {
-    return new Date(seconds * 1000).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
+    return dateOf(seconds).toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
   }
 
   // ---------- Page chrome ----------

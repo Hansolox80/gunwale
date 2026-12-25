@@ -48,6 +48,8 @@
     updatePill: $("update-pill"),
     updateOpen: $("update-open"),
     updateDismiss: $("update-dismiss"),
+    updateNow: $("update-now"),
+    updateLater: $("update-later"),
     sleep: $("sleep-indicator"),
     sleepCount: $("sleep-count"),
     windowControls: $("window-controls"),
@@ -631,7 +633,8 @@
     // Discreet update pill (zero DOM work when null).
     var upd = state.update || null;
     els.updatePill.hidden = !upd;
-    if (upd) {
+    showUpdateNotice(upd && upd.ready ? upd : null);
+    if (upd && !upd.ready) {
       var ver = upd.version || "";
       if (ver !== lastUpdateVersion) {
         lastUpdateVersion = ver;
@@ -643,6 +646,31 @@
     } else {
       lastUpdateVersion = null;
     }
+  }
+
+  // An automatic update is ready: the pill offers to restart, and counts down when Rust does.
+  var updateCount = null;
+  function showUpdateNotice(upd) {
+    clearInterval(updateCount);
+    updateCount = null;
+    els.updatePill.classList.toggle("ready", !!upd);
+    els.updateNow.hidden = els.updateLater.hidden = !upd;
+    els.updateDismiss.hidden = !!upd;
+    if (!upd) return;
+    var left = upd.seconds;
+    function show() {
+      els.updateOpen.textContent = left
+        ? MB.t("chrome.updateRestartsIn", { version: upd.displayVersion, seconds: left })
+        : MB.t("chrome.updateReady", { version: upd.displayVersion });
+    }
+    els.updateOpen.title = MB.t("chrome.updateTitle", { version: upd.displayVersion });
+    show();
+    if (!left) return;
+    updateCount = setInterval(function () {
+      left -= 1;
+      if (left > 0) show();
+      else clearInterval(updateCount);
+    }, 1000);
   }
 
   // The New Tab page shows an empty address bar with the placeholder.
@@ -1434,6 +1462,8 @@
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
   els.zoom.addEventListener("click", function () { MB.send({ cmd: "zoomReset" }); });
   els.updateOpen.addEventListener("click", function () { MB.send({ cmd: "showUpdate" }); });
+  els.updateNow.addEventListener("click", function () { MB.send({ cmd: "restartForUpdate" }); });
+  els.updateLater.addEventListener("click", function () { MB.send({ cmd: "updateLater" }); });
   els.updateDismiss.addEventListener("click", function () {
     if (state && state.update && state.update.version) {
       MB.send({ cmd: "dismissUpdate", version: state.update.version });

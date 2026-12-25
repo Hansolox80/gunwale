@@ -700,7 +700,7 @@
       return;
     }
 
-    if (msg.type === "importResult") {
+    if (msg.type === "importResult" || msg.type === "importFailed") {
       importing = false;
       $("w-import-progress").hidden = true;
       $("w-import-btn").disabled = !selectedBrowser();

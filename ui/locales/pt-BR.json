@@ -1,5 +1,10 @@
 {
   "chrome": {
+    "updateReady": "{version} está pronto",
+    "updateRestartsIn": "{version} está pronto. Reiniciando em {seconds} s",
+    "updateRestartNow": "Reiniciar agora",
+    "updateLater": "Aplicar ao fechar",
+    "updateLaterTitle": "Instala na próxima vez que você abrir o {app}",
     "newTab": "Nova aba",
     "back": "Voltar",
     "forward": "Avançar",
@@ -343,6 +348,7 @@
       "energyPluggedPct": "Na tomada, bateria em {pct}%."
     },
     "privacy": {
+      "privateNotice": "Não disponível em janelas privadas. Abra uma janela normal para fazer isso.",
       "search": "Mecanismo de busca",
       "searchEngine": "Pesquisar com",
       "searchEngineHint": "Usado quando o que você digita não é um endereço da web.",
@@ -466,6 +472,12 @@
       "inUse": "Listas em uso"
     },
     "migration": {
+      "importNoColumns": "Não foi possível importar este arquivo: a primeira linha precisa ter o nome das colunas, como url, username e password.",
+      "importTooLarge": "O arquivo tem mais de 16 MB.",
+      "importUnreadable": "Não foi possível ler o arquivo.",
+      "importNoBookmarks": "Não há favoritos neste arquivo.",
+      "importNotBackup": "Este arquivo não é um backup das configurações.",
+      "privateNotice": "Não é possível importar em janelas privadas. Abra uma janela normal para fazer isso.",
       "description": "Traga seus favoritos e histórico de outro navegador ou faça backup das suas configurações.",
       "detectButton": "Procurar de novo",
       "detecting": "Procurando navegadores neste computador…",
@@ -526,6 +538,7 @@
       "uninstallHint": "Exporte antes o que você quiser guardar."
     },
     "scripts": {
+      "privateNotice": "Scripts e estilos de sites não funcionam em janelas privadas. Abra uma janela normal para adicionar ou alterar.",
       "description": "Mude a aparência e o funcionamento de sites específicos com seu próprio CSS e JavaScript.",
       "securityNotice": "Os scripts rodam só nos sites que você escolher e não acessam as configurações do {app}. Eles podem ler o que você digita nesses sites, então use apenas código em que confia.",
       "addButton": "Nova regra",
@@ -542,6 +555,15 @@
       "delete": "Excluir"
     },
     "about": {
+      "autoInstall": "Atualizar automaticamente ao abrir o {app}",
+      "autoInstallHint": "Baixa a nova versão em segundo plano, confere e instala, mantendo suas abas. Se o sistema pedir uma senha, você escolhe quando.",
+      "updateStaged": "A atualização está pronta. Ela será instalada na próxima vez que você abrir o {app}.",
+      "updateNeedsPermission": "A atualização foi baixada e conferida. O sistema vai pedir permissão para instalar.",
+      "updateRestartNow": "Reiniciar agora",
+      "updateErrorCode": "Código: {code}. Os detalhes estão em update.log, na pasta do seu perfil.",
+      "installErrNoAccess": "O sistema não deixou o {app} alterar os próprios arquivos. Sua versão não mudou.",
+      "installErrAntivirus": "O antivírus bloqueou um arquivo da atualização. Sua versão não mudou.",
+      "installErrInUse": "Não foi possível substituir o {app} porque um processo dele ainda estava aberto. Feche-o e tente de novo.",
       "version": "Versão",
       "license": "Licença",
       "licenseValue": "Licença MIT",
@@ -553,7 +575,7 @@
       "resetButton": "Redefinir…",
       "updatesGroup": "Atualizações",
       "autoUpdate": "Verificar atualizações automaticamente",
-      "autoUpdateHint": "Consulta o GitHub no máximo uma vez por dia. Nada é baixado até você escolher atualizar.",
+      "autoUpdateHint": "Consulta o GitHub a cada abertura quando o {app} se atualiza sozinho, ou uma vez por dia quando não.",
       "checkUpdatesButton": "Verificar agora",
       "checkingUpdates": "Verificando…",
       "updateReady": "{name} está disponível",
@@ -581,9 +603,9 @@
       "updateOpenedDisk": "A nova versão está aberta no Finder. Arraste o {app} sobre o antigo em Aplicativos e abra de novo.",
       "installErrInterrupted": "O download foi interrompido. Tente de novo; sua versão não mudou.",
       "installErrNoFile": "Esta versão ainda não tem um arquivo para o seu sistema. Tente mais tarde ou baixe no GitHub.",
-      "installErrMismatch": "O arquivo baixado não é o que foi publicado, por isso foi apagado. Sua versão não mudou.",
+      "installErrMismatch": "Falha na verificação de integridade (SHA-256): o arquivo baixado não é o que foi publicado, por isso foi apagado. Sua versão não mudou.",
       "installErrDisk": "Não foi possível salvar a atualização. Verifique o espaço livre e tente de novo.",
-      "installErrDenied": "A atualização precisa de permissão de administrador, que não foi dada. Sua versão não mudou.",
+      "installErrDenied": "A permissão de administrador foi cancelada ou não foi dada. Sua versão não mudou.",
       "installErrBroken": "A nova versão não abriu neste computador. Sua versão anterior continua em uso.",
       "installErrFailed": "Não foi possível instalar a atualização. Sua versão não mudou.",
       "uninstallGroup": "Desinstalar",
@@ -866,7 +888,11 @@
     "openWhenDone": "Abre ao concluir",
     "openWhenDoneHint": "Clique duas vezes no nome para abrir o arquivo quando terminar",
     "retry": "Tentar novamente",
+    "folderUnavailable": "Não é possível salvar arquivos em {folder}. Escolha outra pasta nas Configurações.",
     "failedReason": "Falhou: {reason}",
+    "reasonConnection": "A conexão caiu.",
+    "reasonServer": "Erro {status} do servidor.",
+    "reasonDisk": "Não foi possível salvar o arquivo. Veja a pasta e o espaço livre.",
     "search": "Pesquisar downloads",
     "noResults": "Nenhum download encontrado."
   },
@@ -1002,6 +1028,16 @@
     "stepOf": "Etapa {n} de {total}"
   },
   "errorPage": {
+    "refusedTitle": "Esta página não pode ser aberta",
+    "refusedBody": "{host} respondeu com algo que não é permitido, como levar você a um arquivo deste computador.",
+    "httpTitle": "Esta página não está funcionando",
+    "httpBody": "{host} respondeu com um erro e não enviou nenhuma página.",
+    "crashedTitle": "Esta página parou de funcionar",
+    "crashedBody": "A página de {host} foi encerrada de repente. Ela pode ter usado memória demais. Suas outras abas continuam normais.",
+    "schemeTitle": "Este endereço não pode ser aberto",
+    "schemeBody": "O {app} não abre endereços do tipo {host}. Nada foi enviado pela internet.",
+    "redirectTitle": "Este redirecionamento foi bloqueado",
+    "redirectBody": "{host} tentou levar você a um endereço que os sites não têm permissão para abrir.",
     "pageTitle": "Não foi possível abrir esta página",
     "offlineTitle": "Você está sem internet",
     "offlineBody": "Este computador não está conectado à internet no momento.",
@@ -1197,6 +1233,12 @@
     "folder": "Selecionar pasta",
     "accepted": "Arquivos aceitos",
     "all": "Todos os arquivos"
+  },
+  "dialogs": {
+    "from": "{site} diz",
+    "ok": "OK",
+    "cancel": "Cancelar",
+    "stop": "Impedir diálogos adicionais desta página"
   },
   "permissions": {
     "location": "{site} quer saber sua localização",

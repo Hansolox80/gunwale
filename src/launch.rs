@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,11 @@ const LOCK_FILE: &str = "instance.lock";
 /// How long a second copy waits for the first one, which may still be starting or closing.
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_millis(100);
-const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// How long a program that connected may take to say what it wants. A copy of ours says it at once.
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(750);
+/// Programs answered at the same time.
+const MAX_CONNECTIONS: usize = 8;
 const ACK: &str = "ok";
 
 /// What to show when the browser is opened.
@@ -169,15 +173,29 @@ fn hand_over(profile: &Path, request: &LaunchRequest, timeout: Duration) -> bool
 impl Instance {
     /// Waits for requests on a sleeping thread. `on_request` must report on the
     /// sender once it handled the request; dropping it makes the other copy retry.
-    pub fn listen(&mut self, on_request: impl Fn(LaunchRequest, mpsc::Sender<()>) + Send + 'static) {
+    ///
+    /// Each program that connects has its own thread for the moment it takes, so one that says
+    /// nothing doesn't keep the others waiting.
+    pub fn listen(&mut self, on_request: impl Fn(LaunchRequest, mpsc::Sender<()>) + Send + Sync + 'static) {
         let Some(mut listener) = self.listener.take() else { return };
+        let on_request = Arc::new(on_request);
+        // Every thread has a copy: the count tells how many are busy.
+        let busy = Arc::new(());
         let _ = std::thread::Builder::new().name("instance".into()).spawn(move || {
             loop {
                 match listener.accept() {
                     Ok(stream) => {
-                        if let Err(e) = answer(stream, &on_request) {
-                            tracing::debug!("launch request ignored: {e}");
+                        if Arc::strong_count(&busy) > MAX_CONNECTIONS {
+                            tracing::debug!("launch request ignored: too many at once");
+                            continue; // closes it: that copy tries again
                         }
+                        let (on_request, busy) = (Arc::clone(&on_request), Arc::clone(&busy));
+                        let _ = std::thread::Builder::new().name("instance-request".into()).spawn(move || {
+                            let _busy = busy;
+                            if let Err(e) = answer(stream, &*on_request) {
+                                tracing::debug!("launch request ignored: {e}");
+                            }
+                        });
                     }
                     Err(e) => {
                         tracing::warn!("not listening for other launches any more: {e}");
@@ -189,19 +207,38 @@ impl Instance {
     }
 }
 
+/// The first line that arrives, which must be here within `REQUEST_TIMEOUT`.
+fn read_request(stream: &mut platform::InstanceStream) -> io::Result<Vec<u8>> {
+    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let mut line = Vec::new();
+    let mut part = [0u8; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let count = stream.read_within(&mut part, left)?;
+        if let Some(end) = part[..count].iter().position(|&b| b == b'\n') {
+            line.extend_from_slice(&part[..end]);
+            return Ok(line);
+        }
+        line.extend_from_slice(&part[..count]);
+        if count == 0 || line.len() > MAX_REQUEST_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+}
+
 fn answer(
-    stream: impl Read + Write,
+    mut stream: platform::InstanceStream,
     on_request: &impl Fn(LaunchRequest, mpsc::Sender<()>),
 ) -> io::Result<()> {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line)?;
-    let mut request: LaunchRequest = serde_json::from_str(&line)?;
+    let line = read_request(&mut stream)?;
+    let mut request: LaunchRequest = serde_json::from_slice(&line)?;
     request.urls.retain(|url| navigation::normalize_url(url).is_some());
     let (handled, wait) = mpsc::channel();
     on_request(request, handled);
     if wait.recv().is_ok() {
-        let stream = reader.get_mut();
         writeln!(stream, "{ACK}")?;
         stream.flush()?;
     }
@@ -270,6 +307,47 @@ mod tests {
         assert!(matches!(start(dir.path(), &request), Launch::HandedOver));
         assert_eq!(requests.recv().unwrap(), request);
         assert!(matches!(start(dir.path(), &request), Launch::HandedOver), "keeps listening");
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_hold_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let Launch::First(mut first) = start(dir.path(), &LaunchRequest::default()) else { panic!() };
+        first.listen(|_, handled| handled.send(()).unwrap());
+        let _silent: Vec<_> = (0..3).map(|_| platform::connect_instance(dir.path()).unwrap()).collect();
+        let mut half = platform::connect_instance(dir.path()).unwrap();
+        half.write_all(b"{\"urls\":[").unwrap();
+        let asked = Instant::now();
+        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver));
+        assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+
+        // With all places taken it still gets through, once those run out of time.
+        let _more: Vec<_> = (0..MAX_CONNECTIONS).filter_map(|_| platform::connect_instance(dir.path()).ok()).collect();
+        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver));
+        assert!(asked.elapsed() < 4 * REQUEST_TIMEOUT, "{:?}", asked.elapsed());
+    }
+
+    #[test]
+    fn programs_that_leave_at_once_do_not_end_the_listening() {
+        let dir = tempfile::tempdir().unwrap();
+        let Launch::First(mut first) = start(dir.path(), &LaunchRequest::default()) else { panic!() };
+        first.listen(|_, handled| handled.send(()).unwrap());
+        for _ in 0..300 {
+            drop(platform::connect_instance(dir.path()));
+        }
+        assert!(hand_over_soon(dir.path()));
+    }
+
+    /// Like `start`, without its long wait.
+    fn hand_over_soon(profile: &Path) -> bool {
+        let until = Instant::now() + 4 * REQUEST_TIMEOUT;
+        while Instant::now() < until {
+            if hand_over(profile, &LaunchRequest::default(), REQUEST_TIMEOUT) {
+                return true;
+            }
+            std::thread::sleep(RETRY_EVERY);
+        }
+        false
     }
 
     #[test]

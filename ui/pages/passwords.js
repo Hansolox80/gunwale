@@ -267,18 +267,18 @@
     renderList();
   });
 
+  function importFailed(error) {
+    toast(MB.t("settings.migration.importFailed", { error: error || "" }));
+  }
+
   importBtn.addEventListener("click", function () { importFile.click(); });
   importFile.addEventListener("change", function (e) {
     var file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      if (typeof reader.result === "string") {
-        MB.send({ cmd: "vaultImportPasswordsCsv", csv: reader.result });
-      }
-    };
-    reader.readAsText(file);
+    MB.readFile(file, function (csv) {
+      MB.send({ cmd: "vaultImportPasswordsCsv", csv: csv });
+    }, importFailed);
   });
 
   exportBtn.addEventListener("click", function () {
@@ -383,8 +383,13 @@
         }));
         MB.send({ cmd: "vaultList" });
       } else {
-        toast(MB.t("settings.migration.importFailed", { error: msg.error || "" }));
+        importFailed(msg.error);
       }
+      return;
+    }
+
+    if (msg.type === "importFailed") {
+      importFailed(msg.error);
       return;
     }
 
