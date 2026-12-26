@@ -1438,6 +1438,7 @@ pub fn update_rules_blocking(url: &str, etag: &str, cache_path: &Path) -> Result
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
+        .https_only(!cfg!(test))
         .timeout_global(Some(Duration::from_secs(12)))
         .timeout_connect(Some(Duration::from_secs(5)))
         .max_redirects(3)
@@ -1597,6 +1598,7 @@ fn update_sources_blocking(
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
+        .https_only(!cfg!(test))
         .timeout_global(Some(Duration::from_secs(20)))
         .timeout_connect(Some(Duration::from_secs(6)))
         .max_redirects(3)

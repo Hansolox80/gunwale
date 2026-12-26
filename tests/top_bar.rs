@@ -147,6 +147,44 @@ fn the_login_detector_never_copies_huge_values() {
     ));
 }
 
+#[test]
+fn calls_work_and_sites_do_not_learn_the_local_address() {
+    use gunwale::privacy::{PrivacySettings, build_protection_script};
+    let script = |settings: PrivacySettings| build_protection_script(&settings, Some("a.example"), 1);
+    let scenario = |script: &str, relay: &str| {
+        format!(
+            r#"
+        RTCIceCandidate = function (init) {{ Object.assign(this, init); }};
+        RTCPeerConnection = function (config) {{ this.config = config; }};
+        RTCPeerConnection.prototype = {{
+            setConfiguration: function (config) {{ this.config = config; }},
+            addEventListener: function (type, f) {{ this.f = f; }},
+            get localDescription() {{ return {{ type: "offer", sdp: SDP }}; }},
+        }};
+        window.RTCPeerConnection = RTCPeerConnection;
+        var PUBLIC = "candidate:2 1 udp 1 203.0.113.9 6000 typ srflx raddr ", END = " generation 0";
+        var SDP = ["v=0", "c=IN IP4 192.168.0.7", "a=candidate:1 1 udp 1 192.168.0.7 5000 typ host",
+            "a=" + PUBLIC + "192.168.0.7 rport 5000" + END].join("\r\n");
+        {script}
+        var pc = new window.RTCPeerConnection({{ iceServers: [1] }}), told = [];
+        same([pc.config.iceServers, pc.config.iceTransportPolicy || ""], [[1], "{relay}"], "the way of the call");
+        pc.addEventListener("icecandidate", function (e) {{ told.push(e.candidate && e.candidate.candidate); }});
+        ["candidate:1 1 udp 1 192.168.0.7 5000 typ host", "candidate:1 1 udp 1 x-y.local 5000 typ host",
+            PUBLIC + "192.168.0.7 rport 5000" + END].forEach(function (text) {{
+            pc.f({{ candidate: new RTCIceCandidate({{ candidate: text, sdpMid: "0" }}) }});
+        }});
+        pc.f({{ candidate: null }});
+        same(told, [PUBLIC + "0.0.0.0 rport 0" + END, null], "the public address and the end");
+        same(pc.localDescription.sdp.split("\r\n"), ["v=0", "c=IN IP4 0.0.0.0",
+            "a=" + PUBLIC + "0.0.0.0 rport 0" + END], "the description");
+    "#
+        )
+    };
+    run(&scenario(&script(PrivacySettings::standard()), ""));
+    // Who asked for the strictest protection sends calls through a relay.
+    run(&scenario(&script(PrivacySettings::strict()), "relay"));
+}
+
 const TWO: &str = r#"
     var A = "https://a.example/", B = "https://b.example/page";
     show(1, A); same(ADDRESS.value, "a.example", "the first tab");
