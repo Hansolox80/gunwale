@@ -2591,7 +2591,6 @@ impl Browser {
         tab.favicon = favicons::origin_of(&tab.url).and_then(|o| self.favicon_keys.get(&o).cloned());
     }
 
-    /// The page in the tab is at `url` now: its icon must be that site's too.
     /// The tab goes to another page, so nothing typed there is waiting any more. Unless it was
     /// a command of the person (`commanded`), the top bar keeps an address being typed right now.
     fn drop_drafts(&mut self, id: TabId, commanded: bool) {
@@ -2600,6 +2599,7 @@ impl Browser {
         }
     }
 
+    /// The page in the tab is at `url` now: its icon must be that site's too.
     fn show_address(&mut self, id: TabId, url: &str) {
         if self.tabs.get(id).is_some_and(|t| t.url != url && !t.load_pending) {
             self.drop_drafts(id, false);

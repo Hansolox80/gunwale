@@ -208,8 +208,10 @@ const fn section_between(text: &'static str, start_marker: &str, end_marker: Opt
 #[serde(rename_all = "camelCase")]
 pub enum AdBlockTier {
     Compact,
+    /// Written as `standard` in the settings, its name in the first versions.
     #[default]
-    Standard,
+    #[serde(rename = "standard")]
+    Balanced,
     Full,
 }
 
@@ -238,21 +240,21 @@ pub const PUBLIC_FILTER_SOURCES: &[PublicFilterSource] = &[
         name: "EasyList",
         url: "https://easylist.to/easylist/easylist.txt",
         license: "GPL-3.0 / CC BY-SA 3.0",
-        min_tier: AdBlockTier::Standard,
+        min_tier: AdBlockTier::Balanced,
     },
     PublicFilterSource {
         id: "easyprivacy",
         name: "EasyPrivacy",
         url: "https://easylist.to/easylist/easyprivacy.txt",
         license: "GPL-3.0 / CC BY-SA 3.0",
-        min_tier: AdBlockTier::Standard,
+        min_tier: AdBlockTier::Balanced,
     },
     PublicFilterSource {
         id: "ublock-filters",
         name: "uBlock Origin Filters",
         url: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
         license: "GPL-3.0",
-        min_tier: AdBlockTier::Standard,
+        min_tier: AdBlockTier::Balanced,
     },
     PublicFilterSource {
         id: "easylist-cookie",
@@ -279,7 +281,7 @@ pub fn sources_for_tier(tier: AdBlockTier) -> Vec<&'static PublicFilterSource> {
 pub fn tier_snapshot_filename(tier: AdBlockTier) -> &'static str {
     match tier {
         AdBlockTier::Compact => "adblock-compact.bin",
-        AdBlockTier::Standard => "adblock-standard.bin",
+        AdBlockTier::Balanced => "adblock-standard.bin",
         AdBlockTier::Full => "adblock-full.bin",
     }
 }
@@ -288,7 +290,7 @@ pub fn tier_snapshot_filename(tier: AdBlockTier) -> &'static str {
 pub fn tier_rules_filename(tier: AdBlockTier) -> &'static str {
     match tier {
         AdBlockTier::Compact => "adblock-compact.txt",
-        AdBlockTier::Standard => "adblock-standard.txt",
+        AdBlockTier::Balanced => "adblock-standard.txt",
         AdBlockTier::Full => "adblock-full.txt",
     }
 }
@@ -314,7 +316,7 @@ impl Default for AdBlockConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            tier: AdBlockTier::Standard,
+            tier: AdBlockTier::Balanced,
             block_ads: true,
             block_trackers: true,
             block_annoyances: false,
@@ -621,7 +623,7 @@ fn build_rules_parts(cfg: &AdBlockConfig, override_rules: Option<&str>) -> Strin
     if cfg.block_trackers {
         match cfg.tier {
             AdBlockTier::Compact => out.push_str(COMPACT_TRACKER_RULES),
-            AdBlockTier::Standard | AdBlockTier::Full => out.push_str(TRACKER_RULES),
+            AdBlockTier::Balanced | AdBlockTier::Full => out.push_str(TRACKER_RULES),
         }
         out.push('\n');
     }
@@ -663,7 +665,7 @@ fn count_builtin_rules_for_config(cfg: &AdBlockConfig) -> usize {
     if cfg.block_trackers {
         total += match cfg.tier {
             AdBlockTier::Compact => count_rules_in_str(COMPACT_TRACKER_RULES),
-            AdBlockTier::Standard | AdBlockTier::Full => count_rules_in_str(TRACKER_RULES),
+            AdBlockTier::Balanced | AdBlockTier::Full => count_rules_in_str(TRACKER_RULES),
         };
     }
     if cfg.effective_block_annoyances() {
@@ -3281,28 +3283,28 @@ mod tests {
     #[test]
     fn tier_serde_defaults_filenames_and_public_catalog() {
         let def = AdBlockConfig::default();
-        assert_eq!(def.tier, AdBlockTier::Standard);
+        assert_eq!(def.tier, AdBlockTier::Balanced);
 
         let parsed: AdBlockConfig = serde_json::from_str("{}").unwrap();
-        assert_eq!(parsed.tier, AdBlockTier::Standard);
+        assert_eq!(parsed.tier, AdBlockTier::Balanced);
         assert_eq!(serde_json::to_string(&AdBlockTier::Compact).unwrap(), "\"compact\"");
-        assert_eq!(serde_json::to_string(&AdBlockTier::Standard).unwrap(), "\"standard\"");
+        assert_eq!(serde_json::to_string(&AdBlockTier::Balanced).unwrap(), "\"standard\"");
         assert_eq!(serde_json::to_string(&AdBlockTier::Full).unwrap(), "\"full\"");
         assert_eq!(serde_json::from_str::<AdBlockTier>("\"compact\"").unwrap(), AdBlockTier::Compact);
-        assert_eq!(serde_json::from_str::<AdBlockTier>("\"standard\"").unwrap(), AdBlockTier::Standard);
+        assert_eq!(serde_json::from_str::<AdBlockTier>("\"standard\"").unwrap(), AdBlockTier::Balanced);
         assert_eq!(serde_json::from_str::<AdBlockTier>("\"full\"").unwrap(), AdBlockTier::Full);
 
         assert_eq!(tier_snapshot_filename(AdBlockTier::Compact), "adblock-compact.bin");
-        assert_eq!(tier_snapshot_filename(AdBlockTier::Standard), "adblock-standard.bin");
+        assert_eq!(tier_snapshot_filename(AdBlockTier::Balanced), "adblock-standard.bin");
         assert_eq!(tier_snapshot_filename(AdBlockTier::Full), "adblock-full.bin");
         assert_eq!(tier_rules_filename(AdBlockTier::Compact), "adblock-compact.txt");
-        assert_eq!(tier_rules_filename(AdBlockTier::Standard), "adblock-standard.txt");
+        assert_eq!(tier_rules_filename(AdBlockTier::Balanced), "adblock-standard.txt");
         assert_eq!(tier_rules_filename(AdBlockTier::Full), "adblock-full.txt");
 
         assert_eq!(MAX_LIST_DOWNLOAD_BYTES, 8 * 1024 * 1024);
 
         let compact = sources_for_tier(AdBlockTier::Compact);
-        let standard = sources_for_tier(AdBlockTier::Standard);
+        let standard = sources_for_tier(AdBlockTier::Balanced);
         let full = sources_for_tier(AdBlockTier::Full);
 
         assert_eq!(compact.len(), 1);
@@ -3324,7 +3326,7 @@ mod tests {
     #[test]
     fn tiers_select_appropriate_rules_blocking_and_cosmetic_hiding() {
         let compact_cfg = AdBlockConfig { tier: AdBlockTier::Compact, ..AdBlockConfig::default() };
-        let standard_cfg = AdBlockConfig { tier: AdBlockTier::Standard, ..AdBlockConfig::default() };
+        let standard_cfg = AdBlockConfig { tier: AdBlockTier::Balanced, ..AdBlockConfig::default() };
         let full_cfg = AdBlockConfig { tier: AdBlockTier::Full, ..AdBlockConfig::default() };
 
         let compact_rules = rules_for_config(&compact_cfg);

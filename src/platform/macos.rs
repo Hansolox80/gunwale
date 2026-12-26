@@ -278,7 +278,6 @@ pub fn open_default_apps_settings() -> bool {
 /// No-op on macOS (wry's WKWebView backend does not expose a canvas colour setter).
 pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
 
-/// Pages follow the window, see [`apply_window_theme`].
 /// Each view tells its own page, see [`set_page_theme`].
 pub const PAGE_THEME_PER_VIEW: bool = true;
 

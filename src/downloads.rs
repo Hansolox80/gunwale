@@ -379,7 +379,6 @@ impl Downloads {
         }
     }
 
-    ///
     /// Returns `false` once the download is no longer wanted, so that whoever is transferring it stops.
     pub fn progress(&mut self, id: u64, received: u64, total: Option<u64>) -> bool {
         let Some(d) = self.items.iter_mut().find(|d| d.id == id && d.state == DownloadState::InProgress) else {
