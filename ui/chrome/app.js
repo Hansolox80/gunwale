@@ -1429,9 +1429,18 @@
     if (id !== null) MB.send({ cmd: "closeTab", id: id });
   });
 
+  var DOUBLE_CLICKS = { close: "close", pin: "toggle-pin", duplicate: "duplicate", sleep: "sleep" };
+
   els.tabs.addEventListener("dblclick", function (e) {
     var chip = e.target.closest(".tab-group-chip");
-    if (!chip || chip.classList.contains("renaming")) return;
+    if (!chip) {
+      var id = tabIdFrom(e.target);
+      var action = state && DOUBLE_CLICKS[state.doubleClick];
+      // Two quick clicks on a button, such as the ×, are meant for the button.
+      if (id !== null && action && !e.target.closest("button")) MB.send({ cmd: "tabAction", id: id, action: action });
+      return;
+    }
+    if (chip.classList.contains("renaming")) return;
     e.preventDefault();
     e.stopPropagation();
     var gid = Number(chip.dataset.groupId);
@@ -1466,13 +1475,55 @@
     MB.send({ cmd: "tabContextMenu", id: id, x: e.clientX, y: e.clientY });
   });
 
-  // Vertical wheel scrolls the horizontal tab strip horizontally.
+  // The wheel over the tabs scrolls a strip that is too long or, when the person chose so, goes to
+  // the next tab. A sleeping tab waits until the wheel rests on it: no page on the way is loaded
+  // only to be left again.
+  var wheelSum = 0;
+  var wheelTab = null;
+  var wheelTimer = null;
+
+  function markWheelTab(id) {
+    var old = tabEls.get(wheelTab);
+    if (old) old.classList.remove("next");
+    wheelTab = id;
+    var el = tabEls.get(id);
+    if (!el) return;
+    el.classList.add("next");
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function goToWheelTab() {
+    var id = wheelTab;
+    if (state && id !== state.activeId && tabEls.has(id)) MB.send({ cmd: "activateTab", id: id });
+    // Until Rust has answered, the next notch counts from here.
+    wheelTimer = setTimeout(function () { markWheelTab(null); }, 300);
+  }
+
+  function wheelStep(by) {
+    var shown = state.tabs.filter(function (t) { return !tabEls.get(t.id).hidden; });
+    var from = tabEls.has(wheelTab) ? wheelTab : state.activeId;
+    var next = shown[shown.findIndex(function (t) { return t.id === from; }) + by];
+    if (!next) return;
+    clearTimeout(wheelTimer);
+    markWheelTab(next.id);
+    wheelTimer = setTimeout(goToWheelTab, next.state === "sleeping" ? 160 : 0);
+  }
+
   els.tabs.addEventListener("wheel", function (e) {
-    if (state && state.appearance && isSidebarLayout(state.appearance.layout)) return;
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      els.tabs.scrollLeft += e.deltaY;
+    if (!state || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if (state.wheelSwitches) {
       e.preventDefault();
+      // 120 is a notch of a wheel, down being negative. The small steps of a touchpad add up to it.
+      var moved = -(e.wheelDeltaY || -e.deltaY);
+      wheelSum = wheelSum * moved < 0 ? moved : wheelSum + moved;
+      if (Math.abs(wheelSum) < 120) return;
+      wheelStep(wheelSum > 0 ? 1 : -1);
+      wheelSum = 0;
+      return;
     }
+    if (state.appearance && isSidebarLayout(state.appearance.layout)) return;
+    els.tabs.scrollLeft += e.deltaY;
+    e.preventDefault();
   }, { passive: false });
 
   // Frameless titlebar drag & double-click maximize on empty bar / spacer area.

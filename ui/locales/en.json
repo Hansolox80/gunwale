@@ -294,7 +294,7 @@
       "siteTabsBehindHint": "For links that a website always opens in a new tab.",
       "linkPreview": "Show the address of links",
       "linkPreviewHint": "It appears in a corner of the page while the pointer is over a link.",
-      "confirmCloseMultiple": "Confirm before closing multiple tabs",
+      "confirmCloseMultiple": "Ask before closing a window with several tabs",
       "doubleClick": "Double-click on a tab",
       "dcNone": "Do nothing",
       "dcClose": "Close tab",
@@ -841,7 +841,9 @@
       "engineIcon": "magnifier search engine omnibox",
       "completion": "autocomplete inline suggestions omnibox url",
       "sleepingTabs": "suspended inactive indicator dim icon",
-      "tabPicture": "thumbnail screenshot hover card"
+      "tabPicture": "thumbnail screenshot hover card",
+      "wheel": "scroll switch",
+      "placement": "position ctrl+t beside next to"
     },
     "tabs": {
       "sleeping": "Sleeping tabs",
@@ -850,7 +852,10 @@
       "sleepingNone": "Not marked",
       "openGroup": "New tabs and links",
       "useGroup": "Using tabs",
-      "closeGroup": "Closing"
+      "closeGroup": "Closing",
+      "confirmHint": "Closing the window again answers yes.",
+      "wheel": "Change tabs with the mouse wheel",
+      "wheelHint": "With the pointer over the tabs. When off, the wheel scrolls a long tab strip."
     }
   },
   "about": {
@@ -896,6 +901,7 @@
     "findPrevious": "Previous match (Shift+Enter)",
     "findNext": "Next match (Enter)",
     "close": "Close (Esc)",
+    "closeTabsOne": "Close {count} tab?",
     "bookmarkAdded": "Bookmark added",
     "bookmarkEdit": "Edit bookmark",
     "bookmarkName": "Name",
@@ -971,7 +977,11 @@
       "green": "Green",
       "teal": "Teal",
       "gray": "Gray"
-    }
+    },
+    "closeTabsOther": "Close {count} tabs?",
+    "closeTabsBack": "They open again the next time you start {app}.",
+    "closeWindow": "Close window",
+    "dontAskAgain": "Don’t ask again"
   },
   "downloads": {
     "title": "Downloads",

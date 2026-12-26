@@ -458,6 +458,13 @@ button.pill:hover {
   color: var(--text-primary);
 }
 
+/* Where the wheel is, while the tab isn't on screen yet. */
+.tab.next:not(.active) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
 .tab.pinned {
   flex: none;
   min-width: 0;

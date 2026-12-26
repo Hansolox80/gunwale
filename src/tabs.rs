@@ -513,6 +513,15 @@ impl TabManager {
         near().find(shown).or_else(|| near().next()).map(|t| t.id)
     }
 
+    /// The tab to show when the one on screen goes to sleep: the last used one that is awake, so that
+    /// no page is loaded for it, or else the last used one.
+    pub fn next_when_sleeping(&self) -> Option<TabId> {
+        let active = self.active?;
+        let used = || self.mru.iter().rev().copied().filter(|&id| id != active);
+        let awake = |&id: &TabId| self.get(id).is_some_and(|t| t.state != TabState::Sleeping);
+        used().find(awake).or_else(|| used().next()).or_else(|| self.next_after_closing(&[active]))
+    }
+
     /// Close a tab and remember it. When it was the active one, [`Self::next_after_closing`] says
     /// which tab takes its place.
     pub fn close(&mut self, id: TabId, now: Instant) -> Option<CloseOutcome> {
@@ -1623,6 +1632,28 @@ mod tests {
         assert!(!m.move_tab_to_group(999, Some(g1), None));
         assert!(!m.move_tab_to_group(d, Some(999), None));
         assert_eq!(m.get(d).unwrap().group_id, None);
+    }
+
+    #[test]
+    fn a_tab_that_goes_to_sleep_makes_way_for_one_that_is_awake() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = m.open("a", "a", Placement::End, false, false, now);
+        assert_eq!(m.next_when_sleeping(), None);
+        m.activate(a, now);
+        assert_eq!(m.next_when_sleeping(), None, "no other tab");
+        let restored = m.open("r", "r", Placement::End, false, true, now);
+        assert_eq!(m.next_when_sleeping(), Some(restored), "never used, but there is no other");
+        let b = m.open("b", "b", Placement::End, false, false, now);
+        let c = m.open("c", "c", Placement::End, false, false, now);
+        for id in [b, c, a] {
+            m.activate(id, now);
+        }
+        assert_eq!(m.next_when_sleeping(), Some(c), "the one before");
+        m.set_sleeping(c);
+        assert_eq!(m.next_when_sleeping(), Some(b), "no page is loaded for it");
+        m.set_sleeping(b);
+        assert_eq!(m.next_when_sleeping(), Some(c), "all of them sleep: the one before");
     }
 
     #[test]

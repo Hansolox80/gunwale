@@ -294,7 +294,7 @@
       "siteTabsBehindHint": "Pour les liens qu’un site ouvre toujours dans un nouvel onglet.",
       "linkPreview": "Afficher l’adresse des liens",
       "linkPreviewHint": "Elle apparaît dans un coin de la page tant que le pointeur est sur un lien.",
-      "confirmCloseMultiple": "Confirmer avant de fermer plusieurs onglets",
+      "confirmCloseMultiple": "Demander avant de fermer une fenêtre avec plusieurs onglets",
       "doubleClick": "Double-clic sur un onglet",
       "dcNone": "Ne rien faire",
       "dcClose": "Fermer l’onglet",
@@ -841,7 +841,9 @@
       "engineIcon": "loupe moteur de recherche",
       "completion": "saisie semi-automatique suggestions url",
       "sleepingTabs": "inactifs suspendus indicateur icône",
-      "tabPicture": "miniature capture carte"
+      "tabPicture": "miniature capture carte",
+      "wheel": "défilement basculer",
+      "placement": "position ctrl+t côté"
     },
     "tabs": {
       "sleeping": "Onglets en veille",
@@ -850,7 +852,10 @@
       "sleepingNone": "Sans marque",
       "openGroup": "Nouveaux onglets et liens",
       "useGroup": "Utilisation des onglets",
-      "closeGroup": "Fermeture"
+      "closeGroup": "Fermeture",
+      "confirmHint": "Fermer la fenêtre une seconde fois vaut un oui.",
+      "wheel": "Changer d’onglet avec la molette",
+      "wheelHint": "Avec le pointeur sur les onglets. Sinon, la molette fait défiler une longue barre d’onglets."
     }
   },
   "about": {
@@ -896,6 +901,7 @@
     "findPrevious": "Résultat précédent (Maj+Entrée)",
     "findNext": "Résultat suivant (Entrée)",
     "close": "Fermer (Échap)",
+    "closeTabsOne": "Fermer {count} onglet ?",
     "bookmarkAdded": "Favori ajouté",
     "bookmarkEdit": "Modifier le favori",
     "bookmarkName": "Nom",
@@ -971,7 +977,11 @@
       "green": "Vert",
       "teal": "Turquoise",
       "gray": "Gris"
-    }
+    },
+    "closeTabsOther": "Fermer {count} onglets ?",
+    "closeTabsBack": "Ils s’ouvriront de nouveau au prochain démarrage de {app}.",
+    "closeWindow": "Fermer la fenêtre",
+    "dontAskAgain": "Ne plus demander"
   },
   "downloads": {
     "title": "Téléchargements",

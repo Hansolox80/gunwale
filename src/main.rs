@@ -306,7 +306,9 @@ fn main() {
             }
             Event::WindowEvent { window_id, event, .. } => match event {
                 WindowEvent::CloseRequested => {
-                    close_window(&mut windows, &mut primary_window_id, window_id);
+                    if !windows.get_mut(&window_id).is_some_and(Browser::asks_before_closing) {
+                        close_window(&mut windows, &mut primary_window_id, window_id);
+                    }
                 }
                 WindowEvent::Focused(true) => {
                     focused_window = window_id;

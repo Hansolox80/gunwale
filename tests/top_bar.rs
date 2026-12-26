@@ -479,6 +479,58 @@ fn optional_buttons_show_only_when_chosen_and_when_they_can_do_something() {
     "#);
 }
 
+/// Three tabs in the strip, the second one asleep. `more` goes into the state.
+const STRIP: &str = r#"
+    var strip = document.getElementById("tabs"), A = "https://a.example/";
+    function bar(active, more) {
+        show(active, A, Object.assign({ tabs: [1, 2, 3, 4].map(function (id) {
+            return { id: id, title: "Tab " + id, state: id === active ? "active" : id === 2 ? "sleeping" : "background" };
+        }) }, more));
+    }
+    var went = function () { return messages("activateTab").map(function (m) { return m.id; }); };
+    function notch(by) { return fire(strip, "wheel", { deltaX: 0, deltaY: by * 100, wheelDeltaY: by * -120 }); }
+"#;
+
+#[test]
+fn the_wheel_goes_to_the_next_tab_only_when_chosen() {
+    run(&format!(
+        r#"{STRIP}
+        bar(1); same([notch(1).prevented, strip.scrollLeft, went()], [true, 100, []], "it scrolls the strip");
+        bar(1, {{ wheelSwitches: true }}); notch(1); wait(100); same(went(), [], "a sleeping tab waits for the wheel to rest");
+        wait(100); same(went(), [2], "it rests");
+        bar(2, {{ wheelSwitches: true }}); wait(400); notch(-1); wait(1); same(went(), [2, 1], "a tab that is awake shows at once");
+        // Quick notches: Rust has not answered yet, and the sleeping tab on the way stays asleep.
+        bar(1, {{ wheelSwitches: true }}); wait(400); notch(1); notch(1); notch(1); wait(200); same(went(), [2, 1, 4], "over the sleeping one");
+        notch(1); wait(400); same(went(), [2, 1, 4], "the last tab is the end");
+        bar(4, {{ wheelSwitches: true }}); wait(400);
+        for (var i = 0; i < 3; i++) fire(strip, "wheel", {{ deltaX: 0, deltaY: -10, wheelDeltaY: 30 }});
+        wait(200); same(went().length, 3, "small steps of a touchpad");
+        fire(strip, "wheel", {{ deltaX: 0, deltaY: -10, wheelDeltaY: 30 }}); wait(200); same(went().pop(), 3, "add up");
+        fire(strip, "wheel", {{ deltaX: 90, deltaY: 10, wheelDeltaY: -120 }}); wait(400); same(went().length, 4, "sideways it scrolls");
+    "#
+    ));
+}
+
+#[test]
+fn a_double_click_on_a_tab_does_what_was_chosen() {
+    run(&format!(
+        r#"{STRIP}
+        var asked = function () {{ return messages("tabAction").map(function (m) {{ return m.id + m.action; }}); }};
+        bar(1);
+        var tab = strip.children[2], inside = new Element("span"), cross = new Element("button");
+        inside.closest = function (q) {{ return q === ".tab" ? tab : null; }};
+        cross.closest = function (q) {{ return q === ".tab" ? tab : q === "button" ? cross : null; }};
+        [inside, cross].forEach(function (el) {{ tab.appendChild(el); }});
+        function twice(el) {{ fire(strip, "dblclick", {{ target: el, button: 0 }}); }}
+        twice(inside); same(asked(), [], "nothing, as before");
+        [["close", "close"], ["pin", "toggle-pin"], ["duplicate", "duplicate"], ["sleep", "sleep"]].forEach(function (c) {{
+            bar(1, {{ doubleClick: c[0] }}); twice(inside); same(asked().pop(), "3" + c[1], c[0]);
+        }});
+        twice(cross); same(asked().length, 4, "two quick clicks on the ×");
+    "#
+    ));
+}
+
 #[test]
 fn leaving_the_new_tab_page_shows_the_bar_at_rest_at_once() {
     run(r#"

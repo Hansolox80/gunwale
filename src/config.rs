@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -1191,6 +1192,13 @@ impl TabsPrefs {
             None => self.site_tabs_behind,
         }
     }
+
+    /// Whether a window with `tabs` tabs asks before it closes. `asked_for`: how long the question
+    /// has been on screen. Closing the window again is an answer too, but not the second click of a
+    /// double one.
+    pub fn asks_before_closing(&self, tabs: usize, asked_for: Option<Duration>) -> bool {
+        self.confirm_close_multiple && tabs > 1 && asked_for.is_none_or(|shown| shown < Duration::from_millis(700))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1773,6 +1781,17 @@ mod tests {
         assert!(!tabs.opens_behind(click(false)) && tabs.opens_behind(click(true)));
         tabs.site_tabs_behind = true;
         assert!(tabs.opens_behind(None) && !tabs.opens_behind(click(false)));
+    }
+
+    #[test]
+    fn a_window_asks_only_when_there_is_something_to_lose() {
+        let asked = |ms| Some(Duration::from_millis(ms));
+        let mut tabs = TabsPrefs::default();
+        assert!(!tabs.asks_before_closing(9, None), "nobody asked for a question");
+        tabs.confirm_close_multiple = true;
+        assert!(tabs.asks_before_closing(2, None) && !tabs.asks_before_closing(1, None) && !tabs.asks_before_closing(0, None));
+        assert!(tabs.asks_before_closing(2, asked(300)), "the second click of a double one");
+        assert!(!tabs.asks_before_closing(2, asked(900)), "closing it again is a yes");
     }
 
     #[test]

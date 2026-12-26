@@ -38,7 +38,7 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
+    Config, LayoutMode, NewTabPage, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
     ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
@@ -752,6 +752,7 @@ impl Browser {
         config.privacy = PrivacySettings::private_window_defaults();
         config.performance.restore_tabs = false;
         config.home_page = InternalPage::NewTab.display_url();
+        config.new_tab.page = NewTabPage::Own;
         Self::build(
             target,
             proxy,
@@ -1332,6 +1333,20 @@ impl Browser {
         }
     }
 
+    /// The person closes the window. With several tabs it may ask first, and then it stays open.
+    pub fn asks_before_closing(&mut self) -> bool {
+        let asked_for = self.overlay.open_for(overlay::PanelKind::CloseQuestion);
+        if !self.config.tabs.asks_before_closing(self.tabs.len(), asked_for) {
+            return false;
+        }
+        if asked_for.is_none() {
+            self.raise(None);
+            self.show_close_question();
+        }
+        // Without its panel nobody could answer.
+        self.overlay.panel == Some(overlay::PanelKind::CloseQuestion)
+    }
+
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
     }
@@ -1390,6 +1405,20 @@ impl Browser {
         let id = self.add_tab(display_url, placement);
         self.activate_tab(id);
         id
+    }
+
+    /// An empty tab, with the page that the person chose for it.
+    fn open_new_tab(&mut self, placement: Placement) -> TabId {
+        let url = self.config.new_tab_url();
+        self.open_tab(&url, placement)
+    }
+
+    /// Where a new tab goes when it doesn't come from a place of its own in the strip.
+    fn new_tab_place(&self) -> Placement {
+        match (self.config.tabs.placement, self.tabs.active_id()) {
+            (NewTabPlacement::Next, Some(active)) => Placement::After(active),
+            _ => Placement::End,
+        }
     }
 
     /// Load a page in a tab behind the one on screen. The links that one page opens in a row keep
@@ -1870,8 +1899,7 @@ impl Browser {
                 return;
             }
             // Keep the window open with a fresh New Tab.
-            let home = InternalPage::NewTab.display_url();
-            self.open_tab(&home, Placement::End);
+            self.open_new_tab(Placement::End);
         }
         if self.find.tab == Some(id) {
             self.close_find();
@@ -1945,6 +1973,25 @@ impl Browser {
         self.close_tabs(self.tabs.tabs().iter().filter(|t| t.group_id == Some(group)).map(|t| t.id).collect());
         self.tabs.ungroup(group);
         self.mark_changed();
+    }
+
+    /// The person puts this tab to sleep. When it is on screen, another one takes its place first.
+    fn sleep_on_request(&mut self, id: TabId) {
+        if self.tabs.get(id).is_none_or(|t| is_new_tab(&t.url)) {
+            return;
+        }
+        if self.tabs.is_in_split(id) {
+            self.exit_split_view();
+        }
+        if self.tabs.active_id() == Some(id) {
+            match self.tabs.next_when_sleeping() {
+                Some(next) => self.activate_tab(next),
+                None => {
+                    self.open_tab(&InternalPage::NewTab.display_url(), Placement::After(id));
+                }
+            }
+        }
+        self.sleep_tab(id, true);
     }
 
     /// Put a tab to sleep. The page is first asked for its scroll position
@@ -2026,7 +2073,7 @@ impl Browser {
                 self.views.set_muted(id, muted);
                 self.chrome_dirty = true;
             }
-            TabAction::Sleep => self.sleep_tab(id, true),
+            TabAction::Sleep => self.sleep_on_request(id),
             TabAction::Close => self.close_tab(id),
             TabAction::CloseOthers => {
                 self.activate_tab(id);
@@ -2312,7 +2359,7 @@ impl Browser {
         let active = self.tabs.active_id();
         match action {
             Shortcut::NewTab => {
-                self.open_tab(&InternalPage::NewTab.display_url(), Placement::End);
+                self.open_new_tab(self.new_tab_place());
                 self.focus_address_bar();
             }
             Shortcut::NewPrivateWindow => {
@@ -3314,14 +3361,17 @@ impl Browser {
                 let target = url.as_deref().and_then(|u| {
                     navigation::resolve_input(u, self.config.search.engine, &self.config.search.custom_url)
                 });
-                let url = target.map_or_else(|| InternalPage::NewTab.display_url(), |t| t.into_url());
-                self.open_tab(&url, Placement::End);
+                let place = self.new_tab_place();
+                match target {
+                    Some(target) => self.open_tab(&target.into_url(), place),
+                    None => self.open_new_tab(place),
+                };
             }
             IpcMessage::OpenLink { url, shift } => {
                 let target = navigation::resolve_input(&url, self.config.search.engine, &self.config.search.custom_url);
                 if let Some(target) = target {
                     let opener = self.tabs.active_id();
-                    self.open_link(opener, &target.into_url(), Placement::End, Some(LinkClick { shift }));
+                    self.open_link(opener, &target.into_url(), self.new_tab_place(), Some(LinkClick { shift }));
                 }
             }
             IpcMessage::NewPrivateWindow => {
@@ -3343,6 +3393,14 @@ impl Browser {
                 self.chrome_dirty = true;
             }
             IpcMessage::WindowClose => self.views.close_window(),
+            IpcMessage::CloseWindowNow { ask_again } => {
+                if !ask_again && !self.is_private() {
+                    let mut next = self.config.clone();
+                    next.tabs.confirm_close_multiple = false;
+                    self.apply_config(next);
+                }
+                self.exit_requested = true;
+            }
             IpcMessage::WindowDrag => self.views.start_drag(),
             IpcMessage::ToggleSidebar => self.shortcut(Shortcut::ToggleSidebar),
             IpcMessage::CapturePage => self.capture_page(),
@@ -3439,7 +3497,7 @@ impl Browser {
                 if self.tabs.group(group_id).is_some() {
                     let placement =
                         self.tabs.last_index_in_group(group_id).map_or(Placement::End, |i| Placement::At(i + 1));
-                    let id = self.open_tab(&InternalPage::NewTab.display_url(), placement);
+                    let id = self.open_new_tab(placement);
                     self.tabs.move_tab_to_group(id, Some(group_id), None);
                     self.mark_changed();
                 }
@@ -4446,11 +4504,11 @@ impl Browser {
         match action {
             "newTabRight" => {
                 let placement = tab_id.map_or(Placement::AfterActive, Placement::After);
-                self.open_tab(&InternalPage::NewTab.display_url(), placement);
+                self.open_new_tab(placement);
                 self.focus_address_bar();
             }
             "newTab" => {
-                self.open_tab(&InternalPage::NewTab.display_url(), Placement::End);
+                self.open_new_tab(self.new_tab_place());
                 self.focus_address_bar();
             }
             "addToNewGroup" => {
@@ -4542,7 +4600,7 @@ impl Browser {
                 {
                     let placement =
                         self.tabs.last_index_in_group(gid).map_or(Placement::End, |i| Placement::At(i + 1));
-                    let id = self.open_tab(&InternalPage::NewTab.display_url(), placement);
+                    let id = self.open_new_tab(placement);
                     self.tabs.move_tab_to_group(id, Some(gid), None);
                     self.mark_changed();
                 }

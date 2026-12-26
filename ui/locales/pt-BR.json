@@ -294,7 +294,7 @@
       "siteTabsBehindHint": "Para links que o site sempre abre em uma nova aba.",
       "linkPreview": "Mostrar o endereço dos links",
       "linkPreviewHint": "Ele aparece em um canto da página enquanto o ponteiro está sobre um link.",
-      "confirmCloseMultiple": "Confirmar antes de fechar várias abas",
+      "confirmCloseMultiple": "Perguntar antes de fechar uma janela com várias abas",
       "doubleClick": "Clique duplo em uma aba",
       "dcNone": "Não fazer nada",
       "dcClose": "Fechar aba",
@@ -841,7 +841,9 @@
       "engineIcon": "lupa buscador omnibox",
       "completion": "autocompletar sugestões omnibox url",
       "sleepingTabs": "inativas dormindo indicador ícone",
-      "tabPicture": "miniatura captura cartão"
+      "tabPicture": "miniatura captura cartão",
+      "wheel": "scroll rolar alternar mudar",
+      "placement": "posição ctrl+t lado"
     },
     "tabs": {
       "sleeping": "Abas suspensas",
@@ -850,7 +852,10 @@
       "sleepingNone": "Sem marca",
       "openGroup": "Novas abas e links",
       "useGroup": "Uso das abas",
-      "closeGroup": "Ao fechar"
+      "closeGroup": "Ao fechar",
+      "confirmHint": "Fechar a janela de novo vale como sim.",
+      "wheel": "Trocar de aba com a roda do mouse",
+      "wheelHint": "Com o ponteiro sobre as abas. Se desativado, a roda desliza uma barra de abas longa."
     }
   },
   "about": {
@@ -896,6 +901,7 @@
     "findPrevious": "Ocorrência anterior (Shift+Enter)",
     "findNext": "Próxima ocorrência (Enter)",
     "close": "Fechar (Esc)",
+    "closeTabsOne": "Fechar {count} aba?",
     "bookmarkAdded": "Favorito adicionado",
     "bookmarkEdit": "Editar favorito",
     "bookmarkName": "Nome",
@@ -971,7 +977,11 @@
       "green": "Verde",
       "teal": "Verde-azulado",
       "gray": "Cinza"
-    }
+    },
+    "closeTabsOther": "Fechar {count} abas?",
+    "closeTabsBack": "Elas abrem de novo quando você iniciar o {app}.",
+    "closeWindow": "Fechar janela",
+    "dontAskAgain": "Não perguntar de novo"
   },
   "downloads": {
     "title": "Downloads",

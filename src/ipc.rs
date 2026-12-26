@@ -386,6 +386,10 @@ pub enum IpcMessage {
     WindowMinimize,
     WindowToggleMaximize,
     WindowClose,
+    /// The answer to the question about closing a window with several tabs (overlay only).
+    CloseWindowNow {
+        ask_again: bool,
+    },
     WindowDrag,
     ToggleSidebar,
     /// Save a picture of the page to the downloads folder.
@@ -994,6 +998,7 @@ impl IpcMessage {
             | Self::WindowMinimize
             | Self::WindowToggleMaximize
             | Self::WindowClose
+            | Self::CloseWindowNow { .. }
             | Self::WindowDrag
             | Self::SetTitlebarMetrics { .. }
             | Self::OpenPanel { .. }
@@ -1245,6 +1250,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ReopenClosedAt { .. }
                 | M::ContextMenuAction { .. }
                 | M::PasswordPromptAction { .. }
+                | M::CloseWindowNow { .. }
                 | M::Shortcut { .. }
         ),
         Capability::Settings => matches!(
@@ -2003,9 +2009,10 @@ mod tests {
             assert_eq!(authorize(Capability::Stats, denied_for_stats, None), Err(Denied::NotAllowed));
         }
 
-        // ContextMenuAction and PasswordPromptAction are Overlay ONLY.
+        // ContextMenuAction, PasswordPromptAction and CloseWindowNow are Overlay ONLY.
         for ov_cmd in [
             r#"{"cmd":"contextMenuAction","action":"reload"}"#,
+            r#"{"cmd":"closeWindowNow","askAgain":false}"#,
             r#"{"cmd":"passwordPromptAction","action":"notNow","origin":"https://a.com"}"#,
         ] {
             assert!(authorize(Capability::Overlay, ov_cmd, None).is_ok(), "{ov_cmd}");

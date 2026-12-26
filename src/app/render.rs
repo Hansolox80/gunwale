@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::{Browser, is_new_tab, is_web};
 use crate::branding;
-use crate::config::{NewTabPrefs, QuickLink, Theme};
+use crate::config::{NewTabPrefs, QuickLink, TabDoubleClick, Theme};
 use crate::energy::PowerStatus;
 use crate::navigation::{self, Security};
 use crate::protocol;
@@ -113,6 +113,8 @@ struct ChromeState<'a> {
     is_private: bool,
     chrome_height: u32,
     sidebar_width: u32,
+    double_click: TabDoubleClick,
+    wheel_switches: bool,
     appearance: serde_json::Value,
     resolved_theme: Theme,
     groups: &'a [TabGroup],
@@ -196,6 +198,7 @@ impl Browser {
             Some(super::overlay::PanelKind::ContextMenu) => Some("contextMenu"),
             Some(super::overlay::PanelKind::PasswordPrompt) => Some("passwordPrompt"),
             Some(super::overlay::PanelKind::PasswordAutofill) => Some("passwordAutofill"),
+            Some(super::overlay::PanelKind::CloseQuestion) => Some("closeQuestion"),
             None => None,
         };
         let on_new_tab = is_new_tab(url);
@@ -274,6 +277,8 @@ impl Browser {
             is_private,
             chrome_height: self.config.appearance.chrome_height_for(on_new_tab),
             sidebar_width: self.config.appearance.sidebar_width_px(),
+            double_click: self.config.tabs.double_click,
+            wheel_switches: self.config.tabs.wheel_switches,
             appearance: self.appearance_payload(),
             resolved_theme: self.resolved_theme(),
             groups: self.tabs.groups(),

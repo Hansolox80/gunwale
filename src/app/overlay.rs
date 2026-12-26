@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::{Browser, QueryTarget, is_new_tab, is_web};
 use crate::adblock::AdBlocker;
-use crate::config::sanitize_hosts;
+use crate::config::{StartupBehavior, sanitize_hosts};
 use crate::ipc::{Capability, Panel};
 use crate::navigation::{self, OmniboxTarget};
 use crate::page_scripts;
@@ -53,6 +53,7 @@ pub(super) enum PanelKind {
     ContextMenu,
     PasswordPrompt,
     PasswordAutofill,
+    CloseQuestion,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +105,11 @@ impl OverlayState {
     fn first_list_at(&self) -> Option<Instant> {
         self.first_list.as_ref()?;
         Some(self.typed_at? + TYPING_BREAK)
+    }
+
+    /// How long this panel has been open. None when it isn't.
+    pub(super) fn open_for(&self, kind: PanelKind) -> Option<Duration> {
+        (self.panel == Some(kind)).then(|| self.opened_at.map_or(Duration::ZERO, |t| t.elapsed()))
     }
 
     fn should_ignore_close(&self, focus: bool, now: Instant) -> bool {
@@ -289,6 +295,21 @@ impl Browser {
         );
     }
 
+    /// Asks before a window with several tabs closes.
+    pub(super) fn show_close_question(&mut self) {
+        let anchor = self.top_right_anchor(PASSWORD_POPUP_WIDTH);
+        self.show_panel(
+            PanelKind::CloseQuestion,
+            anchor,
+            json!({
+                "panel": "closeQuestion",
+                "tabs": self.tabs.len(),
+                "comeBack": !self.is_private() && self.config.startup_behavior == StartupBehavior::Restore,
+                "canStopAsking": !self.is_private(),
+            }),
+        );
+    }
+
     pub(super) fn show_password_autofill(
         &mut self,
         anchor: Option<(f64, f64)>,
@@ -330,11 +351,15 @@ impl Browser {
         }
     }
 
-    /// Window resized or layout changed: move the find bar, close the rest.
+    /// Window resized or layout changed: move the find bar and an open question, close the rest.
     pub(super) fn reposition_overlay(&mut self) {
         match self.overlay.panel {
-            Some(PanelKind::Find) => {
-                let anchor = self.find_anchor();
+            Some(kind @ (PanelKind::Find | PanelKind::CloseQuestion)) => {
+                let anchor = if kind == PanelKind::Find {
+                    self.find_anchor()
+                } else {
+                    self.top_right_anchor(PASSWORD_POPUP_WIDTH)
+                };
                 self.overlay.anchor = Some(anchor);
                 if self.views.overlay_visible() {
                     let rect = LogicalRect { height: self.overlay.last_height.max(1.0), ..anchor };
@@ -629,7 +654,8 @@ impl Browser {
             | PanelKind::HoverCard
             | PanelKind::ContextMenu
             | PanelKind::PasswordPrompt
-            | PanelKind::PasswordAutofill => return None,
+            | PanelKind::PasswordAutofill
+            | PanelKind::CloseQuestion => return None,
         })
     }
 

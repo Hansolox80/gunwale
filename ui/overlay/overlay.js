@@ -59,6 +59,7 @@
     eye: "M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" + circle(8, 8, 1.8),
     eyeOff: "M6.3 4.1A6.3 6.3 0 0 1 8 3.8C12 3.8 14.2 8 14.2 8a11 11 0 0 1-1.7 2.2M9.9 11.9a6 6 0 0 1-1.9.3C4 12.2 1.8 8 1.8 8a11 11 0 0 1 2.6-3M2.5 2.5l11 11",
     plus: "M8 3.5v9M3.5 8h9",
+    tabs: '<path d="M2 12.5h12v-6H9.5l-1-3H3v9"/>',
     split: box(2, 3, 12, 10, 1.5) + "M8 3v10",
     reload: "M12.8 6.2A5 5 0 1 0 13 9M13 3v3.4H9.6",
     pin: "M5.5 2.8h5l-.8 3.7 1.8 1.8v1.2h-7V8.3l1.8-1.8ZM8 9.5v4.2",
@@ -1230,6 +1231,28 @@
     };
   }
 
+  // The window has several tabs, and the person wants to be asked before it closes.
+  function renderCloseQuestion(content) {
+    var stop = el("input", "switch");
+    stop.type = "checkbox";
+    var actions = el("div", "actions");
+    var yes = button("btn primary", MB.t("overlay.closeWindow"), function () {
+      MB.send({ cmd: "closeWindowNow", askAgain: !stop.checked });
+    });
+    actions.append(button("btn", MB.t("overlay.cancel"), close), yes);
+    var body = el("div", "body");
+    if (content.comeBack) body.appendChild(el("p", "note", MB.t("overlay.closeTabsBack")));
+    if (content.canStopAsking) {
+      var row = el("label", "switch-row", MB.t("overlay.dontAskAgain"));
+      row.appendChild(stop);
+      body.appendChild(row);
+    }
+    body.appendChild(actions);
+    panel.setAttribute("role", "alertdialog");
+    panel.append(head(icon("tabs"), MB.plural("overlay.closeTabs", Number(content.tabs) || 0), []), body);
+    refs = { input: yes, snapshot: function () { return {}; } };
+  }
+
   function renderPasswordAutofill(content) {
     var entries = Array.isArray(content.entries) ? content.entries : [];
     var act = function (action, extra) {
@@ -1278,6 +1301,7 @@
     contextMenu: { render: renderContextMenu },
     passwordPrompt: { render: renderPasswordPrompt, fade: true },
     passwordAutofill: { render: renderPasswordAutofill, fade: true },
+    closeQuestion: { render: renderCloseQuestion, fade: true },
   };
 
   // Drop the panel's DOM, timer, state and inline styles.
