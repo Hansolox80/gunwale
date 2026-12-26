@@ -132,29 +132,55 @@ exec "${HERE}/usr/bin/gunwale" "$@"
 EOF
 chmod 0755 "${APPDIR}/AppRun"
 
-# Locate or download appimagetool
-APPIMAGETOOL=""
+# The tool, and the runtime that becomes the first part of the AppImage. Always the same files: the
+# checksums are those of the releases on GitHub.
+TOOL_VERSION="1.9.1"
+RUNTIME_VERSION="20251108"
+case "${ARCH}" in
+  x86_64)
+    TOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    ;;
+  aarch64)
+    TOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    ;;
+  *)
+    echo "Error: no AppImage tool for ${ARCH}" >&2
+    exit 1
+    ;;
+esac
+
+# Usage: download URL SHA256 FILE
+download() {
+  echo "Downloading $1..."
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$3" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$3" "$1"
+  else
+    echo "Error: neither curl nor wget is available" >&2
+    exit 1
+  fi
+  echo "$2  $3" | sha256sum --check --quiet
+}
+
 if command -v appimagetool >/dev/null 2>&1; then
   APPIMAGETOOL="$(command -v appimagetool)"
 else
-  TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
   APPIMAGETOOL="${WORK_DIR}/appimagetool-${ARCH}.AppImage"
-  echo "Downloading appimagetool from ${TOOL_URL}..."
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "${APPIMAGETOOL}" "${TOOL_URL}"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "${APPIMAGETOOL}" "${TOOL_URL}"
-  else
-    echo "Error: appimagetool not installed and neither curl nor wget is available" >&2
-    exit 1
-  fi
+  download "https://github.com/AppImage/appimagetool/releases/download/${TOOL_VERSION}/appimagetool-${ARCH}.AppImage" \
+    "${TOOL_SHA256}" "${APPIMAGETOOL}"
   chmod +x "${APPIMAGETOOL}"
 fi
+RUNTIME="${WORK_DIR}/runtime-${ARCH}"
+download "https://github.com/AppImage/type2-runtime/releases/download/${RUNTIME_VERSION}/runtime-${ARCH}" \
+  "${RUNTIME_SHA256}" "${RUNTIME}"
 
 OUT_FILE="${OUT_DIR}/Gunwale-v${VERSION}-linux-${ARCH}.AppImage"
 
 # APPIMAGE_EXTRACT_AND_RUN=1 avoids requiring FUSE2 inside CI containers/runners
-ARCH="${ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${OUT_FILE}"
+ARCH="${ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGETOOL}" --no-appstream --runtime-file "${RUNTIME}" "${APPDIR}" "${OUT_FILE}"
 chmod +x "${OUT_FILE}"
 
 echo "Created AppImage: ${OUT_FILE}"

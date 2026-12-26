@@ -22,6 +22,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Compare the tag with Cargo.toml
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: bash packaging/check_tag.sh "${GITHUB_REF_NAME}"
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

@@ -865,7 +865,8 @@ fn file_input(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     wait(&|| title() != "-");
     check("the page hears that the dialog was cancelled", &title(), "- cancel");
 
-    let file = tempfile::Builder::new().prefix("a%20b").suffix(".png").tempfile().expect("a file to choose");
+    // Signs that mean something in an address.
+    let file = tempfile::Builder::new().prefix("a%20b #1? ç").suffix(".png").tempfile().expect("a file to choose");
     let name = file.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
     let dialog = open();
     dialog.set_filename(file.path());
