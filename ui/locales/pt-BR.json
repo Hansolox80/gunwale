@@ -168,7 +168,7 @@
       "appearance": "Aparência",
       "layout": "Layout e barras",
       "performance": "Desempenho e memória",
-      "privacy": "Pesquisa e privacidade",
+      "privacy": "Privacidade e segurança",
       "startup": "Ao iniciar",
       "autofill": "Preenchimento e cofre",
       "downloads": "Downloads",
@@ -176,7 +176,8 @@
       "scripts": "Scripts e estilos",
       "about": "Sobre",
       "newTab": "Página Nova aba",
-      "tabs": "Abas e navegação"
+      "tabs": "Abas e navegação",
+      "search": "Pesquisa e atalhos"
     },
     "search": {
       "placeholder": "Buscar configurações",
@@ -463,19 +464,14 @@
     },
     "privacy": {
       "privateNotice": "Não disponível em janelas privadas. Abra uma janela normal para fazer isso.",
-      "search": "Mecanismo de busca",
       "searchEngine": "Pesquisar com",
       "searchEngineHint": "Usado quando o que você digita não é um endereço da web.",
       "engines": {
         "duckDuckGo": "DuckDuckGo",
         "google": "Google",
         "brave": "Brave Search",
-        "startpage": "Startpage",
-        "custom": "Personalizado…"
+        "startpage": "Startpage"
       },
-      "customUrl": "Endereço de busca personalizado",
-      "customUrlHint": "Coloque %s no lugar das palavras pesquisadas, por exemplo https://exemplo.com/search?q=%s",
-      "customUrlInvalid": "Digite um endereço da web que comece com https://",
       "adBlocker": "Bloqueador de anúncios e rastreadores",
       "blockedCount": "{count} bloqueados nesta sessão",
       "data": "Dados de navegação",
@@ -642,7 +638,7 @@
       "progressSaving": "Salvando…",
       "summaryTitle": "Importação concluída",
       "foldersAdded": "Pastas adicionadas",
-      "searchEnginesFound": "Mecanismos de busca encontrados",
+      "searchEnginesFound": "Mecanismos de busca adicionados",
       "duplicatesSkipped": "Duplicatas ignoradas",
       "undoLast": "Desfazer importação",
       "undoConfirm": "Clique novamente para desfazer",
@@ -887,7 +883,9 @@
       "clock": "widget hora horário",
       "summary": "widget estatísticas anúncios ram economia",
       "quickLinks": "speed dial sites favoritos grade colunas",
-      "notes": "widget bloco de notas rascunho"
+      "notes": "widget bloco de notas rascunho",
+      "engines": "google bing ecosia buscador pesquisa padrão omnibox",
+      "ownEngines": "atalho palavra-chave youtube github wikipedia personalizado %s"
     },
     "tabs": {
       "sleeping": "Abas suspensas",
@@ -900,6 +898,22 @@
       "confirmHint": "Fechar a janela de novo vale como sim.",
       "wheel": "Trocar de aba com a roda do mouse",
       "wheelHint": "Com o ponteiro sobre as abas. Se desativado, a roda desliza uma barra de abas longa."
+    },
+    "engines": {
+      "main": "Mecanismo de busca",
+      "own": "Seus mecanismos de busca",
+      "ownHint": "Com uma palavra-chave, eles respondem direto da barra de endereço: digite “yt rust”, por exemplo.",
+      "add": "Adicionar mecanismo",
+      "ready": "Conhecidos",
+      "readyHint": "Clique em um para adicionar.",
+      "name": "Nome",
+      "keyword": "Palavra-chave (opcional)",
+      "url": "Endereço de busca",
+      "urlHint": "Coloque %s no lugar das palavras pesquisadas, por exemplo https://exemplo.com/search?q=%s",
+      "urlInvalid": "Digite um endereço da web com %s no lugar das palavras pesquisadas.",
+      "keywordTaken": "{name} já usa essa palavra-chave.",
+      "keywordSpaces": "A palavra-chave é uma só, sem espaços.",
+      "empty": "Nenhum ainda."
     }
   },
   "about": {
@@ -937,7 +951,6 @@
   },
   "overlay": {
     "searchWith": "Pesquisar no {engine}",
-    "searchWeb": "Pesquisar na web",
     "openAddress": "Abrir endereço",
     "findPlaceholder": "Localizar na página",
     "findCount": "{current} de {total}",
@@ -1005,12 +1018,6 @@
     "downloadsSeeAll": "Ver todos os downloads",
     "downloadsNoMatch": "Nenhum download encontrado",
     "clearSearch": "Limpar pesquisa",
-    "engines": {
-      "duckDuckGo": "DuckDuckGo",
-      "google": "Google",
-      "brave": "Brave Search",
-      "startpage": "Startpage"
-    },
     "colors": {
       "blue": "Azul",
       "purple": "Roxo",

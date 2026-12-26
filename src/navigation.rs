@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::branding::PROTOCOL_SCHEME;
+use crate::config::Search;
 
 /// Search engines offered in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -129,10 +130,13 @@ pub fn whole_address<'a>(input: &'a str, current: &'a str) -> &'a str {
 }
 
 /// Resolve omnibox input. Returns `None` for empty input.
-pub fn resolve_input(input: &str, engine: SearchEngine, custom_template: &str) -> Option<OmniboxTarget> {
+pub fn resolve_input(input: &str, search: &Search) -> Option<OmniboxTarget> {
     let text = &unbroken(input);
     if text.is_empty() {
         return None;
+    }
+    if let Some((engine, words)) = search.by_keyword(text) {
+        return Some(OmniboxTarget::Search(fill(&engine.url, words)));
     }
     if let Some(url) = normalize_url(text) {
         return Some(OmniboxTarget::Url(url));
@@ -140,7 +144,7 @@ pub fn resolve_input(input: &str, engine: SearchEngine, custom_template: &str) -
     if is_refused(text) {
         return Some(OmniboxTarget::Refused(text.to_string()));
     }
-    Some(OmniboxTarget::Search(search_url(engine, custom_template, text)))
+    Some(OmniboxTarget::Search(search_url(search, text)))
 }
 
 /// The input without line breaks and tabs. Text copied from a document or a terminal can break an
@@ -227,25 +231,30 @@ pub fn without_credentials(url: &str) -> Cow<'_, str> {
     }
 }
 
-/// Build a search URL for `query`.
-pub fn search_url(engine: SearchEngine, custom_template: &str, query: &str) -> String {
-    let template = if engine == SearchEngine::Custom && is_valid_custom_template(custom_template) {
-        custom_template.trim()
-    } else {
-        engine.template()
-    };
-    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    if template.contains("%s") { template.replacen("%s", &encoded, 1) } else { format!("{template}{encoded}") }
+/// The address that searches for `query` with the engine in use.
+pub fn search_url(search: &Search, query: &str) -> String {
+    let own = search.engine == SearchEngine::Custom && is_valid_custom_template(&search.custom_url);
+    fill(if own { search.custom_url.trim() } else { search.engine.template() }, query)
 }
 
-/// A custom search template must be an http(s) URL.
-pub fn is_valid_custom_template(template: &str) -> bool {
-    let t = template.trim();
-    if t.is_empty() {
-        return false;
+/// The template with the words in the place of `%s`, or at its end.
+fn fill(template: &str, words: &str) -> String {
+    let (before, after) = template.split_once("%s").unwrap_or((template, ""));
+    let mut encoded: String = url::form_urlencoded::byte_serialize(words.as_bytes()).collect();
+    // A plus is a space only after the question mark.
+    if !before.contains('?') {
+        encoded = encoded.replace('+', "%20");
     }
-    let probe = t.replace("%s", "test");
-    matches!(Url::parse(&probe), Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some())
+    format!("{before}{encoded}{after}")
+}
+
+/// A search template is an http(s) address, and the words can't change the site.
+pub fn is_valid_custom_template(template: &str) -> bool {
+    let site = |words: &str| {
+        let url = Url::parse(&template.trim().replace("%s", words)).ok()?;
+        matches!(url.scheme(), "http" | "https").then(|| url.host_str().map(str::to_string)).flatten()
+    };
+    site("a").is_some_and(|host| site("b") == Some(host))
 }
 
 /// If `text` looks like a URL, return it normalised (with a scheme).
@@ -422,13 +431,14 @@ pub fn host_of(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::KeywordEngine;
 
     fn url(input: &str) -> Option<String> {
         normalize_url(input)
     }
 
     fn target(input: &str) -> OmniboxTarget {
-        resolve_input(input, SearchEngine::DuckDuckGo, "").unwrap()
+        resolve_input(input, &Search::default()).unwrap()
     }
 
     #[test]
@@ -483,7 +493,7 @@ mod tests {
         assert_eq!(target("http://127.0.0.1:8080/\ne\tcho\r\n"), joined("http://127.0.0.1:8080/echo"));
         assert_eq!(target("https://\nexample.com/a"), joined("https://example.com/a"));
         assert_eq!(target("example.com/long-\r\n  path"), joined("https://example.com/long-path"));
-        let search = |q: &str| OmniboxTarget::Search(search_url(SearchEngine::DuckDuckGo, "", q));
+        let search = |q: &str| OmniboxTarget::Search(search_url(&Search::default(), q));
         assert_eq!(target("two\nwords"), search("two words"));
         assert_eq!(target("https://a.test/\nhttps://b.test/"), search("https://a.test/ https://b.test/"));
     }
@@ -580,37 +590,56 @@ mod tests {
 
     #[test]
     fn resolve_input_dispatches() {
-        assert_eq!(resolve_input("   ", SearchEngine::DuckDuckGo, ""), None);
+        let google = Search { engine: SearchEngine::Google, ..Default::default() };
+        assert_eq!(resolve_input("   ", &google), None);
+        assert_eq!(resolve_input("example.com", &google), Some(OmniboxTarget::Url("https://example.com/".into())));
         assert_eq!(
-            resolve_input("example.com", SearchEngine::Google, ""),
-            Some(OmniboxTarget::Url("https://example.com/".into()))
-        );
-        assert_eq!(
-            resolve_input("rust lang", SearchEngine::Google, ""),
+            resolve_input("rust lang", &google),
             Some(OmniboxTarget::Search("https://www.google.com/search?q=rust+lang".into()))
         );
     }
 
     #[test]
+    fn a_keyword_sends_the_words_to_its_engine() {
+        let mut search = Search { engine: SearchEngine::Google, ..Default::default() };
+        let maps = KeywordEngine {
+            name: "Maps".into(),
+            keyword: "mapa".into(),
+            url: "https://maps.example/find/%s/all?z=1".into(),
+        };
+        search.engines.push(maps);
+        let opens = |text: &str| resolve_input(text, &search).unwrap().into_url();
+        assert_eq!(opens("yt rust 2024"), "https://www.youtube.com/results?search_query=rust+2024");
+        assert_eq!(opens("  GH  gunwale "), "https://github.com/search?q=gunwale", "capitals and spaces don't matter");
+        assert_eq!(opens("yt https://example.com/a?b=c"), "https://www.youtube.com/results?search_query=https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc");
+        assert_eq!(opens("mapa são luís/ma"), "https://maps.example/find/s%C3%A3o%20lu%C3%ADs%2Fma/all?z=1");
+        // The keyword alone, inside other words, or of nobody.
+        for text in ["yt", "yt ", "ytx rust", "rust yt", "w rust"] {
+            assert!(opens(text).starts_with("https://www.google.com/search?q="), "{text}");
+        }
+        assert_eq!(opens("yt.example"), "https://yt.example/");
+    }
+
+    #[test]
     fn search_urls_encode_queries() {
-        assert_eq!(search_url(SearchEngine::DuckDuckGo, "", "a&b=c"), "https://duckduckgo.com/?q=a%26b%3Dc");
-        assert_eq!(search_url(SearchEngine::Brave, "", "café"), "https://search.brave.com/search?q=caf%C3%A9");
-        assert!(search_url(SearchEngine::Startpage, "", "x").starts_with("https://www.startpage.com/"));
+        let with = |engine, words: &str| search_url(&Search { engine, ..Default::default() }, words);
+        assert_eq!(with(SearchEngine::DuckDuckGo, "a&b=c"), "https://duckduckgo.com/?q=a%26b%3Dc");
+        assert_eq!(with(SearchEngine::Brave, "café"), "https://search.brave.com/search?q=caf%C3%A9");
+        assert!(with(SearchEngine::Startpage, "x").starts_with("https://www.startpage.com/"));
     }
 
     #[test]
     fn custom_search_templates() {
-        assert_eq!(
-            search_url(SearchEngine::Custom, "https://kagi.com/search?q=%s", "rust"),
-            "https://kagi.com/search?q=rust"
-        );
-        assert_eq!(
-            search_url(SearchEngine::Custom, "https://example.org/find?term=", "rust"),
-            "https://example.org/find?term=rust"
-        );
+        let with = |template: &str| {
+            search_url(&Search { engine: SearchEngine::Custom, custom_url: template.into(), ..Default::default() }, "rust")
+        };
+        assert_eq!(with("https://kagi.com/search?q=%s"), "https://kagi.com/search?q=rust");
+        assert_eq!(with("https://example.org/find?term="), "https://example.org/find?term=rust");
         // Invalid template falls back to DuckDuckGo.
-        assert_eq!(search_url(SearchEngine::Custom, "javascript:alert(%s)", "x"), "https://duckduckgo.com/?q=x");
-        assert!(!is_valid_custom_template(""));
+        assert_eq!(with("javascript:alert(%s)"), "https://duckduckgo.com/?q=rust");
+        for bad in ["", "https://", "https://%s.example/", "https://example.org:%s/", "ftp://example.org/%s"] {
+            assert!(!is_valid_custom_template(bad), "{bad}");
+        }
     }
 
     #[test]

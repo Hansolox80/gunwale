@@ -1814,16 +1814,13 @@ impl Browser {
             return;
         }
         let added_links = payload.quick_links.len();
-        let search_engines_found = payload.search_engines.len();
-        if added_links > 0 || search_engines_found > 0 {
+        let mut search_engines_added = 0;
+        if added_links > 0 || !payload.search_engines.is_empty() {
             let mut next = self.config.clone();
             if added_links > 0 {
                 next.quick_links.extend(payload.quick_links);
             }
-            if let Some(def) = payload.search_engines.iter().find(|s| s.is_default) {
-                next.search.engine = crate::navigation::SearchEngine::Custom;
-                next.search.custom_url = def.url_template.clone();
-            }
+            search_engines_added = next.search.take_over(payload.search_engines.iter().map(|e| (&e.engine, e.is_default)));
             self.apply_config(next);
         }
         // Light async favicon pre-warm for up to 32 imported bookmarks.
@@ -1842,7 +1839,7 @@ impl Browser {
                 cap,
                 source_name: source_name.clone(),
                 quick_links_added: added_links,
-                search_engines_found,
+                search_engines_found: search_engines_added,
                 errors: payload.errors,
             });
             self.storage.send(Job::ImportBatchV3 {
@@ -1854,7 +1851,7 @@ impl Browser {
                 history: payload.history,
                 duplicate_policy: payload.duplicate_policy,
                 quick_links_count: added_links,
-                search_engines_count: search_engines_found,
+                search_engines_count: search_engines_added,
             });
             return;
         }

@@ -286,11 +286,7 @@
   }
 
   function suggestionText(item) {
-    if (item.kind === "search") {
-      var key = "overlay.engines." + item.engine;
-      var name = MB.t(key);
-      return [item.title, name === key ? MB.t("overlay.searchWeb") : MB.t("overlay.searchWith", { engine: name })];
-    }
+    if (item.kind === "search") return [item.title, MB.t("overlay.searchWith", { engine: item.engine })];
     if (item.kind === "url") return [item.title, MB.t("overlay.openAddress")];
     return item.title ? [item.title, displayUrl(item.url)] : [item.url, ""];
   }

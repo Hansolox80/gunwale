@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gunwale::adblock::{self, ContentFilter, ResourceType, RuleEngine};
-use gunwale::config::{Config, Session, read_config};
+use gunwale::config::{Config, KeywordEngine, Search, Session, read_config};
 use gunwale::ipc::{self, Capability};
 use gunwale::vault::{PasswordEntry, Vault};
 use gunwale::{
@@ -87,11 +87,15 @@ fn many(seed: u64, times: usize, mut check: impl FnMut(&mut Random)) {
 fn addresses() {
     many(1, 6_000, |r| {
         let (a, b) = (r.text(9), r.text(9));
+        let keyword = a.split_whitespace().next().unwrap_or_default().to_lowercase();
+        let search = Search {
+            engine: navigation::SearchEngine::Custom,
+            custom_url: b.clone(),
+            engines: vec![KeywordEngine { keyword, url: b.clone(), ..Default::default() }],
+        };
         for text in [a.as_str(), b.as_str()] {
-            if let Some(navigation::OmniboxTarget::Url(url)) =
-                navigation::resolve_input(text, navigation::SearchEngine::default(), &b)
-            {
-                assert!(navigation::resolve_input(&url, navigation::SearchEngine::default(), "").is_some(), "{url:?}");
+            if let Some(navigation::OmniboxTarget::Url(url)) = navigation::resolve_input(text, &search) {
+                assert!(navigation::resolve_input(&url, &search).is_some(), "{url:?}");
             }
             let bare = navigation::without_credentials(text);
             assert_eq!(navigation::without_credentials(&bare), bare, "{text:?}");
@@ -110,7 +114,7 @@ fn addresses() {
             navigation::webkit_refuses(text);
             navigation::security_of(text);
             navigation::is_valid_custom_template(text);
-            navigation::search_url(navigation::SearchEngine::default(), &b, text);
+            navigation::search_url(&search, text);
             navigation::whole_address(text, &a);
             navigation::is_local_host(text);
             protocol::page_of(text);

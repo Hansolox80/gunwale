@@ -1,7 +1,6 @@
 //! The top bar state snapshot (`window.mb.update(...)`), pushed at most once
 //! per event-loop iteration.
 
-use std::borrow::Cow;
 
 use serde::Serialize;
 
@@ -49,7 +48,7 @@ struct NewTabInfo<'a> {
 
 #[derive(Serialize)]
 struct EngineInfo<'a> {
-    name: Cow<'a, str>,
+    name: &'a str,
     engine: SearchEngine,
     /// The template of a custom one.
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -167,24 +166,18 @@ impl Browser {
         let search = &self.config.search;
         let custom = search.engine == SearchEngine::Custom;
         let built_in = SearchEngine::BUILT_IN.iter().map(|&(engine, name)| EngineInfo {
-            name: Cow::Borrowed(name),
+            name,
             engine,
             url: "",
             on: search.engine == engine,
         });
         let saved = search.engines.iter().map(|e| EngineInfo {
-            name: Cow::Borrowed(&e.name),
+            name: &e.name,
             engine: SearchEngine::Custom,
             url: &e.url,
             on: custom && e.url == search.custom_url,
         });
-        let mut engines: Vec<_> = built_in.chain(saved).collect();
-        // One that has only an address goes by the name of its site.
-        if custom && !engines.iter().any(|e| e.on) {
-            let name = navigation::host_of(&search.custom_url).unwrap_or_default();
-            engines.push(EngineInfo { name: Cow::Owned(name), engine: search.engine, url: &search.custom_url, on: true });
-        }
-        engines
+        built_in.chain(saved).collect()
     }
 
     /// Push the top bar state if anything changed since the last push.

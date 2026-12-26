@@ -462,11 +462,19 @@ impl Browser {
                 suggestion_row(&page)
             });
         }
-        if let Some(target) = navigation::resolve_input(text, search.engine, &search.custom_url) {
-            let kind = if matches!(target, OmniboxTarget::Search(_)) { "search" } else { "url" };
+        if let Some(target) = navigation::resolve_input(text, search) {
+            let is_search = matches!(target, OmniboxTarget::Search(_));
             let url = target.into_url();
             if !list.iter().any(|v| v["url"] == url) {
-                list.push(json!({ "kind": kind, "title": text.trim(), "url": url, "engine": search.engine }));
+                let (engine, words) = match search.by_keyword(text) {
+                    Some((engine, words)) => (engine.name.as_str().into(), words),
+                    None => (search.engine_name(), text),
+                };
+                list.push(if is_search {
+                    json!({ "kind": "search", "title": words.trim(), "url": url, "engine": engine })
+                } else {
+                    json!({ "kind": "url", "title": text.trim(), "url": url })
+                });
             }
         }
         for s in items {

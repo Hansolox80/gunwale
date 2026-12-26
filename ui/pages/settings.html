@@ -64,6 +64,10 @@
           <svg class="icon" viewBox="0 0 16 16"><path d="M1.8 12.5h12.4M3 12.5V5.8c0-.9.6-1.5 1.5-1.5h3c.9 0 1.5.6 1.5 1.5v6.7M9 6.8h2.5c.9 0 1.5.6 1.5 1.5v4.2"/></svg>
           <span data-i18n="settings.nav.tabs"></span>
         </a>
+        <a href="#engines">
+          <svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+          <span data-i18n="settings.nav.search"></span>
+        </a>
         <a href="#startup">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v5"/><path d="M4.8 4.4a5.2 5.2 0 1 0 6.4 0"/></svg>
           <span data-i18n="settings.nav.startup"></span>
@@ -446,7 +450,55 @@
         </div>
       </template></section>
 
-      <!-- 5. On startup -->
+      <!-- 5. Search & shortcuts -->
+      <section class="section" id="engines" hidden><template>
+        <header><h2 data-i18n="settings.nav.search"></h2></header>
+
+        <div class="group" data-title="settings.engines.main">
+          <div class="card">
+            <div class="setting" data-label="settings.privacy.searchEngine" data-hint="settings.privacy.searchEngineHint" data-search="settings.words.engines">
+              <select class="field" id="engine">
+                <option value="duckDuckGo" data-i18n="settings.privacy.engines.duckDuckGo"></option>
+                <option value="google" data-i18n="settings.privacy.engines.google"></option>
+                <option value="brave" data-i18n="settings.privacy.engines.brave"></option>
+                <option value="startpage" data-i18n="settings.privacy.engines.startpage"></option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.engines.own" data-note="settings.engines.ownHint" data-search="settings.words.ownEngines">
+          <div class="card" id="engine-list"></div>
+          <div class="card form" id="engine-editor" hidden>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="engine-name" data-i18n="settings.engines.name"></label>
+                <input class="field" id="engine-name" type="text" maxlength="40" spellcheck="false" autocomplete="off">
+              </div>
+              <div class="field-group">
+                <label for="engine-keyword" data-i18n="settings.engines.keyword"></label>
+                <input class="field" id="engine-keyword" type="text" maxlength="24" spellcheck="false" autocomplete="off">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="engine-url" data-i18n="settings.engines.url"></label>
+              <input class="field" id="engine-url" type="text" spellcheck="false" autocomplete="off" placeholder="https://">
+              <div class="hint" id="engine-hint"></div>
+            </div>
+            <div class="form-actions">
+              <button class="btn ghost" id="engine-cancel" type="button" data-i18n="settings.scripts.cancel"></button>
+              <button class="btn primary" id="engine-save" type="button" data-i18n="newtab.save"></button>
+            </div>
+          </div>
+          <div class="btn-row"><button class="btn" id="engine-add" type="button" data-i18n="settings.engines.add"></button></div>
+        </div>
+
+        <div class="group" id="engines-ready" data-title="settings.engines.ready" data-note="settings.engines.readyHint" data-search="settings.words.ownEngines">
+          <div class="btn-row" id="engine-ready-list"></div>
+        </div>
+      </template></section>
+
+      <!-- 6. On startup -->
       <section class="section" id="startup" hidden><template>
         <header><h2 data-i18n="settings.nav.startup"></h2></header>
 
@@ -476,7 +528,7 @@
         </div>
       </template></section>
 
-      <!-- 6. Performance & memory -->
+      <!-- 7. Performance & memory -->
       <section class="section" id="performance" hidden><template>
         <header><h2 data-i18n="settings.nav.performance"></h2></header>
 
@@ -528,27 +580,9 @@
         </div>
       </template></section>
 
-      <!-- 7. Search & privacy -->
+      <!-- 8. Privacy & security -->
       <section class="section" id="privacy" hidden><template>
         <header><h2 data-i18n="settings.nav.privacy"></h2></header>
-
-        <div class="group" data-title="settings.privacy.search">
-          <div class="card">
-            <div class="setting" data-label="settings.privacy.searchEngine" data-hint="settings.privacy.searchEngineHint">
-              <select class="field" id="engine">
-                <option value="duckDuckGo" data-i18n="settings.privacy.engines.duckDuckGo"></option>
-                <option value="google" data-i18n="settings.privacy.engines.google"></option>
-                <option value="brave" data-i18n="settings.privacy.engines.brave"></option>
-                <option value="startpage" data-i18n="settings.privacy.engines.startpage"></option>
-                <option value="custom" data-i18n="settings.privacy.engines.custom"></option>
-              </select>
-            </div>
-            <div class="setting stack" id="custom-engine" data-label="settings.privacy.customUrl" hidden>
-              <div class="hint" id="custom-hint"></div>
-              <input class="field" id="custom-url" type="text" spellcheck="false" placeholder="https://">
-            </div>
-          </div>
-        </div>
 
         <div class="group" data-title="settings.privacy.profile" data-note="settings.privacy.profileHint">
           <div class="card" role="radiogroup">
@@ -658,7 +692,7 @@
         </div>
       </template></section>
 
-      <!-- 8. Autofill & vault (forms and lists are built per tab in settings.js) -->
+      <!-- 9. Autofill & vault (forms and lists are built per tab in settings.js) -->
       <section class="section" id="autofill" hidden><template>
         <header class="with-action">
           <div>
@@ -713,7 +747,7 @@
         </div>
       </template></section>
 
-      <!-- 9. Downloads -->
+      <!-- 10. Downloads -->
       <section class="section" id="downloads" hidden><template>
         <header><h2 data-i18n="settings.nav.downloads"></h2></header>
 
@@ -753,7 +787,7 @@
         </div>
       </template></section>
 
-      <!-- 10. Site scripts & styles -->
+      <!-- 11. Site scripts & styles -->
       <section class="section" id="userscripts" hidden><template>
         <header class="with-action">
           <div>
@@ -794,7 +828,7 @@
         <p class="footnote" data-i18n="settings.scripts.securityNotice"></p>
       </template></section>
 
-      <!-- 11. Import & export -->
+      <!-- 12. Import & export -->
       <section class="section" id="migration" hidden><template>
         <header>
           <h2 data-i18n="settings.nav.migration"></h2>
@@ -914,7 +948,7 @@
         </div>
       </template></section>
 
-      <!-- 12. About -->
+      <!-- 13. About -->
       <section class="section" id="about" hidden><template>
         <header><h2 data-i18n="settings.nav.about"></h2></header>
 

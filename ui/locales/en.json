@@ -168,7 +168,7 @@
       "appearance": "Appearance",
       "layout": "Layout & toolbar",
       "performance": "Performance & memory",
-      "privacy": "Search & privacy",
+      "privacy": "Privacy & security",
       "startup": "On startup",
       "autofill": "Autofill & vault",
       "downloads": "Downloads",
@@ -176,7 +176,8 @@
       "scripts": "Site scripts & styles",
       "about": "About",
       "newTab": "New Tab page",
-      "tabs": "Tabs & browsing"
+      "tabs": "Tabs & browsing",
+      "search": "Search & shortcuts"
     },
     "search": {
       "placeholder": "Search settings",
@@ -463,19 +464,14 @@
     },
     "privacy": {
       "privateNotice": "Not available in private windows. Open a normal window to do this.",
-      "search": "Search engine",
       "searchEngine": "Search with",
       "searchEngineHint": "Used when what you type isn't a web address.",
       "engines": {
         "duckDuckGo": "DuckDuckGo",
         "google": "Google",
         "brave": "Brave Search",
-        "startpage": "Startpage",
-        "custom": "Custom…"
+        "startpage": "Startpage"
       },
-      "customUrl": "Custom search address",
-      "customUrlHint": "Put %s where your search words go, for example https://example.com/search?q=%s",
-      "customUrlInvalid": "Enter a web address that starts with https://",
       "adBlocker": "Ad and tracker blocker",
       "blockedCount": "{count} blocked this session",
       "data": "Browsing data",
@@ -642,7 +638,7 @@
       "progressSaving": "Saving…",
       "summaryTitle": "Import finished",
       "foldersAdded": "Folders added",
-      "searchEnginesFound": "Search engines found",
+      "searchEnginesFound": "Search engines added",
       "duplicatesSkipped": "Duplicates skipped",
       "undoLast": "Undo import",
       "undoConfirm": "Click again to undo",
@@ -887,7 +883,9 @@
       "clock": "widget time hour",
       "summary": "widget statistics ads ram",
       "quickLinks": "speed dial shortcuts top sites favorites grid columns",
-      "notes": "widget notepad scratchpad"
+      "notes": "widget notepad scratchpad",
+      "engines": "google bing ecosia default search bang omnibox",
+      "ownEngines": "keyword shortcut youtube github wikipedia custom %s"
     },
     "tabs": {
       "sleeping": "Sleeping tabs",
@@ -900,6 +898,22 @@
       "confirmHint": "Closing the window again answers yes.",
       "wheel": "Change tabs with the mouse wheel",
       "wheelHint": "With the pointer over the tabs. When off, the wheel scrolls a long tab strip."
+    },
+    "engines": {
+      "main": "Search engine",
+      "own": "Your search engines",
+      "ownHint": "With a keyword, they answer right from the address bar: type “yt rust”, for example.",
+      "add": "Add search engine",
+      "ready": "Well-known ones",
+      "readyHint": "Click one to add it.",
+      "name": "Name",
+      "keyword": "Keyword (optional)",
+      "url": "Search address",
+      "urlHint": "Put %s where your search words go, for example https://example.com/search?q=%s",
+      "urlInvalid": "Enter a web address with %s where your search words go.",
+      "keywordTaken": "{name} already uses this keyword.",
+      "keywordSpaces": "A keyword is one word, without spaces.",
+      "empty": "None yet."
     }
   },
   "about": {
@@ -937,7 +951,6 @@
   },
   "overlay": {
     "searchWith": "Search with {engine}",
-    "searchWeb": "Search the web",
     "openAddress": "Open address",
     "findPlaceholder": "Find in page",
     "findCount": "{current} of {total}",
@@ -1005,12 +1018,6 @@
     "downloadsSeeAll": "See all downloads",
     "downloadsNoMatch": "No matching downloads",
     "clearSearch": "Clear search",
-    "engines": {
-      "duckDuckGo": "DuckDuckGo",
-      "google": "Google",
-      "brave": "Brave Search",
-      "startpage": "Startpage"
-    },
     "colors": {
       "blue": "Blue",
       "purple": "Purple",

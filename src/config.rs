@@ -5,6 +5,7 @@
 //! never leaves a corrupted file behind. Unknown or missing fields fall back to
 //! safe defaults, so older and newer config files load without errors.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -1047,20 +1048,39 @@ impl Default for Performance {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Search {
     pub engine: SearchEngine,
     /// Template for `SearchEngine::Custom`, e.g. `https://example.com/?q=%s`.
     pub custom_url: String,
-    /// Other places to search: the keyword and a space come before the words.
+    /// The person's own engines. With a keyword they answer from the address bar: `yt rust`.
     pub engines: Vec<KeywordEngine>,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        let engine = |name: &str, keyword: &str, url: &str| KeywordEngine {
+            name: name.into(),
+            keyword: keyword.into(),
+            url: url.into(),
+        };
+        Self {
+            engine: SearchEngine::default(),
+            custom_url: String::new(),
+            engines: vec![
+                engine("YouTube", "yt", "https://www.youtube.com/results?search_query=%s"),
+                engine("GitHub", "gh", "https://github.com/search?q=%s"),
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct KeywordEngine {
     pub name: String,
+    /// Empty: the engine can only be the one that answers everything.
     pub keyword: String,
     /// `%s` stands for the words.
     pub url: String,
@@ -1071,6 +1091,10 @@ impl Search {
         self.custom_url = self.custom_url.trim().to_string();
         if self.engine == SearchEngine::Custom && !navigation::is_valid_custom_template(&self.custom_url) {
             self.engine = SearchEngine::default();
+        }
+        // Older versions kept only the address of the one in use.
+        if self.engine == SearchEngine::Custom && !self.engines.iter().any(|e| e.url.trim() == self.custom_url) {
+            self.engines.insert(0, KeywordEngine { url: self.custom_url.clone(), ..Default::default() });
         }
         for engine in &mut self.engines {
             engine.url = engine.url.trim().to_string();
@@ -1083,11 +1107,48 @@ impl Search {
         let mut keywords = std::collections::HashSet::new();
         self.engines.retain(|e| {
             navigation::is_valid_custom_template(&e.url)
-                && !e.keyword.is_empty()
                 && !e.keyword.contains(char::is_whitespace)
-                && keywords.insert(e.keyword.clone())
+                && (e.keyword.is_empty() || keywords.insert(e.keyword.clone()))
         });
         self.engines.truncate(MAX_KEYWORD_ENGINES);
+    }
+
+    /// The name of the engine in use.
+    pub fn engine_name(&self) -> Cow<'_, str> {
+        if let Some((_, name)) = SearchEngine::BUILT_IN.iter().find(|(engine, _)| *engine == self.engine) {
+            return Cow::Borrowed(name);
+        }
+        match self.engines.iter().find(|e| e.url == self.custom_url) {
+            Some(engine) => Cow::Borrowed(&engine.name),
+            None => Cow::Owned(navigation::host_of(&self.custom_url).unwrap_or_default()),
+        }
+    }
+
+    /// The engine whose keyword comes first in `text`, and the words for it: `yt rust`.
+    pub fn by_keyword<'a>(&self, text: &'a str) -> Option<(&KeywordEngine, &'a str)> {
+        let (first, words) = text.trim_start().split_once(char::is_whitespace)?;
+        let (first, words) = (first.to_lowercase(), words.trim_start());
+        let engine = self.engines.iter().find(|e| e.keyword == first)?;
+        (!words.is_empty()).then_some((engine, words))
+    }
+
+    /// The engines of another browser: the ones with a keyword, and the one it uses for everything.
+    /// Returns how many are new here.
+    pub fn take_over<'a>(&mut self, found: impl IntoIterator<Item = (&'a KeywordEngine, bool)>) -> usize {
+        let before = (self.engine, self.custom_url.clone(), self.engines.len());
+        for (engine, is_default) in found {
+            let built_in = SearchEngine::BUILT_IN.iter().find(|(e, _)| e.template() == engine.url).map(|&(e, _)| e);
+            if is_default {
+                self.engine = built_in.unwrap_or(SearchEngine::Custom);
+                self.custom_url = if built_in.is_some() { String::new() } else { engine.url.clone() };
+            }
+            if built_in.is_none() && !self.engines.iter().any(|e| e.url == engine.url) {
+                self.engines.push(engine.clone());
+            }
+        }
+        self.sanitize();
+        let added = self.engines.len().saturating_sub(before.2);
+        added.max(usize::from((self.engine, &self.custom_url) != (before.0, &before.1)))
     }
 }
 
@@ -1969,7 +2030,37 @@ mod tests {
         };
         search.sanitize();
         let kept: Vec<_> = search.engines.iter().map(|e| (&*e.name, &*e.keyword)).collect();
-        assert_eq!(kept, [("YouTube", "yt"), ("github.com", "gh"), ("Words at the end", "end")]);
+        assert_eq!(kept, [("YouTube", "yt"), ("github.com", "gh"), ("Words at the end", "end"), ("No keyword", "")]);
+    }
+
+    #[test]
+    fn the_address_of_an_older_version_becomes_one_of_the_engines() {
+        let old = serde_json::json!({ "search": { "engine": "custom", "customUrl": "https://kagi.com/search?q=%s" } });
+        let search = read_config(old).search;
+        assert_eq!((search.engine, &*search.engine_name()), (SearchEngine::Custom, "kagi.com"));
+        let names: Vec<_> = search.engines.iter().map(|e| &*e.name).collect();
+        assert_eq!(names, ["kagi.com", "YouTube", "GitHub"]);
+        // A person who deleted them all has none.
+        assert!(read_config(serde_json::json!({ "search": { "engines": [] } })).search.engines.is_empty());
+    }
+
+    #[test]
+    fn engines_of_another_browser_are_taken_over_once() {
+        let engine = |name: &str, keyword: &str, url: &str| KeywordEngine {
+            name: name.into(),
+            keyword: keyword.into(),
+            url: url.into(),
+        };
+        let kagi = engine("Kagi", "kagi", "https://kagi.com/search?q=%s");
+        let google = engine("Google", "google.com", "https://www.google.com/search?q=%s");
+        let tube = engine("Tube", "yt", "https://www.youtube.com/results?search_query=%s");
+        let mut search = Search::default();
+        assert_eq!(search.take_over([(&kagi, true), (&google, false), (&tube, false)]), 1);
+        assert_eq!((search.engine, &*search.engine_name(), search.engines.len()), (SearchEngine::Custom, "Kagi", 3));
+        assert_eq!(search.take_over([(&kagi, true), (&google, false)]), 0);
+        // One that this browser has already is only chosen.
+        assert_eq!(search.take_over([(&google, true)]), 1);
+        assert_eq!((search.engine, search.engines.len()), (SearchEngine::Google, 3));
     }
 
     /// Going back to an older version, or a file changed by hand.

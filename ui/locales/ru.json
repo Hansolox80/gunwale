@@ -168,7 +168,7 @@
       "appearance": "Внешний вид",
       "layout": "Расположение и панели",
       "performance": "Скорость и память",
-      "privacy": "Поиск и приватность",
+      "privacy": "Приватность и безопасность",
       "startup": "При запуске",
       "autofill": "Автозаполнение и сейф",
       "downloads": "Загрузки",
@@ -176,7 +176,8 @@
       "scripts": "Скрипты и стили сайтов",
       "about": "О браузере",
       "newTab": "Новая вкладка",
-      "tabs": "Вкладки и навигация"
+      "tabs": "Вкладки и навигация",
+      "search": "Поиск и сочетания клавиш"
     },
     "search": {
       "placeholder": "Поиск настроек",
@@ -463,19 +464,14 @@
     },
     "privacy": {
       "privateNotice": "Недоступно в приватных окнах. Откройте для этого обычное окно.",
-      "search": "Поисковая система",
       "searchEngine": "Искать в",
       "searchEngineHint": "Используется, когда вы вводите не веб-адрес.",
       "engines": {
         "duckDuckGo": "DuckDuckGo",
         "google": "Google",
         "brave": "Brave Search",
-        "startpage": "Startpage",
-        "custom": "Другая…"
+        "startpage": "Startpage"
       },
-      "customUrl": "Адрес своей поисковой системы",
-      "customUrlHint": "Поставьте %s на место поискового запроса, например https://example.com/search?q=%s",
-      "customUrlInvalid": "Введите веб-адрес, который начинается с https://",
       "adBlocker": "Блокировщик рекламы и трекеров",
       "blockedCount": "Заблокировано за этот сеанс: {count}",
       "data": "Данные браузера",
@@ -642,7 +638,7 @@
       "progressSaving": "Сохранение…",
       "summaryTitle": "Импорт завершён",
       "foldersAdded": "Добавлено папок",
-      "searchEnginesFound": "Найдено поисковых систем",
+      "searchEnginesFound": "Добавлено поисковых систем",
       "duplicatesSkipped": "Пропущено повторов",
       "undoLast": "Отменить импорт",
       "undoConfirm": "Нажмите ещё раз, чтобы отменить",
@@ -887,7 +883,9 @@
       "clock": "виджет время",
       "summary": "виджет статистика реклама озу",
       "quickLinks": "speed dial экспресс-панель избранные сайты сетка столбцы",
-      "notes": "виджет блокнот черновик"
+      "notes": "виджет блокнот черновик",
+      "engines": "google яндекс yandex bing поисковик по умолчанию",
+      "ownEngines": "ключевое слово ярлык youtube github wikipedia своя %s"
     },
     "tabs": {
       "sleeping": "Спящие вкладки",
@@ -900,6 +898,22 @@
       "confirmHint": "Повторное закрытие окна считается согласием.",
       "wheel": "Переключать вкладки колесом мыши",
       "wheelHint": "Когда указатель над вкладками. Если выключено, колесо прокручивает длинную панель вкладок."
+    },
+    "engines": {
+      "main": "Поисковая система",
+      "own": "Ваши поисковые системы",
+      "ownHint": "По ключевому слову они отвечают прямо из адресной строки: введите, например, «yt rust».",
+      "add": "Добавить систему",
+      "ready": "Готовые варианты",
+      "readyHint": "Нажмите, чтобы добавить.",
+      "name": "Название",
+      "keyword": "Ключевое слово (необязательно)",
+      "url": "Адрес поиска",
+      "urlHint": "Поставьте %s на место поискового запроса, например https://example.com/search?q=%s",
+      "urlInvalid": "Введите веб-адрес, в котором %s стоит на месте запроса.",
+      "keywordTaken": "Это слово уже занято: {name}.",
+      "keywordSpaces": "Ключевое слово пишется одним словом, без пробелов.",
+      "empty": "Пока ни одной."
     }
   },
   "about": {
@@ -937,7 +951,6 @@
   },
   "overlay": {
     "searchWith": "Искать в {engine}",
-    "searchWeb": "Искать в интернете",
     "openAddress": "Открыть адрес",
     "findPlaceholder": "Найти на странице",
     "findCount": "{current} из {total}",
@@ -1005,12 +1018,6 @@
     "downloadsSeeAll": "Показать все загрузки",
     "downloadsNoMatch": "Подходящих загрузок нет",
     "clearSearch": "Очистить поиск",
-    "engines": {
-      "duckDuckGo": "DuckDuckGo",
-      "google": "Google",
-      "brave": "Brave Search",
-      "startpage": "Startpage"
-    },
     "colors": {
       "blue": "Синий",
       "purple": "Фиолетовый",

@@ -168,7 +168,7 @@
       "appearance": "Apparence",
       "layout": "Disposition et barres",
       "performance": "Performances et mémoire",
-      "privacy": "Recherche et confidentialité",
+      "privacy": "Confidentialité et sécurité",
       "startup": "Au démarrage",
       "autofill": "Saisie automatique et coffre",
       "downloads": "Téléchargements",
@@ -176,7 +176,8 @@
       "scripts": "Scripts et styles de sites",
       "about": "À propos",
       "newTab": "Page Nouvel onglet",
-      "tabs": "Onglets et navigation"
+      "tabs": "Onglets et navigation",
+      "search": "Recherche et raccourcis"
     },
     "search": {
       "placeholder": "Rechercher un paramètre",
@@ -463,19 +464,14 @@
     },
     "privacy": {
       "privateNotice": "Indisponible dans les fenêtres privées. Ouvrez une fenêtre normale pour le faire.",
-      "search": "Moteur de recherche",
       "searchEngine": "Rechercher avec",
       "searchEngineHint": "Utilisé quand ce que vous saisissez n’est pas une adresse Web.",
       "engines": {
         "duckDuckGo": "DuckDuckGo",
         "google": "Google",
         "brave": "Brave Search",
-        "startpage": "Startpage",
-        "custom": "Personnalisé…"
+        "startpage": "Startpage"
       },
-      "customUrl": "Adresse de recherche personnalisée",
-      "customUrlHint": "Mettez %s à la place des mots recherchés, par exemple https://exemple.com/search?q=%s",
-      "customUrlInvalid": "Saisissez une adresse Web qui commence par https://",
       "adBlocker": "Bloqueur de publicités et de traqueurs",
       "blockedCount": "Bloqués pendant cette session : {count}",
       "data": "Données de navigation",
@@ -642,7 +638,7 @@
       "progressSaving": "Enregistrement…",
       "summaryTitle": "Importation terminée",
       "foldersAdded": "Dossiers ajoutés",
-      "searchEnginesFound": "Moteurs de recherche trouvés",
+      "searchEnginesFound": "Moteurs de recherche ajoutés",
       "duplicatesSkipped": "Doublons ignorés",
       "undoLast": "Annuler l’importation",
       "undoConfirm": "Cliquez encore pour annuler",
@@ -887,7 +883,9 @@
       "clock": "widget heure",
       "summary": "widget statistiques publicités ram",
       "quickLinks": "speed dial sites favoris grille colonnes",
-      "notes": "widget bloc-notes brouillon"
+      "notes": "widget bloc-notes brouillon",
+      "engines": "google bing ecosia qwant recherche par défaut omnibox",
+      "ownEngines": "mot-clé raccourci youtube github wikipedia personnalisé %s"
     },
     "tabs": {
       "sleeping": "Onglets en veille",
@@ -900,6 +898,22 @@
       "confirmHint": "Fermer la fenêtre une seconde fois vaut un oui.",
       "wheel": "Changer d’onglet avec la molette",
       "wheelHint": "Avec le pointeur sur les onglets. Sinon, la molette fait défiler une longue barre d’onglets."
+    },
+    "engines": {
+      "main": "Moteur de recherche",
+      "own": "Vos moteurs de recherche",
+      "ownHint": "Avec un mot-clé, ils répondent directement depuis la barre d’adresse : saisissez « yt rust », par exemple.",
+      "add": "Ajouter un moteur",
+      "ready": "Moteurs connus",
+      "readyHint": "Cliquez sur l’un d’eux pour l’ajouter.",
+      "name": "Nom",
+      "keyword": "Mot-clé (facultatif)",
+      "url": "Adresse de recherche",
+      "urlHint": "Mettez %s à la place des mots recherchés, par exemple https://exemple.com/search?q=%s",
+      "urlInvalid": "Saisissez une adresse Web avec %s à la place des mots recherchés.",
+      "keywordTaken": "{name} utilise déjà ce mot-clé.",
+      "keywordSpaces": "Un mot-clé s’écrit en un seul mot, sans espace.",
+      "empty": "Aucun pour l’instant."
     }
   },
   "about": {
@@ -937,7 +951,6 @@
   },
   "overlay": {
     "searchWith": "Rechercher avec {engine}",
-    "searchWeb": "Rechercher sur le Web",
     "openAddress": "Ouvrir l’adresse",
     "findPlaceholder": "Rechercher dans la page",
     "findCount": "{current} sur {total}",
@@ -1005,12 +1018,6 @@
     "downloadsSeeAll": "Voir tous les téléchargements",
     "downloadsNoMatch": "Aucun téléchargement correspondant",
     "clearSearch": "Effacer la recherche",
-    "engines": {
-      "duckDuckGo": "DuckDuckGo",
-      "google": "Google",
-      "brave": "Brave Search",
-      "startpage": "Startpage"
-    },
     "colors": {
       "blue": "Bleu",
       "purple": "Violet",

@@ -38,7 +38,7 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
+    Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, QuickLink, Session, SessionGroup, SessionTab, Search, StartupBehavior, Theme,
     ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
@@ -2225,9 +2225,9 @@ impl Browser {
 
     fn navigate(&mut self, tab: Option<TabId>, input: &str) {
         let search = &self.config.search;
-        if let Some(target) = navigation::resolve_input(input, search.engine, &search.custom_url) {
+        if let Some(target) = navigation::resolve_input(input, search) {
             if matches!(target, OmniboxTarget::Search(_)) {
-                self.stats.record_search(search_engine_stats_name(search.engine));
+                self.stats.record_search(&search_stats_name(search, input));
             }
             let url = target.into_url();
             self.load_in_tab(tab, &url);
@@ -3379,9 +3379,7 @@ impl Browser {
                 _ => {}
             },
             IpcMessage::NewTab { url } => {
-                let target = url.as_deref().and_then(|u| {
-                    navigation::resolve_input(u, self.config.search.engine, &self.config.search.custom_url)
-                });
+                let target = url.as_deref().and_then(|u| navigation::resolve_input(u, &self.config.search));
                 let place = self.new_tab_place();
                 match target {
                     Some(target) => self.open_tab(&target.into_url(), place),
@@ -3389,7 +3387,7 @@ impl Browser {
                 };
             }
             IpcMessage::OpenLink { url, shift } => {
-                let target = navigation::resolve_input(&url, self.config.search.engine, &self.config.search.custom_url);
+                let target = navigation::resolve_input(&url, &self.config.search);
                 if let Some(target) = target {
                     let opener = self.tabs.active_id();
                     self.open_link(opener, &target.into_url(), self.new_tab_place(), Some(LinkClick { shift }));
@@ -4336,11 +4334,10 @@ impl Browser {
                     "shortcut": "Ctrl+C",
                 }));
             }
-            let engine_name = search_engine_display_name(self.config.search.engine, lang);
             let preview = truncate_selection_preview(sel, 28);
             let search_label = i18n::t(lang, "contextMenu.searchWith")
                 .replace("{text}", &preview)
-                .replace("{engine}", &engine_name);
+                .replace("{engine}", &self.config.search.engine_name());
             items.push(serde_json::json!({
                 "label": search_label,
                 "action": "searchSelection",
@@ -4718,9 +4715,8 @@ impl Browser {
             }
             "searchSelection" => {
                 if let Some(q) = value.map(|v| v.trim().to_string()).filter(|s| !s.is_empty()) {
-                    let search_url =
-                        navigation::search_url(self.config.search.engine, &self.config.search.custom_url, &q);
-                    self.stats.record_search(search_engine_stats_name(self.config.search.engine));
+                    let search_url = navigation::search_url(&self.config.search, &q);
+                    self.stats.record_search(&search_stats_name(&self.config.search, ""));
                     self.open_tab(&search_url, Placement::AfterActive);
                 }
             }
@@ -5367,25 +5363,18 @@ fn count_query_params(url_str: &str) -> u64 {
     url::Url::parse(url_str).map(|u| u.query_pairs().count() as u64).unwrap_or(0)
 }
 
-fn search_engine_stats_name(engine: SearchEngine) -> &'static str {
-    match engine {
-        SearchEngine::DuckDuckGo => "duckduckgo",
-        SearchEngine::Google => "google",
-        SearchEngine::Brave => "brave",
-        SearchEngine::Startpage => "startpage",
-        SearchEngine::Custom => "custom",
+/// The engine that answers `text`, as the statistics name it.
+fn search_stats_name(search: &Search, text: &str) -> String {
+    if let Some((engine, _)) = search.by_keyword(text) {
+        return engine.name.clone();
     }
-}
-
-fn search_engine_display_name(engine: SearchEngine, lang: &str) -> String {
-    let key = match engine {
-        SearchEngine::DuckDuckGo => "settings.privacy.engines.duckDuckGo",
-        SearchEngine::Google => "settings.privacy.engines.google",
-        SearchEngine::Brave => "settings.privacy.engines.brave",
-        SearchEngine::Startpage => "settings.privacy.engines.startpage",
-        SearchEngine::Custom => "settings.privacy.engines.custom",
-    };
-    i18n::t(lang, key).trim_end_matches('…').trim().to_string()
+    match search.engine {
+        SearchEngine::DuckDuckGo => "duckduckgo".into(),
+        SearchEngine::Google => "google".into(),
+        SearchEngine::Brave => "brave".into(),
+        SearchEngine::Startpage => "startpage".into(),
+        SearchEngine::Custom => search.engine_name().into_owned(),
+    }
 }
 
 fn group_color_hex(color: TabGroupColor) -> &'static str {

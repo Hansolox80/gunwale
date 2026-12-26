@@ -1229,7 +1229,171 @@
   };
 
   // ------------------------------------------------------------------
-  // 5. On startup
+  // 5. Search & shortcuts
+  // ------------------------------------------------------------------
+
+  // One click adds them: name, keyword, address. `{lang}`: the language of the interface.
+  var READY_ENGINES = [
+    ["YouTube", "yt", "https://www.youtube.com/results?search_query=%s"],
+    ["GitHub", "gh", "https://github.com/search?q=%s"],
+    ["Wikipedia", "w", "https://{lang}.wikipedia.org/w/index.php?search=%s"],
+    ["Google", "g", "https://www.google.com/search?q=%s"],
+    ["Google Maps", "maps", "https://www.google.com/maps/search/%s"],
+    ["Reddit", "r", "https://www.reddit.com/search/?q=%s"],
+    ["Stack Overflow", "so", "https://stackoverflow.com/search?q=%s"],
+    ["MDN", "mdn", "https://developer.mozilla.org/search?q=%s"],
+  ];
+
+  SECTIONS.engines = function () {
+    var select = $("engine");
+    var editor = $("engine-editor");
+    var nameInput = $("engine-name");
+    var keywordInput = $("engine-keyword");
+    var urlInput = $("engine-url");
+    var editing = null; // the engine being edited; null for a new one
+
+    function answersAll(engine) {
+      return config.search.engine === "custom" && config.search.customUrl === engine.url;
+    }
+
+    function keep() {
+      render();
+      save();
+    }
+
+    select.addEventListener("change", function () {
+      if (!config) return;
+      var own = config.search.engines[select.value];
+      config.search.engine = own ? "custom" : select.value;
+      if (own) config.search.customUrl = own.url;
+      save();
+    });
+
+    function say(problem) {
+      $("engine-hint").classList.toggle("error", !!problem);
+      setText($("engine-hint"), problem || MB.t("settings.engines.urlHint"));
+    }
+
+    function openEditor(engine) {
+      editing = engine;
+      nameInput.value = engine ? engine.name : "";
+      keywordInput.value = engine ? engine.keyword : "";
+      urlInput.value = engine ? engine.url : "";
+      [keywordInput, urlInput].forEach(function (input) { setInvalid(input, false); });
+      say("");
+      editor.hidden = false;
+      nameInput.focus();
+    }
+
+    function closeEditor() {
+      editing = null;
+      editor.hidden = true;
+    }
+
+    // Marks the field, says what is wrong and stops the save.
+    function refuse(input, text) {
+      setInvalid(input, true);
+      say(text);
+      input.focus();
+    }
+
+    function saveEngine() {
+      if (!config) return;
+      var url = urlInput.value.trim();
+      if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+      var keyword = keywordInput.value.trim().toLowerCase();
+      var holder = keyword && config.search.engines.filter(function (e) { return e !== editing && e.keyword === keyword; })[0];
+      [keywordInput, urlInput].forEach(function (input) { setInvalid(input, false); });
+      if (/\s/.test(keyword)) return refuse(keywordInput, MB.t("settings.engines.keywordSpaces"));
+      if (holder) return refuse(keywordInput, MB.t("settings.engines.keywordTaken", { name: holder.name }));
+      if (!/^https?:\/\/[^\s/?#%]+[/?#]\S*%s/i.test(url)) return refuse(urlInput, MB.t("settings.engines.urlInvalid"));
+
+      var engine = { name: nameInput.value.trim() || MB.hostOf(url), keyword: keyword, url: url };
+      var at = config.search.engines.indexOf(editing);
+      if (at === -1) {
+        config.search.engines.push(engine);
+      } else {
+        if (answersAll(editing)) config.search.customUrl = url;
+        config.search.engines[at] = engine;
+      }
+      closeEditor();
+      keep();
+    }
+
+    function removeEngine(engine) {
+      confirmAction({
+        title: MB.t("modal.deleteItemTitle", { name: engine.name }),
+        confirmLabel: MB.t("modal.delete"),
+        onConfirm: function () {
+          if (answersAll(engine)) config.search.engine = "duckDuckGo";
+          config.search.engines = config.search.engines.filter(function (e) { return e.url !== engine.url || e.keyword !== engine.keyword; });
+          closeEditor();
+          keep();
+        },
+      });
+    }
+
+    function buildRow(engine) {
+      var row = el("div", "setting");
+      var text = el("div", "text");
+      var name = el("div", "label", engine.name);
+      if (engine.keyword) name.appendChild(el("kbd", "keyword", engine.keyword));
+      text.appendChild(name);
+      text.appendChild(el("div", "hint code", engine.url));
+      var tools = el("div", "row-tools");
+      tools.appendChild(iconButton("edit", "settings.scripts.edit", function () { openEditor(engine); }));
+      tools.appendChild(iconButton("remove", "settings.scripts.delete", function () { removeEngine(engine); }));
+      row.appendChild(text);
+      row.appendChild(tools);
+      return row;
+    }
+
+    function render() {
+      var engines = config.search.engines;
+      select.querySelectorAll(".own").forEach(function (option) { option.remove(); });
+      engines.forEach(function (engine, i) {
+        var option = el("option", "own", engine.name);
+        option.value = String(i);
+        select.appendChild(option);
+      });
+      var own = engines.findIndex(answersAll);
+      select.value = own === -1 ? config.search.engine : String(own);
+
+      var list = $("engine-list");
+      list.replaceChildren.apply(list, engines.map(buildRow));
+      if (!engines.length) list.appendChild(el("p", "empty", MB.t("settings.engines.empty")));
+
+      var ready = $("engine-ready-list");
+      ready.textContent = "";
+      READY_ENGINES.forEach(function (r) {
+        var engine = { name: r[0], keyword: r[1], url: r[2].replace("{lang}", MB.meta.language.split("-")[0]) };
+        if (engines.some(function (e) { return e.url === engine.url; })) return;
+        // The person may use its keyword for something else.
+        if (engines.some(function (e) { return e.keyword === engine.keyword; })) engine.keyword = "";
+        ready.appendChild(button("btn", engine.name, function () {
+          config.search.engines.push(engine);
+          keep();
+        }));
+      });
+      $("engines-ready").hidden = !ready.children.length;
+    }
+
+    onClick("engine-add", function () { openEditor(null); });
+    onClick("engine-cancel", closeEditor);
+    onClick("engine-save", saveEngine);
+    [nameInput, keywordInput, urlInput].forEach(function (input) {
+      onEnter(input, saveEngine);
+      input.addEventListener("input", function () {
+        setInvalid(input, false);
+        say("");
+      });
+    });
+
+    return { render: render };
+  };
+
+  // ------------------------------------------------------------------
+  // 6. On startup
   // ------------------------------------------------------------------
 
   function normalizeStartupUrl(raw) {
@@ -1325,7 +1489,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 6. Performance & memory
+  // 7. Performance & memory
   // ------------------------------------------------------------------
 
   var ENERGY_MODES = {
@@ -1392,7 +1556,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 7. Search & privacy
+  // 8. Privacy & security
   // ------------------------------------------------------------------
 
   // [Standard, Strict] value of every protection the level controls.
@@ -1435,54 +1599,9 @@
   };
 
   SECTIONS.privacy = function () {
-    var engine = $("engine");
-    var customUrl = $("custom-url");
     var rules = $("adblock-custom-rules");
-    var urlError = false;
     var clearError = false;
     var listStatus = ""; // "" | updating | updated | upToDate | updateError
-
-    // Search engine
-    function isSearchTemplate(url) {
-      return /^https?:\/\/[^\s/?#]+\.[^\s]+$/i.test(url);
-    }
-
-    function renderUrlHint() {
-      setInvalid(customUrl, urlError);
-      $("custom-hint").classList.toggle("error", urlError);
-      setText($("custom-hint"), MB.t(urlError ? "settings.privacy.customUrlInvalid" : "settings.privacy.customUrlHint"));
-    }
-
-    function useCustomEngine() {
-      if (!config) return;
-      var url = customUrl.value.trim();
-      urlError = !!url && !isSearchTemplate(url);
-      renderUrlHint();
-      if (!url || urlError) return;
-      config.search.engine = "custom";
-      config.search.customUrl = url;
-      save();
-    }
-
-    engine.addEventListener("change", function () {
-      if (!config) return;
-      var custom = engine.value === "custom";
-      $("custom-engine").hidden = !custom;
-      if (custom && !isSearchTemplate(customUrl.value.trim())) {
-        customUrl.focus();
-      } else if (custom) {
-        useCustomEngine();
-      } else {
-        config.search.engine = engine.value;
-        save();
-      }
-    });
-    customUrl.addEventListener("change", useCustomEngine);
-    onEnter(customUrl, useCustomEngine);
-    customUrl.addEventListener("input", function () {
-      urlError = false;
-      renderUrlHint();
-    });
 
     // Filter lists
     rules.addEventListener("input", function () {
@@ -1587,11 +1706,6 @@
 
     return {
       render: function () {
-        if (document.activeElement !== customUrl && document.activeElement !== engine) {
-          engine.value = config.search.engine;
-          customUrl.value = config.search.customUrl || "";
-          $("custom-engine").hidden = config.search.engine !== "custom";
-        }
         if (document.activeElement !== rules) rules.value = config.adblock.customRules || "";
         if (state.stats) setText($("blocked-count"), MB.t("settings.privacy.blockedCount", { count: state.stats.blocked }));
         // Windows only. Private windows never use it.
@@ -1600,7 +1714,6 @@
           smartScreen.classList.toggle("disabled", !!state.isPrivate);
           smartScreen.querySelector("input").disabled = !!state.isPrivate;
         }
-        renderUrlHint();
         renderClearHint();
         renderLists();
         renderAllowedSites();
@@ -1624,7 +1737,7 @@
   handlers.factoryResetDone = clearedToast("settings.privacy.profileErased");
 
   // ------------------------------------------------------------------
-  // 8. Autofill & vault (asked from Rust only when the section opens)
+  // 9. Autofill & vault (asked from Rust only when the section opens)
   // ------------------------------------------------------------------
 
   function formatExpiry(month, year) {
@@ -2101,7 +2214,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 9. Downloads
+  // 10. Downloads
   // ------------------------------------------------------------------
 
   SECTIONS.downloads = function () {
@@ -2167,7 +2280,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 10. Site scripts & styles
+  // 11. Site scripts & styles
   // ------------------------------------------------------------------
 
   SECTIONS.userscripts = function () {
@@ -2285,7 +2398,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 11. Import & export
+  // 12. Import & export
   // ------------------------------------------------------------------
 
   SECTIONS.migration = function () {
@@ -2642,7 +2755,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 12. About & updates
+  // 13. About & updates
   // ------------------------------------------------------------------
 
   SECTIONS.about = function () {

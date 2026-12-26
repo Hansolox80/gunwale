@@ -19,7 +19,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::config::{Config, MAX_QUICK_LINKS, QuickLink};
+use crate::config::{Config, KeywordEngine, MAX_QUICK_LINKS, QuickLink};
 use crate::favicons;
 use crate::navigation;
 pub use crate::storage::DuplicatePolicy;
@@ -149,9 +149,8 @@ impl From<ImportOptions> for AdvancedImportOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedSearchEngine {
-    pub name: String,
-    pub keyword: String,
-    pub url_template: String,
+    #[serde(flatten)]
+    pub engine: KeywordEngine,
     pub is_default: bool,
 }
 
@@ -1718,10 +1717,10 @@ fn normalize_search_template(raw: &str) -> Option<String> {
     Some(normalized)
 }
 
-/// Extract custom and default search engines from a Chromium `Web Data` SQLite
-/// database via a safe temporary copy. Rejects non-http(s) templates and
-/// normalizes `{searchTerms}` to `%s`.
-pub fn read_chromium_search_engines(web_data_db: &Path) -> Result<Vec<DetectedSearchEngine>, String> {
+/// The search engines that the person uses, from a copy of a Chromium `Web Data` file: the default one
+/// and those with a keyword of their own. Chromium also notes one for each site with a search box,
+/// which it doesn't use by itself. `default_keyword`: what the preferences call the default one.
+fn read_chromium_search_engines(web_data_db: &Path, default_keyword: Option<&str>) -> Result<Vec<DetectedSearchEngine>, String> {
     with_temp_sqlite_copy(web_data_db, |conn| {
         let cols = sqlite_table_columns(conn, "keywords")?;
         if !cols.contains("keyword") || !cols.contains("url") {
@@ -1734,11 +1733,13 @@ pub fn read_chromium_search_engines(web_data_db: &Path) -> Result<Vec<DetectedSe
 
         let id_expr = if cols.contains("id") { "id" } else { "rowid" };
         let name_expr = if cols.contains("short_name") { "COALESCE(short_name, '')" } else { "''" };
-        let usage_expr = if cols.contains("usage_count") { "COALESCE(usage_count, 0)" } else { "0" };
+        let most_used = if cols.contains("usage_count") { "COALESCE(usage_count, 0) DESC," } else { "" };
+        // Older versions don't say which ones are in use: the noted ones have the name of the site.
+        let active_expr = if cols.contains("is_active") { "is_active = 1" } else { "instr(keyword, '.') = 0" };
         let sql = format!(
-            "SELECT {id_expr}, {name_expr}, COALESCE(keyword, ''), COALESCE(url, ''), {usage_expr}
+            "SELECT {id_expr}, {name_expr}, COALESCE(keyword, ''), COALESCE(url, ''), {active_expr}
              FROM keywords
-             ORDER BY {usage_expr} DESC, {id_expr} ASC"
+             ORDER BY {most_used} {id_expr} ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], |r| {
@@ -1747,15 +1748,19 @@ pub fn read_chromium_search_engines(web_data_db: &Path) -> Result<Vec<DetectedSe
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, Option<bool>>(4)?.unwrap_or(false),
             ))
         })?;
         let mut out = Vec::new();
         let mut seen_templates = HashSet::new();
         for row in rows {
-            let (id, raw_name, raw_kw, raw_url, _usage) = row?;
+            let (id, raw_name, raw_kw, raw_url, active) = row?;
             let keyword = raw_kw.trim();
-            if keyword.is_empty() {
+            let is_default = match default_id {
+                Some(default) => default == id,
+                None => default_keyword.is_some_and(|default| keyword.eq_ignore_ascii_case(default)),
+            };
+            if keyword.is_empty() || !(active || is_default) {
                 continue;
             }
             let Some(url_template) = normalize_search_template(&raw_url) else {
@@ -1768,8 +1773,8 @@ pub fn read_chromium_search_engines(web_data_db: &Path) -> Result<Vec<DetectedSe
                 let n = raw_name.trim();
                 if !n.is_empty() { n.to_string() } else { keyword.to_string() }
             };
-            let is_default = default_id.is_some_and(|did| did == id);
-            out.push(DetectedSearchEngine { name, keyword: keyword.to_string(), url_template, is_default });
+            let engine = KeywordEngine { name, keyword: keyword.to_string(), url: url_template };
+            out.push(DetectedSearchEngine { engine, is_default });
         }
         out.sort_by_key(|e| !e.is_default);
         Ok(out)
@@ -1783,25 +1788,10 @@ pub fn read_chromium_search_engines_from_profile(profile_dir: &Path) -> Result<V
     if !web_data.is_file() {
         return Ok(Vec::new());
     }
-    let mut engines = read_chromium_search_engines(&web_data)?;
-    if !engines.iter().any(|e| e.is_default) {
-        let prefs = profile_dir.join("Preferences");
-        if let Ok(text) = read_text_capped(&prefs, MAX_JSON_BYTES)
-            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
-            && let Some(kw) = val
-                .get("default_search_provider_data")
-                .and_then(|d| d.get("template_url_data"))
-                .and_then(|t| t.get("keyword"))
-                .and_then(|k| k.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            && let Some(found) = engines.iter_mut().find(|e| e.keyword.eq_ignore_ascii_case(kw))
-        {
-            found.is_default = true;
-            engines.sort_by_key(|e| !e.is_default);
-        }
-    }
-    Ok(engines)
+    let prefs = read_text_capped(&profile_dir.join("Preferences"), MAX_JSON_BYTES).unwrap_or_default();
+    let prefs: serde_json::Value = serde_json::from_str(&prefs).unwrap_or_default();
+    let default_keyword = prefs["default_search_provider_data"]["template_url_data"]["keyword"].as_str().map(str::trim);
+    read_chromium_search_engines(&web_data, default_keyword)
 }
 
 // ---------------------------------------------------------------------------
@@ -3200,6 +3190,26 @@ mod tests {
     }
 
     #[test]
+    fn newer_chromium_says_which_engines_are_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("Web Data")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE keywords (id INTEGER PRIMARY KEY, short_name TEXT, keyword TEXT, url TEXT, is_active INTEGER);
+             INSERT INTO keywords VALUES (1, 'Google', 'google.com', '{google:baseURL}search?q={searchTerms}', 0);
+             INSERT INTO keywords VALUES (2, 'Shop', 'shop.example', 'https://shop.example/?q={searchTerms}', 0);
+             INSERT INTO keywords VALUES (3, 'Maps', 'maps.example', 'https://maps.example/?q={searchTerms}', 1);
+             INSERT INTO keywords VALUES (4, 'Off', 'off', 'https://off.example/?q={searchTerms}', NULL);",
+        )
+        .unwrap();
+        drop(conn);
+        let prefs = r#"{"default_search_provider_data":{"template_url_data":{"keyword":"google.com"}}}"#;
+        fs::write(dir.path().join("Preferences"), prefs).unwrap();
+        let engines = read_chromium_search_engines_from_profile(dir.path()).unwrap();
+        let found: Vec<_> = engines.iter().map(|e| (&*e.engine.name, e.is_default)).collect();
+        assert_eq!(found, [("Google", true), ("Maps", false)]);
+    }
+
+    #[test]
     fn chromium_tree_top_sites_search_engines_preview_and_progress() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path().join("Default");
@@ -3275,6 +3285,7 @@ mod tests {
                  INSERT INTO meta (key, value) VALUES ('Default Search Provider ID', '2');
                  INSERT INTO keywords VALUES (1, 'Google', 'google.com', '{google:baseURL}search?q={searchTerms}', 10);
                  INSERT INTO keywords VALUES (2, 'Kagi', 'kagi', 'https://kagi.com/search?q={searchTerms}', 5);
+                 INSERT INTO keywords VALUES (5, 'Rust docs', 'docs', 'https://docs.rs/releases/search?query={searchTerms}', 2);
                  INSERT INTO keywords VALUES (3, 'EvilJS', 'bad', 'javascript:alert({searchTerms})', 1);
                  INSERT INTO keywords VALUES (4, 'Unresolved', 'weird', 'https://x.test/?q={searchTerms}&e={unknownToken}', 1);",
             )
@@ -3290,11 +3301,15 @@ mod tests {
         assert_eq!(tree.bookmarks.len(), 2);
 
         let engines = read_chromium_search_engines_from_profile(&profile).unwrap();
-        assert_eq!(engines.len(), 2);
-        assert_eq!(engines[0].name, "Kagi");
-        assert!(engines[0].is_default);
-        assert_eq!(engines[0].url_template, "https://kagi.com/search?q=%s");
-        assert_eq!(engines[1].url_template, "https://www.google.com/search?q=%s");
+        let found: Vec<_> = engines.iter().map(|e| (&*e.engine.name, &*e.engine.url, e.is_default)).collect();
+        assert_eq!(
+            found,
+            [
+                ("Kagi", "https://kagi.com/search?q=%s", true),
+                ("Rust docs", "https://docs.rs/releases/search?query=%s", false),
+            ],
+            "not the ones that the browser only noted"
+        );
 
         let browser = DetectedBrowser {
             id: "chrome:default".into(),
@@ -3315,7 +3330,7 @@ mod tests {
         assert_eq!(preview.history_count, 1, "120-day-old visit excluded by 90d range");
         assert_eq!(preview.quick_links_count, 4, "2 top sites + 2 bookmark origins fill remaining slots");
         assert_eq!(preview.search_engines_count, 2);
-        assert_eq!(preview.detected_default_search.as_ref().unwrap().name, "Kagi");
+        assert_eq!(preview.detected_default_search.as_ref().unwrap().engine.name, "Kagi");
 
         let store = Store::open_in_memory().unwrap();
         let stages = std::sync::Mutex::new(Vec::<String>::new());

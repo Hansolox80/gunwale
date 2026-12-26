@@ -1131,7 +1131,33 @@ a.kv {
   background: var(--bg-surface);
 }
 
-/* ---------- Search & privacy ---------- */
+/* ---------- Search & shortcuts ---------- */
+.keyword {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+#engine-editor,
+#engine-editor + .btn-row {
+  margin-top: 12px;
+}
+
+#engine-editor:not([hidden]) + .btn-row {
+  display: none;
+}
+
+#engine-list .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Privacy & security ---------- */
 .site-list {
   margin: 0;
   padding: 0;
