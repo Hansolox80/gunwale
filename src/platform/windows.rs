@@ -238,6 +238,43 @@ pub fn keep_hooks_out() {
     }
 }
 
+/// The windowing library gets its events through a window of its own that nobody sees, and that a
+/// program that asks every window to close finds too. Without it the last events never arrived: the
+/// browser stayed in memory with no window and kept the profile. Comes after the event loop is made.
+pub fn keep_event_window() {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetClassNameW, GetWindowLongPtrW};
+
+    static NEXT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    unsafe extern "system" fn without_close(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if msg == WM_CLOSE {
+            return LRESULT(0);
+        }
+        // SAFETY: zero, or the procedure that this window had; both have this size.
+        let next: WNDPROC = unsafe { std::mem::transmute(NEXT.load(std::sync::atomic::Ordering::Acquire)) };
+        unsafe { CallWindowProcW(next, hwnd, msg, wparam, lparam) }
+    }
+
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+        let mut name = [0u16; 64];
+        // SAFETY: a live window of this thread and a buffer with its length.
+        let length = unsafe { GetClassNameW(hwnd, &mut name) } as usize;
+        if String::from_utf16_lossy(&name[..length.min(name.len())]) != "Tao Thread Event Target" {
+            return true.into();
+        }
+        NEXT.store(unsafe { GetWindowLongPtrW(hwnd, GWLP_WNDPROC) }, std::sync::atomic::Ordering::Release);
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, without_close as *const () as isize) };
+        false.into()
+    }
+
+    // SAFETY: a plain call for the windows of this thread; the function lives as long as the program.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)) };
+    if NEXT.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        tracing::debug!("the window of the event loop was not found");
+    }
+}
+
 /// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
 pub fn is_profile_busy(error: &wry::Error) -> bool {
     // ERROR_BUSY, and ERROR_INVALID_STATE when that engine was started with other options.
@@ -2933,6 +2970,27 @@ mod tests {
         assert!(!browser_args(EngineSwitches { capture_videos: false, ..USUAL }).contains(FLAG));
         let without_card = browser_args(EngineSwitches { hardware_acceleration: false, ..USUAL });
         assert!(without_card.ends_with(" --disable-gpu"), "{without_card}");
+    }
+
+    #[test]
+    fn nobody_closes_the_window_that_brings_the_events() {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, IsWindow, IsWindowVisible};
+
+        unsafe extern "system" fn each(hwnd: HWND, list: LPARAM) -> BOOL {
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(hwnd);
+            }
+            true.into()
+        }
+        let _events = tao::event_loop::EventLoopBuilder::<()>::with_user_event().with_any_thread(true).build();
+        keep_event_window();
+        let mut found: Vec<HWND> = Vec::new();
+        let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&raw mut found as isize)) };
+        assert_eq!(found.len(), 1, "the event loop has a window that others find");
+        unsafe { SendMessageW(found[0], WM_CLOSE, None, None) };
+        assert!(unsafe { IsWindow(Some(found[0])) }.as_bool(), "it is still there");
     }
 
     #[test]

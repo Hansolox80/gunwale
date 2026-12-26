@@ -9,6 +9,7 @@
 //!   [`InstanceListener`] — command line output and handing a launch over to
 //!   the copy that is already running.
 //! * [`keep_hooks_out`] — no file of another program is loaded into this one (Windows).
+//! * [`keep_event_window`] — nobody closes the window that brings the events (Windows).
 //! * [`apply_window_theme`] — dark native window frame.
 //! * [`set_page_theme`] — the colour scheme that pages see (`prefers-color-scheme`).
 //! * [`configure_window_builder`] — native frameless / titlebar window setup.
@@ -169,6 +170,10 @@ pub fn ending_download() -> Option<u64> {
 /// Only Windows loads files of other programs into this one.
 #[cfg(not(target_os = "windows"))]
 pub fn keep_hooks_out() {}
+
+/// Only on Windows the event loop has a window that others could close.
+#[cfg(not(target_os = "windows"))]
+pub fn keep_event_window() {}
 
 /// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
 #[cfg(not(target_os = "windows"))]

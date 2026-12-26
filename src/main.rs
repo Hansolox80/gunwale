@@ -258,6 +258,7 @@ fn main() {
     }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    platform::keep_event_window();
     show_menu_bar(event_loop.create_proxy(), &config.language);
     let launch_proxy = Mutex::new(event_loop.create_proxy());
     instance.listen(move |request, handled| {
