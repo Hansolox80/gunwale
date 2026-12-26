@@ -57,6 +57,24 @@ fn the_window_has_the_colours_of_the_top_bar() {
     }
 }
 
+/// A colour that is missing there would stay the one of the theme, next to those of the system.
+#[test]
+fn high_contrast_has_every_colour_of_the_system() {
+    // Parts of a colour, a fill that carries its own white text, and what tells groups apart.
+    let stays = |name: &str| name.ends_with("-rgb") || name.starts_with("--group-") || matches!(name, "--danger-fill" | "--scrim");
+    let block = TOKENS.split_once(":root {").unwrap().1.split_once("\n}").unwrap().0;
+    let mut seen = 0;
+    for (name, colour) in block.lines().filter_map(|line| line.trim().split_once(": ")) {
+        if name.starts_with("--") && !stays(name) && (colour.contains('#') || colour.contains("rgb")) {
+            let system = value("@media (forced-colors: active)", name).unwrap_or_else(|| panic!("{name} is missing"));
+            assert!(system.contains("Canvas") || system.contains("Highlight") || system.contains("LinkText"), "{name}: {system}");
+            assert!(system.ends_with(" !important"), "{name}: the scripts would win");
+            seen += 1;
+        }
+    }
+    assert!(seen > 25, "{seen}");
+}
+
 #[test]
 fn private_windows_too() {
     let tints = [

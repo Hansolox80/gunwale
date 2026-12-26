@@ -972,6 +972,47 @@ input[type="checkbox"].switch:disabled {
   background: transparent;
 }
 
+/* High contrast of Windows. The system would paint over every colour and leave out the shadows, and
+   with them the focus and what is chosen. Everything here is drawn from tokens, so they take the
+   colours of the system instead. `!important`: common.js writes some of them on <html>. */
+@media (forced-colors: active) {
+  :root {
+    forced-color-adjust: none;
+    color-scheme: light dark !important;
+    --bg-chrome: Canvas !important;
+    --bg-page: Canvas !important;
+    --bg-sidebar: Canvas !important;
+    --bg-surface: Canvas !important;
+    --bg-input: Canvas !important;
+    --bg-card-inset: Canvas !important;
+    --bg-elevated: Canvas !important;
+    --bg-hover: color-mix(in srgb, Highlight 22%, Canvas) !important;
+    --bg-active: color-mix(in srgb, Highlight 40%, Canvas) !important;
+    --border-subtle: CanvasText !important;
+    --border-strong: CanvasText !important;
+    --shadow-panel: 0 0 0 1px CanvasText !important;
+    --shadow-card: 0 0 0 1px CanvasText !important;
+    --text-primary: CanvasText !important;
+    --text-secondary: CanvasText !important;
+    --text-tertiary: CanvasText !important;
+    --theme-accent: Highlight !important;
+    --accent: Highlight !important;
+    --accent-soft: color-mix(in srgb, Highlight 40%, Canvas) !important;
+    --accent-text: LinkText !important;
+    --accent-fill: Highlight !important;
+    --accent-contrast: HighlightText !important;
+    --focus-ring: 0 0 0 3px Highlight !important;
+    --warning: CanvasText !important;
+    --danger: CanvasText !important;
+    --success: CanvasText !important;
+    --private-tint: CanvasText !important;
+    --private-bg: Canvas !important;
+    --private-border: CanvasText !important;
+    --private-chrome: Canvas !important;
+    --sleep-opacity: 0.75 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
