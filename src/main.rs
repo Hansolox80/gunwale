@@ -216,6 +216,7 @@ fn main() {
     platform::prepare_environment(config.performance.hardware_acceleration, &paths.data_dir);
 
     init_logging();
+    platform::keep_hooks_out();
     tracing::info!("{} {} starting", branding::APP_NAME, branding::APP_VERSION);
 
     if let Some(e) = raised {

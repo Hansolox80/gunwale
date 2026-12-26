@@ -8,6 +8,7 @@
 //! * [`attach_console`], [`activation_token`], [`raise_window`] and
 //!   [`InstanceListener`] — command line output and handing a launch over to
 //!   the copy that is already running.
+//! * [`keep_hooks_out`] — no file of another program is loaded into this one (Windows).
 //! * [`apply_window_theme`] — dark native window frame.
 //! * [`set_page_theme`] — the colour scheme that pages see (`prefers-color-scheme`).
 //! * [`configure_window_builder`] — native frameless / titlebar window setup.
@@ -137,6 +138,10 @@ pub struct AddressWatch;
 pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf) {}
 
 /// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
+/// Only Windows loads files of other programs into this one.
+#[cfg(not(target_os = "windows"))]
+pub fn keep_hooks_out() {}
+
 #[cfg(not(target_os = "windows"))]
 pub fn close_popups(_view: &wry::WebView) -> usize {
     0

@@ -57,8 +57,12 @@ use windows::Win32::System::Power::{
     UnregisterPowerSettingNotification,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
-use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+use windows::Win32::System::SystemServices::{
+    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, ProcessExtensionPointDisablePolicy, SetProcessMitigationPolicy, SetProcessWorkingSetSize,
+};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -211,6 +215,27 @@ pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
 
 /// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
 pub fn is_profile_busy(error: &wry::Error) -> bool {
+/// Programs that hook every window of the computer (on-screen displays of sound and graphics
+/// drivers, for one) have a file of theirs loaded into each process that opens a window. One of
+/// those files ended the browser now and then while it started. Chrome and Edge refuse them the same
+/// way. Has to come before the first window. The programs that we start don't inherit it, and
+/// neither does the engine, where pages, typing and what screen readers read are.
+pub fn keep_hooks_out() {
+    let mut policy = PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY::default();
+    policy.Anonymous.Flags = 1; // DisableExtensionPoints
+    // SAFETY: a live structure of the type that this policy takes, with its own size.
+    let set = unsafe {
+        SetProcessMitigationPolicy(
+            ProcessExtensionPointDisablePolicy,
+            (&raw const policy).cast(),
+            std::mem::size_of_val(&policy),
+        )
+    };
+    if let Err(e) = set {
+        tracing::debug!("hooks of other programs stay possible: {e}");
+    }
+}
+
     // ERROR_BUSY, and ERROR_INVALID_STATE when that engine was started with other options.
     const BUSY: [u32; 2] = [0x8007_00AA, 0x8007_139F];
     matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if BUSY.contains(&(e.code().0 as u32)))
@@ -657,11 +682,9 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
             call_orig(orig_proc, hwnd, msg, wparam, lparam)
         }
         WM_SETTINGCHANGE => {
-            // SAFETY: with this message Windows passes null or the name of what changed.
-            let name = (lparam.0 != 0).then(|| unsafe { PCWSTR(lparam.0 as *const u16).to_string() });
-            if matches!(name, Some(Ok(name)) if name == "ImmersiveColorSet")
-                && let Some(cb) = &on_signal
-            {
+            // Its parameter should name what changed. Programs that post this message instead of
+            // sending it pass an address of their own memory, so nobody may read it here.
+            if let Some(cb) = &on_signal {
                 cb(WindowEventSignal::SystemThemeChanged);
             }
             call_orig(orig_proc, hwnd, msg, wparam, lparam)
