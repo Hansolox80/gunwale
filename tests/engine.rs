@@ -349,15 +349,22 @@ fn pasted() -> String {
 }
 
 /// The clipboard as another program sees it.
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn pasted() -> String {
-    let (program, args): (_, &[&str]) = if cfg!(windows) {
-        ("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"])
-    } else {
-        ("pbpaste", &[])
-    };
-    let output = std::process::Command::new(program).args(args).output().expect("the clipboard tool runs");
-    String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+    let mut powershell = std::process::Command::new("powershell");
+    let output = powershell.args(["-NoProfile", "-Command", "Get-Clipboard -Raw"]).output();
+    String::from_utf8_lossy(&output.expect("the clipboard tool runs").stdout).trim_end().to_string()
+}
+
+/// Read here and not by `pbpaste`: that one waits for the program that copied, and it is this one, which
+/// would be waiting for `pbpaste`.
+#[cfg(target_os = "macos")]
+fn pasted() -> String {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+    // SAFETY: a constant of AppKit.
+    let text = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString });
+    text.map(|text| text.to_string()).unwrap_or_default()
 }
 
 fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
@@ -401,8 +408,9 @@ fn secret_marks() -> &'static str {
 
 #[cfg(target_os = "macos")]
 fn secret_marks() -> &'static str {
-    let types = std::process::Command::new("osascript").args(["-e", "clipboard info"]).output().expect("the clipboard");
-    if String::from_utf8_lossy(&types.stdout).contains("org.nspasteboard.ConcealedType") { "marked" } else { "" }
+    let types = objc2_app_kit::NSPasteboard::generalPasteboard().types();
+    let marked = types.is_some_and(|types| types.iter().any(|t| t.to_string() == "org.nspasteboard.ConcealedType"));
+    if marked { "marked" } else { "" }
 }
 
 #[cfg(target_os = "linux")]
