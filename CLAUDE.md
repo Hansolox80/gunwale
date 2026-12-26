@@ -4,7 +4,7 @@ Guidance for anyone (human or AI) working on this repository.
 
 ## What this is
 
-A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b6 — Keel**, `1.0.0-beta.6`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
+A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b7 — Keel**, `1.0.0-beta.7`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
 
 1. **Low memory use.** Drastically less RAM than Chrome/Edge/Brave. Every change
    must keep memory low: no background preloading, no speculative work, no
@@ -54,7 +54,7 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`; unpacked on first use), live locale metadata, 100% key-parity tests (1,154 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,162 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
@@ -77,11 +77,11 @@ assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick L
 packaging/         Windows NSIS (`/REMOVE_DATA=1|0`) + portable zip, Linux .desktop/.deb/AppImage, macOS .app/.dmg
 .github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds)
 ui/
-  locales/         en.json + pt-BR.json (100% key parity)
+  locales/         en.json + pt-BR.json + fr.json + ru.json (100% key parity)
   shared/          tokens.css (10 themes + custom + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, shortcuts.js
   chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), redesigned Tab Groups with drag-and-drop, Split View, window controls (`− □ ×`), clean NTP + hover-reveal drawer
   overlay/         shared child view for popovers (368px Downloads popover w/ search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
-  pages/           pages.css (shared) + settings.css / stats.css / welcome.css / error.css (page-only); settings (11 sections + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open canvas + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
+  pages/           pages.css (shared) + settings.css / stats.css / welcome.css / error.css (page-only); settings (11 sections + search in `settings_search.js` + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open canvas + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
 ```
 
 ### Window model
@@ -133,8 +133,8 @@ ui/
 - **Branding:** never write the product name or the scheme literally. Use
   `branding::*` in Rust, `{app}` in locale files and `MB.meta` in JS. Tests in
   `protocol.rs` and `i18n.rs` fail if the name leaks into UI files.
-- **Language:** the UI supports `en` and `pt-BR` via `ui/locales/en.json` and
-  `ui/locales/pt-BR.json` (100% key parity verified by `cargo test`), with live
+- **Language:** the UI supports `en`, `pt-BR`, `fr` and `ru` via `ui/locales/*.json`
+  (100% key parity verified by `cargo test` and `ci.yml`), with live
   switching via `MB.setLocale()` without restarting. Never hard-code
   user-visible text in HTML/JS/Rust; add a key to all locales instead.
 - **Tone:** clear, familiar browser terms (Hardware Acceleration, Memory Saver,
@@ -325,3 +325,18 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Second copy (Windows).** The pipe has no free end for a moment after each connection (error 231): `connect_instance` tries again. A program that connected and left before `ConnectNamedPipe` gives 232, which is no reason to stop listening. Tests on Linux see neither.
 - **Private windows** can't change what belongs to the normal profile (scripts, wallpaper, import, erase): Rust refuses, and the page shows the buttons off.
 - **Passwords as CSV.** A name, address, user or note that starts like a formula gets a `'` in front, and loses it when imported. The password itself is never changed: another browser would import a wrong one.
+
+## v1.0.0-beta.7 notes
+
+- **Mark of the Web (Windows).** `downloader::mark_from_internet` writes `Zone.Identifier` on the `.gwpart` file before the rename. `HostUrl` is always `about:internet`: a real address can hold a private token. A disk without streams (FAT32, exFAT, some shares) gives a warning in the log and never a failed download.
+- **SmartScreen (Windows).** Off by default (`privacy.smartScreen`), never in private windows, and it needs a restart because it is a switch of the engine. Its warning has no status of its own: WebView2 says `UNKNOWN`, the same as for a refused connection. `may_be_a_warning` rules out everything with an HTTP answer or another status, and only with the setting on is the page asked whether it is Chromium's network error page (`IS_NETWORK_ERROR`). Without an answer the engine's page stays, so that a warning is never covered. Measured on Windows (private working set): 97.9 MB off and 99.2 on with a New Tab, 111.8 and 116.1 with a simple page, no extra process. A refused connection showed one white frame of about 50 ms before our page with the setting on; an empty 404 does that in beta.6 too.
+- **Videos in recordings (Windows).** `performance.captureVideos` adds `--disable-direct-composition-video-overlays`: the video is drawn with the page instead of in a layer of its own that recorders don't see. Decoding stays on the graphics card, and protected films stay black. YouTube at 1080p with the setting on and off: 720 and 734 MB, GPU 19.8 and 20.7 %, CPU 121 and 120 % of a core, the same power. On that computer (hybrid graphics) the video was in the recording both ways: the black box itself was never reproduced.
+- **Minimized windows (Windows).** A minimized window sits at `-32000`, so `MonitorFromWindow` may name another monitor: `WM_NCCALCSIZE` asks for the monitor of the rectangle it was given. `relayout` does nothing while minimized (views of 0 x 0 came back black) and `rest_while_minimized` hides the views from the engine instead, so that it stops drawing. Measured minimized: 96.7 MB (beta.6: 96.5), 0 % GPU, no dedicated memory. After the restore the page is there in the first frame, 50 to 124 ms sooner than in beta.6. The black window needs a second monitor to the left and was never reproduced: `maximized_area` and its tests cover the negative coordinates.
+- **Two windows and the keyboard (Windows).** `WM_ACTIVATE` and `Focused(true)` reach `on_window_focused` late, through the event loop, and `MoveFocus` in a window that is no longer active activates it again. With a notice of each window in the queue they took the focus from each other without end: a private window opened by the accessibility interface (UI Automation, `Invoke`) stayed black and both stopped answering (1,530 of 1,535 calls were for the inactive window). `platform::is_active` asks first. Opening the window without focus did not help, and a delay only hides it. A click never showed it: use `Invoke` to test.
+- **Search in Settings.** `settings_search.js` is pure and has its own test (`tests/settings_search.rs`). The index is read from the inert `<template>`s of the sections, exists only while the field has text, and never mounts a section. New rows are found without extra work; words that are not on the screen go in `data-search` (locale keys).
+- **Names of downloads.** `name_in_disposition` reads bytes first (`text_of`: UTF-8, else Latin-1, and a letter cut in half only loses itself) and undoes `%C3%A9` in a plain `filename` **before** the name is cut: cutting first left halves of letters (`\u{fffd}`). libsoup replaces the letters of a raw Latin-1 header before WebKit tells us (seen in the bytes it hands over), so on Linux they are lost: each group becomes `_`, and a name with no letter left takes the one of the address. On Windows the engine's own name is used then.
+- **Maximized after an update.** `Session::maximized` is written only for an update restart, as `restart` is, and `Views::new` applies it after the window hooks and before the first view. A normal start still opens at 1280 x 820.
+- **Languages.** `i18n::locale` keeps one parsed language; English is unpacked for a missing key only. A new language needs its JSON, one line in `i18n::LOCALES` and `build.rs`, a flag in `welcome.js`, the names in `gunwale.desktop`, `usage_texts` in `build_app.sh` and a comment in `release-notes.md`. The parity checks read the folder, so they need no change. `MB.plural` and `MB.percent` in `common.js` know the forms of each language; every "…One" text carries `{count}`, because French uses it for zero too.
+- **`Intl` costs memory.** Writing "80 %" through `toLocaleString` left 2 to 4 MB in the page's process on Linux, also after the tab closed (Settings, private memory, 4 pairs). Plain numbers and dates don't show such a cost. Don't call it with a `style` in the top bar or Settings.
+- **Pasting a long text.** Measured from `Ctrl+V` until the text shows and the page answers. Nothing of ours is in that path: no page script follows what is written (a test in `webview.rs` keeps it so), the hiding rules are one style sheet put in once, and `Ctrl+V` goes straight to the engine. Real Gemini on Windows with a page of 1 MB of HTML: 1.9 s, 1.8 without our scripts, 2.4 in a bare WebView2, 2.5 in Edge; an article of 2 MB holds the tab for over 60 s in Edge too. What takes the time is the HTML that a copy from a site carries: as plain text the same article took about 0.2 s. On Linux the 292 `:has()` rules of Gemini's own style sheet add to it (300 KB of plain text: 3.6 s in Gunwale and in a bare WebKitGTK window, 0.5 s without those rules). A tab frozen for 12 s took 486 ms instead of 436 (100 KB copied from a page, real Gemini, two runs each, Chromium here; WebView2's `TrySuspend` was not measured, nor a signed-in account or a long chat). Address bar and `Ctrl+K`: 32 to 60 ms up to 1 MB, because the text is cut at 16,384 characters. Google serves two editors, Quill and a newer one that takes 0.33 s, so look at which one a measurement got.
+- **Hiding rules are one CSS rule each.** All selectors were joined in one rule, and an engine drops a whole rule when it can't read one selector: with the Full lists, nothing was hidden on 9 of 15 known sites (YouTube, Google, Reddit, X) in beta.6 too. `format_cosmetic_css` writes a rule per selector, and `is_plain_css` first removes what only a script can apply (`:has-text()`, `:upward()`, `:style()`, `:remove()`) or what is not closed, before the limit of 200 is counted. Don't join them in one `:is()`: the engine would try it on every element. Linux, private memory with the Full lists and one page: 98.3 MB before, 98.1 after (median of 3).

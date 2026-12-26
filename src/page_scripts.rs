@@ -182,8 +182,8 @@ pub fn cosmetic_hide(css: &str) -> String {
 
 const COSMETIC_BODY: &str = "function(css){try{var s=document.getElementById('mb-cosmetic');\
 if(!s){s=document.createElement('style');s.id='mb-cosmetic';(document.head||document.documentElement).appendChild(s);}\
-s.textContent=css;var r=s.sheet&&s.sheet.cssRules[0];\
-return r?document.querySelectorAll(r.selectorText).length:0;}catch(_){return 0;}}";
+s.textContent=css;var r=s.sheet?s.sheet.cssRules:[],q=[];for(var i=0;i<r.length;i++)q.push(r[i].selectorText);\
+return q.length?document.querySelectorAll(q.join()).length:0;}catch(_){return 0;}}";
 
 /// Parse [`cosmetic_hide`]'s answer. The page can only affect its own counter,
 /// so an absurd number is capped instead of trusted.

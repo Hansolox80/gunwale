@@ -4,8 +4,12 @@ Type=Application
 Name=Gunwale
 GenericName=Web Browser
 GenericName[pt_BR]=Navegador Web
+GenericName[fr]=Navigateur Web
+GenericName[ru]=Веб-браузер
 Comment=A lightweight, minimalist desktop web browser
 Comment[pt_BR]=Um navegador web leve e minimalista
+Comment[fr]=Un navigateur Web léger et minimaliste
+Comment[ru]=Лёгкий и минималистичный веб-браузер
 Keywords=web;browser;internet;http;https;private;tabs;
 Exec=gunwale %U
 Icon=gunwale
@@ -19,9 +23,13 @@ Actions=new-window;new-private-window;
 [Desktop Action new-window]
 Name=New Window
 Name[pt_BR]=Nova Janela
+Name[fr]=Nouvelle fenêtre
+Name[ru]=Новое окно
 Exec=gunwale
 
 [Desktop Action new-private-window]
 Name=New Private Window
 Name[pt_BR]=Nova Janela Privativa
+Name[fr]=Nouvelle fenêtre privée
+Name[ru]=Новое приватное окно
 Exec=gunwale --private

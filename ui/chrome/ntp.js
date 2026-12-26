@@ -410,7 +410,7 @@
       var v = Math.max(0, Math.min(85, Math.round(Number(imageDimEl.value) || 0)));
       prefs.imageDim = v;
       MB.syncRange(imageDimEl);
-      dimValEl.textContent = v + "%";
+      dimValEl.textContent = MB.percent(v);
       if (!lastPrivate && prefs.backgroundMode === "image" && lastInfo && lastInfo.wallpaperUrl) {
         var dimStr = String(v / 100);
         if (lastDimVal !== dimStr) {
@@ -849,7 +849,7 @@
     clearImageBtn.hidden = !prefs.hasWallpaper;
     imageDimEl.value = String(prefs.imageDim);
     MB.syncRange(imageDimEl);
-    dimValEl.textContent = prefs.imageDim + "%";
+    dimValEl.textContent = MB.percent(prefs.imageDim);
     optClockEl.checked = prefs.showClock;
     clock24RowEl.classList.toggle("disabled", !prefs.showClock);
     optClock24hEl.disabled = !prefs.showClock;

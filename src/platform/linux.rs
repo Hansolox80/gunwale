@@ -57,6 +57,8 @@ pub const NATIVE_POPUPS: bool = true;
 pub const NATIVE_DOWNLOADS: bool = true;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
+/// Whether the engine has to be told that the window is minimized.
+pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// Web views have no window of their own inside the `gtk::Fixed`: they are
 /// drawn in the order they were added, so a view can't be raised. The
 /// overlay is recreated instead when a tab view was added after it.
@@ -473,6 +475,9 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
     // WebKitGTK throttles hidden views on its own.
 }
 
+/// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
+pub fn set_drawn(_view: &WebView, _drawn: bool) {}
+
 /// Bring a child web view above its siblings (the overlay).
 pub fn raise(_view: &WebView) {
     // See CAN_RAISE.
@@ -498,6 +503,11 @@ pub fn focus_view(view: &WebView) {
     let wv = view.webview();
     wv.grab_focus();
     glib::idle_add_local_once(move || wv.grab_focus());
+}
+
+/// GTK doesn't activate a window because a view in it asks for the keyboard.
+pub fn is_active(_window: &Window) -> bool {
+    true
 }
 
 /// GTK remembers which view had the keyboard and gives it back by itself, before the click that
@@ -1615,7 +1625,7 @@ fn route_downloads(wv: &webkit2gtk::WebView) {
             disposition.as_deref().is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
         if attachment || !response.is_mime_type_supported() {
             if let (Some(uri), Some(header)) = (info.uri(), disposition.as_deref()) {
-                let name = crate::downloads::file_name_from_disposition(header);
+                let name = crate::downloads::file_name_for_response(header, &uri);
                 if !name.is_empty() {
                     SUGGESTED_NAMES.with(|m| {
                         let mut m = m.borrow_mut();

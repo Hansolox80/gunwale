@@ -28,7 +28,7 @@ use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
-    ContextMenuRequestedEventHandler, DownloadStartingEventHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
+    ContextMenuRequestedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
@@ -39,7 +39,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -60,7 +60,7 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
+    GetActiveWindow, GetAsyncKeyState, GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
     VK_F6, VK_F11, VK_LBUTTON, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS,
     VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
 };
@@ -71,22 +71,22 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
-    GetAncestor, GetClientRect, GetCursorPos, GetWindowLongW, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsWindowVisible, IsZoomed, MINMAXINFO,
+    GetAncestor, GetClientRect, GetCursorPos, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsIconic, IsWindowVisible, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, WM_ACTIVATE, WM_POWERBROADCAST,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_SIZE, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
-    WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
+    WINDOWPLACEMENT, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
 };
-use windows::core::{BOOL, HSTRING, Interface, PWSTR};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::ResourceType;
@@ -102,6 +102,8 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = true;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
+/// The engine goes on drawing the pages of a minimized window until it is told not to.
+pub const DRAWS_WHEN_MINIMIZED: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
@@ -147,14 +149,36 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 /// * no background networking, crash reporting, domain reliability, sync,
 ///   component updates, default apps/extensions, or `<a ping>`,
 /// * no reload of an error page 1 s later: ours takes its place.
-const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
+///
+/// [`browser_args`] adds what depends on the settings.
+const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
-InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention \
+InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{smart_screen} \
 --disable-background-networking --disable-component-update --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
---disable-client-side-phishing-detection --no-first-run --disable-default-apps --disable-extensions \
+--no-first-run --disable-default-apps --disable-extensions \
 --disable-speech-api --disable-auto-reload";
+
+/// The switches for a profile.
+///
+/// SmartScreen is off unless the person turned it on: it tells Microsoft about the pages that are
+/// opened. Without video overlays the videos are drawn with the page. The screen adds an overlay by
+/// itself, so recordings and shared screens show a black box in its place. The graphics card decodes
+/// the video in both cases.
+fn browser_args(switches: EngineSwitches) -> String {
+    let smart_screen = if switches.smart_screen { "" } else { ",msSmartScreenProtection" };
+    let mut args = DEFAULT_BROWSER_ARGS.replace("{smart_screen}", smart_screen);
+    if !switches.smart_screen {
+        args.push_str(" --disable-client-side-phishing-detection");
+    }
+    if !switches.hardware_acceleration {
+        args.push_str(" --disable-gpu");
+    } else if switches.capture_videos {
+        args.push_str(" --disable-direct-composition-video-overlays");
+    }
+    args
+}
 
 pub struct WebViewHost;
 
@@ -312,10 +336,51 @@ fn has_autohide_bar(edge: u32) -> bool {
     unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAR, &mut app_data) != 0 }
 }
 
+/// The monitor that a window is on, or comes back to when it is minimized: such a window waits at
+/// -32000, so the monitor nearest to it is the one furthest to the left.
 fn monitor_info(hwnd: HWND) -> Option<MONITORINFO> {
-    // SAFETY: valid top-level HWND; `cbSize` is initialized before calling.
+    // SAFETY: valid top-level HWND; `length` is initialized before calling.
     unsafe {
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if IsIconic(hwnd).as_bool() {
+            let mut placement = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut placement).is_ok() {
+                return monitor_info_at(&placement.rcNormalPosition);
+            }
+        }
+        read_monitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST))
+    }
+}
+
+/// The monitor that shows most of `rect`, or the nearest one.
+fn monitor_info_at(rect: &RECT) -> Option<MONITORINFO> {
+    // SAFETY: `rect` is a valid reference.
+    read_monitor(unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// What a maximized window fills: the work area, without 1px on the edges where a taskbar hides.
+fn maximized_area(info: &MONITORINFO, hides_at: impl Fn(u32) -> bool) -> RECT {
+    let (mut work, mon) = (info.rcWork, info.rcMonitor);
+    if work.bottom == mon.bottom && hides_at(ABE_BOTTOM) {
+        work.bottom -= 1;
+    }
+    if work.left == mon.left && hides_at(ABE_LEFT) {
+        work.left += 1;
+    }
+    if work.top == mon.top && hides_at(ABE_TOP) {
+        work.top += 1;
+    }
+    if work.right == mon.right && hides_at(ABE_RIGHT) {
+        work.right -= 1;
+    }
+    work
+}
+
+fn read_monitor(monitor: HMONITOR) -> Option<MONITORINFO> {
+    // SAFETY: `cbSize` is initialized before calling.
+    unsafe {
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -451,23 +516,10 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
                 // SAFETY: `hwnd` is our live top-level window.
                 let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
                 if zoomed {
-                    if let Some(info) = monitor_info(hwnd) {
-                        let mut work = info.rcWork;
-                        let mon = info.rcMonitor;
-                        // Leave 1px on edges with an auto-hide taskbar when work == monitor.
-                        if has_autohide_bar(ABE_BOTTOM) && work.bottom == mon.bottom {
-                            work.bottom -= 1;
-                        }
-                        if has_autohide_bar(ABE_LEFT) && work.left == mon.left {
-                            work.left += 1;
-                        }
-                        if has_autohide_bar(ABE_TOP) && work.top == mon.top {
-                            work.top += 1;
-                        }
-                        if has_autohide_bar(ABE_RIGHT) && work.right == mon.right {
-                            work.right -= 1;
-                        }
-                        *rect = work;
+                    // The place that the window gets says which monitor it is for. The window itself
+                    // can still be elsewhere: at -32000 when it comes back from the taskbar.
+                    if let Some(info) = monitor_info_at(rect) {
+                        *rect = maximized_area(&info, has_autohide_bar);
                     }
                     return LRESULT(0);
                 }
@@ -859,16 +911,11 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
         LAST_BLOCK_3P_COOKIES.with(|c| c.set(Some(options.block_third_party_cookies)));
     }
     // WebView2 requires every view in the same profile to pass identical
-    // additional browser arguments, so only vary by startup-wide
-    // `hardware_acceleration` (never by runtime-toggleable prefs or `is_chrome`).
-    let args = if options.hardware_acceleration {
-        DEFAULT_BROWSER_ARGS.to_string()
-    } else {
-        format!("{DEFAULT_BROWSER_ARGS} --disable-gpu")
-    };
+    // additional browser arguments, so only vary by what is read once at
+    // startup (never by runtime-toggleable prefs or `is_chrome`).
     builder
         .with_https_scheme(true)
-        .with_additional_browser_args(args)
+        .with_additional_browser_args(browser_args(options.switches))
         .with_incognito(options.is_private)
         .with_theme(page_theme(options.dark_theme))
         // The slim bar over the page, as in Edge on Windows 11, instead of a white 17 px column.
@@ -1183,6 +1230,14 @@ pub fn set_background(view: &WebView, background: bool, can_suspend: bool) {
     }
 }
 
+/// Start or stop the drawing of a view that keeps its place.
+pub fn set_drawn(view: &WebView, drawn: bool) {
+    // SAFETY: live COM object, on the UI thread.
+    if let Err(e) = unsafe { view.controller().SetIsVisible(drawn) } {
+        tracing::debug!("could not change whether a view is drawn: {e}");
+    }
+}
+
 /// Bring a child web view above its siblings (the overlay).
 pub fn raise(view: &WebView) {
     restack(view, HWND_TOP);
@@ -1243,6 +1298,12 @@ fn track_focus(view: &WebView) {
     if let Err(e) = tracked {
         tracing::warn!("could not follow the keyboard focus: {e}");
     }
+}
+
+/// Whether `window` is the active one of this program now. `MoveFocus` in another one activates it.
+pub fn is_active(window: &Window) -> bool {
+    // SAFETY: a plain query about the windows of this thread.
+    unsafe { GetActiveWindow() == HWND(window.hwnd() as _) }
 }
 
 /// Give the keyboard back to the view that had it when the window was last active.
@@ -1759,6 +1820,10 @@ unsafe fn attach_native_download_progress(
                         } else {
                             dest.clone()
                         };
+                        // The engine marks the file too, with the address of the site in it.
+                        if let Err(e) = crate::downloader::mark_from_internet(&final_path) {
+                            tracing::warn!("a download could not be marked as coming from the Internet: {e}");
+                        }
                         finish_cb(id, true, Some(final_path));
                     } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !finished_s.replace(true) {
                         finish_cb(id, false, None);
@@ -1807,6 +1872,17 @@ fn load_end(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> LoadEnd {
         _ => LoadEnd::Failed,
     }
 }
+
+/// WebView2 gives a page that SmartScreen blocked the same status as a refused connection. The engine
+/// shows a page for both, and that page tells them apart ([`IS_NETWORK_ERROR`]). Blocked ports and
+/// answers of a server are no warnings.
+fn may_be_a_warning(status: COREWEBVIEW2_WEB_ERROR_STATUS, http: i32, uri: &str) -> bool {
+    status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN && http == 0 && !crate::navigation::is_blocked_port(uri)
+}
+
+/// Whether the engine's page is about a connection that failed: Chromium draws all of those from one
+/// template, and its warnings from others.
+const IS_NETWORK_ERROR: PCWSTR = w!("!!document.getElementById('main-frame-error')");
 
 /// `redirects`: how often the load was redirected before it failed. `http`: the status that the
 /// server answered with, or 0. WebView2 159 says "unknown" when a server refuses the connection,
@@ -1918,9 +1994,10 @@ fn attach(
     // SAFETY: all calls below are on live COM objects owned by this web view,
     // made on the UI thread that created it.
     unsafe {
-        // Never show Microsoft Edge's built-in error page; Gunwale renders `gunwale://error`.
+        // Our own error page takes the place of the engine's. The warning of SmartScreen is one of
+        // the engine's too, and an empty page without them.
         if let Ok(settings) = webview.Settings() {
-            let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+            let _ = settings.SetIsBuiltInErrorPageEnabled(hooks.security_warnings);
         }
         // Content blocker: every subresource, including frames and workers.
         let filter = HSTRING::from("*");
@@ -2192,6 +2269,7 @@ fn attach(
             let signal = Rc::clone(&hooks.signal);
             let recent_downloads_nav = Rc::clone(&recent_downloads);
             let doc_url_done = Rc::clone(&current_doc_url);
+            let security_warnings = hooks.security_warnings;
             webview.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                     let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
@@ -2236,12 +2314,27 @@ fn attach(
                             return Ok(());
                         }
                     }
-                    signal(TabSignal::NavigationFailed {
-                        url: uri,
-                        code: web_error_code(status, redirects, http),
-                        load,
-                    });
-                    Ok(())
+                    let ask = security_warnings && may_be_a_warning(status, http, &uri);
+                    let failed =
+                        TabSignal::NavigationFailed { url: uri, code: web_error_code(status, redirects, http), load };
+                    if !ask {
+                        signal(failed);
+                        return Ok(());
+                    }
+                    let (signal, loads) = (Rc::clone(&signal), Rc::clone(&loads));
+                    sender.ExecuteScript(
+                        IS_NETWORK_ERROR,
+                        &ExecuteScriptCompletedHandler::create(Box::new(move |_, answer| {
+                            if answer == "true" {
+                                signal(failed);
+                            } else {
+                                // Also without an answer: a warning must never be covered.
+                                tracing::debug!("load {nav_id} keeps the warning of the engine");
+                                loads.borrow_mut().warning_stays();
+                            }
+                            Ok(())
+                        })),
+                    )
                 })),
                 &mut token,
             )?;
@@ -2264,21 +2357,23 @@ fn attach(
                     let mut raw_uri = PWSTR::null();
                     let uri = if op.Uri(&mut raw_uri).is_ok() { take_pwstr(raw_uri) } else { String::new() };
 
+                    let mut lost = false;
                     let mut suggested_name = {
                         let mut raw_disp = PWSTR::null();
                         if op.ContentDisposition(&mut raw_disp).is_ok() {
                             let disp = take_pwstr(raw_disp);
-                            let from_disp = crate::downloads::file_name_from_disposition(&disp);
-                            if !from_disp.is_empty() {
-                                decode_and_sanitize_download_name(&from_disp)
-                            } else {
+                            // The engine read the bytes itself: its own name, below, has every letter.
+                            lost = crate::downloads::lost_letters(&disp);
+                            if lost {
                                 String::new()
+                            } else {
+                                crate::downloads::file_name_from_disposition(&disp)
                             }
                         } else {
                             String::new()
                         }
                     };
-                    if suggested_name.is_empty() && (uri.starts_with("http://") || uri.starts_with("https://")) {
+                    if suggested_name.is_empty() && !lost && (uri.starts_with("http://") || uri.starts_with("https://")) {
                         let from_url = crate::downloads::file_name_from_url(&uri);
                         if !from_url.is_empty() && from_url != "download" {
                             suggested_name = from_url;
@@ -2490,8 +2585,8 @@ fn attach(
 }
 
 fn decode_and_sanitize_download_name(raw: &str) -> String {
-    let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
-    crate::downloads::sanitize_file_name(&decoded)
+    let decoded = percent_encoding::percent_decode_str(raw).decode_utf8();
+    crate::downloads::sanitize_file_name(decoded.as_deref().unwrap_or(raw))
 }
 
 fn same_host_and_path(a: &str, b: &str) -> bool {
@@ -2557,7 +2652,88 @@ fn classify_blocked_as_tracker(uri: &str, kind: ResourceType) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
+
     use super::*;
+
+    const USUAL: EngineSwitches = EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true };
+
+    #[test]
+    fn smartscreen_is_off_unless_it_was_turned_on() {
+        let off = browser_args(USUAL);
+        assert!(off.contains(",msSmartScreenProtection ") && off.contains("--disable-client-side-phishing-detection"));
+        let on = browser_args(EngineSwitches { smart_screen: true, ..USUAL });
+        assert!(!on.contains("SmartScreen") && !on.contains("phishing"), "{on}");
+        for args in [off, on] {
+            assert!(!args.contains(['{', '}']) && args.matches("--disable-features").count() == 1, "{args}");
+        }
+    }
+
+    #[test]
+    fn videos_in_recordings_leave_the_decoding_to_the_graphics_card() {
+        const FLAG: &str = "--disable-direct-composition-video-overlays";
+        let args = browser_args(USUAL);
+        assert!(args.contains(FLAG) && !args.contains("--disable-accelerated") && !args.contains("--disable-gpu"));
+        assert!(!browser_args(EngineSwitches { capture_videos: false, ..USUAL }).contains(FLAG));
+        let without_card = browser_args(EngineSwitches { hardware_acceleration: false, ..USUAL });
+        assert!(without_card.ends_with(" --disable-gpu"), "{without_card}");
+    }
+
+    #[test]
+    fn only_a_failure_without_a_name_can_be_a_warning() {
+        let page = "https://demo.smartscreen.msft.net/phishingdemo.html";
+        assert!(may_be_a_warning(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0, page));
+        for status in [
+            COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+            COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+            COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED,
+            COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
+        ] {
+            assert!(!may_be_a_warning(status, 0, page));
+        }
+        assert!(!may_be_a_warning(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 404, page), "an empty 404");
+        assert!(!may_be_a_warning(COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0, "http://example.com:25/"));
+    }
+
+    const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_maximized_window_fills_the_work_area_of_its_monitor() {
+        // A monitor to the left of the main one, and higher, with a taskbar.
+        let left = MONITORINFO {
+            rcMonitor: rect(-1920, -200, 0, 880),
+            rcWork: rect(-1920, -200, 0, 832),
+            ..Default::default()
+        };
+        assert_eq!(maximized_area(&left, |_| false), left.rcWork);
+        assert_eq!(maximized_area(&left, |edge| edge == ABE_BOTTOM), left.rcWork, "that taskbar is on another monitor");
+        let bare = MONITORINFO { rcWork: left.rcMonitor, ..left };
+        assert_eq!(maximized_area(&bare, |edge| edge == ABE_BOTTOM), rect(-1920, -200, 0, 879));
+        assert_eq!(maximized_area(&bare, |edge| edge == ABE_LEFT), rect(-1919, -200, 0, 880));
+    }
+
+    #[test]
+    fn each_place_belongs_to_the_monitor_that_shows_it() {
+        unsafe extern "system" fn add(_: HMONITOR, _: HDC, at: *mut RECT, list: LPARAM) -> BOOL {
+            // SAFETY: Windows passes a valid rectangle, and `list` is the vector below.
+            unsafe { (*(list.0 as *mut Vec<RECT>)).push(*at) };
+            true.into()
+        }
+        let mut monitors: Vec<RECT> = Vec::new();
+        // SAFETY: the callback runs before the call returns.
+        let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut monitors as isize)) };
+        for at in monitors {
+            let info = monitor_info_at(&at).expect("a monitor");
+            assert_eq!(info.rcMonitor, at);
+            // A maximized window is a little larger than its monitor.
+            let window = rect(at.left - 8, at.top - 8, at.right + 8, at.bottom + 8);
+            assert_eq!(monitor_info_at(&window).expect("a monitor").rcMonitor, at);
+        }
+        let away = rect(-32000, -32000, -31840, -31972);
+        assert!(monitor_info_at(&away).is_some(), "the nearest one");
+    }
 
     #[test]
     fn f6_maps_to_focus_address_bar_without_modifiers() {

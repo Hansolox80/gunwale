@@ -6,7 +6,7 @@
   A calm, lightweight desktop browser built in Rust on your OS web engine.
 </p>
 <p align="center">
-  1.0-b6 &bull; Keel (Open Sea) &middot; MIT &middot; <a href="https://github.com/Hansolox80/gunwale/releases">Releases</a> &middot; <a href="VERSIONING.md">Versioning</a> &middot; <a href="design.md">Design</a>
+  1.0-b7 &bull; Keel (Open Sea) &middot; MIT &middot; <a href="https://github.com/Hansolox80/gunwale/releases">Releases</a> &middot; <a href="VERSIONING.md">Versioning</a> &middot; <a href="design.md">Design</a>
 </p>
 
 Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, edition 2024). Instead of bundling Chromium, it uses the web engine already installed on your system (WebView2 on Windows, WebKitGTK 4.1 on Linux, WKWebView on macOS) behind a frameless interface made of plain embedded HTML, CSS, and JavaScript. The Windows release binary is about **5.5 MB** (`lto = "fat"`, stripped, no executable packer) with no Electron, Node.js, React, bundler, telemetry, or background update daemon.
@@ -52,21 +52,21 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 | **Near-zero idle CPU & GPU** | Event-driven Rust loop (`ControlFlow::Wait`), zero idle polling timers, compositor-only transitions (`transform`/`opacity`), zero `backdrop-filter` blur (`0.04%` Rust CPU, `0%` GPU idle). |
 | **Privacy without bloat** | Ad & Tracker Blocker, Resist Fingerprinting, granular API blocks, HTTPS-Only mode, tracking-parameter stripping, and ephemeral Private Browsing — injecting 0 bytes of JS for disabled protections. |
 | **No runtime baggage** | Plain HTML/CSS/JS embedded at compile time; lazy-loaded SQLite, vault, adblock, and updater modules. |
-| **Calm customization** | Frameless custom titlebar, 10 themes + Custom Theme Studio, Vertical Sidebar, modular hide/restore toolbar icons, live New Tab preview, per-site CSS/JS, and `en` / `pt-BR`. |
+| **Calm customization** | Frameless custom titlebar, 10 themes + Custom Theme Studio, Vertical Sidebar, modular hide/restore toolbar icons, live New Tab preview, per-site CSS/JS, and `en` / `pt-BR` / `fr` / `ru`. |
 
 ## Installation
 
-Pre-built binaries for `v1.0.0-beta.6` (**Gunwale 1.0-b6 — Keel**, Open Sea channel) are published on [GitHub Releases](https://github.com/Hansolox80/gunwale/releases):
+Pre-built binaries for `v1.0.0-beta.7` (**Gunwale 1.0-b7 — Keel**, Open Sea channel) are published on [GitHub Releases](https://github.com/Hansolox80/gunwale/releases):
 
 | OS | Format | File |
 |----|--------|------|
-| Windows (x64) | NSIS Installer (per-user or all-users) | `gunwale-v1.0.0-beta.6-windows-x64-setup.exe` |
-| Windows (x64) | Portable archive | `gunwale-v1.0.0-beta.6-windows-x64-portable.zip` |
-| Linux (x86_64) | Debian / Ubuntu (`.deb`) | `gunwale_1.0.0-beta.6_amd64.deb` |
-| Linux (x86_64) | AppImage | `Gunwale-v1.0.0-beta.6-linux-x86_64.AppImage` |
-| Linux (x86_64) | Tarball (`.tar.gz`) | `gunwale-v1.0.0-beta.6-linux-x86_64.tar.gz` |
-| macOS (Apple Silicon) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.6-macos-arm64.dmg` / `.zip` |
-| macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.6-macos-x86_64.dmg` / `.zip` |
+| Windows (x64) | NSIS Installer (per-user or all-users) | `gunwale-v1.0.0-beta.7-windows-x64-setup.exe` |
+| Windows (x64) | Portable archive | `gunwale-v1.0.0-beta.7-windows-x64-portable.zip` |
+| Linux (x86_64) | Debian / Ubuntu (`.deb`) | `gunwale_1.0.0-beta.7_amd64.deb` |
+| Linux (x86_64) | AppImage | `Gunwale-v1.0.0-beta.7-linux-x86_64.AppImage` |
+| Linux (x86_64) | Tarball (`.tar.gz`) | `gunwale-v1.0.0-beta.7-linux-x86_64.tar.gz` |
+| macOS (Apple Silicon) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.7-macos-arm64.dmg` / `.zip` |
+| macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.7-macos-x86_64.dmg` / `.zip` |
 | All | SHA-256 Checksums | `SHA256SUMS.txt` |
 
 On Linux, MP4 video (H.264/AAC) needs a GStreamer codec package. The `.deb` installs it; with the AppImage or the tarball, install it yourself: `gstreamer1.0-libav` (Debian, Ubuntu) or `gstreamer1-plugin-libav` (Fedora). Without it, an MP4 address is downloaded instead of played.
@@ -78,7 +78,7 @@ Gunwale has **no commercial signature yet** (a Microsoft Store release is planne
 **1. Where it was built.** From `1.0-b4` on, every file of a release, `SHA256SUMS.txt` included, carries a signed [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations): proof that the [release workflow](.github/workflows/release.yml) of this repository built it from public code. With the [GitHub CLI](https://cli.github.com), signed in:
 
 ```sh
-gh attestation verify gunwale-v1.0.0-beta.6-windows-x64-setup.exe --repo Hansolox80/gunwale
+gh attestation verify gunwale-v1.0.0-beta.7-windows-x64-setup.exe --repo Hansolox80/gunwale
 ```
 
 **2. That it arrived whole.** Put `SHA256SUMS.txt` next to the file:
@@ -92,7 +92,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 ```powershell
 # Windows (PowerShell): compare with the line of the file in SHA256SUMS.txt
-Get-FileHash .\gunwale-v1.0.0-beta.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 The built-in updater makes the second check by itself and refuses a file that doesn't match.
@@ -381,7 +381,7 @@ src/
   favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en.json & pt-BR.json (1,154 keys, exact parity tested)
+  locales/             en, pt-BR, fr & ru (1,162 keys, exact parity tested)
   shared/              tokens.css, motion.css, common.js, shortcuts.js
   chrome/              Frameless top bar, vertical sidebar, Tab Groups, Split View, clean NTP
   overlay/             Shared overlay: popovers, 368px Downloads popover, native context menus, login popups
@@ -400,7 +400,7 @@ cargo test
 
 ## Known limitations
 
-- **Beta status (`1.0-b6`):** Gunwale is actively polished on the **Open Sea** channel; installers have no commercial signature yet, so Windows SmartScreen or macOS Gatekeeper may show a warning (see [First run](#first-run)).
+- **Beta status (`1.0-b7`):** Gunwale is actively polished on the **Open Sea** channel; installers have no commercial signature yet, so Windows SmartScreen or macOS Gatekeeper may show a warning (see [First run](#first-run)).
 - **macOS & Linux verification:** macOS (`WKContentRuleListStore`) and Linux (`UserContentFilterStore`, `HardwareAccelerationPolicy::OnDemand`) builds pass cross-target `cargo clippy --all-targets -- -D warnings`, but interactive benchmarks and cold-start timings still need verification on physical macOS and Linux hardware (Linux was only measured on a virtual machine without a graphics card).
 - **WebView2 baseline floor:** on modern Windows, WebView2's multi-process baseline (`~102 MB` private at 0 tabs in the latest run) dominates total idle RAM even while the Rust browser process stays at `4.30 MB` idle (`5.37 MB` with 10 active tabs).
 - **Plain `window.open(url)`:** opens in a new tab and drops `window.opener`; sized sign-in popups keep `window.opener`.
@@ -409,12 +409,12 @@ cargo test
 
 Gunwale uses **Harbor** (Stable / *Latest*), **Open Sea** (Beta & RC / *Pre-release*), and future **Storm** (Nightly) channels with nautical codenames backed by SemVer 2.0.0. See [`VERSIONING.md`](VERSIONING.md).
 
-- **Current — `1.0-b6` (Keel, `1.0.0-beta.6`, Open Sea):** automatic updates, addresses completed as you type, every ad-block rule on Linux, build attestations, frameless chrome, multi-part Rust downloader & native Downloads popover, open-canvas `gunwale://error` with on-demand diagnostics, local `gunwale://stats`, native context menus with toolbar hide/restore, public AdBlock list tiers, live 2-column New Tab Mini-Preview, encrypted local vault & smart login popup, in-app uninstaller, Migration v3 with Undo, 10 themes + Custom Theme Studio, Vertical Sidebar, Tab Groups, Split View, and `en` / `pt-BR`.
+- **Current — `1.0-b7` (Keel, `1.0.0-beta.7`, Open Sea):** French and Russian, search in Settings, page videos in screen recordings and optional SmartScreen on Windows, automatic updates, addresses completed as you type, every ad-block rule on Linux, build attestations, frameless chrome, multi-part Rust downloader & native Downloads popover, open-canvas `gunwale://error` with on-demand diagnostics, local `gunwale://stats`, native context menus with toolbar hide/restore, public AdBlock list tiers, live 2-column New Tab Mini-Preview, encrypted local vault & smart login popup, in-app uninstaller, Migration v3 with Undo, 10 themes + Custom Theme Studio, Vertical Sidebar, Tab Groups, Split View, and `en` / `pt-BR` / `fr` / `ru`.
 - **Next:** Microsoft Store release and signed installers, live macOS/Linux benchmark verification, additional community locales, and optional end-to-end encrypted sync.
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep `ui/locales/en.json` and `ui/locales/pt-BR.json` in exact key parity, follow [`design.md`](design.md), and keep idle CPU/RAM near zero.
+Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep every file of `ui/locales/` in exact key parity with `en.json`, follow [`design.md`](design.md), and keep idle CPU/RAM near zero.
 
 ## License
 

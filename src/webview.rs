@@ -44,7 +44,7 @@ use crate::favicons::SharedFavicons;
 use crate::i18n;
 use crate::ipc::Source;
 use crate::platform::{
-    self, ClearKinds, DownloadHooks, Engine, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    self, ClearKinds, DownloadHooks, Engine, EngineOptions, EngineSwitches, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     WebViewHost, WindowThemeColors,
 };
 use crate::protocol::{self, InternalPage};
@@ -200,7 +200,7 @@ pub struct Views {
     pub window: Window,
     window_id: WindowId,
     proxy: EventLoopProxy<UserEvent>,
-    hardware_acceleration: bool,
+    switches: EngineSwitches,
     is_private: bool,
     dark_theme: bool,
     bg_rgba: (u8, u8, u8, u8),
@@ -217,6 +217,8 @@ pub struct Views {
     tidy_at: Option<Instant>,
     chrome_bounds: Cell<Rect>,
     chrome_shown: bool,
+    /// The engine was told to draw nothing, because the window is minimized.
+    resting: bool,
     /// Size and scale of the window when the views were placed.
     placed_in: Option<(PhysicalSize<u32>, f64)>,
 }
@@ -342,8 +344,9 @@ impl Views {
         paths: &Paths,
         web_data_dir: PathBuf,
         layout: Layout,
-        hardware_acceleration: bool,
+        switches: EngineSwitches,
         is_private: bool,
+        maximized: bool,
         theme_colors: WindowThemeColors,
         title: &str,
         language: &str,
@@ -375,6 +378,10 @@ impl Views {
                 }),
             );
         }
+        // After the hooks, which follow the state of the window, and before anything is drawn.
+        if maximized {
+            window.set_maximized(true);
+        }
         let host = WebViewHost::new(&window);
         let mut context = WebContext::new(Some(web_data_dir));
         let language = Arc::new(RwLock::new(language.to_string()));
@@ -382,7 +389,7 @@ impl Views {
 
         let chrome = {
             let options = EngineOptions {
-                hardware_acceleration,
+                switches,
                 is_chrome: true,
                 is_private,
                 dark_theme: theme_colors.dark,
@@ -451,7 +458,7 @@ impl Views {
             window,
             window_id,
             proxy,
-            hardware_acceleration,
+            switches,
             is_private,
             dark_theme: theme_colors.dark,
             bg_rgba,
@@ -465,6 +472,7 @@ impl Views {
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
             chrome_bounds: Cell::default(),
             chrome_shown: true,
+            resting: false,
             placed_in: None,
         };
         // The New Tab page asks for a wallpaper.
@@ -619,7 +627,7 @@ impl Views {
         let token = new_token();
         let shortcuts = shortcut_script(&token, self.used_until);
         let options = EngineOptions {
-            hardware_acceleration: self.hardware_acceleration,
+            switches: self.switches,
             is_chrome: false,
             is_private: self.is_private,
             dark_theme: self.dark_theme,
@@ -797,6 +805,22 @@ impl Views {
         }
     }
 
+    /// Stop drawing while the window is minimized, and go on when it is back. The views keep their
+    /// size: ones that shrink to nothing with the window are drawn from the start again, and the
+    /// window stays empty meanwhile. Returns whether the window is minimized.
+    pub fn rest_while_minimized(&mut self) -> bool {
+        let minimized = platform::DRAWS_WHEN_MINIMIZED && self.window.is_minimized();
+        if self.resting != minimized {
+            self.resting = minimized;
+            let tabs = self.tabs.values().filter(|t| t.shown.get()).map(|t| &t.view);
+            let overlay = self.overlay.iter().filter(|o| o.visible).map(|o| &o.view);
+            for view in tabs.chain(self.chrome_shown.then_some(&self.chrome)).chain(overlay) {
+                platform::set_drawn(view, !minimized);
+            }
+        }
+        minimized
+    }
+
     /// Make the engine draw a tab that was hidden, and maybe suspended.
     fn wake(&self, id: TabId, t: &TabView) {
         if t.shown.get() {
@@ -920,6 +944,9 @@ impl Views {
     /// Recompute every bound after a resize, DPI change or layout switch.
     /// `leaving` tabs keep their place: they are on screen only until the active one is drawn.
     pub fn relayout(&mut self, layout: Layout, leaving: &[TabId]) {
+        if self.rest_while_minimized() {
+            return;
+        }
         // Some systems count from the bottom of the window: the same place is another one then.
         let window = (self.window.inner_size(), self.window.scale_factor());
         if self.placed_in != Some(window) {
@@ -1076,7 +1103,7 @@ impl Views {
             return Ok(false);
         }
         let options = EngineOptions {
-            hardware_acceleration: self.hardware_acceleration,
+            switches: self.switches,
             is_chrome: true,
             is_private: self.is_private,
             dark_theme: self.dark_theme,
@@ -1404,6 +1431,30 @@ mod tests {
         // Nothing listens for clicks once no update may restart the browser by itself.
         for (until, tells) in [(0, false), (unix_millis() - 1, false), (unix_millis() + 60_000, true)] {
             assert_eq!(shortcut_script("abc123", until).contains("pageUsed"), tells, "{until}");
+        }
+    }
+
+    /// An editor can add thousands of elements for one paste. What we put in a page must not look at
+    /// each of them, or the page waits for us.
+    #[test]
+    fn page_scripts_do_not_follow_what_is_written() {
+        use crate::preload::{PreloadMode, build_hover_preload_script};
+        use crate::privacy::{PrivacyProfile, PrivacySettings, build_protection_script};
+        let mut strict = PrivacySettings::default();
+        strict.apply_profile(PrivacyProfile::Strict);
+        let scripts = [
+            shortcut_script("abc123", unix_millis() + 60_000),
+            crate::autofill::build_login_detector_script("abc123"),
+            build_protection_script(&strict, None, 1),
+            build_hover_preload_script(PreloadMode::Extended, false, false),
+            crate::page_scripts::cosmetic_hide(".ad { display: none !important; }"),
+        ];
+        for script in &scripts {
+            assert!(!script.is_empty());
+            let script = script.replace('\'', "\"");
+            for name in ["MutationObserver", "selectionchange", "setInterval", "Listener(\"input\"", "Listener(\"beforeinput\""] {
+                assert!(!script.contains(name), "{name} in {}", &script[..script.floor_char_boundary(80)]);
+            }
         }
     }
 

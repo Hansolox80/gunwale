@@ -50,28 +50,40 @@
     });
   }
 
+  function fmtMb(b) {
+    return fmt(b / MB_SIZE, b < 100 * MB_SIZE ? 1 : 0);
+  }
+
   function fmtBytes(value) {
     var b = num(value);
-    if (b < 1024) return fmt(b) + " B";
-    if (b < MB_SIZE) return fmt(b / 1024) + " KB";
-    if (b < 1024 * MB_SIZE) return fmt(b / MB_SIZE, b < 100 * MB_SIZE ? 1 : 0) + " MB";
-    return fmt(b / (1024 * MB_SIZE), 1) + " GB";
+    if (b < 1024) return MB.t("downloads.bytes", { n: fmt(b) });
+    if (b < MB_SIZE) return MB.t("downloads.kb", { n: fmt(b / 1024) });
+    if (b < 1024 * MB_SIZE) return MB.t("downloads.mb", { n: fmtMb(b) });
+    return MB.t("downloads.gb", { n: fmt(b / (1024 * MB_SIZE), 1) });
   }
 
   function fmtSpeed(value) {
-    return num(value) ? fmtBytes(value) + "/s" : "–";
+    var b = num(value);
+    if (!b) return "–";
+    if (b < 1024) return MB.t("downloads.speedBps", { n: fmt(b) });
+    if (b < MB_SIZE) return MB.t("downloads.speedKbps", { n: fmt(b / 1024) });
+    return MB.t("downloads.speedMbps", { n: fmtMb(b) });
+  }
+
+  function fmtUnit(n, unit) {
+    return n.toLocaleString(locale(), { style: "unit", unit: unit, unitDisplay: "short" });
   }
 
   function fmtDuration(seconds) {
     var s = Math.round(num(seconds));
-    if (s < 60) return s + " s";
+    if (s < 60) return fmtUnit(s, "second");
     var m = Math.floor(s / 60);
-    if (m < 60) return m + " min";
-    return Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+    if (m < 60) return fmtUnit(m, "minute");
+    return fmtUnit(Math.floor(m / 60), "hour") + (m % 60 ? " " + fmtUnit(m % 60, "minute") : "");
   }
 
   function fmtShare(part, total) {
-    return (total > 0 ? Math.round((part / total) * 100) : 0) + "%";
+    return MB.percent(total > 0 ? (part / total) * 100 : 0);
   }
 
   // Day keys are calendar days ("2026-12-22"); UTC keeps the maths exact.

@@ -56,7 +56,7 @@ use crate::migration::{
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, SleepProbe};
 use crate::platform::{
-    self, DownloadHooks, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics, WebContextMenuInfo,
+    self, DownloadHooks, EngineSwitches, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics, WebContextMenuInfo,
     WindowEventSignal, WindowThemeColors,
 };
 use crate::preload;
@@ -493,7 +493,8 @@ pub struct Browser {
     /// Cached detected browsers (empty until the user opens Migration).
     detected_browsers: Vec<DetectedBrowser>,
     /// Hardware acceleration as applied at startup (changes need a restart).
-    startup_hardware_acceleration: bool,
+    /// What the engine was started with.
+    engine_switches: EngineSwitches,
     /// Snapshot of host battery / AC state (queried on demand, never idle-polled).
     power_status: PowerStatus,
     /// Present only while the Energy Saver follows the battery.
@@ -845,14 +846,18 @@ impl Browser {
             }
         };
 
+        let switches = config.engine_switches();
+        // A restart for an update shows the window as it was.
+        let maximized = session.restart && session.maximized;
         let views = Views::new(
             target,
             proxy.clone(),
             &paths,
             web_data_dir,
             layout,
-            config.performance.hardware_acceleration,
+            switches,
             is_private,
+            maximized,
             theme_colors,
             &title,
             &config.language,
@@ -894,7 +899,7 @@ impl Browser {
             .then(|| std::fs::read(paths.wallpaper_file()).ok())
             .flatten()
             .map(|bytes| ("image/jpeg".to_string(), bytes));
-        let maximized = views.is_maximized();
+        let maximized = maximized || views.is_maximized();
         if wallpaper_loaded.is_some() {
             views.set_wallpaper(wallpaper_loaded);
         }
@@ -902,7 +907,7 @@ impl Browser {
         let mut browser = Self {
             views,
             tabs: TabManager::new(),
-            startup_hardware_acceleration: config.performance.hardware_acceleration,
+            engine_switches: switches,
             config,
             paths,
             proxy,
@@ -1212,6 +1217,13 @@ impl Browser {
     }
 
     pub fn on_window_focused(&mut self) {
+        // A view that is not drawn takes no focus.
+        self.views.rest_while_minimized();
+        // This arrives late. Another window that is active by now would lose the keyboard here and
+        // ask for it back in the same way, and the two would never stop.
+        if !platform::is_active(&self.views.window) {
+            return;
+        }
         if self.views.overlay_visible()
             && self
                 .overlay
@@ -1343,6 +1355,7 @@ impl Browser {
             filter_active: Rc::new(move |page| !filter.is_inactive_on(page)),
             privacy_policy: Rc::new(move || request_policy(&priv_ref.borrow())),
             text: self.views.text(),
+            security_warnings: self.engine_switches.smart_screen,
         }
     }
 
@@ -4793,7 +4806,7 @@ impl Browser {
             return;
         }
         let session = if self.config.performance.restore_tabs || self.restarting {
-            session_of(&self.tabs, self.restarting)
+            session_of(&self.tabs, self.restarting, self.maximized)
         } else {
             // Respect the user's choice: keep no list of open sites on disk.
             Session::default()
@@ -5034,7 +5047,7 @@ fn session_address(url: &str) -> String {
 
 /// What `session.json` keeps. Text that was typed and not sent only goes to the disk for the few
 /// seconds of a restart.
-fn session_of(tabs: &TabManager, restart: bool) -> Session {
+fn session_of(tabs: &TabManager, restart: bool, maximized: bool) -> Session {
     let groups = tabs.groups();
     Session {
         tabs: tabs
@@ -5061,6 +5074,7 @@ fn session_of(tabs: &TabManager, restart: bool) -> Session {
             })
             .collect(),
         restart,
+        maximized: maximized && restart,
     }
 }
 
@@ -5147,7 +5161,8 @@ mod tests {
         tabs.activate(ids[3], now);
         assert_ne!(empty, work);
 
-        let saved = session_of(&tabs, true);
+        let saved = session_of(&tabs, true, true);
+        assert!(saved.restart && saved.maximized);
         let json = serde_json::to_string(&saved).unwrap();
         let mut back = TabManager::new();
         let active = reopen_tabs(&mut back, &serde_json::from_str(&json).unwrap(), now);
@@ -5204,7 +5219,7 @@ mod tests {
         let mut tabs = TabManager::new();
         let id = tabs.open("https://a.test/", "", Placement::End, false, false, Instant::now());
         tabs.set_draft(id, DraftField::Omnibox, Some("secret"));
-        let json = serde_json::to_string(&session_of(&tabs, false)).unwrap();
+        let json = serde_json::to_string(&session_of(&tabs, false, true)).unwrap();
         assert!(!json.contains("secret") && !json.contains("restart"), "{json}");
     }
 

@@ -745,9 +745,46 @@ fn sanitize_css_selector(raw: &str) -> Option<&str> {
     if s.contains("/*") || s.contains("*/") {
         return None;
     }
-    Some(s)
+    is_plain_css(s).then_some(s)
 }
 
+/// The CSS functions a hiding rule may use. The lists also carry some of their own that only a
+/// script can apply (`:has-text()`, `:upward()`, `:style()`).
+const CSS_FUNCTIONS: [&str; 11] = [
+    "not", "is", "where", "has", "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "lang", "dir", "host",
+];
+
+/// True if `selector` closes what it opens and calls nothing but [`CSS_FUNCTIONS`].
+fn is_plain_css(selector: &str) -> bool {
+    let mut open = Vec::new();
+    let mut quote = None;
+    for (i, b) in selector.bytes().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'[' => open.push(b']'),
+            b'(' => {
+                let name = selector.get(..i).and_then(|before| before.rsplit_once(':')).map_or("", |(_, name)| name);
+                if !CSS_FUNCTIONS.contains(&name) {
+                    return false;
+                }
+                open.push(b')');
+            }
+            b']' | b')' if open.pop() != Some(b) => return false,
+            _ => {}
+        }
+    }
+    open.is_empty() && quote.is_none()
+}
+
+const HIDE: &str = " { display: none !important; }\n";
+
+/// One rule for each selector: an engine drops a whole rule when it can't read one of its selectors.
 fn format_cosmetic_css(selectors: impl IntoIterator<Item = String>) -> Option<(String, usize)> {
     let mut clean: Vec<String> =
         selectors.into_iter().filter_map(|sel| sanitize_css_selector(&sel).map(str::to_owned)).collect();
@@ -757,8 +794,12 @@ fn format_cosmetic_css(selectors: impl IntoIterator<Item = String>) -> Option<(S
     clean.sort_unstable();
     clean.dedup();
     clean.truncate(MAX_COSMETIC_SELECTORS);
-    let count = clean.len();
-    Some((format!("{} {{ display: none !important; }}", clean.join(", ")), count))
+    let mut css = String::with_capacity(clean.iter().map(|sel| sel.len() + HIDE.len()).sum());
+    for sel in &clean {
+        css.push_str(sel);
+        css.push_str(HIDE);
+    }
+    Some((css, clean.len()))
 }
 
 fn write_bytes_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -2809,6 +2850,47 @@ mod tests {
         assert!(elem_css.contains(".adsbygoogle"));
         assert!(elem_css.contains(".cookie-banner"));
         assert_eq!(elem_count, 2);
+    }
+
+    /// Rules of the public lists that no engine reads as CSS. One of them in a selector list made the
+    /// engine drop the list, and the site kept every ad.
+    #[test]
+    fn a_rule_that_is_not_css_takes_no_other_rule_with_it() {
+        let hidden = [
+            ".ad",
+            "#promo > .box:not(.keep, [data-x=\"a)b\"])",
+            "div:has(> a[href*=\":has-text(x)\"])",
+            "li:nth-child(2n+1):is(.sponsored, .promo)",
+            "[title='it is (an) ad']",
+        ];
+        let dropped = [
+            ".sheet:has-text(Get the app)",
+            ".sheet:has-text(/a|b, c/)",
+            "div:has(h6:has-text(People You May Know))",
+            "[id^=\"t3\"].promotedlink:upward(2)",
+            ".x:not(:-abp-contains(Ad))",
+            ".y:matches-css(position: fixed)",
+            ".z:style(position: static !important)",
+            ".w:remove()",
+            ":xpath(//div)",
+            "[href=\"turbo\"]))",
+            ".open:not(.a",
+            "[title=\"open]",
+        ];
+        let all = hidden.iter().chain(&dropped).map(ToString::to_string);
+        let (css, count) = format_cosmetic_css(all).expect("the good rules stay");
+        assert_eq!(count, hidden.len(), "{css}");
+        assert_eq!(css.lines().count(), hidden.len(), "each selector is a rule of its own");
+        for sel in hidden {
+            assert!(css.lines().any(|l| l == format!("{sel} {{ display: none !important; }}")), "{sel}: {css}");
+        }
+        assert!(format_cosmetic_css(dropped.map(str::to_string)).is_none());
+
+        // What is dropped takes no place of the limit.
+        let many = (0..MAX_COSMETIC_SELECTORS)
+            .flat_map(|i| [format!(".a{i}:has-text(x)"), format!(".b{i}")])
+            .collect::<Vec<_>>();
+        assert_eq!(format_cosmetic_css(many).map(|(_, n)| n), Some(MAX_COSMETIC_SELECTORS));
     }
 
     #[test]

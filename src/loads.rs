@@ -132,6 +132,12 @@ impl LoadTracker {
         }
     }
 
+    /// The engine's page for the last load is a warning that stays on screen. Its way on to the site
+    /// loads the same address again, and that is no retry of the engine.
+    pub fn warning_stays(&mut self) {
+        self.failed = None;
+    }
+
     /// The address and the number of a load that really failed, or `None` when there is nothing
     /// to tell the user: it worked, was stopped, or is not the current one any more.
     ///
@@ -241,6 +247,17 @@ mod tests {
         assert!(!id.is_current(), "and now it did");
         t.error_page(2);
         assert!(t.finished(2, LoadEnd::Failed).unwrap().1.is_settled());
+    }
+
+    #[test]
+    fn the_way_on_from_a_security_warning_is_not_refused() {
+        let mut t = LoadTracker::default();
+        t.started(1, PAGE);
+        t.error_page(1);
+        assert!(t.finished(1, LoadEnd::Aborted).is_some());
+        assert!(t.is_own_retry(2, PAGE));
+        t.warning_stays();
+        assert!(!t.is_own_retry(2, PAGE), "the person chose to go on");
     }
 
     /// Chromium loads a page that failed again by itself, on a slow computer even before it says

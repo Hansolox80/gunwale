@@ -64,7 +64,7 @@ jobs:
         shell: bash
         run: MB_ENGINE_TESTS=1 cargo test --test engine
 
-      - name: Verify locale parity (en.json and pt-BR.json)
+      - name: Verify every locale against en.json
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -74,57 +74,49 @@ jobs:
           import sys
           from pathlib import Path
 
-          locales_dir = Path("ui/locales")
-          en_path = locales_dir / "en.json"
-          pt_path = locales_dir / "pt-BR.json"
+          PLACEHOLDER = re.compile(r"\{[a-zA-Z0-9_]+\}|%s")
 
-          for p in (en_path, pt_path):
-              if not p.is_file():
-                  sys.exit(f"Missing required locale file: {p}")
+          def no_repeated_keys(pairs):
+              keys = [k for k, _ in pairs]
+              repeated = sorted({k for k in keys if keys.count(k) > 1})
+              if repeated:
+                  raise ValueError(f"repeated keys: {repeated}")
+              return dict(pairs)
 
           def flatten(obj, prefix=""):
               out = {}
-              if not isinstance(obj, dict):
-                  sys.exit(f"Expected JSON object at {prefix or '<root>'}")
               for k, v in obj.items():
                   key = f"{prefix}.{k}" if prefix else k
                   if isinstance(v, dict):
                       out.update(flatten(v, key))
                   elif isinstance(v, str):
-                      if not v.strip():
-                          sys.exit(f"Empty translation value for key: {key}")
                       out[key] = v
                   else:
-                      sys.exit(f"Unsupported value type for {key}: {type(v).__name__}")
+                      raise ValueError(f"{key} is not a text")
               return out
 
-          en = flatten(json.loads(en_path.read_text(encoding="utf-8")))
-          pt = flatten(json.loads(pt_path.read_text(encoding="utf-8")))
+          def load(path):
+              return flatten(json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=no_repeated_keys))
 
-          missing = sorted(set(en) - set(pt))
-          extra = sorted(set(pt) - set(en))
-          if missing:
-              print("Missing keys in pt-BR.json:", missing, file=sys.stderr)
-          if extra:
-              print("Extra keys in pt-BR.json:", extra, file=sys.stderr)
-          if missing or extra:
-              sys.exit(1)
-
-          placeholder_re = re.compile(r"\{[a-zA-Z0-9_]+\}")
-          mismatches = []
-          for key, en_val in sorted(en.items()):
-              en_ph = sorted(placeholder_re.findall(en_val))
-              pt_ph = sorted(placeholder_re.findall(pt[key]))
-              if en_ph != pt_ph:
-                  mismatches.append((key, en_ph, pt_ph))
-
-          if mismatches:
-              for key, en_ph, pt_ph in mismatches:
-                  print(
-                      f"Placeholder mismatch for {key}: en={en_ph}, pt-BR={pt_ph}",
-                      file=sys.stderr,
-                  )
-              sys.exit(1)
-
-          print(f"Locale parity verified: {len(en)} keys match between en.json and pt-BR.json")
+          folder = Path("ui/locales")
+          en = load(folder / "en.json")
+          files = sorted(folder.glob("*.json"))
+          errors = []
+          for path in files:
+              try:
+                  texts = load(path)
+              except (ValueError, AttributeError) as e:
+                  errors.append(f"{path.name}: {e}")
+                  continue
+              errors += [f"{path.name}: missing {k}" for k in sorted(set(en) - set(texts))]
+              errors += [f"{path.name}: extra {k}" for k in sorted(set(texts) - set(en))]
+              for key in sorted(set(en) & set(texts)):
+                  if not texts[key].strip():
+                      errors.append(f"{path.name}: empty {key}")
+                  want, got = (sorted(PLACEHOLDER.findall(t[key])) for t in (en, texts))
+                  if want != got:
+                      errors.append(f"{path.name}: placeholders of {key}: {got} instead of {want}")
+          if errors:
+              sys.exit("\n".join(errors))
+          print(f"{len(en)} keys match in: {', '.join(p.stem for p in files)}")
           PY

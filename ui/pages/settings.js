@@ -25,7 +25,7 @@
     adblockRuleCount: 0,
     wallpaperUrl: null,
     latestImportBatch: null,
-    restartRequired: false,
+    restartRequired: [],
     defaultDownloadFolder: "",
   };
   var update = { stage: "idle" }; // the last "updateStatus" from Rust
@@ -229,7 +229,10 @@
     var data = row.dataset;
     if (data.choice) {
       eachOption(data.choice, function (name, value) {
-        row.replaceWith(choiceRow(name, value, data.label, data.hint));
+        var choice = choiceRow(name, value, data.label, data.hint);
+        choice.dataset.label = data.label; // the search finds it by this
+        if (data.hint) choice.dataset.hint = data.hint;
+        row.replaceWith(choice);
       });
       return;
     }
@@ -307,6 +310,9 @@
     section.querySelectorAll('input[type="radio"]').forEach(function (input) {
       var path = configPath(input);
       if (path) input.checked = String(getPath(config, path)) === input.value;
+    });
+    section.querySelectorAll("[data-restart]").forEach(function (hint) {
+      hint.hidden = state.restartRequired.indexOf(hint.dataset.restart) === -1;
     });
     renderDependencies(section);
   }
@@ -556,11 +562,12 @@
   }
 
   // A slider bound to a config path, with its value shown next to it.
-  function bindRange(id, path, unit, afterInput) {
+  // `say` makes the text next to the slider from its value.
+  function bindRange(id, path, say, afterInput) {
     var input = $(id);
     var output = $(id + "-val");
     input.addEventListener("input", function () {
-      output.textContent = input.value + unit;
+      output.textContent = say(Number(input.value));
       if (!config) return;
       setPath(config, path, Number(input.value));
       if (afterInput) afterInput();
@@ -568,7 +575,7 @@
     });
     return function () {
       input.value = String(getPath(config, path));
-      output.textContent = input.value + unit;
+      output.textContent = say(Number(input.value));
       MB.syncRange(input);
     };
   }
@@ -607,8 +614,8 @@
 
   SECTIONS.appearance = function () {
     var renderLanguage = bindLanguage($("language-select"));
-    var renderZoom = bindRange("default-zoom", "defaultZoom", "%");
-    var renderMinSize = bindRange("web-font-min-size", "appearance.webFonts.minSize", " px");
+    var renderZoom = bindRange("default-zoom", "defaultZoom", MB.percent);
+    var renderMinSize = bindRange("web-font-min-size", "appearance.webFonts.minSize", function (v) { return v + " px"; });
 
     // Theme cards
     var cards = THEMES.map(function (id) {
@@ -810,7 +817,7 @@
     var greeting = $("nt-greeting-text");
     var clockTimer = null;
     var renderedLinks = "";
-    var renderDim = bindRange("nt-image-dim", "newTab.imageDim", "%", renderPreview);
+    var renderDim = bindRange("nt-image-dim", "newTab.imageDim", MB.percent, renderPreview);
 
     Object.keys(NEW_TAB_PRESETS).forEach(function (name) {
       onClick("nt-preset-" + name, function () {
@@ -1108,7 +1115,6 @@
           powerText(),
         ].join(" ").trim());
 
-        $("restart-hint").hidden = !state.restartRequired;
         if (state.stats) {
           setText($("tab-status"), MB.t("settings.performance.status", { awake: state.stats.awake, sleeping: state.stats.sleeping }));
         }
@@ -1334,6 +1340,12 @@
         if (document.activeElement !== rules) rules.value = config.adblock.customRules || "";
         if (state.stats) setText($("blocked-count"), MB.t("settings.privacy.blockedCount", { count: state.stats.blocked }));
         $("erase-private-notice").hidden = !state.isPrivate;
+        // Windows only. Private windows never use it.
+        var smartScreen = $("smart-screen");
+        if (smartScreen) {
+          smartScreen.classList.toggle("disabled", !!state.isPrivate);
+          smartScreen.querySelector("input").disabled = !!state.isPrivate;
+        }
         $("delete-all-bookmarks").disabled = $("factory-reset").disabled = !!state.isPrivate;
         renderUrlHint();
         renderClearHint();
@@ -2213,7 +2225,7 @@
       $("wiz-progress-area").hidden = false;
       $("wiz-result-area").hidden = true;
       setText($("wiz-progress-label"), MB.t("settings.migration." + (PROGRESS_TEXT[stage] || "progressReading")));
-      setText($("wiz-progress-pct"), pct + "%");
+      setText($("wiz-progress-pct"), MB.percent(pct));
       $("wiz-progress-bar").style.transform = "scaleX(" + pct / 100 + ")";
     }
     handlers.importProgress = function (msg) { showProgress(msg.stage, msg.percent); };
@@ -2576,12 +2588,154 @@
   window.addEventListener("hashchange", showSection);
 
   // ------------------------------------------------------------------
+  // Search
+  // ------------------------------------------------------------------
+
+  var searchField = $("search");
+  var searchList = $("search-results");
+  var searchIndex = null;
+  var searchFound = [];
+  var searchAt = 0; // the result that Enter opens
+  var MAX_RESULTS = 30;
+
+  // What a closed section will show, or what an open one shows.
+  function sectionRoot(id) {
+    var section = $(id);
+    var template = section.querySelector(":scope > template");
+    return template ? template.content : section;
+  }
+
+  function buildSearchIndex() {
+    return window.MBSettingsSearch.build(Object.keys(SECTIONS).map(function (id) {
+      return { id: id, root: sectionRoot(id), title: searchName(id) };
+    }), MB.t);
+  }
+
+  function renderSearch() {
+    var query = searchField.value.trim();
+    if (query && !searchIndex) searchIndex = buildSearchIndex();
+    if (!query) searchIndex = null;
+    searchFound = query ? window.MBSettingsSearch.find(searchIndex, query).slice(0, MAX_RESULTS) : [];
+
+    searchList.textContent = "";
+    searchFound.forEach(function (entry, i) {
+      var row = button("search-result", null, function () { openResult(i); });
+      row.id = "search-result-" + i;
+      row.tabIndex = -1;
+      row.setAttribute("role", "option");
+      row.addEventListener("mousedown", function (e) { e.preventDefault(); }); // the field keeps the focus
+      row.appendChild(el("span", "label", entry.title));
+      if (entry.place !== -1) row.appendChild(el("span", "hint", searchName(entry.section)));
+      searchList.appendChild(row);
+    });
+    searchList.hidden = !searchFound.length;
+    $("sections").hidden = !!query;
+    $("search-clear").hidden = !searchField.value;
+    $("search-empty").hidden = !query || !!searchFound.length;
+    setText($("search-empty"), query && !searchFound.length ? MB.t("settings.search.empty", { query: query }) : "");
+    searchField.setAttribute("aria-expanded", String(!!searchFound.length));
+    markResult(0);
+  }
+
+  function searchName(id) {
+    return document.querySelector('#sections a[href="#' + id + '"]').textContent.trim();
+  }
+
+  function markResult(at) {
+    searchAt = at;
+    Array.prototype.forEach.call(searchList.children, function (row, i) {
+      row.setAttribute("aria-selected", String(i === at));
+      if (i === at && at) row.scrollIntoView({ block: "nearest" });
+    });
+    if (searchFound.length) searchField.setAttribute("aria-activedescendant", "search-result-" + at);
+    else searchField.removeAttribute("aria-activedescendant");
+  }
+
+  function clearSearch() {
+    searchField.value = "";
+    renderSearch();
+  }
+
+  // Rows can sit in a tab that isn't open, or be hidden until another choice is made:
+  // then the nearest thing on screen before them is shown.
+  function onScreen(node, section) {
+    var pane = node.closest("[role=tabpanel]");
+    if (pane && pane.hidden) {
+      section.querySelectorAll(".tab").forEach(function (tab) {
+        if (pane.id.slice(pane.id.lastIndexOf("-") + 1) === tab.dataset.tab) tab.click();
+      });
+    }
+    while (node !== section && !node.offsetParent) node = node.previousElementSibling || node.parentElement;
+    return node;
+  }
+
+  function openResult(at) {
+    var entry = searchFound[at];
+    if (!entry) return;
+    markResult(at);
+    if (activeSection !== entry.section) {
+      history.replaceState(null, "", "#" + entry.section);
+      showSection();
+    }
+    var section = $(entry.section);
+    var node = entry.place === -1 ? section : window.MBSettingsSearch.places(section)[entry.place];
+    node = node ? onScreen(node, section) : section;
+    if (node === section) return window.scrollTo(0, 0);
+
+    var root = document.documentElement.dataset;
+    var still = root.motion === "reduced" || root.energySaver === "true" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+    document.querySelectorAll(".found").forEach(function (old) { old.classList.remove("found"); });
+    void node.offsetWidth; // starts again on the same row
+    node.classList.add("found");
+    clearTimeout(openResult.timer);
+    openResult.timer = setTimeout(function () { node.classList.remove("found"); }, 2200);
+  }
+
+  searchField.addEventListener("input", renderSearch);
+  onClick("search-clear", function () { clearSearch(); searchField.focus(); });
+  searchField.addEventListener("keydown", function (e) {
+    if (e.isComposing) return;
+    var step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (step && searchFound.length) {
+      e.preventDefault();
+      markResult((searchAt + step + searchFound.length) % searchFound.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      openResult(searchAt);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (searchField.value) clearSearch();
+      else searchField.blur();
+    }
+  });
+
+  function focusSearch() {
+    if (openDialog) return;
+    window.scrollTo(0, window.innerWidth > 720 ? window.scrollY : 0);
+    searchField.focus();
+    searchField.select();
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !/^(checkbox|radio|range|color)$/.test(e.target.type)) return;
+    e.preventDefault();
+    focusSearch();
+  });
+
+  // Ctrl+F reaches Rust first, which sends it here instead of opening the find bar.
+  handlers.focusSearch = focusSearch;
+
+  // ------------------------------------------------------------------
   // Messages from Rust
   // ------------------------------------------------------------------
 
   window.mbOnLocaleChange = function () {
     document.title = MB.t("settings.title");
     renderSection(activeSection);
+    searchIndex = null;
+    renderSearch();
   };
 
   handlers.locale = function (msg) {
@@ -2607,6 +2761,13 @@
 
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) MB.send({ cmd: "getState" });
+  });
+
+  // What this system doesn't have is neither shown nor found.
+  Object.keys(SECTIONS).forEach(function (id) {
+    sectionRoot(id).querySelectorAll("[data-os]").forEach(function (row) {
+      if (row.dataset.os !== MB.meta.platform) row.remove();
+    });
   });
 
   document.title = MB.t("settings.title");

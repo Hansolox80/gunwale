@@ -233,6 +233,7 @@ const LISTS_JS: Packed = packed!("ui/pages/lists.js");
 const SETTINGS_HTML: Packed = packed!("ui/pages/settings.html");
 const SETTINGS_CSS: Packed = packed!("ui/pages/settings.css");
 const SETTINGS_JS: Packed = packed!("ui/pages/settings.js");
+const SETTINGS_SEARCH_JS: Packed = packed!("ui/pages/settings_search.js");
 const ABOUT_HTML: Packed = packed!("ui/pages/about.html");
 const ABOUT_JS: Packed = packed!("ui/pages/about.js");
 const NOT_FOUND_HTML: Packed = packed!("ui/pages/notfound.html");
@@ -317,7 +318,7 @@ const FAVICON_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbo
 fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'static, str>, &'static str)> {
     let path = path.split(['?', '#']).next().unwrap_or("/");
     if path == "/i18n.js" {
-        return Some((Cow::Borrowed(i18n::script_for_page(lang, page)), JS));
+        return Some((Cow::Owned(i18n::script_for_page(lang, page)), JS));
     }
     let shared = match path {
         "/shared/pages.css" => Some((PAGES_CSS, CSS)),
@@ -344,6 +345,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Settings, "/" | "/index.html") => Some((SETTINGS_HTML, HTML)),
         (InternalPage::Settings, "/settings.css") => Some((SETTINGS_CSS, CSS)),
         (InternalPage::Settings, "/settings.js") => Some((SETTINGS_JS, JS)),
+        (InternalPage::Settings, "/settings-search.js") => Some((SETTINGS_SEARCH_JS, JS)),
         (InternalPage::History, "/" | "/index.html") => Some((HISTORY_HTML, HTML)),
         (InternalPage::History, "/history.js") => Some((HISTORY_JS, JS)),
         (InternalPage::Bookmarks, "/" | "/index.html") => Some((BOOKMARKS_HTML, HTML)),
@@ -588,6 +590,7 @@ mod tests {
             ("pages/settings.html", SETTINGS_HTML),
             ("pages/about.html", ABOUT_HTML),
             ("pages/settings.js", SETTINGS_JS),
+            ("pages/settings_search.js", SETTINGS_SEARCH_JS),
             ("pages/about.js", ABOUT_JS),
             ("pages/history.html", HISTORY_HTML),
             ("pages/history.js", HISTORY_JS),

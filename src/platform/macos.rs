@@ -54,6 +54,8 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
 /// Without a handler, wry gives the camera and the microphone to any site.
 pub const NATIVE_PERMISSIONS: bool = false;
+/// Whether the engine has to be told that the window is minimized.
+pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;
@@ -391,6 +393,9 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
     // WKWebView throttles hidden views automatically.
 }
 
+/// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
+pub fn set_drawn(_view: &WebView, _drawn: bool) {}
+
 pub fn raise(_view: &WebView) {}
 
 pub fn place_under(_view: &WebView, _above: &WebView) {}
@@ -409,6 +414,11 @@ pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
 /// Give a view the keyboard focus.
 pub fn focus_view(view: &WebView) {
     let _ = view.focus();
+}
+
+/// AppKit doesn't activate a window because a view in it asks for the keyboard.
+pub fn is_active(_window: &Window) -> bool {
+    true
 }
 
 /// AppKit remembers which view had the keyboard and gives it back by itself.

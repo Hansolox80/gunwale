@@ -17,6 +17,7 @@ use crate::branding;
 use crate::energy::EnergySaverConfig;
 use crate::memory::{SleepAfter, SleepPolicy};
 use crate::navigation::{self, SearchEngine};
+use crate::platform::EngineSwitches;
 use crate::preload::PreloadConfig;
 use crate::privacy::PrivacySettings;
 use crate::tabs::TabGroupColor;
@@ -629,6 +630,8 @@ pub struct Performance {
     pub sleep_after: SleepAfter,
     pub keep_pinned_awake: bool,
     pub hardware_acceleration: bool,
+    /// Windows: keep videos visible in recordings and shared screens.
+    pub capture_videos: bool,
     pub restore_tabs: bool,
     pub energy_saver: EnergySaverConfig,
     pub preload: PreloadConfig,
@@ -641,6 +644,7 @@ impl Default for Performance {
             sleep_after: SleepAfter::default(),
             keep_pinned_awake: true,
             hardware_acceleration: true,
+            capture_videos: true,
             restore_tabs: true,
             energy_saver: EnergySaverConfig::default(),
             preload: PreloadConfig::default(),
@@ -822,6 +826,16 @@ pub fn is_hex_color(s: &str) -> bool {
 }
 
 impl Config {
+    /// What the engine has to know when it starts. SmartScreen and the videos in recordings exist
+    /// only on Windows.
+    pub fn engine_switches(&self) -> EngineSwitches {
+        EngineSwitches {
+            hardware_acceleration: self.performance.hardware_acceleration,
+            smart_screen: self.privacy.smart_screen,
+            capture_videos: self.performance.capture_videos,
+        }
+    }
+
     /// Repair values that came from disk or from the settings page so the rest
     /// of the app can trust them.
     pub fn sanitize(&mut self) {
@@ -984,6 +998,9 @@ pub struct Session {
     /// person starts with other pages.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub restart: bool,
+    /// The window filled the screen when the browser closed for that update.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub maximized: bool,
 }
 
 /// Resolved on-disk locations.
@@ -1334,6 +1351,7 @@ mod tests {
             active_index: 1,
             groups: vec![SessionGroup { name: "Work".into(), color: TabGroupColor::Teal, collapsed: true, ..Default::default() }],
             restart: true,
+            maximized: true,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_json_or_default::<Session>(&path), s);

@@ -436,6 +436,30 @@ fn write_all_at(file: &File, mut offset: u64, mut buf: &[u8]) -> io::Result<()> 
     Ok(())
 }
 
+/// What Windows reads before it opens a file from the Internet (zone 3). The address and the page it
+/// came from are left out: they can hold private tokens, and whoever gets the file can read them.
+#[cfg(any(windows, test))]
+const MARK_OF_THE_WEB: &str = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=about:internet\r\n";
+
+/// Put the [`MARK_OF_THE_WEB`] on a file, in its `Zone.Identifier` stream.
+#[cfg(windows)]
+pub fn mark_from_internet(path: &Path) -> io::Result<()> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let mut tries_left = 10;
+    loop {
+        match fs::write(&stream, MARK_OF_THE_WEB) {
+            // An antivirus reads new files, and keeps them to itself for a moment.
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) && tries_left > 0 => {
+                tries_left -= 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// An empty `<dest>.gwpart`. One left by a download that was killed goes away, and so does a link
 /// somebody put there: the file it points at stays as it is.
 fn create_part(path: &Path) -> io::Result<File> {
@@ -462,6 +486,12 @@ fn open_part(path: &Path) -> io::Result<File> {
 
 /// Atomically finalize `<dest>.gwpart` -> `<dest>` (handling Windows overwrite semantics).
 fn finalize_part_file(part: &Path, dest: &Path) -> io::Result<()> {
+    // The rename keeps the mark, so the file never has its own name without it. FAT32, exFAT and
+    // some network drives have no place for one: the download is as good there as before.
+    #[cfg(windows)]
+    if let Err(e) = mark_from_internet(part) {
+        tracing::warn!("a download could not be marked as coming from the Internet: {e}");
+    }
     match fs::rename(part, dest) {
         Ok(()) => Ok(()),
         Err(first_err) => {
@@ -1687,6 +1717,44 @@ mod tests {
         assert!(finished.load(Ordering::SeqCst));
         assert_eq!(fs::read(&dest).unwrap(), *payload);
         assert!(!part_path_for(&dest).exists());
+        #[cfg(windows)]
+        assert_eq!(mark_of(&dest), MARK_OF_THE_WEB);
+    }
+
+    #[test]
+    fn the_mark_of_the_web_names_the_internet_and_no_address() {
+        let lines: Vec<_> = MARK_OF_THE_WEB.split("\r\n").collect();
+        assert_eq!(lines, ["[ZoneTransfer]", "ZoneId=3", "HostUrl=about:internet", ""]);
+        assert!(!MARK_OF_THE_WEB.contains("http") && !MARK_OF_THE_WEB.contains("Referrer"));
+    }
+
+    #[cfg(windows)]
+    fn mark_of(path: &Path) -> String {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        fs::read_to_string(stream).unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_has_the_mark_as_soon_as_it_has_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        // Also over a file that is already there, and with letters outside ASCII.
+        let dest = dir.path().join("instalação ё.exe");
+        let part = part_path_for(&dest);
+        fs::write(&dest, "old").unwrap();
+        fs::write(&part, "new").unwrap();
+        finalize_part_file(&part, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert_eq!(mark_of(&dest), MARK_OF_THE_WEB);
+    }
+
+    /// A file system without streams refuses the mark; so does a path that has no place for one.
+    #[cfg(windows)]
+    #[test]
+    fn a_mark_that_does_not_fit_is_an_error_and_no_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(mark_from_internet(&dir.path().join("missing").join("file.zip")).is_err());
     }
 
     #[test]

@@ -1,53 +1,32 @@
-# Gunwale 1.0-b6 — Keel (Open Sea)
+# Gunwale 1.0-b7 — Keel (Open Sea)
 
-**Gunwale 1.0-b6** updates itself when it opens, fixes the one-click update that failed on Windows, and closes every bug found in an independent hunt on 1.0-b5, among them two that closed the browser.
+**Gunwale 1.0-b7** speaks French and Russian, finds any setting as you type, and on Windows shows page videos in screen recordings, marks downloaded files as coming from the Internet and can check sites with Microsoft SmartScreen.
 
-> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.6`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
-
-> **Coming from 1.0-b4 or 1.0-b5 on Windows?** *Update and restart* can still fail this once, because the old version does the work. If it does, download the installer below and run it over your version: your tabs, passwords and settings stay.
+> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.7`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
 
 ---
 
 ## Highlights
 
-### Updates
-- **They install themselves:** Gunwale looks for a new version when it opens, checks the file and restarts into it with your tabs. If you are already using it, a small notice counts down 5 seconds with *Restart now* and *Apply on close*. It never restarts with text in a form, a sign-in window, a running download, sound or a private window. Turn it off in `Settings → About`.
-- **The update that failed on Windows:** the updater was a copy of the program inside the profile, and Microsoft Defender removed that copy as suspicious. There is no copy any more.
-- **Errors say what happened:** antivirus, permission refused, damaged file, program still open, or a short code, with the details in `update.log` in your profile. A version that fails goes back to the one you had and isn't tried again by itself.
+### Languages
+- **French and Russian:** the whole browser, from the first screen to error messages, updates and `--help`. Change it in `Settings → Appearance` or on the welcome screen; nothing restarts. Only the language in use stays in memory.
 
-### Crashes
-- **Typing certain accents or emoji followed by `:`** in the address bar no longer closes the browser.
-- **A `profiles.ini` of Firefox with unusual text** no longer closes it in *Import*.
-- **A site icon with a broken address** no longer closes it either.
+### Settings
+- **Search:** type in the field at the top of Settings, or press `Ctrl+F` or `/` there. It looks at names, descriptions, choices and sections, and accents, capitals and `ё`/`е` make no difference. `Enter` goes to the first result and marks it for a moment; `Esc` clears.
 
-### Address bar
-- **Passwords in addresses stay private:** `https://user:password@site` signs in as before, but the login no longer appears in the bar, the history, the statistics or the saved session. Old entries are cleaned.
-- **Only searches are searched:** text such as `javascript:`, `data:` or an unknown `name:` shows an error page and no longer goes to the search engine.
-- **A pasted address with line breaks** opens, instead of becoming a search.
+### Windows
+- **Videos in recordings and shared screens:** on some computers, Discord, OBS and other programs saw a black box where a page plays a video. Videos are now drawn with the page, so that they can be recorded. The graphics card still decodes them, and protected films stay black. Turn it off in `Settings → Performance & memory`.
+- **Black window after restoring:** a maximized window that came back from the taskbar could stay black with a second monitor to the left. It now takes the size of the right monitor, and its pages are there from the first moment. A minimized window also stops drawing.
 
-### Downloads
-- **A download that stops halfway says why:** it counts as failed, with the reason in words.
-- **Safer names:** very long names with accents are cut correctly, links on the disk are not followed, and hidden characters that disguise the file type are removed.
-- **A missing or protected downloads folder** shows a clear message.
+### Fixes
+- **Long file names with accents:** a download keeps its letters and its ending when the name is too long for the disk, also when the server sends it in an older way.
+- **Maximized after an update:** the window comes back maximized when the browser restarts to update.
+- **Private window that froze on Windows:** when an accessibility tool pressed the `New private window` button, that window could stay black and the whole browser stopped answering.
+- **Ad blocker with the Full lists:** one filter that the web engine can't read no longer turns off every other hiding filter of a site. Ads and banners that stayed on sites such as YouTube are now hidden.
 
-### Pages
-- **Repeated messages can be stopped:** from the third in a row on Linux, a page's message offers to stop more of them.
-- **`Ctrl+Tab`, `Ctrl+Shift+Tab` and `Ctrl+W` always work,** also with a page that is stuck. Closing it also ends its process.
-- **A redirect to a file on your computer,** or a page that crashes, shows the error page instead of loading for ever.
-- **HTTPS-Only Mode lets you go on** when a site has no secure version. Windows showed a connection error without a way on, also in private windows, where the mode is on. A wrong address now says that no server was found.
-- **A site that answers with an error and no page** says so on Windows, instead of *The connection was interrupted*.
-- **Pages that failed to open** no longer enter the history and the statistics on Windows, and no longer change the title of a page you had visited.
-- **A small window that a site opened** closes with the window it came from. On Windows it stayed after the browser closed, and on Linux after a private window did.
-- **Links from other programs keep opening:** one that connected and said nothing, or left at once, could stop Gunwale from receiving them.
-
-### Import, export and passwords
-- **Files up to 16 MB:** bookmarks, settings and passwords over 4 MB were ignored without a word.
-- **Password files without known columns** are refused with a message, and exported names, sites and notes can't run as formulas in a spreadsheet.
-
-### Private windows
-- **Scripts, styles and *Erase this profile*** can't be changed from a private window, where they changed your normal profile.
-- **Opening Gunwale right after closing the last private window** works on Windows. The new window could close by itself.
-- **The temporary folder of a private window** goes with it, also when a site had opened a small window.
+### Safety on Windows
+- **Downloads carry the mark of the Internet:** Windows and Office can warn before they open a file, as with other browsers. The mark never says which site the file came from.
+- **Microsoft SmartScreen, if you want it:** off by default, because it sends Microsoft the addresses that you open. Turn it on in `Settings → Search & privacy` to have known dangerous sites blocked. Private windows never use it.
 
 ---
 
@@ -58,29 +37,29 @@
 
 | File | Description |
 |------|-------------|
-| `gunwale-v1.0.0-beta.6-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
-| `gunwale-v1.0.0-beta.6-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
-| `gunwale-v1.0.0-beta.6-windows-x64.exe` | Standalone release executable. |
+| `gunwale-v1.0.0-beta.7-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
+| `gunwale-v1.0.0-beta.7-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
+| `gunwale-v1.0.0-beta.7-windows-x64.exe` | Standalone release executable. |
 
 ### Linux (x86_64)
 > **Requirement:** WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libsoup-3.0-0`). For MP4 video, also install `gstreamer1.0-libav`.
 
 | File | Description |
 |------|-------------|
-| `gunwale_1.0.0-beta.6_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.6_amd64.deb`). |
-| `Gunwale-v1.0.0-beta.6-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
-| `gunwale-v1.0.0-beta.6-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
-| `gunwale-v1.0.0-beta.6-linux-x86_64` | Standalone release binary. |
+| `gunwale_1.0.0-beta.7_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.7_amd64.deb`). |
+| `Gunwale-v1.0.0-beta.7-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
+| `gunwale-v1.0.0-beta.7-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
+| `gunwale-v1.0.0-beta.7-linux-x86_64` | Standalone release binary. |
 
 ### macOS
 > **Requirement:** macOS 11 or newer.
 
 | File | Architecture | Description |
 |------|--------------|-------------|
-| `Gunwale-v1.0.0-beta.6-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
-| `Gunwale-v1.0.0-beta.6-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
-| `Gunwale-v1.0.0-beta.6-macos-x86_64.dmg` | Intel | Disk image installer. |
-| `Gunwale-v1.0.0-beta.6-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.7-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
+| `Gunwale-v1.0.0-beta.7-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.7-macos-x86_64.dmg` | Intel | Disk image installer. |
+| `Gunwale-v1.0.0-beta.7-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
 
 ---
 
@@ -91,7 +70,7 @@ Gunwale has **no commercial signature yet** (a Microsoft Store release is planne
 **Where it was built** ([GitHub CLI](https://cli.github.com), signed in):
 
 ```sh
-gh attestation verify gunwale-v1.0.0-beta.6-windows-x64-setup.exe --repo Hansolox80/gunwale
+gh attestation verify gunwale-v1.0.0-beta.7-windows-x64-setup.exe --repo Hansolox80/gunwale
 ```
 
 **That it arrived whole**, with `SHA256SUMS.txt` in the same folder:
@@ -105,7 +84,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 ```powershell
 # Windows (PowerShell): compare with the line of the file in SHA256SUMS.txt
-Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.6-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe
 ```
 
 ### Install Warnings on First Run
@@ -119,7 +98,7 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.6-windows-x64-setup.exe
 - macOS builds pass compilation, lint and automated tests, but have not yet been tested by hand on physical macOS hardware. That includes updates there.
 - On macOS, WebKit has no way to send the Global Privacy Control and Do Not Track headers, and the vault key is kept in a protected file.
 - On Linux, downloads use one connection and cannot be paused unless you retry them or use *Ask where to save*.
-- Pasting more than 1 MB into a field of a website can still take a moment: that time belongs to the web engine.
+- Pasting a long text copied from a web page can take a few seconds in rich editors such as Gemini, and a whole article can hold the tab for much longer: the editor works through the formatting that comes with the text. On Windows it took no longer than in Microsoft Edge in our tests; on Linux it takes longer than on Windows. Plain text is much faster, for example after passing it through Notepad.
 - On Windows keyboards with `AltGr`, such as US-International, `Ctrl+Alt+S` types a letter. Use `Alt+Shift+S` for Split View there.
 - A plain `window.open(url)` opens as a tab without `window.opener`; sized sign-in popups keep it.
 
@@ -128,11 +107,31 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.6-windows-x64-setup.exe
 **License:** MIT · **Repository:** https://github.com/Hansolox80/gunwale
 
 <!-- pt-BR
-**Gunwale 1.0-b6** se atualiza sozinho ao abrir, conserta a atualização que falhava no Windows e corrige todos os erros de uma caça independente na 1.0-b5, entre eles dois que fechavam o navegador.
+**Gunwale 1.0-b7** fala francês e russo, encontra qualquer configuração enquanto você digita e, no Windows, mostra os vídeos das páginas em gravações de tela, marca os arquivos baixados como vindos da internet e pode verificar sites com o Microsoft SmartScreen.
 
-- **Atualização automática:** ao abrir, baixa a versão nova, confere o arquivo e reinicia com as suas abas. Nunca com texto em um formulário, download, som ou janela privada. Dá para desligar em Configurações.
-- **A falha no Windows:** o Microsoft Defender removia a cópia que fazia a atualização. Essa cópia não existe mais, e os erros agora dizem o motivo.
-- **Sem fechar sozinho:** certos acentos ou emojis seguidos de `:` na barra de endereço, e um `profiles.ini` com texto incomum, derrubavam o navegador.
-- **Senhas em endereços ficam privadas:** `https://usuario:senha@site` continua entrando, mas o login não aparece mais na barra, no histórico nem na sessão.
-- **Downloads honestos:** o que para no meio aparece como falha, com o motivo.
+- **Francês e russo:** o navegador inteiro, da primeira tela às mensagens de erro. Muda na hora, sem reiniciar.
+- **Busca nas Configurações:** digite no campo do topo, ou use `Ctrl+F` ou `/`. Acentos e maiúsculas não fazem diferença.
+- **Vídeos em gravações de tela:** em alguns computadores, Discord e OBS mostravam um quadro preto no lugar do vídeo. Agora ele é desenhado junto com a página. Filmes protegidos continuam pretos.
+- **Janela preta ao restaurar:** com um segundo monitor à esquerda, a janela maximizada podia voltar preta da barra de tarefas. Agora ela usa o tamanho do monitor certo.
+- **Mais segurança no Windows:** os downloads levam a marca da internet, sem dizer de qual site vieram. O SmartScreen é opcional e vem desligado.
+-->
+
+<!-- fr
+**Gunwale 1.0-b7** parle français et russe, trouve n’importe quel paramètre pendant que vous tapez et, sous Windows, montre les vidéos des pages dans les enregistrements d’écran, marque les fichiers téléchargés comme venant d’Internet et peut vérifier les sites avec Microsoft SmartScreen.
+
+- **Français et russe :** tout le navigateur, du premier écran aux messages d’erreur. Le changement est immédiat, sans redémarrage.
+- **Recherche dans les paramètres :** tapez dans le champ en haut, ou utilisez `Ctrl+F` ou `/`. Les accents et les majuscules ne comptent pas.
+- **Vidéos dans les enregistrements d’écran :** sur certains ordinateurs, Discord et OBS montraient un cadre noir à la place de la vidéo. Elle est maintenant dessinée avec la page. Les films protégés restent noirs.
+- **Fenêtre noire à la restauration :** avec un second écran à gauche, la fenêtre agrandie pouvait revenir noire de la barre des tâches. Elle prend maintenant la taille du bon écran.
+- **Plus de sécurité sous Windows :** les téléchargements portent la marque d’Internet, sans dire de quel site ils viennent. SmartScreen est facultatif et désactivé au départ.
+-->
+
+<!-- ru
+**Gunwale 1.0-b7** говорит по-французски и по-русски, находит любую настройку по мере ввода, а в Windows показывает видео со страниц в записи экрана, помечает скачанные файлы как полученные из интернета и умеет проверять сайты с помощью Microsoft SmartScreen.
+
+- **Французский и русский:** весь браузер, от первого экрана до сообщений об ошибках. Язык меняется сразу, без перезапуска.
+- **Поиск в настройках:** введите слово в поле вверху или нажмите `Ctrl+F` или `/`. Регистр и буквы `ё`/`е` не важны.
+- **Видео в записи экрана:** на некоторых компьютерах Discord и OBS показывали вместо видео чёрный прямоугольник. Теперь видео рисуется вместе со страницей. Защищённые фильмы остаются чёрными.
+- **Чёрное окно после восстановления:** если второй монитор стоит слева, развёрнутое окно могло вернуться с панели задач чёрным. Теперь оно берёт размер нужного монитора.
+- **Больше безопасности в Windows:** загрузки получают метку интернета, но без указания сайта. SmartScreen необязателен и изначально выключен.
 -->

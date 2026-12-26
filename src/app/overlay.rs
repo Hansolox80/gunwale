@@ -12,11 +12,11 @@ use serde_json::json;
 use super::{Browser, QueryTarget, is_new_tab, is_web};
 use crate::adblock::AdBlocker;
 use crate::config::sanitize_hosts;
-use crate::ipc::Panel;
+use crate::ipc::{Capability, Panel};
 use crate::navigation::{self, OmniboxTarget};
 use crate::page_scripts;
 use crate::platform;
-use crate::protocol;
+use crate::protocol::{self, InternalPage};
 use crate::storage::{Bookmark, InlineSuggestion, Job, Query, Suggestion, unix_now};
 use crate::tabs::TabId;
 use crate::webview::LogicalRect;
@@ -892,6 +892,12 @@ impl Browser {
         let Some(id) = self.tabs.active_id() else { return };
         let searchable = self.tabs.get(id).is_some_and(|t| !is_new_tab(&t.url)) && self.views.has_view(id);
         if !searchable {
+            return;
+        }
+        // Settings has a search of its own, which also finds what isn't on screen.
+        if self.tabs.get(id).is_some_and(|t| protocol::page_of(&t.url) == Some(InternalPage::Settings)) {
+            self.views.focus_tab(id);
+            self.send_to_page(id, Capability::Settings, &json!({ "type": "focusSearch" }));
             return;
         }
         if self.find.tab != Some(id) {

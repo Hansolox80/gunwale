@@ -102,6 +102,19 @@ impl Browser {
     // Page state, replies, and live locale broadcast
     // ------------------------------------------------------------------
 
+    /// The settings that the engine takes up at the next start.
+    fn waiting_for_restart(&self) -> Vec<&'static str> {
+        let (now, next) = (self.engine_switches, self.config.engine_switches());
+        [
+            ("hardwareAcceleration", now.hardware_acceleration != next.hardware_acceleration),
+            ("captureVideos", now.capture_videos != next.capture_videos),
+            ("smartScreen", now.smart_screen != next.smart_screen),
+        ]
+        .into_iter()
+        .filter_map(|(name, waits)| waits.then_some(name))
+        .collect()
+    }
+
     fn page_state(&self, tab: TabId, cap: Capability) -> serde_json::Value {
         let stats = json!({
             "tabs": self.tabs.len(),
@@ -121,7 +134,7 @@ impl Browser {
                 "config": self.config,
                 "appearance": appearance,
                 "stats": stats,
-                "restartRequired": self.config.performance.hardware_acceleration != self.startup_hardware_acceleration,
+                "restartRequired": self.waiting_for_restart(),
                 "defaultDownloadFolder": downloads::download_dir("").display().to_string(),
                 "update": self.update_status(),
                 "isPrivate": self.is_private(),

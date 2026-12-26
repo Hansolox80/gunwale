@@ -153,6 +153,8 @@
     return [
       { code: "en", name: "English" },
       { code: "pt-BR", name: "Português (Brasil)" },
+      { code: "fr", name: "Français" },
+      { code: "ru", name: "Русский" },
     ];
   }
 
@@ -205,6 +207,18 @@
         "stroke-width": "0.85",
         "stroke-linecap": "round",
       }));
+      return svg;
+    }
+
+    // Three bands: [x, y, width, height, colour]. The CSS rounds the corners.
+    var bands = {
+      fr: [[0, 0, 7, 14, "#27408b"], [6.67, 0, 6.66, 14, "#f4f6fa"], [13.33, 0, 6.67, 14, "#d63b47"]],
+      ru: [[0, 0, 20, 4.67, "#f4f6fa"], [0, 4.67, 20, 4.66, "#2a55b0"], [0, 9.33, 20, 4.67, "#d63b47"]],
+    }[code];
+    if (bands) {
+      bands.forEach(function (b) {
+        svg.appendChild(svgEl("rect", { x: b[0], y: b[1], width: b[2], height: b[3], fill: b[4] }));
+      });
       return svg;
     }
 

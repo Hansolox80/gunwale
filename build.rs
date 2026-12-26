@@ -147,6 +147,7 @@ mod asset_minify {
         "ui/pages/bookmarks.js",
         "ui/pages/downloads.js",
         "ui/pages/settings.js",
+        "ui/pages/settings_search.js",
         "ui/pages/about.js",
         "ui/pages/notfound.js",
         "ui/pages/https_warning.js",
@@ -175,6 +176,8 @@ mod asset_minify {
     const JSON_FILES: &[&str] = &[
         "ui/locales/en.json",
         "ui/locales/pt-BR.json",
+        "ui/locales/fr.json",
+        "ui/locales/ru.json",
     ];
 
     pub fn build_all() {

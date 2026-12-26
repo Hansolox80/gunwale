@@ -130,11 +130,20 @@ pub fn close_popups(_view: &wry::WebView) -> usize {
     0
 }
 
+/// What the engine reads only when it starts: a change waits for the next start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineSwitches {
+    pub hardware_acceleration: bool,
+    /// Windows: Microsoft's SmartScreen checks the pages that are opened.
+    pub smart_screen: bool,
+    /// Windows: videos are drawn with the page, so recordings and shared screens show them.
+    pub capture_videos: bool,
+}
+
 /// Options that affect how a web view is created.
 #[derive(Debug, Clone, Copy)]
 pub struct EngineOptions {
-    /// Read once at startup; changing it requires a restart.
-    pub hardware_acceleration: bool,
+    pub switches: EngineSwitches,
     /// True for the top bar and overlay web views (our own UI).
     pub is_chrome: bool,
     /// True for isolated Private Browsing windows.
@@ -276,6 +285,8 @@ pub struct TabHooks {
     pub privacy_policy: Rc<dyn Fn() -> PrivacyRequestPolicy>,
     /// Interface text by locale key, for native dialogs.
     pub text: Rc<dyn Fn(&str) -> String>,
+    /// Windows: a SmartScreen warning can take the place of a page, and has to stay there.
+    pub security_warnings: bool,
 }
 
 /// Download callbacks (engines with native download hooks).

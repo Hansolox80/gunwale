@@ -570,7 +570,7 @@
     // Zoom badge.
     els.zoom.hidden = state.zoom == null;
     if (state.zoom != null) {
-      var zoomText = state.zoom + "%";
+      var zoomText = MB.percent(state.zoom);
       if (els.zoom.textContent !== zoomText) els.zoom.textContent = zoomText;
       setTip(els.zoom, MB.t("chrome.zoom", { percent: state.zoom }));
     }

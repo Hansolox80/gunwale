@@ -33,10 +33,19 @@
     return text;
   }
 
-  // Simple English-style plural: uses "<key>One" for 1, "<key>Other" otherwise.
+  // "<key>One" for 1 (in French also for 0, so that text carries {count} too), "<key>Other"
+  // otherwise. Languages with more forms, like Russian, use texts that fit every number
+  // ("Загрузок: 3").
   function plural(key, count, vars) {
     var all = Object.assign({ count: count }, vars || {});
-    return t(key + (count === 1 ? "One" : "Other"), all);
+    var one = count === 1 || (count === 0 && META.language === "fr");
+    return t(key + (one ? "One" : "Other"), all);
+  }
+
+  // "80%", or "80 %" where the language has a space there. The engine can write this too, but
+  // it loads 2 to 4 MB for it and keeps them.
+  function percent(value) {
+    return Math.round(value) + (/^(fr|ru)$/.test(META.language) ? "\u00a0%" : "%");
   }
 
   function applyI18n(root) {
@@ -557,6 +566,7 @@
     readFile: readFile,
     t: t,
     plural: plural,
+    percent: percent,
     applyI18n: applyI18n,
     setLocale: setLocale,
     send: send,

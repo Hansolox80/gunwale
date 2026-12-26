@@ -69,6 +69,9 @@ pub struct PrivacySettings {
     pub global_privacy_control: bool,
     pub do_not_track: bool,
     pub block_third_party_cookies: bool,
+    /// Windows: ask Microsoft's SmartScreen about the pages that are opened. No profile turns it
+    /// on, because it tells another company about them, and private windows never use it.
+    pub smart_screen: bool,
     pub site_exceptions: BTreeMap<String, SiteException>,
 }
 
@@ -101,6 +104,7 @@ impl PrivacySettings {
             global_privacy_control: true,
             do_not_track: false,
             block_third_party_cookies: true,
+            smart_screen: false,
             site_exceptions: BTreeMap::new(),
         }
     }
@@ -124,6 +128,7 @@ impl PrivacySettings {
             global_privacy_control: true,
             do_not_track: true,
             block_third_party_cookies: true,
+            smart_screen: false,
             site_exceptions: BTreeMap::new(),
         }
     }
@@ -150,12 +155,13 @@ impl PrivacySettings {
             global_privacy_control: true,
             do_not_track: true,
             block_third_party_cookies: true,
+            smart_screen: false,
             site_exceptions: BTreeMap::new(),
         }
     }
 
-    /// Apply a preset profile while preserving `paused_sites` and
-    /// `site_exceptions`.
+    /// Apply a preset profile while preserving `paused_sites`,
+    /// `site_exceptions` and `smart_screen`.
     pub fn apply_profile(&mut self, profile: PrivacyProfile) {
         let preset = match profile {
             PrivacyProfile::Standard => Self::standard(),
@@ -167,7 +173,9 @@ impl PrivacySettings {
         };
         let paused_sites = std::mem::take(&mut self.paused_sites);
         let site_exceptions = std::mem::take(&mut self.site_exceptions);
+        let smart_screen = self.smart_screen;
         *self = preset;
+        self.smart_screen = smart_screen;
         self.paused_sites = paused_sites;
         self.site_exceptions = site_exceptions;
     }
@@ -677,6 +685,7 @@ mod tests {
             global_privacy_control: false,
             do_not_track: false,
             block_third_party_cookies: false,
+            smart_screen: false,
             site_exceptions: BTreeMap::new(),
         }
     }

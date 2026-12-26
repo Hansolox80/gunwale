@@ -39,6 +39,95 @@
   gap: 2px;
 }
 
+.sidebar nav[hidden] {
+  display: none;
+}
+
+/* ---------- Search ---------- */
+.search {
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.search > .icon {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search .field {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 36px 32px;
+  text-overflow: ellipsis;
+}
+
+/* The button that clears is not there yet. */
+.search .field:placeholder-shown {
+  padding-inline-end: 8px;
+}
+
+.search .row-action {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+}
+
+.search-result {
+  width: 100%;
+  display: block;
+  margin-bottom: 2px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: default;
+}
+
+.search-result:hover {
+  background: var(--bg-hover);
+}
+
+.search-result[aria-selected="true"] {
+  background: var(--bg-active);
+}
+
+.search-result > span {
+  display: block;
+}
+
+.search-empty {
+  margin: 0 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* The row that a result leads to: tinted for a moment. */
+.found {
+  position: relative;
+}
+
+.found::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  background: rgba(var(--accent-rgb), 0.18);
+  pointer-events: none;
+  animation: found 2.2s var(--ease-standard) both;
+}
+
+@keyframes found {
+  60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 .sidebar a {
   min-height: 32px;
   display: flex;

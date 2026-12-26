@@ -507,3 +507,17 @@ fn a_panel_is_prepared_when_the_pointer_rests_on_its_button() {
         bar(null); fire(ADDRESS, "mousedown"); same(asked(), 2, "suggestions are next");
     "#);
 }
+
+#[test]
+fn numbers_follow_the_forms_of_each_language() {
+    run(r#"
+        function texts(language) {
+            MB.setLocale({ tabs: { thingOne: "{count} thing", thingOther: "{count} things" } }, { language: language });
+            return [0, 1, 2].map(function (n) { return MB.plural("tabs.thing", n); }).concat(MB.percent(33.4));
+        }
+        same(texts("en"), ["0 things", "1 thing", "2 things", "33%"], "English");
+        same(texts("pt-BR"), ["0 things", "1 thing", "2 things", "33%"], "Portuguese");
+        same(texts("fr"), ["0 thing", "1 thing", "2 things", "33\u00a0%"], "French has one form for 0 and 1");
+        same(texts("ru"), ["0 things", "1 thing", "2 things", "33\u00a0%"], "Russian");
+    "#);
+}

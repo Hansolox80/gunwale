@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/settings.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
+  <script src="/settings-search.js" defer></script>
   <script src="/settings.js" defer></script>
 </head>
 <body>
@@ -23,6 +24,9 @@
       data-segmented="path"      segmented control; data-select="path" a dropdown,
       data-options="value=key …" with these options
       data-choice="path=value"   radio row
+      data-os="windows"          only exists on that system
+      data-restart="name"        shown while that change waits for a restart
+      data-search="key …"        texts that settings.js adds later, for the search
   -->
   <div class="settings">
     <aside class="sidebar">
@@ -30,7 +34,16 @@
         <span class="sidebar-logo ship-mark small" aria-hidden="true"></span>
         <h1 data-i18n="settings.title"></h1>
       </div>
-      <nav>
+      <div class="search" role="search">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>
+        <input class="field" id="search" type="text" maxlength="100" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.search.placeholder">
+        <button class="row-action" id="search-clear" type="button" data-i18n-title="settings.search.clear" hidden>
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>
+        </button>
+      </div>
+      <div id="search-results" role="listbox" data-i18n-title="settings.search.results" hidden></div>
+      <p class="search-empty" id="search-empty" role="status" hidden></p>
+      <nav id="sections">
         <a href="#appearance">
           <svg class="icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M8 5.2l3.8-1.5M8 8l5.2-1.8M8 10.8l3.8-1.3"/></svg>
           <span data-i18n="settings.nav.appearance"></span>
@@ -235,7 +248,7 @@
         <div class="group" data-title="settings.appearance.toolbarButtons" data-note="settings.appearance.toolbarButtonsHint">
           <div class="card">
             <div class="setting">
-              <div class="checks" id="toolbar-buttons"></div>
+              <div class="checks" id="toolbar-buttons" data-search="settings.appearance.btnBackForward settings.appearance.btnReload settings.appearance.btnHome settings.appearance.btnPrivate settings.appearance.btnShield settings.appearance.btnStar settings.appearance.btnDownloads settings.appearance.btnSleep settings.appearance.tabSearchBtn settings.appearance.energyIndicatorBtn settings.appearance.btnStats"></div>
             </div>
           </div>
         </div>
@@ -365,7 +378,7 @@
         </div>
 
         <div class="group" data-title="settings.performance.energyGroup" data-note="settings.performance.energyDesc">
-          <div class="card" role="radiogroup" id="energy-mode-list">
+          <div class="card" role="radiogroup" id="energy-mode-list" data-search="settings.performance.energyBelow20 settings.performance.energyOnBattery settings.performance.energyAlways">
             <div class="setting" id="energy-status" role="status"></div>
           </div>
         </div>
@@ -381,7 +394,10 @@
         <div class="group" data-title="settings.performance.graphicsGroup">
           <div class="card">
             <label class="setting" data-switch="performance.hardwareAcceleration" data-label="settings.performance.hardware" data-hint="settings.performance.hardwareHint">
-              <div class="hint warn" id="restart-hint" data-i18n="settings.performance.restartRequired" hidden></div>
+              <div class="hint warn" data-restart="hardwareAcceleration" data-i18n="settings.performance.restartRequired" hidden></div>
+            </label>
+            <label class="setting" data-os="windows" data-switch="performance.captureVideos" data-requires="performance.hardwareAcceleration" data-label="settings.performance.captureVideos" data-hint="settings.performance.captureVideosHint">
+              <div class="hint warn" data-restart="captureVideos" data-i18n="settings.performance.restartRequired" hidden></div>
             </label>
           </div>
         </div>
@@ -466,6 +482,9 @@
         <div class="group" data-title="settings.privacy.networkGroup">
           <div class="card">
             <label class="setting" data-switch="privacy.httpsOnly" data-label="settings.privacy.httpsOnly" data-hint="settings.privacy.httpsOnlyHint"></label>
+            <label class="setting" id="smart-screen" data-os="windows" data-switch="privacy.smartScreen" data-label="settings.privacy.smartScreen" data-hint="settings.privacy.smartScreenHint">
+              <div class="hint warn" data-restart="smartScreen" data-i18n="settings.performance.restartRequired" hidden></div>
+            </label>
             <label class="setting" data-switch="privacy.blockThirdPartyCookies" data-label="settings.privacy.blockThirdPartyCookies" data-hint="settings.privacy.blockThirdPartyCookiesHint"></label>
             <label class="setting" data-switch="privacy.stripTrackingParams" data-label="settings.privacy.stripTracking" data-hint="settings.privacy.stripTrackingHint"></label>
             <label class="setting" data-switch="privacy.strictReferrer" data-label="settings.privacy.strictReferrer" data-hint="settings.privacy.strictReferrerHint"></label>

@@ -30,6 +30,9 @@ const NAME_LIMIT: usize = 200;
 /// Longest extension kept when a name is cut (bytes).
 const EXTENSION_LIMIT: usize = 32;
 
+/// What an engine leaves where it could not read a letter.
+const LOST: char = char::REPLACEMENT_CHARACTER;
+
 /// Marks that show the rest of a text in another direction: `annexe\u{202e}gpj.exe` looks like a
 /// picture. Also the byte order mark, which nobody sees.
 pub fn is_direction_mark(c: char) -> bool {
@@ -37,13 +40,15 @@ pub fn is_direction_mark(c: char) -> bool {
 }
 
 /// Make a suggested name safe on every OS: no folders, no control or
-/// reserved characters, no reserved device names, bounded length.
+/// reserved characters, no reserved device names, bounded length. Letters that got lost on the
+/// way ([`LOST`]) become one `_`.
 pub fn sanitize_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let mut before = None;
     let mut out: String = last
         .chars()
-        .filter(|&c| !is_direction_mark(c))
-        .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
+        .filter(|&c| !is_direction_mark(c) && !(before.replace(c) == Some(LOST) && c == LOST))
+        .map(|c| if c.is_control() || matches!(c, LOST | '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
         .collect();
     out = out.trim().trim_end_matches(['.', ' ']).trim_start_matches('.').to_string();
     let stem = out.split('.').next().unwrap_or("").to_ascii_lowercase();
@@ -84,19 +89,39 @@ pub fn file_name_from_url(url: &str) -> String {
             u.path_segments()
                 .and_then(|mut s| s.next_back().map(str::to_string))
                 .filter(|s| !s.is_empty())
-                .map(|s| percent_encoding::percent_decode_str(&s).decode_utf8_lossy().into_owned())
+                .map(|s| text_of(&percent_encoding::percent_decode_str(&s).collect::<Vec<u8>>()))
         })
         .unwrap_or_default();
     sanitize_file_name(&name)
 }
 
+/// Bytes that should be UTF-8 and may be Latin-1, as old servers send them. A text of UTF-8 letters
+/// with a broken one, cut by the server, only loses that one.
+fn text_of(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let (mut letters, mut broken) = (0, 0);
+    for chunk in bytes.utf8_chunks() {
+        letters += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        broken += usize::from(!chunk.invalid().is_empty());
+    }
+    if letters > broken {
+        bytes.utf8_chunks().map(|c| c.valid()).collect()
+    } else {
+        bytes.iter().copied().map(char::from).collect()
+    }
+}
+
 /// A header as text. Engines give the bytes of a header one character each, so a name that a server
 /// sent as UTF-8 arrives as `Ã©`.
 fn header_text(header: &str) -> std::borrow::Cow<'_, str> {
-    let bytes: Option<Vec<u8>> = header.chars().map(|c| u8::try_from(c).ok()).collect();
-    match bytes.map(String::from_utf8) {
-        Some(Ok(text)) if !header.is_ascii() => text.into(),
-        _ => header.into(),
+    if header.is_ascii() {
+        return header.into();
+    }
+    match header.chars().map(|c| u8::try_from(c).ok()).collect::<Option<Vec<u8>>>() {
+        Some(bytes) => text_of(&bytes).into(),
+        None => header.into(),
     }
 }
 
@@ -123,6 +148,32 @@ fn unquote(value: &str) -> String {
 /// File name offered by a `Content-Disposition` header (`filename*=` wins
 /// over `filename=`), sanitized; empty when the header has none.
 pub fn file_name_from_disposition(header: &str) -> String {
+    match name_in_disposition(header) {
+        Some(name) if !name.trim().is_empty() => sanitize_file_name(&name),
+        _ => String::new(),
+    }
+}
+
+/// The same, for an engine that may have lost the letters of the header (libsoup does with
+/// Latin-1): a name without any letter left takes the one of the address and keeps its ending.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn file_name_for_response(header: &str, url: &str) -> String {
+    let name = file_name_from_disposition(header);
+    let (base, ext) = split_ext(&name);
+    if !header_text(header).contains(LOST) || base.chars().any(char::is_alphanumeric) {
+        return name;
+    }
+    let from_url = file_name_from_url(url);
+    sanitize_file_name(&format!("{}{ext}", split_ext(&from_url).0))
+}
+
+/// Whether letters of the header are gone: the engine may know a better name.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn lost_letters(header: &str) -> bool {
+    header_text(header).contains(LOST)
+}
+
+fn name_in_disposition(header: &str) -> Option<String> {
     let mut plain = None;
     let mut extended = None;
     let header = header_text(header);
@@ -141,17 +192,20 @@ pub fn file_name_from_disposition(header: &str) -> String {
                 extended = Some(if charset.eq_ignore_ascii_case("iso-8859-1") {
                     bytes.map(char::from).collect()
                 } else {
-                    bytes.decode_utf8_lossy().into_owned()
+                    text_of(&bytes.collect::<Vec<u8>>())
                 });
             }
-            "filename" => plain = Some(unquote(value)),
+            "filename" => {
+                // Some servers write `%C3%A9` here too. It has to be read before the name is cut,
+                // or the cut can fall inside a letter.
+                let value = unquote(value);
+                let decoded = percent_encoding::percent_decode_str(&value).decode_utf8().map(|t| t.into_owned());
+                plain = Some(decoded.unwrap_or(value));
+            }
             _ => {}
         }
     }
-    match extended.or(plain) {
-        Some(name) if !name.trim().is_empty() => sanitize_file_name(&name),
-        _ => String::new(),
-    }
+    extended.or(plain)
 }
 
 /// Whether something has this name. A link counts, also one that leads nowhere: writing to it would
@@ -502,6 +556,58 @@ pub fn download_dir(configured: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// The bytes of a header as an engine gives them: one character each.
+    fn as_engine(bytes: &[u8]) -> String {
+        bytes.iter().copied().map(char::from).collect()
+    }
+
+    #[test]
+    fn long_names_with_accents_stay_whole() {
+        for count in [3, 100, 150] {
+            let name = "é".repeat(count) + ".pdf";
+            let escaped = "%C3%A9".repeat(count) + ".pdf";
+            let latin1 = [vec![0xe9; count], b".pdf".to_vec()].concat();
+            let raw = |name: &[u8]| as_engine(&[b"attachment; filename=\"", name, b"\""].concat());
+            for (header, how) in [
+                (format!("attachment; filename*=UTF-8''{escaped}"), "filename*"),
+                (format!("attachment; filename=\"x.pdf\"; filename*=UTF-8''{escaped}"), "both"),
+                (format!("attachment; filename=\"{name}\""), "text"),
+                (raw(name.as_bytes()), "raw UTF-8"),
+                (raw(&latin1), "raw Latin-1"),
+                (format!("attachment; filename=\"{escaped}\""), "escaped in filename"),
+                (format!("attachment; filename*=UTF-8''{}.pdf", "%E9".repeat(count)), "Latin-1 called UTF-8"),
+            ] {
+                // Also after the second pass, when the place on disk is chosen.
+                let first = file_name_from_disposition(&header);
+                for got in [first.clone(), sanitize_file_name(&first)] {
+                    let letters = got.strip_suffix(".pdf").unwrap_or_else(|| panic!("{how}: {got}"));
+                    assert!(letters.chars().all(|c| c == 'é'), "{how}: {got}");
+                    assert_eq!(letters.chars().count(), count.min((NAME_LIMIT - 4) / 2), "{how}");
+                    assert!(got.len() <= NAME_LIMIT, "{how}: {} bytes", got.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn broken_letters_in_names() {
+        // Cut by the server inside a letter: only that one is gone.
+        let cut = [b"attachment; filename=\"", &"é".repeat(100).as_bytes()[..151], b".pdf\""].concat();
+        assert_eq!(file_name_from_disposition(&as_engine(&cut)), "é".repeat(75) + ".pdf");
+
+        // What libsoup makes of Latin-1: the letters are gone before we see the header.
+        let url = "https://a.com/files/report.php?id=1";
+        let header = |name: &str| as_engine(format!("attachment; filename=\"{name}\"").as_bytes());
+        let lost = header("Relat\u{fffd}rio n\u{fffd}\u{fffd} 3.pdf");
+        assert!(lost_letters(&lost));
+        assert_eq!(file_name_for_response(&lost, url), "Relat_rio n_ 3.pdf");
+        assert_eq!(file_name_for_response(&header(&("\u{fffd}".repeat(100) + ".pdf")), url), "report.pdf");
+        assert_eq!(file_name_for_response(&header("---.pdf"), url), "---.pdf", "the server's own choice");
+        assert_eq!(file_name_for_response(&header("é.pdf"), url), "é.pdf");
+        assert!(!lost_letters(&header("é.pdf")));
+        assert_eq!(sanitize_file_name(&"\u{fffd}".repeat(300)), "_");
+    }
+
     #[test]
     fn disposition_file_names() {
         assert_eq!(file_name_from_disposition(r#"attachment; filename="report final.pdf""#), "report final.pdf");
@@ -520,6 +626,8 @@ mod tests {
         assert_eq!(file_name_from_disposition("attachment; filename=\"日本.txt\""), "日本.txt");
         assert_eq!(file_name_from_disposition(r#"attachment; filename="a;b=\"c\".txt"; size=3"#), "a;b=_c_.txt");
         assert_eq!(file_name_from_disposition(r#"attachment; filename="C:\dir\a.txt""#), "a.txt");
+        assert_eq!(file_name_from_disposition("attachment; filename=\"r%C3%A9sum%C3%A9 100%.pdf\""), "résumé 100%.pdf");
+        assert_eq!(file_name_from_disposition("attachment; filename=\"dir%2F..%2Fevil%3F.exe\""), "evil_.exe");
         assert_eq!(file_name_from_disposition("inline"), "");
         assert_eq!(file_name_from_disposition(""), "");
     }
@@ -616,6 +724,7 @@ mod tests {
     #[test]
     fn names_from_urls() {
         assert_eq!(file_name_from_url("https://a.com/files/report%202024.pdf?x=1"), "report 2024.pdf");
+        assert_eq!(file_name_from_url("https://a.com/r%E9sum%e9.pdf"), "résumé.pdf", "Latin-1");
         assert_eq!(file_name_from_url("https://a.com/"), "download");
     }
 

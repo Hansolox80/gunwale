@@ -423,7 +423,7 @@ select.field option,
 
 @media (max-width: 720px) {
   .settings {
-    grid-template-columns: 1fr;
+    grid-template: auto 1fr / 1fr;
   }
 
   .content {

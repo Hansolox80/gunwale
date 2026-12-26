@@ -12,7 +12,7 @@ use gunwale::config::Paths;
 use gunwale::loads::LoadSeq;
 use gunwale::page_scripts::image_address_at;
 use gunwale::platform::{
-    self, DownloadHooks, Engine, EngineOptions, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
+    self, DownloadHooks, Engine, EngineOptions, EngineSwitches, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
     WindowThemeColors,
 };
 use tao::dpi::LogicalSize;
@@ -87,6 +87,7 @@ fn failure_hooks(told: Told, report: impl Fn(String) + 'static) -> TabHooks {
         filter_active: Rc::new(|_| false),
         privacy_policy: Rc::new(PrivacyRequestPolicy::default),
         text: Rc::new(str::to_string),
+        security_warnings: false,
     }
 }
 
@@ -123,7 +124,7 @@ fn main() {
     let profile = tempfile::tempdir().expect("a folder for the profile");
     let mut context = WebContext::new(Some(profile.path().to_path_buf()));
     let options = EngineOptions {
-        hardware_acceleration: true,
+        switches: EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true },
         is_chrome: false,
         is_private: false,
         dark_theme: true,
@@ -166,7 +167,7 @@ fn main() {
         failed
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    event_loop.run(move |event, _, flow| {
+    event_loop.run(move |event, target, flow| {
         let _alive = &profile;
         match event {
             Event::UserEvent(answer) => {
@@ -188,6 +189,10 @@ fn main() {
                     // On macOS sites get tabs instead.
                     #[cfg(not(target_os = "macos"))]
                     popup(&engine, &view, &mut check);
+                    #[cfg(windows)]
+                    two_windows(target, &mut check);
+                    #[cfg(not(windows))]
+                    let _ = target;
                     *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
                     return;
                 }
@@ -303,6 +308,29 @@ fn wait_for(longest: Duration, done: impl Fn() -> bool) {
             }
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Only the active window may give its views the keyboard: that activates it.
+#[cfg(windows)]
+fn two_windows(
+    target: &tao::event_loop::EventLoopWindowTarget<Option<String>>,
+    check: &mut dyn FnMut(&str, &str, &str) -> i32,
+) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::SetActiveWindow};
+
+    // Without a web view: its engine moves the focus on its own, a little later.
+    let plain =
+        || WindowBuilder::new().with_inner_size(LogicalSize::new(300.0, 200.0)).build(target).expect("a window");
+    let (first, second) = (plain(), plain());
+    let active = || format!("{} {}", platform::is_active(&first), platform::is_active(&second));
+    for (window, name, expected) in
+        [(&second, "a new window is the active one", "false true"), (&first, "until the other is again", "true false")]
+    {
+        // SAFETY: a live window of this thread.
+        let _ = unsafe { SetActiveWindow(HWND(window.hwnd() as _)) };
+        check(name, &active(), expected);
     }
 }
 
