@@ -347,7 +347,6 @@ fn answers_of_pages() {
             let _ = ipc::authorize(cap, &text, None);
             let _ = ipc::authorize(cap, &format!("{{\"cmd\":{quoted}}}"), Some("x"));
         }
-        ipc::TabAction::parse_menu_id(&text);
         let max = r.below(40);
         let cut = tabs::cut(&text, max);
         assert!(cut.len() <= max && text.starts_with(cut));

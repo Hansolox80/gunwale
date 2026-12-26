@@ -196,49 +196,6 @@ pub enum TabAction {
     OpenInSplit,
 }
 
-impl TabAction {
-    pub const ALL: [TabAction; 9] = [
-        Self::Duplicate,
-        Self::TogglePin,
-        Self::ToggleMute,
-        Self::Sleep,
-        Self::Close,
-        Self::CloseOthers,
-        Self::AddToNewGroup,
-        Self::RemoveFromGroup,
-        Self::OpenInSplit,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Duplicate => "duplicate",
-            Self::TogglePin => "toggle-pin",
-            Self::ToggleMute => "toggle-mute",
-            Self::Sleep => "sleep",
-            Self::Close => "close",
-            Self::CloseOthers => "close-others",
-            Self::AddToNewGroup => "add-to-new-group",
-            Self::RemoveFromGroup => "remove-from-group",
-            Self::OpenInSplit => "open-in-split",
-        }
-    }
-
-    /// Encode as a native menu item id: `tab:<action>:<id>`.
-    pub fn menu_id(self, tab: TabId) -> String {
-        format!("tab:{}:{tab}", self.as_str())
-    }
-
-    pub fn parse_menu_id(id: &str) -> Option<(TabAction, TabId)> {
-        let mut parts = id.splitn(3, ':');
-        if parts.next()? != "tab" {
-            return None;
-        }
-        let action = parts.next()?;
-        let tab = parts.next()?.parse().ok()?;
-        Self::ALL.into_iter().find(|a| a.as_str() == action).map(|a| (a, tab))
-    }
-}
-
 /// Every message a web UI can send.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -1808,16 +1765,6 @@ mod tests {
         let s: Shortcut = serde_json::from_str("\"open-downloads\"").unwrap();
         assert_eq!(s, Shortcut::OpenDownloads);
         assert_eq!(Shortcut::LastTab.tab_number(), None);
-    }
-
-    #[test]
-    fn menu_ids_round_trip() {
-        for action in TabAction::ALL {
-            assert_eq!(TabAction::parse_menu_id(&action.menu_id(42)), Some((action, 42)));
-        }
-        assert_eq!(TabAction::parse_menu_id("tab:explode:1"), None);
-        assert_eq!(TabAction::parse_menu_id("other:close:1"), None);
-        assert_eq!(TabAction::parse_menu_id("tab:close:x"), None);
     }
 
     #[test]

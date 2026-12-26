@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tao::dpi::LogicalPosition;
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -1271,14 +1270,6 @@ pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
 pub fn open_devtools(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     let _ = unsafe { view.webview().OpenDevToolsWindow() };
-}
-
-pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
-    use muda::ContextMenu;
-    // SAFETY: the HWND belongs to our live tao window.
-    unsafe {
-        menu.show_context_menu_for_hwnd(window.hwnd(), Some(position.into()));
-    }
 }
 
 /// Ask WebView2 to trim memory and optionally suspend hidden tabs; resume

@@ -329,10 +329,10 @@ pub fn tidy(changes: &mut Changes) {
 
 fn tidy_on(changes: &mut Changes, mac: bool) {
     let mut taken = Vec::new();
+    // WKWebView can't mute a page.
+    let exists = |c: &Shortcut| COMMANDS.iter().any(|(known, ..)| known == c) && !(mac && *c == Shortcut::MuteTab);
     changes.retain(|name, text| {
-        let Some(command) = Shortcut::named(name).filter(|c| COMMANDS.iter().any(|(known, ..)| known == c)) else {
-            return false;
-        };
+        let Some(command) = Shortcut::named(name).filter(exists) else { return false };
         let main = usual(command, mac).next();
         if text.is_empty() {
             return main.is_some();
@@ -454,6 +454,15 @@ mod tests {
         assert_eq!(does(&map, "Ctrl+Tab", true), Some(Shortcut::NextTab));
         assert_eq!(does(&map, "Mod+Y", true), Some(Shortcut::OpenHistory));
         assert_eq!(does(&map, "Alt+Left", true), None, "moves a word back in a text");
+    }
+
+    #[test]
+    fn a_page_can_only_be_muted_where_the_engine_can() {
+        for mac in [false, true] {
+            let mut chosen = changes(&[("mute-tab", "Mod+Shift+M")]);
+            tidy_on(&mut chosen, mac);
+            assert_eq!(chosen.is_empty(), mac);
+        }
     }
 
     #[test]

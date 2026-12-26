@@ -969,19 +969,26 @@ fn open_browser(plan: &Plan) -> io::Result<Child> {
 fn trial(plan: &Plan) -> Result<(), Failure> {
     let mut child = open_browser(plan).map_err(does_not_start("open"))?;
     let deadline = Instant::now() + TRIAL;
-    while Instant::now() < deadline {
+    let mut ended = None;
+    while ended.is_none() && Instant::now() < deadline {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => {
-                let code = status.code().map(i64::from);
-                let ended = Failure::new(InstallError::Broken, "open", format_args!("the new version ended: {status}"));
-                return Err(Failure { code, ..ended });
-            }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(status) => ended = status,
             Err(_) => break,
         }
     }
-    Ok(())
+    // `open` was only the messenger: it ends as soon as the application runs.
+    if plan.install == Install::MacApp && ended.is_some_and(|status| status.success()) {
+        ended = system::opened_app_ended(&plan.target, deadline.saturating_duration_since(Instant::now()));
+    }
+    match ended {
+        Some(status) if !status.success() => {
+            let code = status.code().map(i64::from);
+            let ended = Failure::new(InstallError::Broken, "open", format_args!("the new version ended: {status}"));
+            Err(Failure { code, ..ended })
+        }
+        _ => Ok(()),
+    }
 }
 
 // ----------------------------------------------------------------------

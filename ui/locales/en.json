@@ -1504,5 +1504,18 @@
     "end": "End",
     "insert": "Insert",
     "delete": "Delete"
+  },
+  "menuBar": {
+    "about": "About {app}",
+    "settings": "Settings…",
+    "hide": "Hide {app}",
+    "hideOthers": "Hide others",
+    "showAll": "Show all",
+    "quit": "Quit {app}",
+    "edit": "Edit",
+    "redo": "Redo",
+    "pasteText": "Paste without formatting",
+    "window": "Window",
+    "bringToFront": "Bring all to front"
   }
 }

@@ -107,6 +107,52 @@ fn system_error(e: windows::core::Error) -> io::Error {
     }
 }
 
+/// How the application in the folder `bundle` ended, if it did within `limit`. macOS opened it: this
+/// process is not its parent. `None` when it goes on, or when there is no telling.
+#[cfg(target_os = "macos")]
+pub fn opened_app_ended(bundle: &Path, limit: std::time::Duration) -> Option<std::process::ExitStatus> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::ExitStatusExt;
+
+    let running = Command::new("/bin/ps").args(["-axo", "pid=,comm="]).output().ok()?;
+    let pid = process_in(bundle, &String::from_utf8_lossy(&running.stdout))?;
+    let wait = libc::timespec { tv_sec: limit.as_secs().cast_signed(), tv_nsec: limit.subsec_nanos().into() };
+    let watch = libc::kevent {
+        ident: pid,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT | libc::NOTE_EXITSTATUS,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    let mut told = watch;
+    // SAFETY: the queue is new and closed at the end; the other pointers are to live values.
+    let count = unsafe {
+        let queue = libc::kqueue();
+        if queue < 0 {
+            return None;
+        }
+        let queue = OwnedFd::from_raw_fd(queue);
+        libc::kevent(queue.as_raw_fd(), &raw const watch, 1, &raw mut told, 1, &raw const wait)
+    };
+    (count == 1 && told.flags & libc::EV_ERROR == 0).then(|| ExitStatusExt::from_raw(told.data as i32))
+}
+
+/// The number of the process whose program is in `folder`, in lines of `ps`: `  512 /path/to/program`.
+#[cfg(target_os = "macos")]
+fn process_in(folder: &Path, running: &str) -> Option<usize> {
+    running.lines().find_map(|line| {
+        let (pid, program) = line.trim_start().split_once(' ')?;
+        Path::new(program.trim()).starts_with(folder).then(|| pid.parse().ok())?
+    })
+}
+
+/// Elsewhere the program is started by this process, which learns how it ended.
+#[cfg(not(target_os = "macos"))]
+pub fn opened_app_ended(_bundle: &Path, _limit: std::time::Duration) -> Option<std::process::ExitStatus> {
+    None
+}
+
 #[cfg(not(target_os = "windows"))]
 pub fn run_as_administrator(_program: &Path, _args: &str) -> io::Result<u32> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -144,5 +190,51 @@ mod tests {
         for code in [ERROR_CANCELLED, ERROR_VIRUS_INFECTED] {
             assert_eq!(super::system_error(code.into()).raw_os_error(), Some(code.0 as i32));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_program_is_found_by_its_folder() {
+        let running = "    1 /sbin/launchd\n  512 /Applications/An app.app/Contents/MacOS/app\n 9 /Applications/An app.app.old/x\n";
+        assert_eq!(process_in(Path::new("/Applications/An app.app"), running), Some(512));
+        assert_eq!(process_in(Path::new("/Applications/Other.app"), running), None);
+    }
+
+    /// What [`the_end_of_an_app_is_seen`] opens: this file, copied into a folder like an application.
+    #[test]
+    #[ignore = "ends the process"]
+    fn an_app_that_ends() {
+        std::thread::sleep(Duration::from_millis(1500));
+        std::process::exit(3);
+    }
+
+    #[test]
+    fn the_end_of_an_app_is_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let bundle = folder.path().canonicalize().unwrap().join("Some app.app");
+        let program = bundle.join("Contents/MacOS/some app");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        // A shell in between, so that it is no child of this process.
+        let opened = Command::new("/bin/sh")
+            .args(["-c", "\"$0\" --ignored --exact platform::update::tests::an_app_that_ends >/dev/null 2>&1 &"])
+            .arg(&program)
+            .status()
+            .unwrap();
+        assert!(opened.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let running = || Command::new("/bin/ps").args(["-axo", "pid=,comm="]).output().unwrap().stdout;
+        while process_in(&bundle, &String::from_utf8_lossy(&running())).is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(opened_app_ended(&bundle, Duration::from_millis(50)), None, "it still runs");
+        let ended = opened_app_ended(&bundle, Duration::from_secs(20)).expect("its end is told");
+        assert_eq!(ended.code(), Some(3), "{ended}");
+        assert_eq!(opened_app_ended(&bundle, Duration::from_millis(50)), None, "nothing is left to watch");
     }
 }

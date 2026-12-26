@@ -1,5 +1,5 @@
 //! Cross-platform seam. Everything OS-specific (how child web views are
-//! hosted, native dark title bars, native menus, engine tuning, content
+//! hosted, native dark title bars, the menu bar, engine tuning, content
 //! filtering, audio state, popups, downloads) lives in the per-OS files below
 //! and is exposed through the same small API:
 //!
@@ -33,14 +33,14 @@
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`share_engine`] — a new view uses the engine object of the top bar instead of its own.
-//! * [`show_context_menu`] — pops up a native menu at a window position.
+//! * [`set_menu_bar`] and [`on_menu`] — the menu bar (macOS).
 //! * [`allow_tooltip`] — no tooltip over an open popover.
 //! * [`stop_loading`] — end the load of a view, whatever it got so far.
 //! * [`take_picture`] — what a view shows, as an image file.
 //! * [`last_input`] — when the person last clicked, typed or scrolled in one of our windows.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
-//! * [`copy_text`], [`copy_image`] — the system clipboard. Scripts may only write to it while
+//! * [`copy_text`], [`copy_secret`], [`copy_image`] — the system clipboard. Scripts may only write to it while
 //!   their page has the keyboard, which the top bar never has when a menu closes.
 //! * [`clear_copied_text`] — empties it again, unless something else was copied since.
 //! * [`paste_from_menu`] — the engine's own paste, which asks the site for no permission.
@@ -102,9 +102,13 @@ mod macos;
 #[cfg(target_os = "macos")]
 mod macos_loads;
 #[cfg(target_os = "macos")]
+mod macos_menu;
+#[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "macos")]
 pub use macos_loads::{AddressWatch, name_download, watch_address};
+#[cfg(target_os = "macos")]
+pub use macos_menu::{on_menu, set_menu_bar};
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
@@ -130,6 +134,24 @@ fn note_input() {
 /// The engine (WebView2) or `wry` (macOS) does all of it.
 #[cfg(not(target_os = "linux"))]
 pub fn attach_file_inputs(_view: &wry::WebView, _text: Rc<dyn Fn(&str) -> String>) {}
+
+/// What the person chose in the menu bar that is not for the system itself (macOS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuChoice {
+    About,
+    Settings,
+    Quit,
+}
+
+/// The windows have their own menus.
+#[cfg(not(target_os = "macos"))]
+pub fn set_menu_bar(_text: &dyn Fn(&str) -> String) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn on_menu(_chosen: impl Fn(MenuChoice) + Send + Sync + 'static) {}
+
+/// Whether [`Engine::set_muted`] works. WKWebView has no public way to do it.
+pub const CAN_MUTE: bool = cfg!(not(target_os = "macos"));
 
 /// Whoever tells about a view's address, for as long as the view is there (macOS).
 #[cfg(not(target_os = "macos"))]

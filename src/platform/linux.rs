@@ -25,7 +25,6 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
-use tao::dpi::LogicalPosition;
 use tao::platform::unix::WindowExtUnix;
 use tao::window::{Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
@@ -539,12 +538,6 @@ pub fn edit(view: &WebView, command: &str) -> bool {
 /// [`edit`] pastes, once the page has the keyboard again.
 pub fn paste_from_menu(_view: &WebView) -> bool {
     false
-}
-
-pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
-    use muda::ContextMenu;
-    let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
-    menu.show_context_menu_for_gtk_window(gtk_window, Some(position.into()));
 }
 
 pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {

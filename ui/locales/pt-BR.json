@@ -1504,5 +1504,18 @@
     "end": "End",
     "insert": "Insert",
     "delete": "Delete"
+  },
+  "menuBar": {
+    "about": "Sobre o {app}",
+    "settings": "Configurações…",
+    "hide": "Ocultar o {app}",
+    "hideOthers": "Ocultar outros",
+    "showAll": "Mostrar tudo",
+    "quit": "Encerrar o {app}",
+    "edit": "Editar",
+    "redo": "Refazer",
+    "pasteText": "Colar sem formatação",
+    "window": "Janela",
+    "bringToFront": "Trazer todas para a frente"
   }
 }

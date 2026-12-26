@@ -17,7 +17,8 @@ use gunwale::owner_only;
 use gunwale::private_mode::{self, Ending};
 use gunwale::storage::{self, StorageHandle, StorageThread};
 use gunwale::update_install::{self, Helper};
-use gunwale::{autofill, branding, keys, platform};
+use gunwale::platform::{self, MenuChoice};
+use gunwale::{autofill, branding, i18n, keys};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use gunwale::webview::ViewError;
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -36,14 +37,15 @@ fn init_logging() {
         .init();
 }
 
-/// Forward native menu clicks into the event loop.
-fn install_menu_handler(proxy: EventLoopProxy<UserEvent>) {
+/// The menu bar of macOS, which tells the event loop what the person chose.
+fn show_menu_bar(proxy: EventLoopProxy<UserEvent>, lang: &str) {
     let proxy = Mutex::new(proxy);
-    muda::MenuEvent::set_event_handler(Some(Arc::new(move |event: muda::MenuEvent| {
+    platform::on_menu(move |choice| {
         if let Ok(proxy) = proxy.lock() {
-            let _ = proxy.send_event(UserEvent::Menu(event.id.0));
+            let _ = proxy.send_event(UserEvent::Menu(choice));
         }
-    })));
+    });
+    platform::set_menu_bar(&|key| i18n::t(lang, key));
 }
 
 /// What normal windows share. The storage thread (SQLite + atomic file writes)
@@ -256,7 +258,7 @@ fn main() {
     }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    install_menu_handler(event_loop.create_proxy());
+    show_menu_bar(event_loop.create_proxy(), &config.language);
     let launch_proxy = Mutex::new(event_loop.create_proxy());
     instance.listen(move |request, handled| {
         if let Ok(proxy) = launch_proxy.lock() {
@@ -379,9 +381,17 @@ fn main() {
                         b.handle_user_event(UserEvent::Storage(ev));
                     }
                 }
-                UserEvent::Menu(menu_id) => {
+                UserEvent::Menu(MenuChoice::Quit) => {
+                    // As the close button of every window: one with several tabs may ask first.
+                    for id in windows.keys().copied().collect::<Vec<_>>() {
+                        if !windows.get_mut(&id).is_some_and(Browser::asks_before_closing) {
+                            close_window(&mut windows, &mut primary_window_id, id);
+                        }
+                    }
+                }
+                UserEvent::Menu(choice) => {
                     if let Some(b) = windows.get_mut(&focused_window) {
-                        b.handle_user_event(UserEvent::Menu(menu_id));
+                        b.handle_user_event(UserEvent::Menu(choice));
                     }
                 }
                 other => {

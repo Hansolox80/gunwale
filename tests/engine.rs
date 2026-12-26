@@ -438,6 +438,16 @@ fn wait_for(longest: Duration, done: impl Fn() -> bool) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn wait_for(longest: Duration, done: impl Fn() -> bool) {
+    use objc2_foundation::{NSDate, NSRunLoop};
+
+    let limit = Instant::now() + longest;
+    while !done() && Instant::now() < limit {
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.01));
+    }
+}
+
 /// Only the active window may give its views the keyboard: that activates it.
 #[cfg(windows)]
 fn two_windows(
@@ -644,33 +654,94 @@ fn keyboard(window: &Window, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     press("not Ctrl+C", key::c, 54, ctrl, "");
 }
 
-/// As on Linux.
+/// A key goes down in the window. `code` is the number of the key.
 #[cfg(target_os = "macos")]
-fn keyboard(window: &Window, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+fn press_key(window: &Window, text: &str, code: u16, held: objc2_app_kit::NSEventModifierFlags) {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags as Held, NSEventType, NSWindow};
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSWindow};
     use objc2_foundation::{NSPoint, NSString};
     use tao::platform::macos::WindowExtMacOS;
 
-    let told = told_keys(window);
     let app = NSApplication::sharedApplication(MainThreadMarker::new().expect("the main thread"));
     // SAFETY: the live window of tao.
     let number = unsafe { &*(window.ns_window() as *const NSWindow) }.windowNumber();
+    let text = NSString::from_str(text);
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::new(0.0, 0.0),
+        held,
+        0.0,
+        number,
+        None,
+        &text,
+        &text,
+        false,
+        code,
+    );
+    app.sendEvent(&event.expect("an event"));
+}
+
+/// Copy, cut, paste and undo are items of the menu bar: without one their keys did nothing in pages.
+#[cfg(target_os = "macos")]
+fn menu_bar(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use objc2_app_kit::NSEventModifierFlags as Held;
+    use std::sync::{Arc, Mutex};
+
+    let chosen = Arc::new(Mutex::new(String::new()));
+    let write = Arc::clone(&chosen);
+    platform::on_menu(move |choice| *write.lock().expect("no panic") = format!("{choice:?}"));
+    platform::set_menu_bar(&str::to_string);
+    press_key(window, "q", 12, Held::Command);
+    check("Cmd+Q asks the browser to quit", &chosen.lock().expect("no panic"), "Quit");
+
+    window.set_focus();
+    view.focus().expect("the page has the keyboard");
+    let answer = Rc::new(RefCell::new(None));
+    let ask = |script: &str| {
+        let write = Rc::clone(&answer);
+        answer.take();
+        // The callback of a view has to go to other threads, but it stays on this one.
+        let write = objc2::MainThreadMarker::new().map(|mtm| dispatch2::MainThreadBound::new(write, mtm));
+        let told = move |text: String| {
+            if let (Some(write), Some(mtm)) = (&write, objc2::MainThreadMarker::new()) {
+                *write.get(mtm).borrow_mut() = Some(text);
+            }
+        };
+        view.evaluate_script_with_callback(script, told).expect("the page runs scripts");
+        wait_for(Duration::from_secs(5), || answer.borrow().is_some());
+        answer.take().unwrap_or_default()
+    };
+    let field = "var t=document.querySelector('textarea');t.focus();";
+    ask(&format!("{field}t.value='one two';t.setSelectionRange(0, 3);t.value"));
+    press_key(window, "c", 8, Held::Command);
+    wait_for(Duration::from_secs(3), || pasted() == "one");
+    check("Cmd+C copies in a page", &pasted(), "one");
+    press_key(window, "a", 0, Held::Command);
+    press_key(window, "x", 7, Held::Command);
+    wait_for(Duration::from_secs(3), || pasted() == "one two");
+    check("Cmd+A and Cmd+X take all of it", &pasted(), "one two");
+    check("out of the page", &ask("t.value"), "\"\"");
+    for _ in 0..2 {
+        press_key(window, "v", 9, Held::Command);
+    }
+    let value = |wanted: &str| {
+        let limit = Instant::now() + Duration::from_secs(3);
+        while ask("t.value") != wanted && Instant::now() < limit {}
+        ask("t.value")
+    };
+    check("Cmd+V pastes", &value("\"one twoone two\""), "\"one twoone two\"");
+    press_key(window, "z", 6, Held::Command);
+    check("Cmd+Z takes it back", &value("\"one two\""), "\"one two\"");
+}
+
+/// As on Linux.
+#[cfg(target_os = "macos")]
+fn keyboard(window: &Window, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use objc2_app_kit::NSEventModifierFlags as Held;
+
+    let told = told_keys(window);
     let mut press = |name: &str, text: &str, code: u16, held: Held, expected: &str| {
-        let text = NSString::from_str(text);
-        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown,
-            NSPoint::new(0.0, 0.0),
-            held,
-            0.0,
-            number,
-            None,
-            &text,
-            &text,
-            false,
-            code,
-        );
-        app.sendEvent(&event.expect("an event"));
+        press_key(window, text, code, held);
         check(&format!("the browser answers {name}"), &told.take(), expected);
     };
     press("Cmd+T", "t", 17, Held::Command, "Command(NewTab)");
@@ -882,13 +953,14 @@ fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
 
 /// Open the menu of an image as AppKit does and choose "Copy image address".
 #[cfg(target_os = "macos")]
-fn page_menu(_: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+fn page_menu(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     use objc2::{MainThreadOnly, msg_send};
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem};
     use objc2_app_kit::{NSUserInterfaceItemIdentification, NSView};
     use objc2_foundation::{NSDate, NSPoint, NSRunLoop, NSString};
     use wry::WebViewExtMacOS;
 
+    menu_bar(window, view, check);
     platform::extend_page_menu(std::rc::Rc::new(str::to_string));
     let view = view.webview();
     let page: &NSView = &view;

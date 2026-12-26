@@ -39,7 +39,6 @@ use objc2_foundation::{NSArray, NSDate, NSDictionary, NSError, NSSet, NSString, 
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView, WKWebsiteDataStore,
 };
-use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
@@ -185,9 +184,17 @@ fn keys_pressed(event: &NSEvent) -> Option<keys::Pressed> {
     ))
 }
 
+/// A window and who gets to know about its keys.
+type Listener = (Weak<NSWindow>, Rc<dyn Fn(WindowEventSignal)>);
+
+thread_local! {
+    static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Watches the keys of the window for the shortcuts, before the page sees them, and when it is used.
 /// Window activation and zoom come through tao events.
 pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
+    static WATCHING: std::sync::Once = std::sync::Once::new();
     let Some(mtm) = MainThreadMarker::new() else { return };
     let ptr = window.ns_window() as *const NSWindow;
     if ptr.is_null() {
@@ -195,16 +202,26 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
     }
     // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
     let ours = Weak::new(unsafe { &*ptr });
+    LISTENERS.with_borrow_mut(|all| {
+        all.retain(|(window, _)| window.load().is_some());
+        all.push((ours, proxy_cb));
+    });
+    WATCHING.call_once(|| watch_input(mtm));
+}
+
+/// AppKit asks once for the whole program, and until it ends.
+fn watch_input(mtm: MainThreadMarker) {
     let on_key = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit passes a live event for the duration of the block.
         let key = unsafe { event.as_ref() };
-        let here = ours.load().is_some_and(|w| key.window(mtm).is_some_and(|of| std::ptr::eq(&*of, &*w)));
-        if here {
-            super::note_input();
-        }
-        match here.then(|| keys_pressed(key)).flatten() {
+        let Some(window) = key.window(mtm) else { return event.as_ptr() };
+        let is_its = |of: &Weak<NSWindow>| of.load().is_some_and(|of| std::ptr::eq(&*of, &*window));
+        let tell = LISTENERS.with_borrow(|all| all.iter().find(|(of, _)| is_its(of)).map(|(_, tell)| Rc::clone(tell)));
+        let Some(tell) = tell else { return event.as_ptr() };
+        super::note_input();
+        match keys_pressed(key) {
             Some(pressed) => {
-                proxy_cb(WindowEventSignal::Keys(pressed));
+                tell(WindowEventSignal::Keys(pressed));
                 std::ptr::null_mut() // nobody else gets the key
             }
             None => event.as_ptr(),
@@ -216,11 +233,11 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
     });
     let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
     let mouse = clicks | NSEventMask::ScrollWheel;
-    // SAFETY: the block returns the event it got.
-    let _ = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &on_mouse) };
-    // SAFETY: the block returns the event it got, or null. It stays for the life of the program and
-    // does nothing once the window is gone.
-    let _ = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &on_key) };
+    // SAFETY: the blocks return the event they got, or null.
+    unsafe {
+        let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &on_mouse);
+        let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &on_key);
+    }
 }
 
 /// No-op on macOS (titlebar dragging uses native AppKit hit-testing / drag).
@@ -445,14 +462,6 @@ unsafe extern "C-unwind" fn copy_image_address(view: &WryWebView, _: Sel, _sende
     let script = NSString::from_str(&crate::page_scripts::image_address_at(x, y));
     // SAFETY: a live view and a heap block, on the main thread.
     unsafe { view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
-}
-
-pub fn show_context_menu(menu: &muda::Menu, window: &Window, position: LogicalPosition<f64>) {
-    use muda::ContextMenu;
-    // SAFETY: `ns_view` is the live content view of our tao window.
-    unsafe {
-        menu.show_context_menu_for_nsview(window.ns_view() as _, Some(position.into()));
-    }
 }
 
 pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {

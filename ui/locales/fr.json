@@ -1504,5 +1504,18 @@
     "end": "Fin",
     "insert": "Inser",
     "delete": "Suppr"
+  },
+  "menuBar": {
+    "about": "À propos de {app}",
+    "settings": "Paramètres…",
+    "hide": "Masquer {app}",
+    "hideOthers": "Masquer les autres",
+    "showAll": "Tout afficher",
+    "quit": "Quitter {app}",
+    "edit": "Édition",
+    "redo": "Rétablir",
+    "pasteText": "Coller sans mise en forme",
+    "window": "Fenêtre",
+    "bringToFront": "Tout ramener au premier plan"
   }
 }

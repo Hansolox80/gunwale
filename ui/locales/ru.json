@@ -1504,5 +1504,18 @@
     "end": "End",
     "insert": "Insert",
     "delete": "Delete"
+  },
+  "menuBar": {
+    "about": "О программе {app}",
+    "settings": "Настройки…",
+    "hide": "Скрыть {app}",
+    "hideOthers": "Скрыть остальные",
+    "showAll": "Показать все",
+    "quit": "Завершить {app}",
+    "edit": "Правка",
+    "redo": "Повторить",
+    "pasteText": "Вставить без форматирования",
+    "window": "Окно",
+    "bringToFront": "Все окна на передний план"
   }
 }

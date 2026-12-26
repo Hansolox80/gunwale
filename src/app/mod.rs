@@ -57,7 +57,7 @@ use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, Hiding, SleepProbe};
 use crate::pictures;
 use crate::platform::{
-    self, DownloadHooks, EngineSwitches, LinkClick, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
+    self, MenuChoice, DownloadHooks, EngineSwitches, LinkClick, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
     WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::preload;
@@ -330,7 +330,7 @@ pub enum UserEvent {
         window: WindowId,
         unlocked: bool,
     },
-    Menu(String),
+    Menu(MenuChoice),
     /// The system asked the program to end: close every window as if the person had.
     Quit,
     /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
@@ -2615,9 +2615,12 @@ impl Browser {
             }
             UserEvent::DataCleared { ok, .. } => self.clear_step_done(ok),
             UserEvent::KeyringAnswered { unlocked, .. } => self.on_keyring_answered(unlocked),
-            UserEvent::Menu(id) => {
-                if let Some((action, tab)) = TabAction::parse_menu_id(&id) {
-                    self.tab_action(tab, action);
+            UserEvent::Menu(choice) => {
+                self.note_action();
+                match choice {
+                    MenuChoice::About => self.open_internal(InternalPage::About),
+                    MenuChoice::Settings => self.shortcut(Shortcut::OpenSettings),
+                    MenuChoice::Quit => {}
                 }
             }
             UserEvent::UpdateChecked { manual, outcome, .. } => self.on_update_checked(manual, outcome),
@@ -4243,12 +4246,14 @@ impl Browser {
             "tabId": id,
             "disabled": !has_view,
         }));
-        items.push(serde_json::json!({
-            "label": i18n::t(lang, if tab_muted { "contextMenu.unmuteTab" } else { "contextMenu.muteTab" }),
-            "action": "toggleMute",
-            "tabId": id,
-            "disabled": !(has_web_view || tab_muted),
-        }));
+        if platform::CAN_MUTE {
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, if tab_muted { "contextMenu.unmuteTab" } else { "contextMenu.muteTab" }),
+                "action": "toggleMute",
+                "tabId": id,
+                "disabled": !(has_web_view || tab_muted),
+            }));
+        }
         items.push(serde_json::json!({
             "label": i18n::t(lang, if tab_pinned { "contextMenu.unpinTab" } else { "contextMenu.pinTab" }),
             "action": "togglePin",
@@ -5203,6 +5208,7 @@ impl Browser {
             self.show_new_keys();
         }
         if lang_changed {
+            platform::set_menu_bar(&|key| i18n::t(&self.config.language, key));
             self.views.set_language(&self.config.language);
             self.broadcast_locale();
             translate_titles(&mut self.tabs, &self.config.language);

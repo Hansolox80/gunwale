@@ -26,7 +26,7 @@
       data-segmented="path"      segmented control; data-select="path" a dropdown,
       data-options="value=key …" with these options
       data-choice="path=value"   radio row
-      data-os="windows"          only exists on that system
+      data-os="windows linux"    only exists on these systems
       data-store="yes|no"        only exists in a copy from the Microsoft Store, or in any other
       data-private="no"          off in a private window, with the reason (data-private-note="key")
       data-restart="name"        shown while that change waits for a restart
@@ -521,7 +521,7 @@
               <div class="setting" data-command="reopen-closed-tab" data-label="contextMenu.reopenClosedTab"></div>
               <div class="setting" data-command="duplicate-tab" data-label="contextMenu.duplicateTab"></div>
               <div class="setting" data-command="pin-tab" data-label="settings.shortcuts.pinTab"></div>
-              <div class="setting" data-command="mute-tab" data-label="settings.shortcuts.muteTab"></div>
+              <div class="setting" data-command="mute-tab" data-os="windows linux" data-label="settings.shortcuts.muteTab"></div>
               <div class="setting" data-command="sleep-tab" data-label="contextMenu.sleepTab"></div>
               <div class="setting" data-command="next-tab" data-label="settings.shortcuts.nextTab"></div>
               <div class="setting" data-command="previous-tab" data-label="settings.shortcuts.previousTab"></div>

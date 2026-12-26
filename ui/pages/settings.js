@@ -3356,7 +3356,8 @@
   Object.keys(SECTIONS).forEach(function (id) {
     sectionRoot(id).querySelectorAll("[data-os], [data-store]").forEach(function (row) {
       var data = row.dataset;
-      if ((data.os && data.os !== MB.meta.platform) || (data.store && data.store !== store)) row.remove();
+      var elsewhere = data.os && data.os.split(" ").indexOf(MB.meta.platform) < 0;
+      if (elsewhere || (data.store && data.store !== store)) row.remove();
     });
   });
 
