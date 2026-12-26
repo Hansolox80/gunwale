@@ -1,0 +1,59 @@
+# Only for this branch: memory of beta.7.1 and of this version on Linux and macOS.
+name: Measure
+
+on:
+  push:
+    branches: [feat/1.0-b8]
+    paths: [.github/workflows/measure.yml]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            old: gunwale-v1.0.0-beta.7.1-linux-x86_64
+          - os: macos-latest
+            old: Gunwale-v1.0.0-beta.7.1-macos-arm64.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev pkg-config xvfb dbus-x11
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: The published beta.7.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p old && gh release download v1.0.0-beta.7.1 --pattern '${{ matrix.old }}' --dir old
+          if [ "$RUNNER_OS" = macOS ]; then (cd old && unzip -q *.zip && find . -path '*/MacOS/*' -type f -exec cp {} b71 \;); else mv old/gunwale-* old/b71; fi
+          chmod +x old/b71 && ls -la old target/release/gunwale
+      - name: The public lists, as this version fetches them
+        run: |
+          mkdir -p lists/config
+          echo '{"onboardingCompleted":true,"updates":{"autoCheck":false,"autoInstall":false},"adblock":{"enabled":true,"tier":"standard","autoUpdateLists":true}}' > lists/config/config.json
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1280x900x24" "$@"; else "$@"; fi; }
+          MB_PROFILE_DIR="$PWD/lists" RUST_LOG=gunwale=debug run ./target/release/gunwale > lists.log 2>&1 &
+          for i in $(seq 90); do sleep 2; [ -s lists/data/content-filters/adblock-standard.txt ] && break; done
+          ls -la lists/data/content-filters || tail -20 lists.log
+          pkill -x gunwale || true; sleep 5
+          cp lists/data/content-filters/adblock-standard.txt standard.txt || true
+      - name: Measure
+        run: |
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1280x900x24" "$@"; else "$@"; fi; }
+          lists=""; [ -s standard.txt ] && lists="--lists standard.txt"
+          run python3 benchmarks/tabs_bench.py results.jsonl 3 10 b7.1="$PWD/old/b71" b8="$PWD/target/release/gunwale" $lists
+          cat results.jsonl
