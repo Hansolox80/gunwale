@@ -1092,7 +1092,7 @@ mod tests {
                 8 => drop(m.move_tab(a, below(30))),
                 9 => drop(m.create_group("g", TabGroupColor::Red, Some(a), below(5) == 0)),
                 10 => drop(m.set_tab_group(a, group)),
-                11 => drop(m.move_tab_to_group(a, group, Some(below(30)).filter(|_| below(2) == 0))),
+                11 => drop(m.move_tab_to_group(a, group, (below(2) == 0).then(|| below(30)))),
                 12 => drop(group.map(|g| m.toggle_group_collapsed(g))),
                 13 => drop(group.map(|g| if below(2) == 0 { m.ungroup(g) } else { !m.close_group_tabs(g, now).is_empty() })),
                 14 => drop(m.enter_split(a, b, SplitOrientation::Vertical)),
