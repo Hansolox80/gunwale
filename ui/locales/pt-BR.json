@@ -1437,7 +1437,6 @@
     "liveRustRam": "Memória em uso agora, sem contar as páginas",
     "liveTabsRatio": "Ativas: {awake}, suspensas: {sleeping}",
     "energyTime": "Tempo em Economia de energia",
-    "preloadHits": "Páginas carregadas com antecedência",
     "downloadsTitle": "Downloads",
     "dlFiles": "Arquivos baixados",
     "dlVolume": "Tamanho total",

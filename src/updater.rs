@@ -35,8 +35,9 @@ pub const AUTO_INSTALL_DELAY_SECS: u64 = 2;
 /// Wait after an automatic check that failed.
 pub const RETRY_SECS: u64 = 3600;
 
-/// Upper bound on GitHub Releases API response size (512 KiB — enough for 10 releases).
-const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
+/// Upper bound on GitHub Releases API response size. The 10 releases it brings have notes in every
+/// language and every file: 30 to 40 KB each. Past this limit no update is ever found again.
+const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// GitHub REST API version header value.
 const GITHUB_API_VERSION: &str = "2022-11-28";

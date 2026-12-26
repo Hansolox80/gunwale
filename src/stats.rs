@@ -123,7 +123,6 @@ pub struct StatsDelta {
     pub memory_saved_kb: u64,
     pub peak_tabs: u64,
     pub energy_saver_secs: u64,
-    pub preload_hits: u64,
     pub downloads_completed: u64,
     pub downloads_bytes: u64,
     pub downloads_accelerated: u64,
@@ -182,7 +181,6 @@ pub struct StatsSnapshot {
     pub peak_tabs: u64,
     pub tabs_opened: u64,
     pub energy_saver_secs: u64,
-    pub preload_hits: u64,
     pub page_visits: u64,
     pub searches: u64,
     pub downloads_completed: u64,
@@ -211,8 +209,8 @@ pub fn estimate_data_saved_bytes(ads_blocked: u64, trackers_blocked: u64, cosmet
 }
 
 /// Conservative estimate of page-load time saved in milliseconds.
-pub fn estimate_time_saved_ms(total_blocked: u64, preload_hits: u64) -> u64 {
-    total_blocked.saturating_mul(50).saturating_add(preload_hits.saturating_mul(180))
+pub fn estimate_time_saved_ms(total_blocked: u64) -> u64 {
+    total_blocked.saturating_mul(50)
 }
 
 /// Convert a Unix timestamp (seconds) into a `YYYY-MM-DD` UTC date string.
@@ -450,14 +448,6 @@ impl StatsRecorder {
         self.delta.energy_saver_secs = self.delta.energy_saver_secs.saturating_add(secs);
     }
 
-    pub fn record_preload_hit(&mut self) {
-        if self.private {
-            return;
-        }
-        self.touch();
-        self.delta.preload_hits = self.delta.preload_hits.saturating_add(1);
-    }
-
     pub fn record_download_completed(
         &mut self,
         file_name: &str,
@@ -649,7 +639,6 @@ mod tests {
         rec.record_tab_opened(5);
         rec.record_tab_slept(80);
         rec.record_energy_saver_secs(60);
-        rec.record_preload_hit();
         rec.record_download_completed("setup.exe", 10_000_000, 2_000_000, 3_000_000, true);
 
         assert!(!rec.is_dirty(), "private recorder must never become dirty");
@@ -676,7 +665,6 @@ mod tests {
         rec.record_tab_opened(3);
         rec.record_tab_slept(64);
         rec.record_energy_saver_secs(120);
-        rec.record_preload_hit();
         rec.record_download_completed("archive.tar.gz", 4_000_000, 1_500_000, 2_200_000, true);
 
         assert!(rec.is_dirty());
@@ -696,7 +684,6 @@ mod tests {
         assert_eq!(delta.tabs_slept, 1);
         assert_eq!(delta.memory_saved_kb, 64 * 1024);
         assert_eq!(delta.energy_saver_secs, 120);
-        assert_eq!(delta.preload_hits, 1);
         assert_eq!(delta.downloads_completed, 1);
         assert_eq!(delta.downloads_bytes, 4_000_000);
         assert_eq!(delta.downloads_accelerated, 1);

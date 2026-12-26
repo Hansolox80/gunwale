@@ -19,6 +19,64 @@ pub fn js_string(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// Give the page a sheet of its own with `css`. With `replace` it takes the place of the one that has
+/// the same name, else that one stays.
+///
+/// As in [`hide`] the sheet is no element: a site's security policy lets it in, and it comes after the
+/// sheets of the site. Only an element can `@import`.
+pub fn style(name: &str, css: &str, replace: bool) -> String {
+    format!("({STYLE_BODY})({},{},{replace})", js_string(&format!("mb-{name}")), js_string(css))
+}
+
+const STYLE_BODY: &str = "function(mark,css,replace){var d=document,e=d.getElementById(mark);\
+function put(){if(!e){e=d.createElement('style');e.id=mark;(d.head||d.documentElement).appendChild(e);}e.textContent=css;}\
+if(e&&!replace)return;\
+if(!/@import\\b/i.test(css))try{\
+var s=[].slice.call(d.adoptedStyleSheets).filter(function(s){var r=s.cssRules[0];return r&&r.selectorText===mark;})[0],old=s;\
+if(s&&!replace)return;\
+s=s||new CSSStyleSheet;s.replaceSync(mark+'{}'+css);\
+if(!old)d.adoptedStyleSheets=[].slice.call(d.adoptedStyleSheets).concat([s]);return;}catch(_){}\
+if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',put,{once:true});else put();}";
+
+/// The font size that the person reads best (`size`, where sites expect 16) and the smallest one that
+/// any text may have (`min`, 0 for none), in pixels. The same call with other numbers changes them.
+///
+/// The size of the page is multiplied, never replaced: many sites start from `62.5%`, and with 18 px
+/// there instead of 10 everything was 80% larger. It is measured again when the sheets of the
+/// site are there. Text that comes later is looked at when it comes. Frames keep their sizes.
+pub fn font_sizes(size: u32, min: u32) -> String {
+    format!("({FONT_SIZES_BODY})({size},{min})")
+}
+
+const FONT_SIZES_BODY: &str = r#"function(size,min){var d=document,w=window;
+if(w.__mbFonts){w.__mbFonts(size,min);return;}
+if(size===16&&!min)return;
+var sheet=null,timer=0,fresh=[],seen=null,raised=[],SKIP=/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE|HEAD)$/,FIELD=/^(INPUT|TEXTAREA|SELECT|BUTTON)$/;
+function px(e){return parseFloat(getComputedStyle(e).fontSize);}
+function root(){try{
+if(!sheet||[].indexOf.call(d.adoptedStyleSheets,sheet)<0){if(size===16&&!sheet)return;sheet=new CSSStyleSheet;d.adoptedStyleSheets=[].slice.call(d.adoptedStyleSheets).concat([sheet]);}
+sheet.replaceSync("");
+if(size!==16&&d.documentElement)sheet.replaceSync("html{font-size:"+px(d.documentElement)*size/16+"px!important}");}catch(_){}}
+function set(e,value,strong){raised.push([new WeakRef(e),e.style.getPropertyValue("font-size"),e.style.getPropertyPriority("font-size")]);e.style.setProperty("font-size",value,strong);}
+function has(e){if(FIELD.test(e.nodeName))return true;for(var n=e.firstChild;n;n=n.nextSibling)if(n.nodeType===3&&/\S/.test(n.data))return true;return false;}
+function look(list){if(!min)return;var small=[],keep=[];
+list.forEach(function(e){if(!(e instanceof HTMLElement)||SKIP.test(e.nodeName)||!has(e))return;var s=px(e);if(s>0&&s<min)small.push(e);});
+var those=new Set(small);
+small.forEach(function(e){[].forEach.call(e.children,function(c){if(c instanceof HTMLElement&&!those.has(c))keep.push([c,px(c)]);});});
+keep.forEach(function(k){if(k[1]>=min)set(k[0],k[1]+"px","");});
+small.forEach(function(e){set(e,min+"px","important");});}
+function all(e){return [e].concat([].slice.call(e.querySelectorAll?e.querySelectorAll("*"):[]));}
+function start(){root();if(!d.body)return;look(all(d.body));
+if(!seen&&min){seen=new MutationObserver(function(list){list.forEach(function(m){[].forEach.call(m.addedNodes,function(n){n=n.nodeType===3?n.parentElement:n;if(n)fresh.push(n);});});
+if(fresh.length&&!timer)timer=setTimeout(function(){timer=0;var now=new Set;fresh.splice(0).forEach(function(n){if(n.isConnected)all(n).forEach(function(e){now.add(e);});});look(Array.from(now));},50);});
+seen.observe(d.body,{childList:true,subtree:true});}}
+w.__mbFonts=function(s,m){if(m!==min){raised.reverse().forEach(function(r){var e=r[0].deref();if(e)e.style.setProperty("font-size",r[1],r[2]);});raised=[];if(seen){seen.disconnect();seen=null;}}
+var again=m!==min||!seen;size=s;min=m;if(again)start();else root();};
+root();
+if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",start,{once:true});else start();
+w.addEventListener("load",root,{once:true});
+w.addEventListener("resize",function(){clearTimeout(w.__mbFonts.t);w.__mbFonts.t=setTimeout(root,200);});}"#;
+
 /// Find in page. `step`: 0 = new search (first match), 1 = next, -1 = previous.
 /// Returns `{"total": n, "current": i}` (1-based; 0 when nothing matches).
 pub fn find(text: &str, step: i8) -> String {

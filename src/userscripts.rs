@@ -11,8 +11,11 @@ use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
-use url::Url;
+use url::{Host, Url};
+
+use crate::page_scripts::{js_string, style};
 
 /// File name under the browser's config directory.
 pub const USERSCRIPTS_FILE: &str = "userscripts.json";
@@ -133,6 +136,9 @@ fn truncate_utf8_bytes(s: &mut String, max_bytes: usize) {
 // Pattern matching
 // ---------------------------------------------------------------------------
 
+/// What an address writes with `%` in its path, besides letters with accents.
+const PATH: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`').add(b'{').add(b'}');
+
 /// Match a rule pattern (single or comma-separated) against `url`.
 ///
 /// Only `http://` and `https://` URLs can ever match; internal pages,
@@ -147,25 +153,30 @@ pub fn pattern_matches(pattern: &str, url: &str) -> bool {
     let Some(raw_host) = parsed.host_str() else {
         return false;
     };
-    let host = raw_host.trim_end_matches('.').to_ascii_lowercase();
-    let path = parsed.path().to_ascii_lowercase();
-
-    pattern.split(',').any(|part| single_pattern_matches(part, &host, &path))
+    let page = Page {
+        host: raw_host.trim_end_matches('.').to_ascii_lowercase(),
+        port: parsed.port_or_known_default(),
+        path: parsed.path().to_ascii_lowercase(),
+        query: parsed.query().map(str::to_ascii_lowercase),
+    };
+    pattern.split(',').any(|part| single_pattern_matches(part, &page))
 }
 
-fn single_pattern_matches(raw: &str, host: &str, path: &str) -> bool {
+/// The parts of an address that patterns look at.
+struct Page {
+    host: String,
+    port: Option<u16>,
+    path: String,
+    query: Option<String>,
+}
+
+fn single_pattern_matches(raw: &str, page: &Page) -> bool {
     let p = raw.trim().to_ascii_lowercase();
-    if p.is_empty() {
-        return false;
-    }
     let p = p
         .strip_prefix("https://")
         .or_else(|| p.strip_prefix("http://"))
         .or_else(|| p.strip_prefix("*://"))
         .unwrap_or(&p);
-    if p.is_empty() {
-        return false;
-    }
     if p == "*" || p == "*/*" {
         return true;
     }
@@ -174,19 +185,47 @@ fn single_pattern_matches(raw: &str, host: &str, path: &str) -> bool {
         Some(idx) => (&p[..idx], Some(&p[idx..])),
         None => (p, None),
     };
-    let host_pat = host_pat.trim_end_matches('.');
-    if host_pat.is_empty() {
+    let (host_pat, port) = split_port(host_pat);
+    if port.is_some_and(|port| port != "*" && port.parse().ok() != page.port) {
         return false;
     }
-
-    if !host_matches(host_pat, host) {
+    if !host_matches(&as_in_addresses(host_pat.trim_end_matches('.')), &page.host) {
         return false;
     }
 
     match path_pat {
         None => true,
-        Some(pp) => path_matches(pp, path),
+        Some(pp) => {
+            let pp = utf8_percent_encode(pp, PATH).to_string().to_ascii_lowercase();
+            // What comes after `?` counts only for the patterns that have one.
+            match &page.query {
+                Some(query) if pp.contains('?') => path_matches(&pp, &format!("{}?{query}", page.path)),
+                _ => path_matches(&pp, &page.path),
+            }
+        }
     }
+}
+
+/// `localhost:3000` in two. The colons of `[::1]` are not a port.
+fn split_port(host: &str) -> (&str, Option<&str>) {
+    match host.rsplit_once(':') {
+        Some((name, port)) if port == "*" || (!port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())) => {
+            (name, Some(port))
+        }
+        _ => (host, None),
+    }
+}
+
+/// A name with accents as it stands in an address: `münchen.de` is `xn--mnchen-3ya.de` there.
+fn as_in_addresses(host_pat: &str) -> String {
+    let (star, name) = match host_pat.strip_prefix("*.") {
+        Some(name) => ("*.", name),
+        None => ("", host_pat),
+    };
+    if name.is_ascii() {
+        return host_pat.to_string();
+    }
+    Host::parse(name).map_or_else(|_| host_pat.to_string(), |host| format!("{star}{host}"))
 }
 
 fn host_matches(host_pat: &str, host: &str) -> bool {
@@ -261,81 +300,35 @@ fn wildcard_match(pattern: &[u8], text: &[u8]) -> bool {
 // Injection script builder
 // ---------------------------------------------------------------------------
 
-/// Safely encode `text` as a JavaScript string literal, escaping `<`, `>`,
-/// U+2028, and U+2029 so sequences like `</style>` or `</script>` never appear
-/// verbatim in the generated script.
-fn safe_js_string(text: &str) -> String {
-    let raw = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            _ => out.push(ch),
-        }
-    }
-    out
+fn rules_for<'a>(rules: &'a [UserScriptRule], url: &str) -> impl Iterator<Item = &'a UserScriptRule> {
+    rules.iter().filter(move |rule| rule.enabled && pattern_matches(&rule.pattern, url))
 }
 
-/// Build the JavaScript payload to inject matching CSS and JS rules into `url`.
-///
-/// Returns `None` immediately (zero allocation) when `rules` is empty or no
-/// enabled rule matches `url` with non-empty CSS or JS.
-pub fn build_injection_script(rules: &[UserScriptRule], url: &str) -> Option<String> {
-    if rules.is_empty() {
-        return None;
-    }
+/// Scripts that give the page at `url` its styles, each rule a sheet of its own: a bracket that is
+/// missing in one leaves the others alone. Run once more they change nothing.
+pub fn styles(rules: &[UserScriptRule], url: &str) -> Vec<String> {
+    rules_for(rules, url)
+        .filter(|rule| !rule.css.trim().is_empty())
+        .enumerate()
+        .map(|(i, rule)| style(&format!("user-{i}"), &rule.css, false))
+        .collect()
+}
 
-    let mut css_parts: Vec<&str> = Vec::new();
-    let mut js_parts: Vec<&str> = Vec::new();
-
-    for rule in rules {
-        if !rule.enabled || !pattern_matches(&rule.pattern, url) {
-            continue;
-        }
-        if !rule.css.trim().is_empty() {
-            css_parts.push(rule.css.as_str());
-        }
-        if !rule.js.trim().is_empty() {
-            js_parts.push(rule.js.as_str());
-        }
-    }
-
-    if css_parts.is_empty() && js_parts.is_empty() {
-        return None;
-    }
-
-    let mut script = String::new();
-
-    if !css_parts.is_empty() {
-        let combined_css = css_parts.join("\n");
-        let encoded_css = safe_js_string(&combined_css);
-        script.push_str("(function(){\"use strict\";var c=");
-        script.push_str(&encoded_css);
-        script.push_str(
-            ";function a(){var r=document.head||document.documentElement;if(!r)return false;\
-             var s=document.createElement(\"style\");s.setAttribute(\"data-mb-userscript\",\"1\");\
-             s.textContent=c;r.appendChild(s);return true;}\
-             if(!a())document.addEventListener(\"DOMContentLoaded\",a,{once:true});})();\n",
-        );
-    }
-
-    if !js_parts.is_empty() {
-        script.push_str("(function(){\"use strict\";function r(){\n");
-        for js in js_parts {
-            script.push_str("(function(){\"use strict\";try{\n");
-            script.push_str(js);
-            script.push_str("\n}catch(e){console.error(\"[userscript]\",e);}})();\n");
-        }
-        script.push_str(
-            "}if(document.readyState===\"loading\")document.addEventListener(\"DOMContentLoaded\",r,{once:true});\
-             else r();})();",
-        );
-    }
-
-    Some(script)
+/// The scripts of the person for `url`. Each one runs by itself: the engine reads a whole script before
+/// it starts, so a mistake in one would stop everything that comes in the same text.
+pub fn scripts(rules: &[UserScriptRule], url: &str) -> Vec<String> {
+    rules_for(rules, url)
+        .filter(|rule| !rule.js.trim().is_empty())
+        .map(|rule| {
+            format!(
+                "(function(){{\"use strict\";function r(){{try{{\n{}\n}}catch(e){{console.error({},e);}}}}\
+                 if(document.readyState===\"loading\")document.addEventListener(\"DOMContentLoaded\",r,{{once:true}});\
+                 else r();}})();",
+                rule.js,
+                js_string(&format!("[{}]", rule.name)),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -351,6 +344,10 @@ mod tests {
             css: css.into(),
             js: js.into(),
         }
+    }
+
+    fn everything(rules: &[UserScriptRule], url: &str) -> Vec<String> {
+        styles(rules, url).into_iter().chain(scripts(rules, url)).collect()
     }
 
     #[test]
@@ -378,6 +375,22 @@ mod tests {
         assert!(!pattern_matches("github.com/org/*", "https://github.com/other/repo"));
         assert!(!pattern_matches("github.com/org/*", "https://github.com/organization/repo"));
 
+        // Ports, names and paths with accents, and what comes after `?`.
+        assert!(pattern_matches("localhost:3000", "http://localhost:3000/app"));
+        assert!(!pattern_matches("localhost:3000", "http://localhost:8080/app"));
+        assert!(pattern_matches("localhost", "http://localhost:8080/app"));
+        assert!(pattern_matches("localhost:*/app/*", "http://localhost:8080/app/x"));
+        assert!(pattern_matches("example.com:443", "https://example.com/"));
+        assert!(pattern_matches("[::1]:8080", "http://[::1]:8080/"));
+        assert!(pattern_matches("[::1]", "http://[::1]:8080/"));
+        assert!(pattern_matches("münchen.de", "https://www.münchen.de/"));
+        assert!(pattern_matches("*.café.example", "https://a.café.example/menu"));
+        assert!(pattern_matches("example.com/Ação/*", "https://example.com/Ação/1"));
+        assert!(pattern_matches("example.com/two words", "https://example.com/two%20words"));
+        assert!(pattern_matches("youtube.com/watch?v=*", "https://www.youtube.com/watch?v=abc"));
+        assert!(!pattern_matches("youtube.com/watch?v=*", "https://www.youtube.com/watch"));
+        assert!(pattern_matches("youtube.com/watch", "https://www.youtube.com/watch?v=abc"));
+
         // Tolerates scheme prefix and comma-separated lists.
         assert!(pattern_matches("https://example.com", "https://example.com/page"));
         assert!(pattern_matches("a.com, *.b.com", "https://sub.b.com/x"));
@@ -396,40 +409,44 @@ mod tests {
     }
 
     #[test]
-    fn disabled_and_empty_stores_produce_none() {
+    fn disabled_and_empty_rules_run_nothing() {
         let empty = UserScriptStore::default();
         assert!(empty.is_empty());
         assert!(!empty.has_active_rules());
-        assert_eq!(build_injection_script(&empty.rules, "https://example.com/"), None);
+        assert!(everything(&empty.rules, "https://example.com/").is_empty());
 
         let disabled = vec![rule("*", false, "body{color:red}", "console.log(1)")];
-        assert_eq!(build_injection_script(&disabled, "https://example.com/"), None);
+        assert!(everything(&disabled, "https://example.com/").is_empty());
 
         let blank_code = vec![rule("*", true, "   ", "\n")];
-        assert_eq!(build_injection_script(&blank_code, "https://example.com/"), None);
+        assert!(everything(&blank_code, "https://example.com/").is_empty());
     }
 
     #[test]
-    fn generated_script_escapes_css_isolates_js_and_exposes_no_ipc() {
-        let rules = vec![rule(
-            "*.example.com",
-            true,
-            "body::after { content: \"hi </style>\\n\"; }\n/* line 2 */",
-            "document.title = 'Custom'; // trailing comment",
-        )];
+    fn a_mistake_in_one_rule_leaves_the_others_alone() {
+        let rules = [
+            rule("*.example.com", true, "body { color: red", "if ( {"),
+            rule("*.example.com", true, "a::after { content: \"hi\\n\"; }", "document.title = 'Custom'; // note"),
+            rule("other.example", true, "p{}", "1"),
+        ];
+        let url = "https://www.example.com/";
 
-        let script = build_injection_script(&rules, "https://www.example.com/").unwrap();
-        assert!(script.contains("data-mb-userscript"));
-        assert!(!script.contains("</style>"), "raw </style> must be escaped");
-        assert!(script.contains("\\u003c/style\\u003e"));
-        assert!(script.contains("\"use strict\""));
-        assert!(script.contains("try{"));
-        assert!(script.contains("console.error(\"[userscript]\",e)"));
-        assert!(script.contains("// trailing comment\n}catch(e)"), "trailing comment must not eat catch");
+        let sheets = styles(&rules, url);
+        assert_eq!(sheets.len(), 2, "one sheet for each rule");
+        assert!(sheets[0].contains("mb-user-0") && sheets[1].contains("mb-user-1"));
+        assert!(!sheets[1].contains("color: red"));
+
+        let scripts = scripts(&rules, url);
+        assert_eq!(scripts.len(), 2, "one script for each rule");
+        assert!(!scripts[1].contains("if ( {"));
+        assert!(scripts[1].contains("// note\n}catch(e)"), "a comment at the end must not eat what follows");
+        assert!(scripts[1].contains("console.error(\"[Rule]\",e)"));
 
         // Security invariant: never expose any IPC bridge or token.
-        for forbidden in ["window.ipc", "ipc.postMessage", "messageHandlers", "chrome.webview", "__mbToken"] {
-            assert!(!script.contains(forbidden), "userscript must never reference {forbidden}");
+        for script in sheets.iter().chain(&scripts) {
+            for forbidden in ["window.ipc", "ipc.postMessage", "messageHandlers", "chrome.webview", "__mbToken"] {
+                assert!(!script.contains(forbidden), "userscript must never reference {forbidden}");
+            }
         }
     }
 

@@ -1493,15 +1493,15 @@ impl Store {
             "INSERT INTO stats_daily (
                  day, ads_blocked, trackers_blocked, cosmetic_hidden, params_stripped, https_upgrades,
                  page_visits, searches, tabs_opened, tabs_slept, memory_saved_kb, peak_tabs,
-                 energy_saver_secs, preload_hits, downloads_completed, downloads_bytes,
+                 energy_saver_secs, downloads_completed, downloads_bytes,
                  downloads_accelerated, download_speed_sum_bps, download_speed_samples,
                  download_peak_speed_bps, tod_0, tod_1, tod_2, tod_3
              ) VALUES (
                  ?1, ?2, ?3, ?4, ?5, ?6,
                  ?7, ?8, ?9, ?10, ?11, ?12,
-                 ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19,
-                 ?20, ?21, ?22, ?23, ?24
+                 ?13, ?14, ?15,
+                 ?16, ?17, ?18,
+                 ?19, ?20, ?21, ?22, ?23
              )
              ON CONFLICT(day) DO UPDATE SET
                  ads_blocked = ads_blocked + excluded.ads_blocked,
@@ -1516,7 +1516,6 @@ impl Store {
                  memory_saved_kb = memory_saved_kb + excluded.memory_saved_kb,
                  peak_tabs = MAX(peak_tabs, excluded.peak_tabs),
                  energy_saver_secs = energy_saver_secs + excluded.energy_saver_secs,
-                 preload_hits = preload_hits + excluded.preload_hits,
                  downloads_completed = downloads_completed + excluded.downloads_completed,
                  downloads_bytes = downloads_bytes + excluded.downloads_bytes,
                  downloads_accelerated = downloads_accelerated + excluded.downloads_accelerated,
@@ -1541,7 +1540,6 @@ impl Store {
                 to_i64(delta.memory_saved_kb),
                 to_i64(delta.peak_tabs),
                 to_i64(delta.energy_saver_secs),
-                to_i64(delta.preload_hits),
                 to_i64(delta.downloads_completed),
                 to_i64(delta.downloads_bytes),
                 to_i64(delta.downloads_accelerated),
@@ -1635,7 +1633,6 @@ impl Store {
         let mut memory_saved_kb = 0u64;
         let mut peak_tabs = 0u64;
         let mut energy_saver_secs = 0u64;
-        let mut preload_hits = 0u64;
         let mut downloads_completed = 0u64;
         let mut downloads_bytes = 0u64;
         let mut downloads_accelerated = 0u64;
@@ -1649,7 +1646,7 @@ impl Store {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT day, ads_blocked, trackers_blocked, cosmetic_hidden, params_stripped, https_upgrades,
                         page_visits, searches, tabs_opened, tabs_slept, memory_saved_kb, peak_tabs,
-                        energy_saver_secs, preload_hits, downloads_completed, downloads_bytes,
+                        energy_saver_secs, downloads_completed, downloads_bytes,
                         downloads_accelerated, download_speed_sum_bps, download_speed_samples,
                         download_peak_speed_bps, tod_0, tod_1, tod_2, tod_3
                    FROM stats_daily
@@ -1671,17 +1668,16 @@ impl Store {
                 let row_mem_kb = to_u64(r.get(10)?);
                 let row_peak_tabs = to_u64(r.get(11)?);
                 let row_energy = to_u64(r.get(12)?);
-                let row_preload = to_u64(r.get(13)?);
-                let row_dl_done = to_u64(r.get(14)?);
-                let row_dl_bytes = to_u64(r.get(15)?);
-                let row_dl_accel = to_u64(r.get(16)?);
-                let row_dl_speed_sum = to_u64(r.get(17)?);
-                let row_dl_speed_samples = to_u64(r.get(18)?);
-                let row_dl_peak = to_u64(r.get(19)?);
-                let row_tod0 = to_u64(r.get(20)?);
-                let row_tod1 = to_u64(r.get(21)?);
-                let row_tod2 = to_u64(r.get(22)?);
-                let row_tod3 = to_u64(r.get(23)?);
+                let row_dl_done = to_u64(r.get(13)?);
+                let row_dl_bytes = to_u64(r.get(14)?);
+                let row_dl_accel = to_u64(r.get(15)?);
+                let row_dl_speed_sum = to_u64(r.get(16)?);
+                let row_dl_speed_samples = to_u64(r.get(17)?);
+                let row_dl_peak = to_u64(r.get(18)?);
+                let row_tod0 = to_u64(r.get(19)?);
+                let row_tod1 = to_u64(r.get(20)?);
+                let row_tod2 = to_u64(r.get(21)?);
+                let row_tod3 = to_u64(r.get(22)?);
 
                 ads_blocked = ads_blocked.saturating_add(row_ads);
                 trackers_blocked = trackers_blocked.saturating_add(row_trackers);
@@ -1695,7 +1691,6 @@ impl Store {
                 memory_saved_kb = memory_saved_kb.saturating_add(row_mem_kb);
                 peak_tabs = peak_tabs.max(row_peak_tabs);
                 energy_saver_secs = energy_saver_secs.saturating_add(row_energy);
-                preload_hits = preload_hits.saturating_add(row_preload);
                 downloads_completed = downloads_completed.saturating_add(row_dl_done);
                 downloads_bytes = downloads_bytes.saturating_add(row_dl_bytes);
                 downloads_accelerated = downloads_accelerated.saturating_add(row_dl_accel);
@@ -1719,7 +1714,7 @@ impl Store {
         let total_blocked = ads_blocked.saturating_add(trackers_blocked);
         let estimated_data_saved_bytes =
             crate::stats::estimate_data_saved_bytes(ads_blocked, trackers_blocked, cosmetic_hidden);
-        let estimated_time_saved_ms = crate::stats::estimate_time_saved_ms(total_blocked, preload_hits);
+        let estimated_time_saved_ms = crate::stats::estimate_time_saved_ms(total_blocked);
         let memory_saved_bytes = memory_saved_kb.saturating_mul(1024);
         let avg_download_speed_bps = download_speed_sum_bps.checked_div(download_speed_samples).unwrap_or(0);
         let days_in_range = range.fixed_days().unwrap_or(daily.len() as u64);
@@ -1773,7 +1768,6 @@ impl Store {
             peak_tabs,
             tabs_opened,
             energy_saver_secs,
-            preload_hits,
             page_visits,
             searches,
             downloads_completed,
@@ -3083,7 +3077,6 @@ mod tests {
             memory_saved_kb: 64 * 1024,
             peak_tabs: 8,
             energy_saver_secs: 90,
-            preload_hits: 2,
             downloads_completed: 1,
             downloads_bytes: 1_000_000,
             downloads_accelerated: 1,
@@ -3168,7 +3161,7 @@ mod tests {
         );
         assert_eq!(
             today_snap.estimated_time_saved_ms,
-            crate::stats::estimate_time_saved_ms(20, 2)
+            crate::stats::estimate_time_saved_ms(20)
         );
         assert_eq!(today_snap.memory_saved_bytes, 64 * 1024 * 1024);
         assert_eq!(today_snap.peak_tabs, 8);

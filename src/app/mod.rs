@@ -653,18 +653,22 @@ fn sanitize_css_font(raw: &str) -> String {
         .to_string()
 }
 
-/// Build a tiny, injection-safe style script for external web pages ONLY when
-/// the user customized web font size or font families. Returns `None` (0 bytes)
-/// when defaults are active.
-fn build_web_fonts_script(size: WebFontSize, fonts: &WebFonts) -> Option<String> {
-    if !fonts.is_customized(size) {
-        return None;
+/// Scripts that give a website the fonts of the person. None of them while nothing was chosen, but with
+/// `changed` a page that is open goes back to its own fonts.
+fn web_font_scripts(size: WebFontSize, fonts: &WebFonts, changed: bool) -> Vec<String> {
+    let css = web_font_families(fonts);
+    let mut scripts = Vec::new();
+    if !css.is_empty() || changed {
+        scripts.push(page_scripts::style("web-fonts", &css, changed));
     }
+    if size != WebFontSize::Medium || fonts.min_size > 0 || changed {
+        scripts.push(page_scripts::font_sizes(size.px(), fonts.min_size));
+    }
+    scripts
+}
+
+fn web_font_families(fonts: &WebFonts) -> String {
     let mut css = String::new();
-    if size != WebFontSize::Medium || fonts.min_size > 0 {
-        let base_px = size.px().max(fonts.min_size);
-        css.push_str(&format!("html{{font-size:{base_px}px;}}"));
-    }
     let standard = sanitize_css_font(&fonts.standard);
     let sans = sanitize_css_font(&fonts.sans);
     let serif = sanitize_css_font(&fonts.serif);
@@ -680,13 +684,7 @@ fn build_web_fonts_script(size: WebFontSize, fonts: &WebFonts) -> Option<String>
     if !mono.is_empty() {
         css.push_str(&format!("pre,code,kbd,samp,tt{{font-family:{mono},monospace;}}"));
     }
-    if css.is_empty() {
-        return None;
-    }
-    let css_json = serde_json::to_string(&css).ok()?;
-    Some(format!(
-        "(function(){{var s=document.getElementById('mb-web-fonts');if(!s){{s=document.createElement('style');s.id='mb-web-fonts';(document.head||document.documentElement).appendChild(s);}}s.textContent={css_json};}})();"
-    ))
+    css
 }
 
 fn sidebar_side_for(mode: LayoutMode) -> SidebarSide {
@@ -2806,6 +2804,7 @@ impl Browser {
             }
             self.clear_block_counts(tab);
             self.hide_known_ads(tab, &display);
+            self.style_page(tab, &display);
             self.tab_has_saved_passwords.remove(&tab);
             if self.find.tab == Some(tab) {
                 self.close_find();
@@ -2832,14 +2831,11 @@ impl Browser {
                 if self.storage_policy.allows_favicon_disk_write() {
                     self.views.eval_tab_with_result(tab, favicons::DISCOVERY_SCRIPT, ScriptKind::Favicon);
                 }
-                // Inject matching lightweight Userscripts / Custom CSS (zero cost when empty).
-                if !self.userscripts.is_empty()
-                    && let Some(js) = crate::userscripts::build_injection_script(&self.userscripts.rules, &url)
-                {
+                self.style_page(tab, &url); // Some sites throw away the sheets that they don't know.
+                for js in crate::userscripts::scripts(&self.userscripts.rules, &url) {
                     self.views.eval_tab(tab, &js);
                 }
-                // Inject hover preloading (0 bytes when Off / Private / Energy Saver) and
-                // customized web-content fonts (external web pages ONLY, never internal chrome/NTP).
+                // Inject hover preloading (0 bytes when Off / Private / Energy Saver).
                 if self.views.kind(tab) == Some(ViewKind::Web) {
                     let preload_js = preload::build_hover_preload_script(
                         self.config.performance.preload.mode,
@@ -2848,12 +2844,6 @@ impl Browser {
                     );
                     if !preload_js.is_empty() {
                         self.views.eval_tab(tab, &preload_js);
-                        self.stats.record_preload_hit();
-                    }
-                    if let Some(fonts_js) =
-                        build_web_fonts_script(self.config.appearance.web_font_size, &self.config.appearance.web_fonts)
-                    {
-                        self.views.eval_tab(tab, &fonts_js);
                     }
                 }
             }
@@ -3230,6 +3220,28 @@ impl Browser {
         if let Some(css) = css {
             let js = page_scripts::hide(Some(&css), Hiding::Names, false);
             self.views.eval_tab_with_result(tab, &js, ScriptKind::Hidden);
+        }
+    }
+
+    /// The fonts and the styles that the person chose for websites. They go in before the page draws
+    /// anything, so that nobody sees it without them.
+    fn style_page(&mut self, tab: TabId, url: &str) {
+        if !is_web(url) || self.views.kind(tab) != Some(ViewKind::Web) {
+            return;
+        }
+        let look = &self.config.appearance;
+        let fonts = web_font_scripts(look.web_font_size, &look.web_fonts, false);
+        for js in fonts.into_iter().chain(crate::userscripts::styles(&self.userscripts.rules, url)) {
+            self.views.eval_tab(tab, &js);
+        }
+    }
+
+    /// The websites that are open follow a change of the fonts.
+    fn sync_web_fonts(&self) {
+        let look = &self.config.appearance;
+        let scripts = web_font_scripts(look.web_font_size, &look.web_fonts, true);
+        for (id, _) in self.views.awake().filter(|(_, kind)| *kind == ViewKind::Web) {
+            scripts.iter().for_each(|js| self.views.eval_tab(id, js));
         }
     }
 
@@ -5156,6 +5168,8 @@ impl Browser {
             || next.updates.auto_install != self.config.updates.auto_install;
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         let link_preview_changed = next.tabs.link_preview != self.config.tabs.link_preview;
+        let fonts = |look: &crate::config::Appearance| (look.web_font_size, look.web_fonts.clone());
+        let fonts_changed = fonts(&next.appearance) != fonts(&self.config.appearance);
         let picture = |prefs: &NewTabPrefs| (prefs.has_wallpaper, prefs.image_blur);
         let picture_changed = picture(&next.new_tab) != picture(&self.config.new_tab);
         self.config = next;
@@ -5185,6 +5199,9 @@ impl Browser {
         }
         if link_preview_changed {
             self.sync_link_previews(true);
+        }
+        if fonts_changed {
+            self.sync_web_fonts();
         }
         if theme_changed {
             self.retheme();
@@ -5918,8 +5935,9 @@ mod tests {
     }
 
     #[test]
-    fn web_fonts_script_is_none_by_default_and_sanitizes_custom_fonts() {
-        assert!(build_web_fonts_script(WebFontSize::Medium, &WebFonts::default()).is_none());
+    fn websites_keep_their_fonts_until_others_are_chosen() {
+        assert!(web_font_scripts(WebFontSize::Medium, &WebFonts::default(), false).is_empty());
+        assert_eq!(web_font_scripts(WebFontSize::Medium, &WebFonts::default(), true).len(), 2, "open pages go back");
 
         let custom = WebFonts {
             standard: "Inter; } body{background:red}".into(),
@@ -5928,11 +5946,12 @@ mod tests {
             mono: "JetBrains Mono".into(),
             min_size: 14,
         };
-        let js = build_web_fonts_script(WebFontSize::Large, &custom).expect("customized fonts generate script");
-        assert!(js.contains("mb-web-fonts"));
-        assert!(js.contains("html{font-size:18px;}"));
-        assert!(js.contains("JetBrains Mono"));
-        assert!(!js.contains("background:red"));
+        let scripts = web_font_scripts(WebFontSize::Large, &custom, false);
+        assert!(scripts[0].contains("mb-web-fonts") && scripts[0].contains("JetBrains Mono"));
+        assert!(!scripts[0].contains("background:red"));
+        assert!(scripts[1].ends_with("(18,14)"));
+        // A size alone needs no sheet for the families.
+        assert_eq!(web_font_scripts(WebFontSize::Small, &WebFonts::default(), false), [page_scripts::font_sizes(14, 0)]);
     }
 
     #[test]

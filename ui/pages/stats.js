@@ -301,7 +301,7 @@
   function hasActivity(s) {
     return (s.daily || []).length > 0 && [
       "pageVisits", "searches", "totalBlocked", "cosmeticHidden", "paramsStripped", "httpsUpgrades",
-      "tabsOpened", "tabsSlept", "energySaverSecs", "preloadHits", "downloadsCompleted",
+      "tabsOpened", "tabsSlept", "energySaverSecs", "downloadsCompleted",
     ].some(function (key) { return num(s[key]) > 0; });
   }
 
@@ -358,7 +358,6 @@
     set("perf-tabs-slept", fmt(s.tabsSlept));
     set("perf-peak-tabs", fmt(s.peakTabs));
     set("perf-energy-time", fmtDuration(s.energySaverSecs));
-    set("perf-preload-hits", fmt(s.preloadHits));
     set("perf-live-ratio", MB.t("stats.liveTabsRatio", {
       awake: fmt(s.liveAwakeTabs),
       sleeping: fmt(s.liveSleepingTabs),

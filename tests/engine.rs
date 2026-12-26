@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use gunwale::config::Paths;
 use gunwale::loads::LoadSeq;
-use gunwale::page_scripts::image_address_at;
+use gunwale::page_scripts::{font_sizes, image_address_at, style};
 use gunwale::platform::{
     self, DownloadHooks, Engine, EngineOptions, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
     WindowThemeColors,
@@ -51,12 +51,46 @@ fn steps() -> Vec<Step> {
         step("the image under the pointer is found", |_, _| {}, &image_address_at(0.5, 0.5), &format!("{IMAGE:?}")),
         step("and nothing where there is none", |_, _| {}, &image_address_at(0.1, 0.1), "\"\""),
         step("bars styled by the page keep their size", |_, v| style_bars(v), BAR_WIDTH, "20"),
+        step("the person's styles get past the security policy of a site", |_, v| strict_site(v), &styled(), "[0,1,2]"),
+        step("and its sizes grow with the fonts instead of being replaced", |_, _| {}, &sized(20, 14), "[12.5,14,20]"),
+        step("until the person takes that back", |_, _| {}, &sized(16, 0), "[10,8,16]"),
     ];
     // On macOS it depends on the mouse and on a setting of the system.
     if !cfg!(target_os = "macos") {
         steps.insert(0, step("the scroll bar takes no room from the page", |_, _| {}, BAR_WIDTH, "0"));
     }
     steps
+}
+
+/// From now on the page lets no style element in, and it counts its sizes from 10 px.
+fn strict_site(view: &WebView) {
+    let _ = view.evaluate_script(
+        "document.body.insertAdjacentHTML('beforeend', '<p id=a>text</p><p id=b style=\"font-size:.8rem\">small</p>\
+         <p id=c style=\"font-size:1.6rem\">text</p>');document.documentElement.style.fontSize = '62.5%';\
+         var m = document.createElement('meta');m.httpEquiv = 'Content-Security-Policy';m.content = \"style-src 'none'\";\
+         document.head.appendChild(m);",
+    );
+}
+
+/// How many of the two sheets for `#a` a style element gets in, and how many `style` does.
+fn styled() -> String {
+    let sheet = |name, css| style(name, css, false);
+    format!(
+        "(function(){{function width(){{return parseFloat(getComputedStyle(document.getElementById('a')).borderTopWidth);}}\
+         var s=document.createElement('style');s.textContent='#a{{border-top:5px solid}}';document.head.appendChild(s);\
+         var all=[width()];{};all.push(width());{};all.push(width());return all;}})()",
+        sheet("one", "#a{border-top:1px solid"),
+        sheet("two", "#a{border-top:2px solid}"),
+    )
+}
+
+/// The sizes of the page, of its small text and of its text, after the person chose `size` and `min`.
+fn sized(size: u32, min: u32) -> String {
+    format!(
+        "(function(){{{};return [document.documentElement,document.getElementById('b'),document.getElementById('c')]\
+         .map(function(e){{return parseFloat(getComputedStyle(e).fontSize);}});}})()",
+        font_sizes(size, min)
+    )
 }
 
 fn set_theme(window: &Window, view: &WebView, dark: bool) {

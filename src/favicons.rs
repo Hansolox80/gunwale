@@ -15,13 +15,13 @@
 //!   icons from the internal scheme (`<scheme>://favicon/<key>`) with random,
 //!   unguessable keys, so websites cannot probe which sites were visited.
 
-use std::collections::hash_map::RandomState;
+use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::{BuildHasher, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
 use std::io::Cursor;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use url::Url;
 
@@ -411,6 +411,30 @@ impl Fetcher {
     }
 }
 
+/// What was asked for a moment ago: several tabs of a site want the same icon at once, and a site
+/// without one would be asked again with every page.
+#[derive(Default)]
+struct Recent(HashMap<u64, Instant>);
+
+impl Recent {
+    const WITH_ICON: Duration = Duration::from_secs(10);
+    const WITHOUT: Duration = Duration::from_secs(10 * 60);
+
+    /// The icon can be in its address, so only a number of it is kept.
+    fn id(origin: &str, url: &str) -> u64 {
+        BuildHasherDefault::<DefaultHasher>::default().hash_one((origin, url))
+    }
+
+    fn is_waiting(&self, origin: &str, url: &str, now: Instant) -> bool {
+        self.0.get(&Self::id(origin, url)).is_some_and(|until| now < *until)
+    }
+
+    fn note(&mut self, origin: &str, url: &str, found: bool, now: Instant) {
+        self.0.retain(|_, until| now < *until);
+        self.0.insert(Self::id(origin, url), now + if found { Self::WITH_ICON } else { Self::WITHOUT });
+    }
+}
+
 /// Start the fetcher. Downloads run one at a time (icons are tiny), each with
 /// a hard time limit, and results go to the storage thread.
 pub fn spawn_fetcher(storage: StorageHandle) -> Fetcher {
@@ -430,26 +454,22 @@ pub fn spawn_fetcher(storage: StorageHandle) -> Fetcher {
             .user_agent("Mozilla/5.0 (favicon)")
             .build()
             .into();
-        let mut recent: HashSet<String> = HashSet::new();
+        let mut recent = Recent::default();
         for (origin, url) in rx {
-            // The same origin is often requested by several tabs at once.
-            if !recent.insert(format!("{origin} {url}")) {
+            if recent.is_waiting(&origin, &url, Instant::now()) {
                 continue;
             }
-            if recent.len() > 512 {
-                recent.clear();
-            }
-            match download(&agent, &url).and_then(|(ct, body)| process(&ct, &body)) {
-                Some((mime, data)) => storage.send(Job::PutFavicon { origin, mime, data }),
-                None => {
-                    // Fall back to /favicon.ico when the declared icon failed.
-                    let fallback = Url::parse(&origin).ok().and_then(|o| o.join("/favicon.ico").ok());
-                    if let Some(fb) = fallback.map(|u| u.to_string()).filter(|fb| *fb != url)
-                        && let Some((mime, data)) = download(&agent, &fb).and_then(|(ct, b)| process(&ct, &b))
-                    {
-                        storage.send(Job::PutFavicon { origin, mime, data });
-                    }
+            let icon = download(&agent, &url).and_then(|(ct, body)| process(&ct, &body)).or_else(|| {
+                // Fall back to /favicon.ico when the declared icon failed.
+                let fallback = Url::parse(&origin).ok()?.join("/favicon.ico").ok()?.to_string();
+                if fallback == url {
+                    return None;
                 }
+                download(&agent, &fallback).and_then(|(ct, body)| process(&ct, &body))
+            });
+            recent.note(&origin, &url, icon.is_some(), Instant::now());
+            if let Some((mime, data)) = icon {
+                storage.send(Job::PutFavicon { origin, mime, data });
             }
         }
     });
@@ -502,6 +522,23 @@ mod tests {
         assert_eq!(shrink_to_fit((256, 128), (64, 64)), Some((64, 32)));
         assert_eq!(shrink_to_fit((4000, 3000), (1920, 1080)), Some((1440, 1080)));
         assert_eq!(shrink_to_fit((5000, 1), (64, 64)), Some((64, 1)));
+    }
+
+    #[test]
+    fn an_icon_is_asked_for_again_after_a_while() {
+        let start = Instant::now();
+        let later = |secs| start + Duration::from_secs(secs);
+        let mut recent = Recent::default();
+        recent.note("https://a.example", "https://a.example/i.png", true, start);
+        recent.note("https://b.example", "https://b.example/favicon.ico", false, start);
+        assert!(recent.is_waiting("https://a.example", "https://a.example/i.png", later(1)));
+        assert!(!recent.is_waiting("https://a.example", "https://a.example/other.png", later(1)));
+        // After "clear browsing data" the next page of the site brings its icon back.
+        assert!(!recent.is_waiting("https://a.example", "https://a.example/i.png", later(10)));
+        assert!(recent.is_waiting("https://b.example", "https://b.example/favicon.ico", later(599)));
+        assert!(!recent.is_waiting("https://b.example", "https://b.example/favicon.ico", later(600)));
+        recent.note("https://c.example", "https://c.example/i.png", true, later(600));
+        assert_eq!(recent.0.len(), 1, "what is over leaves the memory");
     }
 
     #[test]

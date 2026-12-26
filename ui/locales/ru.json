@@ -1437,7 +1437,6 @@
     "liveRustRam": "Память сейчас, без учёта страниц",
     "liveTabsRatio": "Активных: {awake}, спящих: {sleeping}",
     "energyTime": "Время в режиме экономии энергии",
-    "preloadHits": "Страниц загружено заранее",
     "downloadsTitle": "Загрузки",
     "dlFiles": "Скачано файлов",
     "dlVolume": "Общий размер",

@@ -452,17 +452,6 @@ pub struct WebFonts {
     pub min_size: u32,
 }
 
-impl WebFonts {
-    pub fn is_customized(&self, size: WebFontSize) -> bool {
-        size != WebFontSize::Medium
-            || !self.standard.is_empty()
-            || !self.serif.is_empty()
-            || !self.sans.is_empty()
-            || !self.mono.is_empty()
-            || self.min_size > 0
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HoverCardPrefs {
