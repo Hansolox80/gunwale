@@ -23,6 +23,7 @@ use crate::protocol::{self, InternalPage};
 use crate::startup;
 use crate::storage::{Answer, ClearSelection, DownloadRecord, DownloadState, ImportBatchSummary, Job, StorageEvent, unix_now};
 use crate::tabs::TabId;
+use crate::uninstaller::{self, UninstallError};
 use crate::userscripts::UserScriptRule;
 use crate::vault::{ContactProfile, DocumentEntry, OpenError, PasswordEntry, PaymentMethod, Vault, VaultCounts};
 
@@ -499,20 +500,28 @@ impl Browser {
         self.request_stats(self.last_stats_range);
     }
 
+    /// Off the event loop: a package of the system asks for the password first.
     pub(super) fn uninstall_app(&mut self, reply: Option<(TabId, Capability)>, delete_data: bool) {
-        match crate::uninstaller::launch_uninstall(delete_data, &self.paths.config_dir, &self.paths.data_dir) {
-            Ok(_) => {
-                if let Some((tab, cap)) = reply {
-                    self.send_to_page(tab, cap, &json!({ "type": "uninstallResult", "ok": true }));
-                }
-                platform::close_window(&self.views.window);
-            }
-            Err(err) => {
-                tracing::warn!("uninstall launch failed: {err}");
-                if let Some((tab, cap)) = reply {
-                    self.send_to_page(tab, cap, &json!({ "type": "uninstallResult", "ok": false, "error": err }));
-                }
-            }
+        let (window, proxy, paths) = (self.views.window_id(), self.proxy.clone(), self.paths.clone());
+        let started = std::thread::Builder::new().name("uninstall".into()).spawn(move || {
+            let result = uninstaller::launch_uninstall(delete_data, &paths);
+            let _ = proxy.send_event(UserEvent::UninstallStarted { window, reply, result });
+        });
+        if let Err(e) = started {
+            self.on_uninstall_failed(reply, &UninstallError::Failed(e.to_string()));
+        }
+    }
+
+    pub(super) fn on_uninstall_failed(&mut self, reply: Option<(TabId, Capability)>, error: &UninstallError) {
+        tracing::warn!("the browser was not removed: {error}");
+        if let Some((tab, cap)) = reply {
+            let payload = json!({
+                "type": "uninstallResult",
+                "ok": false,
+                "errorKey": error.i18n_key(),
+                "error": error.to_string(),
+            });
+            self.send_to_page(tab, cap, &payload);
         }
     }
 

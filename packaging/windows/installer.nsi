@@ -1,21 +1,39 @@
-﻿; Gunwale Windows Installer (NSIS 3.x + MUI2 + MultiUser)
+﻿; Gunwale Windows Installer (NSIS 3.x + MUI2)
 ;
 ; Build from repo root:
 ;   makensis packaging\windows\installer.nsi
 ; Or with overrides:
 ;   makensis /DVERSION=1.0.0-beta.2 /DVI_VERSION=1.0.0.0 /DBINARY=target\release\gunwale.exe /DOUTFILE=dist\gunwale-v1.0.0-beta.2-windows-x64-setup.exe packaging\windows\installer.nsi
+; For a test next to a real copy, give it a name, a kind of file and a data folder of its own:
+;   /DAPP_NAME="Gunwale Test" /DPROGID=GunwaleTestHTML /DDATA_FOLDER="Gunwale Test Data"
+;
+; Command line: /S (no windows), /CurrentUser or /AllUsers, /D=<folder> (last), /UPDATE, /ROLLBACK=<version>.
+; The uninstaller takes /S, /CurrentUser or /AllUsers, and /REMOVE_DATA=1 or 0.
+; Exit codes: 3 the program is in use, 4 the new one was not written, 740 needs administrator rights.
 
 Unicode True
 SetCompressor /SOLID lzma
 
-!define APP_NAME "Gunwale"
+!ifndef APP_NAME
+  !define APP_NAME "Gunwale"
+!endif
 !define APP_EXE "gunwale.exe"
 !define APP_ID "dev.gunwale.Browser"
 !define APP_PUBLISHER "Gunwale Project"
 !define APP_URL "https://github.com/Hansolox80/gunwale"
 !define APP_DESC "A lightweight, minimalist desktop web browser."
-!define PROGID "GunwaleHTML"
+!ifndef PROGID
+  !define PROGID "GunwaleHTML"
+!endif
+; Both in %APPDATA% and in %LOCALAPPDATA%.
+!ifndef DATA_FOLDER
+  !define DATA_FOLDER "Gunwale Project"
+!endif
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+!define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define RUN_APPROVED_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+; Windows' own code for "the requested operation requires elevation".
+!define NEEDS_ADMIN 740
 
 !ifndef VERSION
   !define VERSION "0.1.0"
@@ -43,28 +61,27 @@ SetCompressor /SOLID lzma
   !define OUTFILE "..\..\gunwale-v${VERSION}-windows-x64-setup.exe"
 !endif
 
-; MultiUser configuration:
-;   - Defaults to CurrentUser (%LOCALAPPDATA%\Programs\Gunwale, no admin required).
-;   - Supports AllUsers ($PROGRAMFILES64\Gunwale) when run with elevation or /AllUsers.
-!define MULTIUSER_EXECUTIONLEVEL Highest
-!define MULTIUSER_MUI
-!define MULTIUSER_INSTALLMODE_COMMANDLINE
-!define MULTIUSER_INSTALLMODE_DEFAULT_CURRENTUSER
-!define MULTIUSER_INSTALLMODE_INSTDIR "${APP_NAME}"
-!define MULTIUSER_INSTALLMODE_FUNCTION SetInstallDir
-!define MULTIUSER_INSTALLMODE_UNFUNCTION un.SetInstallDir
-!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_KEY "${UNINST_KEY}"
-!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME "InstallMode"
-!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_KEY "${UNINST_KEY}"
-!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUENAME "InstallLocation"
+; An installation in the person's own folder needs no more rights than the person has, and neither does
+; removing it. Only one for everyone on the computer needs an administrator, and only then is Windows
+; asked for one (AskForAdmin). "highest" asked every administrator each time, and the browser, which has
+; no such rights, could not open the uninstaller at all (error 740).
+RequestExecutionLevel user
 
-!include "MultiUser.nsh"
 !include "MUI2.nsh"
+!include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 
 Var UpdateMode
+; Who the installation is for: "CurrentUser" or "AllUsers", as in the registry.
+Var Mode
+; "1" when this installer started itself again as administrator: what was answered isn't asked again.
+Var Raised
+; From /D=.
+Var GivenFolder
+Var JustMe
+Var Everyone
 
 Name "${APP_NAME} ${VERSION}"
 OutFile "${OUTFILE}"
@@ -92,9 +109,11 @@ ShowUnInstDetails show
 !define MUI_FINISHPAGE_RUN_TEXT "$(FinishRunText)"
 
 ; Installer pages
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfRaised
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfRaised
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
-!insertmacro MULTIUSER_PAGE_INSTALLMODE
+Page custom ModePage ModePageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -133,6 +152,21 @@ LangString WelcomeTitle ${LANG_PORTUGUESEBR} "Bem-vindo ao ${APP_NAME} ${VERSION
 
 LangString WelcomeText ${LANG_ENGLISH} "This wizard will install ${APP_NAME}, a lightweight, minimalist desktop web browser powered by WebView2.$\r$\n$\r$\nChoose whether to install just for you (no administrator privileges required) or for everyone on this computer, then click Next to continue."
 LangString WelcomeText ${LANG_PORTUGUESEBR} "Este assistente instalará o ${APP_NAME}, um navegador web leve e minimalista baseado no WebView2.$\r$\n$\r$\nEscolha se deseja instalar apenas para você (sem precisar de privilégios de administrador) ou para todos os usuários deste computador e clique em Avançar."
+
+LangString ModeTitle ${LANG_ENGLISH} "Who is it for?"
+LangString ModeTitle ${LANG_PORTUGUESEBR} "Para quem é?"
+
+LangString ModeSubtitle ${LANG_ENGLISH} "Choose who will be able to use ${APP_NAME} on this computer."
+LangString ModeSubtitle ${LANG_PORTUGUESEBR} "Escolha quem vai poder usar o ${APP_NAME} neste computador."
+
+LangString ModeCurrentUser ${LANG_ENGLISH} "Just me (no administrator needed)"
+LangString ModeCurrentUser ${LANG_PORTUGUESEBR} "Só eu (não precisa de administrador)"
+
+LangString ModeAllUsers ${LANG_ENGLISH} "Everyone (Windows asks for an administrator)"
+LangString ModeAllUsers ${LANG_PORTUGUESEBR} "Todos os usuários (o Windows pede um administrador)"
+
+LangString NeedsAdmin ${LANG_ENGLISH} "Installing for everyone needs an administrator, and Windows did not get the permission.$\r$\n$\r$\nTry again, or choose to install it just for you."
+LangString NeedsAdmin ${LANG_PORTUGUESEBR} "Instalar para todos os usuários precisa de um administrador, e o Windows não recebeu a permissão.$\r$\n$\r$\nTente de novo ou escolha instalar só para você."
 
 LangString FinishTitle ${LANG_ENGLISH} "${APP_NAME} is ready"
 LangString FinishTitle ${LANG_PORTUGUESEBR} "${APP_NAME} está pronto"
@@ -173,50 +207,218 @@ LangString ShortUninstallName ${LANG_PORTUGUESEBR} "Desinstalar o ${APP_NAME}"
 LangString UninstConfirmText ${LANG_ENGLISH} "${APP_NAME} will be removed from the following folder. Your browsing data and bookmarks will be kept unless you choose to remove them."
 LangString UninstConfirmText ${LANG_PORTUGUESEBR} "O ${APP_NAME} será removido da pasta abaixo. Seus dados de navegação e favoritos serão mantidos, a menos que você escolha removê-los."
 
-LangString UninstRemoveDataPrompt ${LANG_ENGLISH} "Do you also want to delete your browsing data, bookmarks, and settings?$\r$\n$\r$\nThis will remove:$\r$\n  $APPDATA\Gunwale Project$\r$\n  $LOCALAPPDATA\Gunwale Project$\r$\n$\r$\nSelect No to keep your data for a future reinstall."
-LangString UninstRemoveDataPrompt ${LANG_PORTUGUESEBR} "Deseja também excluir seus dados de navegação, favoritos e configurações?$\r$\n$\r$\nIsso removerá:$\r$\n  $APPDATA\Gunwale Project$\r$\n  $LOCALAPPDATA\Gunwale Project$\r$\n$\r$\nSelecione Não para manter seus dados para uma futura reinstalação."
+LangString UninstRemoveDataPrompt ${LANG_ENGLISH} "Do you also want to delete your browsing data, bookmarks, and settings?$\r$\n$\r$\nThis will remove:$\r$\n  $APPDATA\${DATA_FOLDER}$\r$\n  $LOCALAPPDATA\${DATA_FOLDER}$\r$\n$\r$\nSelect No to keep your data for a future reinstall."
+LangString UninstRemoveDataPrompt ${LANG_PORTUGUESEBR} "Deseja também excluir seus dados de navegação, favoritos e configurações?$\r$\n$\r$\nIsso removerá:$\r$\n  $APPDATA\${DATA_FOLDER}$\r$\n  $LOCALAPPDATA\${DATA_FOLDER}$\r$\n$\r$\nSelecione Não para manter seus dados para uma futura reinstalação."
+
+LangString UninstNeedsAdmin ${LANG_ENGLISH} "${APP_NAME} was installed for everyone on this computer, so only an administrator can remove it. Windows did not get the permission, and nothing was removed."
+LangString UninstNeedsAdmin ${LANG_PORTUGUESEBR} "O ${APP_NAME} foi instalado para todos os usuários deste computador, então só um administrador pode removê-lo. O Windows não recebeu a permissão, e nada foi removido."
+
+LangString UninstStillOpen ${LANG_ENGLISH} "${APP_NAME} is still open.$\r$\n$\r$\nClose all of its windows, private ones too, and try again. Nothing was removed yet."
+LangString UninstStillOpen ${LANG_PORTUGUESEBR} "O ${APP_NAME} ainda está aberto.$\r$\n$\r$\nFeche todas as janelas dele, inclusive as privadas, e tente de novo. Nada foi removido ainda."
+
+LangString UninstStopped ${LANG_ENGLISH} "${APP_NAME} is open. Nothing was removed."
+LangString UninstStopped ${LANG_PORTUGUESEBR} "O ${APP_NAME} está aberto. Nada foi removido."
 
 ; ---------------------------------------------------------------------------
-; Initialization & MultiUser Callbacks
+; Who the installation is for, and administrator rights
+; ---------------------------------------------------------------------------
+
+!macro MODE_FUNCTIONS UN
+  ; Shortcuts, registry and folders follow $Mode.
+  Function ${UN}UseMode
+    ${If} $Mode == "AllUsers"
+      SetShellVarContext all
+    ${Else}
+      StrCpy $Mode "CurrentUser"
+      SetShellVarContext current
+    ${EndIf}
+  FunctionEnd
+
+  ; $0 is "1" when this is for everyone and Windows has given no administrator rights yet.
+  Function ${UN}LacksRights
+    StrCpy $0 ""
+    ${If} $Mode == "AllUsers"
+      UserInfo::GetAccountType
+      Pop $1
+      ${If} $1 != "Admin"
+        StrCpy $0 "1"
+      ${EndIf}
+    ${EndIf}
+  FunctionEnd
+!macroend
+!insertmacro MODE_FUNCTIONS ""
+!insertmacro MODE_FUNCTIONS "un."
+
+; The folder of /D=, the one of the copy that is already there, or the usual one.
+Function UseFolder
+  ${If} $GivenFolder != ""
+    StrCpy $INSTDIR $GivenFolder
+    Return
+  ${EndIf}
+  ReadRegStr $INSTDIR SHCTX "${UNINST_KEY}" "InstallLocation"
+  ClearErrors
+  ${If} $INSTDIR == ""
+    ${If} $Mode == "AllUsers"
+      StrCpy $INSTDIR "$PROGRAMFILES64\${APP_NAME}"
+    ${Else}
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_NAME}"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Windows asks for an administrator, and this installer starts again with those rights. After a "no" it
+; goes on where it was.
+Function AskForAdmin
+  StrCpy $1 "/AllUsers /RAISED /LANGUAGE=$LANGUAGE"
+  ${If} $GivenFolder != ""
+    StrCpy $1 "$1 /D=$GivenFolder"
+  ${EndIf}
+  ClearErrors
+  ExecShell "runas" "$EXEPATH" "$1"
+  ${IfNot} ${Errors}
+    Quit
+  ${EndIf}
+  ClearErrors
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(NeedsAdmin)"
+FunctionEnd
+
+Function SkipIfRaised
+  ${If} $Raised == "1"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function ModePage
+  Call SkipIfRaised
+  !insertmacro MUI_HEADER_TEXT "$(ModeTitle)" "$(ModeSubtitle)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateRadioButton} 10u 12u -10u 12u "$(ModeCurrentUser)"
+  Pop $JustMe
+  ${NSD_CreateRadioButton} 10u 32u -10u 12u "$(ModeAllUsers)"
+  Pop $Everyone
+  ${If} $Mode == "AllUsers"
+    ${NSD_Check} $Everyone
+  ${Else}
+    ${NSD_Check} $JustMe
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ModePageLeave
+  ${NSD_GetState} $Everyone $0
+  ${If} $0 = ${BST_CHECKED}
+    StrCpy $Mode "AllUsers"
+  ${Else}
+    StrCpy $Mode "CurrentUser"
+  ${EndIf}
+  Call UseMode
+  Call UseFolder
+  Call LacksRights
+  ${If} $0 == "1"
+    Call AskForAdmin
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Initialization
 ; ---------------------------------------------------------------------------
 
 Function .onInit
   SetRegView 64
-  !insertmacro MULTIUSER_INIT
-  !insertmacro MUI_LANGDLL_DISPLAY
+  StrCpy $GivenFolder $INSTDIR
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} "$R0" "/AllUsers" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Mode "AllUsers"
+  ${Else}
+    ClearErrors
+    ${GetOptions} "$R0" "/CurrentUser" $R1
+    ${If} ${Errors}
+      ; As the copy that is already there.
+      ReadRegStr $R1 HKCU "${UNINST_KEY}" "InstallMode"
+      ReadRegStr $R2 HKLM "${UNINST_KEY}" "InstallMode"
+      ${If} $R1 == ""
+      ${AndIf} $R2 != ""
+        StrCpy $Mode "AllUsers"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Call UseMode
+  Call UseFolder
+  ClearErrors
+  ${GetOptions} "$R0" "/RAISED" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Raised "1"
+  ${EndIf}
+
+  Call LacksRights
+  ${If} $0 == "1"
+    ${If} ${Silent}
+      SetErrorLevel ${NEEDS_ADMIN}
+      Quit
+    ${EndIf}
+    StrCpy $Raised ""
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} "$R0" "/LANGUAGE=" $R1
+  ${If} ${Errors}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${Else}
+    StrCpy $LANGUAGE $R1
+  ${EndIf}
   Call RollBack
   Call PrepareUpdate
 FunctionEnd
 
 Function un.onInit
   SetRegView 64
-  !insertmacro MULTIUSER_UNINIT
+  ${un.GetParameters} $R0
+  ClearErrors
+  ${un.GetOptions} "$R0" "/AllUsers" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Mode "AllUsers"
+  ${Else}
+    ClearErrors
+    ${un.GetOptions} "$R0" "/CurrentUser" $R1
+    ${If} ${Errors}
+      ; Opened by hand: this folder is in one of the two lists.
+      ReadRegStr $R1 HKLM "${UNINST_KEY}" "InstallLocation"
+      ${If} $R1 == $INSTDIR
+        StrCpy $Mode "AllUsers"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Call un.UseMode
   ReadRegStr $0 SHCTX "${UNINST_KEY}" "InstallerLanguage"
   ${If} $0 != ""
     StrCpy $LANGUAGE $0
   ${EndIf}
-FunctionEnd
 
-Function SetInstallDir
-  SetRegView 64
-  ${If} $MultiUser.InstallMode == "CurrentUser"
-    ${If} $INSTDIR == "$LOCALAPPDATA\${APP_NAME}"
-      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP_NAME}"
+  Call un.LacksRights
+  ${If} $0 == "1"
+    ${If} ${Silent}
+      SetErrorLevel ${NEEDS_ADMIN}
+      Quit
     ${EndIf}
-  ${Else}
-    ${If} $INSTDIR == "$PROGRAMFILES\${APP_NAME}"
-      StrCpy $INSTDIR "$PROGRAMFILES64\${APP_NAME}"
+    ; The administrator can be somebody else, so the data is not theirs to erase: this copy of the
+    ; uninstaller, which runs as the person, does that afterwards.
+    ClearErrors
+    ExecShellWait "runas" "$EXEPATH" "/AllUsers /REMOVE_DATA=0 /RAISED _?=$INSTDIR"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(UninstNeedsAdmin)"
+    ${ElseIfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+      Call un.RemoveData
     ${EndIf}
+    Quit
   ${EndIf}
-FunctionEnd
-
-Function un.SetInstallDir
-  SetRegView 64
-  ${If} $MultiUser.InstallMode == "CurrentUser"
-    SetShellVarContext current
-  ${Else}
-    SetShellVarContext all
-  ${EndIf}
+  ClearErrors
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
@@ -252,10 +454,10 @@ Section "$(SecCoreTitle)" SecCore
   WriteRegStr SHCTX "${UNINST_KEY}" "HelpLink" "${APP_URL}/issues"
   WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\gunwale.ico"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr SHCTX "${UNINST_KEY}" "InstallMode" "$MultiUser.InstallMode"
+  WriteRegStr SHCTX "${UNINST_KEY}" "InstallMode" "$Mode"
   WriteRegStr SHCTX "${UNINST_KEY}" "InstallerLanguage" "$LANGUAGE"
-  WriteRegStr SHCTX "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe" /$MultiUser.InstallMode'
-  WriteRegStr SHCTX "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /$MultiUser.InstallMode /S'
+  WriteRegStr SHCTX "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe" /$Mode'
+  WriteRegStr SHCTX "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /$Mode /S'
   WriteRegDWORD SHCTX "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD SHCTX "${UNINST_KEY}" "NoRepair" 1
 
@@ -271,7 +473,7 @@ SectionEnd
 Section "$(SecStartMenuTitle)" SecStartMenu
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\gunwale.ico" 0
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$MultiUser.InstallMode" "$INSTDIR\gunwale.ico" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$Mode" "$INSTDIR\gunwale.ico" 0
 SectionEnd
 
 Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
@@ -356,7 +558,7 @@ FunctionEnd
 Function DropOldProgram
   ${If} $UpdateMode != "1"
     Delete "$INSTDIR\${APP_EXE}.old"
-  ${ElseIf} $MultiUser.InstallMode == "AllUsers"
+  ${ElseIf} $Mode == "AllUsers"
     Delete /REBOOTOK "$INSTDIR\${APP_EXE}.old"
   ${EndIf}
   ClearErrors
@@ -425,8 +627,76 @@ FunctionEnd
 ; Uninstaller
 ; ---------------------------------------------------------------------------
 
+; The program goes first: while it is open Windows keeps its file, and then everything else stays too, so
+; that the person can try again. The browser that opens this uninstaller is closing at this moment.
+Function un.RemoveProgram
+  StrCpy $3 4
+  ${un.GetParameters} $0
+  ClearErrors
+  ${un.GetOptions} "$0" "/REMOVE_DATA=" $1
+  ${IfNot} ${Errors}
+  ${OrIf} ${Silent}
+    StrCpy $3 60
+  ${EndIf}
+  ${Do}
+    StrCpy $2 0
+    ${Do}
+      ClearErrors
+      Delete "$INSTDIR\${APP_EXE}"
+      ${IfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+        ClearErrors
+        Return
+      ${EndIf}
+      IntOp $2 $2 + 1
+      Sleep 250
+    ${LoopUntil} $2 >= $3
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(UninstStillOpen)" /SD IDCANCEL IDRETRY again
+    SetErrorLevel 3
+    Abort "$(UninstStopped)"
+    again:
+  ${Loop}
+FunctionEnd
+
+; /REMOVE_DATA=1 or 0 from the browser, where it was answered already. Without it this asks, and with
+; /S the data stays.
+Function un.RemoveData
+  ${un.GetParameters} $0
+  ClearErrors
+  ${un.GetOptions} "$0" "/REMOVE_DATA=" $1
+  ${If} $1 == "0"
+    Return
+  ${ElseIf} $1 != "1"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES erase
+    Return
+    erase:
+  ${EndIf}
+  ; Of this person, also after an installation for everyone: that would be ProgramData.
+  SetShellVarContext current
+  ; The web engine keeps its files open for a moment after the browser closes, so try for up to
+  ; 5 seconds. An empty base folder would point at the root of the drive: never delete then.
+  StrCpy $2 0
+  ${Do}
+    ${If} $APPDATA != ""
+      RMDir /r "$APPDATA\${DATA_FOLDER}"
+    ${EndIf}
+    ${If} $LOCALAPPDATA != ""
+      RMDir /r "$LOCALAPPDATA\${DATA_FOLDER}"
+    ${EndIf}
+    ${IfNot} ${FileExists} "$APPDATA\${DATA_FOLDER}\*.*"
+    ${AndIfNot} ${FileExists} "$LOCALAPPDATA\${DATA_FOLDER}\*.*"
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 + 1
+    Sleep 500
+  ${LoopUntil} $2 >= 10
+  Call un.UseMode
+FunctionEnd
+
 Section "Uninstall"
   SetRegView 64
+  ; The browser runs in its own folder and so does what it opens. Windows keeps such a folder.
+  SetOutPath "$TEMP"
+  Call un.RemoveProgram
 
   ; Remove shortcuts
   Delete "$DESKTOP\${APP_NAME}.lnk"
@@ -435,14 +705,21 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_NAME}\Desinstalar o ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
 
-  ; Remove installed files
-  Delete "$INSTDIR\${APP_EXE}"
+  ; Remove installed files. The folder goes when nothing else is in it.
   Delete "$INSTDIR\${APP_EXE}.old"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\gunwale.ico"
   Delete "$INSTDIR\uninstall.exe"
-  RMDir "$INSTDIR"
+  StrCpy $2 0
+  ${Do}
+    RMDir "$INSTDIR"
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 + 1
+    Sleep 250
+  ${LoopUntil} $2 >= 12
 
   ; Remove only the Default Web Browser registry keys/values written by this installer
   DeleteRegKey SHCTX "Software\Clients\StartMenuInternet\${APP_NAME}"
@@ -454,46 +731,17 @@ Section "Uninstall"
   ; Remove Add/Remove Programs entry
   DeleteRegKey SHCTX "${UNINST_KEY}"
 
-  ; Optionally remove user data; honor /REMOVE_DATA=1 or /REMOVE_DATA=0 from in-app uninstaller.
-  ; Default to interactive prompt (or keep data when silent) when /REMOVE_DATA= is not specified.
-  ; Switch shell context to current user so AllUsers uninstalls never target ProgramData.
-  SetShellVarContext current
-  ClearErrors
-  ${un.GetParameters} $0
-  ${un.GetOptions} "$0" "/REMOVE_DATA=" $1
-  ${If} ${Errors}
-    IfSilent restore_context
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
-  ${ElseIf} $1 == "1"
-    Goto remove_userdata
-  ${ElseIf} $1 == "0"
-    Goto restore_context
-  ${Else}
-    IfSilent restore_context
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UninstRemoveDataPrompt)" /SD IDNO IDYES remove_userdata IDNO restore_context
+  ; "Start with Windows" of this copy, not of another one
+  ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
+  StrCpy $1 '"$INSTDIR\${APP_EXE}"'
+  StrLen $2 $1
+  StrCpy $0 $0 $2
+  ${If} $0 == $1
+    DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
+    DeleteRegValue HKCU "${RUN_APPROVED_KEY}" "${APP_NAME}"
   ${EndIf}
-  remove_userdata:
-    ; The web engine keeps its files open for a moment after the browser closes, so try for up to
-    ; 5 seconds. An empty base folder would point at the root of the drive: never delete then.
-    StrCpy $2 0
-    ${Do}
-      ${If} $APPDATA != ""
-        RMDir /r "$APPDATA\Gunwale Project"
-      ${EndIf}
-      ${If} $LOCALAPPDATA != ""
-        RMDir /r "$LOCALAPPDATA\Gunwale Project"
-      ${EndIf}
-      ${IfNot} ${FileExists} "$APPDATA\Gunwale Project\*.*"
-      ${AndIfNot} ${FileExists} "$LOCALAPPDATA\Gunwale Project\*.*"
-        ${ExitDo}
-      ${EndIf}
-      IntOp $2 $2 + 1
-      Sleep 500
-    ${LoopUntil} $2 >= 10
-  restore_context:
-    ${If} $MultiUser.InstallMode == "AllUsers"
-      SetShellVarContext all
-    ${EndIf}
+
+  Call un.RemoveData
 
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)
   System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'

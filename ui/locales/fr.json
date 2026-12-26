@@ -1097,7 +1097,9 @@
     "cancel": "Annuler",
     "confirm": "Désinstaller",
     "starting": "Lancement de la désinstallation…",
-    "error": "Impossible de lancer la désinstallation. {error}"
+    "error": "Impossible de lancer la désinstallation. {error}",
+    "refused": "Votre système n’a pas reçu l’autorisation, rien n’a été supprimé.",
+    "notAllowed": "Cette copie appartient au système ou à une autre personne, {app} ne peut donc pas la supprimer. Supprimez-la de la même façon qu’elle a été installée."
   },
   "contextMenu": {
     "newTabRight": "Nouvel onglet à droite",

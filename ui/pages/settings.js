@@ -506,7 +506,9 @@
   }
 
   handlers.uninstallResult = function (msg) {
-    if (!msg.ok && uninstalling) setUninstalling(false, MB.t("uninstall.error", { error: msg.error || "" }), true);
+    if (msg.ok || !uninstalling) return;
+    var text = msg.errorKey ? MB.t(msg.errorKey) : MB.t("uninstall.error", { error: msg.error || "" });
+    setUninstalling(false, text, true);
   };
 
   // ------------------------------------------------------------------

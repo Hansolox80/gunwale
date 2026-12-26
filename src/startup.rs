@@ -148,6 +148,44 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     os::set_autostart(enabled)
 }
 
+/// This copy is being removed. An entry that opens another copy stays.
+#[cfg(not(feature = "store"))]
+pub fn forget_autostart() -> Result<(), String> {
+    let Some(entry) = os::entry() else { return Ok(()) };
+    let program = program().map_err(|e| e.to_string())?;
+    if opens(&entry, &program.to_string_lossy()) { os::set_autostart(false) } else { Ok(()) }
+}
+
+/// The package goes with its entry.
+#[cfg(feature = "store")]
+pub fn forget_autostart() -> Result<(), String> {
+    Ok(())
+}
+
+/// Whether the entry of the system, as this system writes it, opens `program`.
+#[cfg(not(feature = "store"))]
+fn opens(entry: &str, program: &str) -> bool {
+    if cfg!(target_os = "windows") {
+        entry.eq_ignore_ascii_case(&format_windows_run_command(program))
+    } else if cfg!(target_os = "macos") {
+        entry.contains(&format!("<string>{}</string>", escape_xml(program)))
+    } else {
+        entry.contains(&escape_desktop_exec_arg(program))
+    }
+}
+
+/// The file that starts this copy again. An AppImage runs from a folder that is gone when it ends.
+#[cfg(not(feature = "store"))]
+fn program() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(image) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+        return Ok(image);
+    }
+    let exe = std::env::current_exe()?;
+    // Windows: the same text whatever way the program was opened.
+    Ok(if cfg!(windows) { std::fs::canonicalize(&exe).unwrap_or(exe) } else { exe })
+}
+
 // Windows ignores the `Run` key of a packaged program.
 #[cfg(all(target_os = "windows", feature = "store"))]
 use crate::platform::package as os;
@@ -245,6 +283,10 @@ mod os {
         let _ = unsafe { RegCloseKey(hkey) };
     }
 
+    pub fn entry() -> Option<String> {
+        crate::uninstaller::read_registry_string(HKEY_CURRENT_USER, RUN_SUBKEY, branding::APP_NAME)
+    }
+
     pub fn is_autostart_enabled() -> bool {
         has_run_entry() && !is_startup_approved_disabled()
     }
@@ -258,8 +300,7 @@ mod os {
         let value_name = HSTRING::from(branding::APP_NAME);
 
         if enabled {
-            let exe = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
-            let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+            let exe = super::program().map_err(|e| format!("could not locate current executable: {e}"))?;
             let command = super::format_windows_run_command(&exe.to_string_lossy());
             let utf16: Vec<u16> = command.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes: Vec<u8> = utf16.iter().flat_map(|u| u.to_le_bytes()).collect();
@@ -329,6 +370,10 @@ mod os {
         Some(base.config_dir().join("autostart").join(format!("{}.desktop", branding::APP_ID)))
     }
 
+    pub fn entry() -> Option<String> {
+        fs::read_to_string(desktop_file_path()?).ok()
+    }
+
     pub fn is_autostart_enabled() -> bool {
         desktop_file_path().is_some_and(|p| p.is_file())
     }
@@ -340,7 +385,7 @@ mod os {
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
         let path = desktop_file_path().ok_or_else(|| "could not resolve Linux autostart directory".to_string())?;
         if enabled {
-            let exe = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
+            let exe = super::program().map_err(|e| format!("could not locate current executable: {e}"))?;
             let exe_str = exe.to_string_lossy();
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("could not create autostart directory: {e}"))?;
@@ -369,6 +414,10 @@ mod os {
         Some(base.home_dir().join("Library").join("LaunchAgents").join(format!("{}.plist", branding::APP_ID)))
     }
 
+    pub fn entry() -> Option<String> {
+        fs::read_to_string(plist_file_path()?).ok()
+    }
+
     pub fn is_autostart_enabled() -> bool {
         plist_file_path().is_some_and(|p| p.is_file())
     }
@@ -380,7 +429,7 @@ mod os {
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
         let path = plist_file_path().ok_or_else(|| "could not resolve macOS LaunchAgents directory".to_string())?;
         if enabled {
-            let exe = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
+            let exe = super::program().map_err(|e| format!("could not locate current executable: {e}"))?;
             let exe_str = exe.to_string_lossy();
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("could not create LaunchAgents directory: {e}"))?;
@@ -495,6 +544,28 @@ mod tests {
             format_windows_run_command("  \"\\\\?\\D:\\My Apps\\gunwale.exe\"\r\n\0 "),
             r#""D:\My Apps\gunwale.exe" --autostart"#
         );
+    }
+
+    #[cfg(not(feature = "store"))]
+    #[test]
+    fn only_the_entry_of_this_copy_is_forgotten() {
+        let (this, other) = if cfg!(windows) {
+            (r"\\?\C:\Apps\João & co\gunwale.exe", r"C:\Programs\gunwale.exe")
+        } else {
+            ("/home/a/$HOME & co/gunwale", "/opt/gunwale")
+        };
+        let entry = |program: &str| {
+            if cfg!(windows) {
+                format_windows_run_command(program).to_uppercase()
+            } else if cfg!(target_os = "macos") {
+                format_macos_launch_agent_plist(program)
+            } else {
+                format_linux_autostart_desktop(program)
+            }
+        };
+        let ascii = |text: String| text.replace('Ã', "ã");
+        assert!(opens(&ascii(entry(this)), this));
+        assert!(!opens(&entry(other), this) && !opens(&entry(this), other) && !opens("", this));
     }
 
     #[test]

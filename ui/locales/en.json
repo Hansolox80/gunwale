@@ -1097,7 +1097,9 @@
     "cancel": "Cancel",
     "confirm": "Uninstall",
     "starting": "Starting the uninstaller…",
-    "error": "Couldn't start the uninstaller. {error}"
+    "error": "Couldn't start the uninstaller. {error}",
+    "refused": "Your system didn't get permission, so nothing was removed.",
+    "notAllowed": "This copy belongs to the system or to another person, so {app} can't remove it. Remove it the same way it was installed."
   },
   "contextMenu": {
     "newTabRight": "New tab to the right",

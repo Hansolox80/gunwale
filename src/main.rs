@@ -339,7 +339,7 @@ fn main() {
                     open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
                     let _ = handled.send(());
                 }
-                UserEvent::Quit => quit = true,
+                UserEvent::Quit | UserEvent::UninstallStarted { result: Ok(()), .. } => quit = true,
                 UserEvent::Storage(ev) => {
                     if let Some(id) = primary_window_id
                         && let Some(b) = windows.get_mut(&id)
@@ -440,6 +440,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::AdblockUpdated { window, .. }
         | UserEvent::DiagnosticsReady { window, .. }
         | UserEvent::DeferredNavigationAbort { window, .. }
+        | UserEvent::UninstallStarted { window, .. }
         | UserEvent::WindowSignal { window, .. } => Some(*window),
         UserEvent::Storage(_)
         | UserEvent::Menu(_)

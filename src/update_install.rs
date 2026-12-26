@@ -305,7 +305,7 @@ fn is_plain_name(name: &str) -> bool {
 }
 
 /// How this copy was installed, and the program (or Mac application) to replace.
-fn detect() -> io::Result<(Install, PathBuf)> {
+pub fn detect() -> io::Result<(Install, PathBuf)> {
     let exe = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
     if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
@@ -319,9 +319,8 @@ fn detect() -> io::Result<(Install, PathBuf)> {
         return Ok((install, bundle));
     }
     if cfg!(target_os = "windows") && exe.with_file_name("uninstall.exe").is_file() {
-        // The registry can know both an installation for everyone and one for this person.
-        let all_users = uninstaller::detect_windows_install_mode().is_some_and(|m| m.trim() == "AllUsers")
-            || !replaceable(&exe);
+        let listed = exe.parent().and_then(uninstaller::installed_for_everyone);
+        let all_users = listed == Some(true) || !replaceable(&exe);
         return Ok((Install::WindowsSetup { all_users }, exe));
     }
     if cfg!(target_os = "linux") && exe.starts_with("/usr") && owned_by_dpkg(&exe) {
@@ -921,8 +920,8 @@ fn start_setup(setup: &Path, all_users: bool, args: &[&str]) -> io::Result<u32> 
         return system::run_as_administrator(setup, &args.join(" "));
     }
     let mut command = Command::new(setup);
-    // The installer asks Windows for "the highest rights available", which an installation in
-    // the person's own folder does not need.
+    // The installers up to 1.0-b7.1 ask Windows for "the highest rights available", which an
+    // installation in the person's own folder does not need.
     command.args(args).env("__COMPAT_LAYER", "RunAsInvoker").stdin(Stdio::null());
     Ok(system::quiet(&mut command).status()?.code().unwrap_or(1) as u32)
 }

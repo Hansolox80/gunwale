@@ -71,6 +71,7 @@ use crate::storage::{
 use crate::tabs::{
     self, Activation, DraftField, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState,
 };
+use crate::uninstaller::UninstallError;
 use crate::update_install;
 use crate::updater::{self, UpdateOutcome};
 use crate::userscripts::UserScriptStore;
@@ -372,6 +373,12 @@ pub enum UserEvent {
         url: String,
         code: String,
         load: LoadId,
+    },
+    /// What removes the browser waits for every window to close, or it could not be started.
+    UninstallStarted {
+        window: WindowId,
+        reply: Option<(TabId, Capability)>,
+        result: Result<(), UninstallError>,
     },
     /// Native OS window events (frameless controls, focus, mouse back/forward, shortcuts).
     WindowSignal {
@@ -2287,6 +2294,11 @@ impl Browser {
             }
             UserEvent::DeferredNavigationAbort { tab, url, code, load, .. } => {
                 self.on_deferred_navigation_abort(tab, url, code, &load);
+            }
+            UserEvent::UninstallStarted { reply, result, .. } => {
+                if let Err(error) = result {
+                    self.on_uninstall_failed(reply, &error);
+                }
             }
             UserEvent::WindowSignal { signal, .. } => match signal {
                 WindowEventSignal::NavigateBack => {

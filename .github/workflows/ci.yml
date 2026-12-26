@@ -63,6 +63,19 @@ jobs:
           cargo clippy --all-targets --features store -- -D warnings
           cargo test --features store
 
+      # A test copy with a name of its own, for this user and for everyone.
+      - name: Install, update and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path -LiteralPath $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          cargo build
+          python packaging/windows/test_installer.py $makensis target/debug/gunwale.exe
+          exit $LASTEXITCODE
+
       # Opens a window with the engine of the system. Its result is for reading: it depends on
       # the desktop and the engine version of the runner, so it does not decide the build.
       - name: Engine checks (scroll bars, theme, clipboard, page menu)

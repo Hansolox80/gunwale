@@ -1,87 +1,339 @@
-//! In-app uninstaller support for installed (NSIS) and portable builds across OSes.
+//! Removing the browser from its own Settings page.
 //!
-//! Never runs destructive commands inline while the process is alive; instead,
-//! it disables OS autostart and launches either the native NSIS `uninstall.exe`
-//! (with `/REMOVE_DATA=1` or `/REMOVE_DATA=0`) or a detached, self-deleting
-//! cleanup script that waits for the current PID to exit first.
+//! Nothing is removed while the browser runs. An installed copy on Windows opens its uninstaller,
+//! which waits for the browser to close; a package of the system goes through the package manager,
+//! which asks for the password first; any other copy leaves a small script behind that waits for the
+//! end of this process, removes the files and then itself.
+//!
+//! Only this copy is ever removed. The registry can lead to another one, installed next to a
+//! portable copy, so it only answers for the folder this program runs from.
 
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-
-use serde::{Deserialize, Serialize};
+use std::process::{Command, Stdio};
 
 use crate::branding;
+use crate::config::Paths;
+use crate::platform::update::{as_launched, detach};
+use crate::update_install::{self, Install};
 
-/// Strategy selected to uninstall the browser.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UninstallMode {
-    InstalledNsis,
-    PortableScript,
-    UnixCleanup,
-}
-
-/// Resolved command plan for invoking an uninstaller.
+/// Why the browser is still there. Nothing was removed then.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UninstallPlan {
-    pub mode: UninstallMode,
-    pub command: String,
-    pub args: Vec<String>,
+pub enum UninstallError {
+    /// The person did not give administrator rights.
+    Refused,
+    /// The program belongs to the system or to somebody else.
+    NotAllowed,
+    Failed(String),
 }
 
-/// Build command-line arguments for the Windows NSIS uninstaller.
-///
-/// Includes `/REMOVE_DATA=1` or `/REMOVE_DATA=0`, plus `/CurrentUser` or
-/// `/AllUsers` when an install mode is detected in the registry.
-pub fn build_nsis_args(delete_data: bool) -> Vec<String> {
-    build_nsis_args_with_mode(delete_data, detect_windows_install_mode().as_deref())
-}
-
-/// Pure helper for building NSIS arguments with an explicit optional `install_mode`.
-pub fn build_nsis_args_with_mode(delete_data: bool, install_mode: Option<&str>) -> Vec<String> {
-    let mut args = vec![if delete_data {
-        "/REMOVE_DATA=1".to_string()
-    } else {
-        "/REMOVE_DATA=0".to_string()
-    }];
-    if let Some(mode) = install_mode {
-        match mode.trim() {
-            "CurrentUser" => args.push("/CurrentUser".to_string()),
-            "AllUsers" => args.push("/AllUsers".to_string()),
-            _ => {}
+impl UninstallError {
+    /// Text for the page, when there is a better one than the error of the system.
+    pub fn i18n_key(&self) -> Option<&'static str> {
+        match self {
+            Self::Refused => Some("uninstall.refused"),
+            Self::NotAllowed => Some("uninstall.notAllowed"),
+            Self::Failed(_) => None,
         }
     }
-    args
 }
 
-/// Locate the NSIS `uninstall.exe` for an installed Windows copy.
+impl std::fmt::Display for UninstallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused => f.write_str("no administrator rights"),
+            Self::NotAllowed => f.write_str("this program may not remove its own file"),
+            Self::Failed(text) => f.write_str(text),
+        }
+    }
+}
+
+fn failed(e: std::io::Error) -> UninstallError {
+    UninstallError::Failed(e.to_string())
+}
+
+/// Start removing this copy. After `Ok` every window has to close, private ones too: what was
+/// started waits for the end of this process.
 ///
-/// Checks `exe_dir\uninstall.exe` first, then the Windows uninstall registry
-/// entry (`Software\Microsoft\Windows\CurrentVersion\Uninstall\Gunwale`).
-pub fn find_installed_uninstaller(exe_dir: &Path) -> Option<PathBuf> {
-    let direct = exe_dir.join("uninstall.exe");
-    if direct.is_file() {
-        return Some(direct);
+/// It can take as long as the person needs for the password question, so call it off the event loop.
+pub fn launch_uninstall(delete_data: bool, paths: &Paths) -> Result<(), UninstallError> {
+    if branding::FROM_STORE {
+        return Err(UninstallError::Failed("Windows removes this copy, in its own settings".into()));
     }
-    find_registered_uninstaller_windows()
+    let (install, program) = update_install::detect().map_err(failed)?;
+    match install {
+        Install::WindowsSetup { all_users } => {
+            // The installer erases only the usual folders, and a profile somewhere else is not in them.
+            let erase = delete_data && std::env::var_os(Paths::PROFILE_DIR_ENV).is_none();
+            open_setup_uninstaller(&program.with_file_name("uninstall.exe"), all_users, erase)?;
+        }
+        Install::Program | Install::AppImage | Install::MacApp => {
+            start_cleanup(Cleanup::new(Some(&program), paths, delete_data)?)?;
+        }
+        Install::Deb => {
+            remove_package(&program)?;
+            start_cleanup(Cleanup::new(None, paths, delete_data)?)?;
+        }
+        Install::MacDisk | Install::Unknown => return Err(UninstallError::NotAllowed),
+    }
+    if let Err(e) = crate::startup::forget_autostart() {
+        tracing::warn!("the entry that opens the browser with the system stays: {e}");
+    }
+    Ok(())
 }
 
-/// Extract the `.exe` path from a Windows `UninstallString` such as
-/// `"C:\Program Files\Gunwale\uninstall.exe" /AllUsers`.
-pub fn parse_uninstall_exe_from_command(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
+/// Arguments of the installer's `uninstall.exe`: it asks nothing that was answered here.
+fn setup_uninstaller_args(all_users: bool, delete_data: bool) -> [&'static str; 2] {
+    [
+        if delete_data { "/REMOVE_DATA=1" } else { "/REMOVE_DATA=0" },
+        if all_users { "/AllUsers" } else { "/CurrentUser" },
+    ]
+}
+
+fn open_setup_uninstaller(uninstaller: &Path, all_users: bool, delete_data: bool) -> Result<(), UninstallError> {
+    let mut command = Command::new(uninstaller);
+    command.args(setup_uninstaller_args(all_users, delete_data));
+    if !all_users {
+        // The uninstallers up to 1.0-b7.1 ask for administrator rights that they don't need, and
+        // then Windows doesn't start them from here at all.
+        command.env("__COMPAT_LAYER", "RunAsInvoker");
     }
-    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split('"').next()?
-    } else {
-        trimmed.split_whitespace().next()?
+    start(&mut command)
+}
+
+/// In the folder for temporary files: Windows keeps a folder that a program was started in.
+fn start(command: &mut Command) -> Result<(), UninstallError> {
+    detach(command)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(failed)
+}
+
+/// The files of a Debian package belong to the system, which asks for the password.
+fn remove_package(program: &Path) -> Result<(), UninstallError> {
+    let owner = Command::new("dpkg-query").arg("-S").arg(program).stdin(Stdio::null()).output().map_err(failed)?;
+    let Some(package) = package_in(&String::from_utf8_lossy(&owner.stdout)) else {
+        return Err(UninstallError::NotAllowed);
     };
-    let exe_str = exe_str.trim();
-    if exe_str.is_empty() {
+    let status = Command::new("pkexec")
+        .args(["apt-get", "remove", "-y", "-o", "DPkg::Lock::Timeout=60", &package])
+        .stdin(Stdio::null())
+        .status()
+        .map_err(failed)?;
+    match status.code() {
+        Some(0) => Ok(()),
+        // What pkexec answers for a question that was closed, or that it could not ask.
+        Some(126 | 127) => Err(UninstallError::Refused),
+        _ => Err(UninstallError::Failed(format!("apt-get: {status}"))),
+    }
+}
+
+/// Name of the package in an answer of `dpkg-query -S`: `gunwale: /usr/bin/gunwale`.
+fn package_in(answer: &str) -> Option<String> {
+    let (name, _) = answer.lines().next()?.split_once(": ")?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b':');
+    (name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(plain)).then(|| name.to_string())
+}
+
+/// Files that come with the portable copy, besides the program.
+const PORTABLE_FILES: [&str; 4] = ["LICENSE", "THIRD-PARTY-NOTICES.md", "README.md", "PORTABLE.txt"];
+
+/// The folder of `program`, when it holds the portable copy and nothing else.
+fn portable_folder(program: &Path) -> Option<PathBuf> {
+    let (dir, name) = (program.parent()?, program.file_name()?);
+    let mut marked = false;
+    for entry in std::fs::read_dir(dir).ok()? {
+        let file = entry.ok()?.file_name();
+        marked |= file == "PORTABLE.txt";
+        if file != name && !PORTABLE_FILES.iter().any(|known| file == *known) {
+            return None;
+        }
+    }
+    (marked && is_safe_removal_path(dir)).then(|| dir.to_path_buf())
+}
+
+/// What the script removes, in this order.
+#[derive(Debug, PartialEq, Eq)]
+enum Item {
+    File(PathBuf),
+    /// With everything in it.
+    Folder(PathBuf),
+    /// Only when nothing is left in it.
+    EmptyFolder(PathBuf),
+}
+
+/// What is left to do once this process has ended.
+struct Cleanup {
+    pid: u32,
+    items: Vec<Item>,
+}
+
+impl Cleanup {
+    fn new(program: Option<&Path>, paths: &Paths, delete_data: bool) -> Result<Self, UninstallError> {
+        let mut items = Vec::new();
+        if let Some(program) = program {
+            if !is_safe_removal_path(program) {
+                return Err(UninstallError::NotAllowed);
+            }
+            // A Mac application is a folder.
+            let is_app = program.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"));
+            items.push(if is_app { Item::Folder(program.into()) } else { Item::File(program.into()) });
+            if cfg!(windows)
+                && let Some(dir) = portable_folder(program)
+            {
+                items.extend(PORTABLE_FILES.iter().map(|file| Item::File(dir.join(file))));
+                items.push(Item::EmptyFolder(dir));
+            }
+        }
+        if delete_data {
+            items.extend(data_items(paths));
+        }
+        Ok(Self { pid: std::process::id(), items })
+    }
+}
+
+fn data_items(paths: &Paths) -> Vec<Item> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if is_safe_removal_path(&dir) && !dirs.iter().any(|known| same_path(known, &dir)) {
+            dirs.push(dir);
+        }
+    };
+    add(paths.config_dir.clone());
+    add(paths.data_dir.clone());
+    // The engine of a Mac keeps the data of the sites under the name of the application.
+    if cfg!(target_os = "macos")
+        && std::env::var_os(Paths::PROFILE_DIR_ENV).is_none()
+        && let Some(home) = directories::BaseDirs::new()
+    {
+        for folder in ["WebKit", "HTTPStorages", "Caches"] {
+            add(home.home_dir().join("Library").join(folder).join(branding::APP_ID));
+        }
+    }
+    let mut items: Vec<Item> = dirs.into_iter().map(Item::Folder).collect();
+    // Windows: `<organisation>\<name>\config`. The two above are ours as well.
+    for dir in [&paths.config_dir, &paths.data_dir] {
+        if let Some(name) = dir.parent()
+            && let Some(organisation) = name.parent()
+            && name.file_name().is_some_and(|n| n == branding::CONFIG_DIR_NAME)
+            && organisation.file_name().is_some_and(|n| n == branding::ORGANIZATION)
+        {
+            items.push(Item::EmptyFolder(name.to_path_buf()));
+            items.push(Item::EmptyFolder(organisation.to_path_buf()));
+        }
+    }
+    items
+}
+
+/// Leave a script behind that waits for the end of this process and removes what is left.
+fn start_cleanup(cleanup: Cleanup) -> Result<(), UninstallError> {
+    let ending = if cfg!(windows) { "cmd" } else { "sh" };
+    let name = format!("{}-uninstall-{}.{ending}", env!("CARGO_PKG_NAME"), cleanup.pid);
+    let file = std::env::temp_dir().join(&name);
+    let (text, mut command) = if cfg!(windows) {
+        let mut command = Command::new(system32("cmd.exe"));
+        // From the folder it is started in: `cmd` would take some letters of a path for commands.
+        command.args(["/D", "/C", &format!(r".\{name}")]);
+        let (text, variables) = windows_script(&cleanup);
+        command.envs(variables);
+        (text, command)
+    } else {
+        let mut command = Command::new("/bin/sh");
+        as_launched(&mut command).arg(&file);
+        (unix_script(&cleanup)?, command)
+    };
+    let _ = std::fs::remove_file(&file);
+    std::fs::File::create_new(&file)
+        .and_then(|mut script| std::io::Write::write_all(&mut script, text.as_bytes()))
+        .map_err(failed)?;
+    start(&mut command)
+}
+
+/// A program of Windows, never another one with the same name.
+fn system32(program: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Path::new(&root).join("System32").join(program)
+}
+
+/// The script for Windows, and its variables. `cmd` reads a file in the code page of the country,
+/// so the text is plain ASCII and every path is a variable, which it also never reads as a command.
+fn windows_script(cleanup: &Cleanup) -> (String, Vec<(String, OsString)>) {
+    let mut lines = vec![
+        "@echo off".to_string(),
+        "setlocal EnableExtensions DisableDelayedExpansion".into(),
+        r#"set "SYS=%SystemRoot%\System32""#.into(),
+        "for /L %%i in (1,1,30) do (".into(),
+        format!(
+            r#"  "%SYS%\tasklist.exe" /NH /FI "PID eq {0}" 2>nul | "%SYS%\find.exe" " {0} " >nul || goto :ended"#,
+            cleanup.pid
+        ),
+        r#"  "%SYS%\ping.exe" -n 2 127.0.0.1 >nul"#.into(),
+        ")".into(),
+        ":ended".into(),
+    ];
+    let mut variables = Vec::new();
+    for (i, item) in cleanup.items.iter().enumerate() {
+        let (path, remove) = match item {
+            Item::File(path) => (path, "del /f /q"),
+            Item::Folder(path) => (path, "rmdir /s /q"),
+            Item::EmptyFolder(path) => (path, "rmdir"),
+        };
+        let text = path.to_string_lossy();
+        let plain = text.strip_prefix(r"\\?\").map_or_else(|| path.clone().into_os_string(), Into::into);
+        variables.push((format!("GONE{i}"), plain));
+        if matches!(item, Item::EmptyFolder(_)) {
+            lines.push(format!(r#"{remove} "%GONE{i}%" >nul 2>&1"#));
+            continue;
+        }
+        // The engine that is ending, or an antivirus, can hold a file for some seconds.
+        lines.push(format!(r#"for /L %%i in (1,1,10) do if exist "%GONE{i}%" ("#));
+        lines.push(format!(r#"  {remove} "%GONE{i}%" >nul 2>&1"#));
+        lines.push(format!(r#"  if exist "%GONE{i}%" "%SYS%\ping.exe" -n 2 127.0.0.1 >nul"#));
+        lines.push(")".into());
+    }
+    lines.push(r#"del /f /q "%~f0" >nul 2>&1"#.into());
+    lines.push(String::new());
+    (lines.join("\r\n"), variables)
+}
+
+/// The script for Linux and macOS.
+fn unix_script(cleanup: &Cleanup) -> Result<String, UninstallError> {
+    let app_id = branding::APP_ID;
+    let mut lines = vec![
+        "#!/bin/sh".to_string(),
+        "i=0".into(),
+        format!("while [ \"$i\" -lt 30 ] && kill -0 {} 2>/dev/null; do", cleanup.pid),
+        "  sleep 1".into(),
+        "  i=$((i + 1))".into(),
+        "done".into(),
+        // Made by the person or by a tool for AppImages.
+        format!("rm -f -- \"$HOME/.local/share/applications/{app_id}.desktop\" 2>/dev/null"),
+    ];
+    for item in &cleanup.items {
+        let (path, remove) = match item {
+            Item::File(path) => (path, "rm -f"),
+            Item::Folder(path) => (path, "rm -rf"),
+            Item::EmptyFolder(path) => (path, "rmdir"),
+        };
+        let quoted = quote_posix_path(path).ok_or(UninstallError::NotAllowed)?;
+        lines.push(format!("{remove} -- {quoted} 2>/dev/null"));
+    }
+    lines.push("rm -f -- \"$0\" 2>/dev/null".into());
+    lines.push(String::new());
+    Ok(lines.join("\n"))
+}
+
+/// Single-quote a path safely for POSIX `/bin/sh`.
+fn quote_posix_path(path: &Path) -> Option<String> {
+    let s = path.to_str()?;
+    if !is_safe_removal_path(path) || s.contains(['\0', '\r', '\n']) {
         return None;
     }
-    Some(PathBuf::from(exe_str))
+    Some(format!("'{}'", s.replace('\'', "'\\''")))
 }
 
 /// Safety guard ensuring we never emit a delete command for empty paths,
@@ -123,7 +375,7 @@ pub fn is_safe_removal_path(path: &Path) -> bool {
     for env_key in ["USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "ProgramFiles", "ProgramFiles(x86)"] {
         if let Ok(val) = std::env::var(env_key) {
             let env_path = Path::new(val.trim());
-            if !val.trim().is_empty() && paths_roughly_equal(path, env_path) {
+            if !val.trim().is_empty() && same_path(path, env_path) {
                 return false;
             }
         }
@@ -131,125 +383,15 @@ pub fn is_safe_removal_path(path: &Path) -> bool {
     true
 }
 
-fn paths_roughly_equal(a: &Path, b: &Path) -> bool {
-    let sa = a.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
-    let sb = b.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
-    sa == sb
+fn same_path(a: &Path, b: &Path) -> bool {
+    let plain = |path: &Path| {
+        let text = path.to_string_lossy();
+        text.strip_prefix(r"\\?\").unwrap_or(&text).trim_end_matches(['\\', '/']).to_ascii_lowercase()
+    };
+    plain(a) == plain(b)
 }
 
-/// Sanitize a path for safe interpolation inside double-quoted Windows `.cmd` arguments.
-fn sanitize_windows_cmd_path(path: &Path) -> Option<String> {
-    if !is_safe_removal_path(path) {
-        return None;
-    }
-    let s = path.to_string_lossy();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    if s.chars().any(|c| matches!(c, '"' | '\r' | '\n' | '\0' | '&' | '|' | '<' | '>' | '^')) {
-        return None;
-    }
-    Some(s.replace('%', "%%"))
-}
-
-/// Single-quote a path safely for POSIX `/bin/sh`.
-fn quote_posix_path(path: &Path) -> Option<String> {
-    if !is_safe_removal_path(path) {
-        return None;
-    }
-    let s = path.to_string_lossy();
-    if s.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
-        return None;
-    }
-    let escaped = s.replace('\'', "'\\''");
-    Some(format!("'{escaped}'"))
-}
-
-/// Build the Windows portable self-deleting `.cmd` cleanup script.
-pub fn build_windows_cleanup_script(
-    pid: u32,
-    exe_path: &Path,
-    data_dirs: &[PathBuf],
-    delete_data: bool,
-) -> String {
-    let app_name = branding::APP_NAME;
-    let mut script = String::with_capacity(1024);
-    script.push_str("@echo off\r\n");
-    script.push_str("setlocal EnableExtensions\r\n");
-    script.push_str(&format!(
-        "for /L %%i in (1,1,15) do (\r\n  tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\n  if errorlevel 1 goto :proceed\r\n  ping -n 2 127.0.0.1 >nul\r\n)\r\n"
-    ));
-    script.push_str(":proceed\r\n");
-
-    // Remove common shortcuts if present.
-    script.push_str(&format!("if exist \"%USERPROFILE%\\Desktop\\{app_name}.lnk\" del /f /q \"%USERPROFILE%\\Desktop\\{app_name}.lnk\" >nul 2>&1\r\n"));
-    script.push_str(&format!(
-        "if exist \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\{app_name}\\{app_name}.lnk\" del /f /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\{app_name}\\{app_name}.lnk\" >nul 2>&1\r\n"
-    ));
-    script.push_str(&format!(
-        "if exist \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\{app_name}\" rmdir \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\{app_name}\" >nul 2>&1\r\n"
-    ));
-
-    if delete_data {
-        for dir in data_dirs {
-            if let Some(clean) = sanitize_windows_cmd_path(dir) {
-                script.push_str(&format!("if exist \"{clean}\" rmdir /s /q \"{clean}\" >nul 2>&1\r\n"));
-            }
-        }
-    }
-
-    if let Some(clean_exe) = sanitize_windows_cmd_path(exe_path) {
-        script.push_str(&format!(
-            "for /L %%j in (1,1,5) do (\r\n  if not exist \"{clean_exe}\" goto :cleanup_self\r\n  del /f /q \"{clean_exe}\" >nul 2>&1\r\n  if not exist \"{clean_exe}\" goto :cleanup_self\r\n  ping -n 2 127.0.0.1 >nul\r\n)\r\n"
-        ));
-    }
-
-    script.push_str(":cleanup_self\r\n");
-    script.push_str("del /f /q \"%~f0\" >nul 2>&1\r\n");
-    script
-}
-
-/// Build the Linux/macOS self-deleting `/bin/sh` cleanup script.
-pub fn build_unix_cleanup_script(
-    pid: u32,
-    exe_path: &Path,
-    data_dirs: &[PathBuf],
-    delete_data: bool,
-) -> String {
-    let app_id = branding::APP_ID;
-    let mut script = String::with_capacity(1024);
-    script.push_str("#!/bin/sh\n");
-    script.push_str("i=0\n");
-    script.push_str(&format!(
-        "while [ \"$i\" -lt 15 ] && kill -0 {pid} 2>/dev/null; do\n  sleep 1\n  i=$((i + 1))\ndone\n"
-    ));
-
-    // Remove desktop entries and LaunchAgent plists if present.
-    script.push_str(&format!("rm -f -- \"$HOME/.local/share/applications/{app_id}.desktop\" 2>/dev/null || true\n"));
-    script.push_str(&format!("rm -f -- \"$HOME/.config/autostart/{app_id}.desktop\" 2>/dev/null || true\n"));
-    script.push_str(&format!("rm -f -- \"$HOME/Library/LaunchAgents/{app_id}.plist\" 2>/dev/null || true\n"));
-
-    if delete_data {
-        for dir in data_dirs {
-            if let Some(quoted) = quote_posix_path(dir) {
-                script.push_str(&format!("rm -rf -- {quoted} 2>/dev/null || true\n"));
-            }
-        }
-    }
-
-    // On macOS, if running inside an `.app/Contents/MacOS/<bin>` bundle, remove the `.app` bundle;
-    // otherwise remove the binary itself.
-    let target = macos_app_bundle_root(exe_path).unwrap_or_else(|| exe_path.to_path_buf());
-    if let Some(quoted) = quote_posix_path(&target) {
-        if target.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("app")) {
-            script.push_str(&format!("rm -rf -- {quoted} 2>/dev/null || true\n"));
-        } else {
-            script.push_str(&format!("rm -f -- {quoted} 2>/dev/null || true\n"));
-        }
-    }
-
-    script.push_str("rm -f -- \"$0\" 2>/dev/null || true\n");
-    script
-}
-
+/// `X.app` for `X.app/Contents/MacOS/program`.
 pub fn macos_app_bundle_root(exe_path: &Path) -> Option<PathBuf> {
     let macos_dir = exe_path.parent()?;
     if macos_dir.file_name()?.to_str()? != "MacOS" {
@@ -267,108 +409,9 @@ pub fn macos_app_bundle_root(exe_path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Build the platform-appropriate portable/self-deleting cleanup script.
-pub fn build_portable_cleanup_script(
-    pid: u32,
-    exe_path: &Path,
-    data_dirs: &[PathBuf],
-    delete_data: bool,
-) -> String {
-    #[cfg(target_os = "windows")]
-    {
-        build_windows_cleanup_script(pid, exe_path, data_dirs, delete_data)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        build_unix_cleanup_script(pid, exe_path, data_dirs, delete_data)
-    }
-}
-
-/// Launch the appropriate uninstaller detached from the current process.
-///
-/// Always disables OS autostart first. The caller should initiate a clean
-/// browser shutdown immediately after `Ok(...)` is returned so the launched
-/// uninstaller can remove files cleanly.
-pub fn launch_uninstall(delete_data: bool, config_dir: &Path, data_dir: &Path) -> Result<UninstallMode, String> {
-    // The registry may lead to the uninstaller of another copy, installed from GitHub.
-    if branding::FROM_STORE {
-        return Err("Windows removes this copy, in its own settings".to_string());
-    }
-    let _ = crate::startup::set_autostart(false);
-
-    let exe_path = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
-    let exe_dir = exe_path
-        .parent()
-        .ok_or_else(|| "could not determine executable directory".to_string())?;
-
-    let mut data_dirs = Vec::new();
-    for dir in [config_dir, data_dir] {
-        let pb = dir.to_path_buf();
-        if !data_dirs.iter().any(|existing: &PathBuf| paths_roughly_equal(existing, &pb)) {
-            data_dirs.push(pb);
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-
-        if let Some(uninstaller) = find_installed_uninstaller(exe_dir) {
-            let args = build_nsis_args(delete_data);
-            Command::new(&uninstaller)
-                .args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("could not launch uninstaller {}: {e}", uninstaller.display()))?;
-            return Ok(UninstallMode::InstalledNsis);
-        }
-
-        let pid = std::process::id();
-        let script = build_portable_cleanup_script(pid, &exe_path, &data_dirs, delete_data);
-        let script_path = std::env::temp_dir().join(format!("gunwale-uninstall-{pid}.cmd"));
-        std::fs::write(&script_path, script)
-            .map_err(|e| format!("could not write uninstall helper {}: {e}", script_path.display()))?;
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        Command::new("cmd.exe")
-            .args(["/C", &script_path.to_string_lossy()])
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("could not spawn uninstall helper: {e}"))?;
-        Ok(UninstallMode::PortableScript)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = exe_dir;
-        use std::process::{Command, Stdio};
-
-        let pid = std::process::id();
-        let script = build_portable_cleanup_script(pid, &exe_path, &data_dirs, delete_data);
-        let script_path = std::env::temp_dir().join(format!("gunwale-uninstall-{pid}.sh"));
-        std::fs::write(&script_path, script)
-            .map_err(|e| format!("could not write uninstall helper {}: {e}", script_path.display()))?;
-
-        crate::platform::update::as_launched(&mut Command::new("/bin/sh"))
-            .arg(&script_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("could not spawn uninstall helper: {e}"))?;
-        Ok(UninstallMode::UnixCleanup)
-    }
-}
-
+/// A text of the registry (64-bit view).
 #[cfg(target_os = "windows")]
-fn read_registry_string(root: windows::Win32::System::Registry::HKEY, subkey: &str, name: &str) -> Option<String> {
+pub fn read_registry_string(root: windows::Win32::System::Registry::HKEY, subkey: &str, name: &str) -> Option<String> {
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
         HKEY, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW,
@@ -463,48 +506,21 @@ pub fn list_version(_version: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether the copy in `dir` was installed for everyone on this computer, from Windows' list of
+/// installed applications. `None` when `dir` is not in it: the list can hold another copy.
 #[cfg(target_os = "windows")]
-fn find_registered_uninstaller_windows() -> Option<PathBuf> {
+pub fn installed_for_everyone(dir: &Path) -> Option<bool> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     let subkey = uninstall_subkey();
-    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        if let Some(loc) = read_registry_string(root, &subkey, "InstallLocation") {
-            let candidate = PathBuf::from(loc).join("uninstall.exe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-        if let Some(cmd) = read_registry_string(root, &subkey, "UninstallString")
-            && let Some(candidate) = parse_uninstall_exe_from_command(&cmd)
-            && candidate.is_file()
-        {
-            return Some(candidate);
-        }
-    }
-    None
+    [(HKEY_CURRENT_USER, false), (HKEY_LOCAL_MACHINE, true)].into_iter().find_map(|(root, everyone)| {
+        let location = read_registry_string(root, &subkey, "InstallLocation")?;
+        same_path(Path::new(&location), dir).then_some(everyone)
+    })
 }
 
 #[cfg(not(target_os = "windows"))]
-fn find_registered_uninstaller_windows() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(target_os = "windows")]
-pub fn detect_windows_install_mode() -> Option<String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-
-    let subkey = uninstall_subkey();
-    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        if let Some(mode) = read_registry_string(root, &subkey, "InstallMode") {
-            return Some(mode);
-        }
-    }
-    None
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn detect_windows_install_mode() -> Option<String> {
+pub fn installed_for_everyone(_dir: &Path) -> Option<bool> {
     None
 }
 
@@ -513,31 +529,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nsis_args_encode_remove_data_and_install_mode() {
-        assert_eq!(build_nsis_args_with_mode(true, None), vec!["/REMOVE_DATA=1"]);
-        assert_eq!(build_nsis_args_with_mode(false, None), vec!["/REMOVE_DATA=0"]);
-        assert_eq!(
-            build_nsis_args_with_mode(true, Some("CurrentUser")),
-            vec!["/REMOVE_DATA=1", "/CurrentUser"]
-        );
-        assert_eq!(
-            build_nsis_args_with_mode(false, Some("AllUsers")),
-            vec!["/REMOVE_DATA=0", "/AllUsers"]
-        );
-        assert_eq!(build_nsis_args_with_mode(false, Some("Bogus")), vec!["/REMOVE_DATA=0"]);
+    fn the_uninstaller_hears_what_was_answered_here() {
+        assert_eq!(setup_uninstaller_args(false, true), ["/REMOVE_DATA=1", "/CurrentUser"]);
+        assert_eq!(setup_uninstaller_args(true, false), ["/REMOVE_DATA=0", "/AllUsers"]);
+        // The other side of the contract.
+        let script = include_str!("../packaging/windows/installer.nsi");
+        for word in [r#""/REMOVE_DATA=""#, r#""/AllUsers""#, r#""/CurrentUser""#, "RequestExecutionLevel user"] {
+            assert!(script.contains(word), "{word}");
+        }
+        assert!(!script.contains("MULTIUSER_EXECUTIONLEVEL") && !script.contains("RequestExecutionLevel highest"));
     }
 
     #[test]
-    fn parse_uninstall_command_extracts_executable() {
-        assert_eq!(
-            parse_uninstall_exe_from_command(r#""C:\Program Files\Gunwale\uninstall.exe" /AllUsers"#),
-            Some(PathBuf::from(r"C:\Program Files\Gunwale\uninstall.exe"))
-        );
-        assert_eq!(
-            parse_uninstall_exe_from_command(r"C:\Gunwale\uninstall.exe /CurrentUser"),
-            Some(PathBuf::from(r"C:\Gunwale\uninstall.exe"))
-        );
-        assert_eq!(parse_uninstall_exe_from_command("   "), None);
+    fn only_the_name_of_a_package_reaches_the_package_manager() {
+        assert_eq!(package_in("gunwale: /usr/bin/gunwale\n").as_deref(), Some("gunwale"));
+        assert_eq!(package_in("gunwale:amd64: /usr/bin/gunwale\n").as_deref(), Some("gunwale:amd64"));
+        for odd in ["", "gunwale", "--purge: /usr/bin/gunwale", "a b: /x", "$(x): /x"] {
+            assert_eq!(package_in(odd), None, "{odd}");
+        }
     }
 
     #[test]
@@ -562,58 +571,108 @@ mod tests {
         }
     }
 
-    #[test]
-    fn windows_cleanup_script_respects_delete_data_and_guards_roots() {
-        #[cfg(target_os = "windows")]
-        let (exe, data, root) = (
-            PathBuf::from(r"C:\Users\alice\Apps\Gunwale\gunwale.exe"),
-            PathBuf::from(r"C:\Users\alice\AppData\Roaming\Gunwale Project\Gunwale"),
-            PathBuf::from(r"C:\"),
-        );
-        #[cfg(not(target_os = "windows"))]
-        let (exe, data, root) = (
-            PathBuf::from("/opt/gunwale/gunwale"),
-            PathBuf::from("/home/alice/.config/Gunwale"),
-            PathBuf::from("/"),
-        );
-
-        let keep = build_windows_cleanup_script(4242, &exe, &[data.clone(), root.clone()], false);
-        assert!(keep.contains("PID eq 4242"));
-        assert!(keep.contains("del /f /q \"%~f0\""));
-        assert!(!keep.contains(&data.to_string_lossy().to_string()), "delete_data=false must keep data dirs");
-        assert!(keep.contains(&exe.to_string_lossy().to_string()));
-
-        let wipe = build_windows_cleanup_script(4242, &exe, &[data.clone(), root], true);
-        assert!(wipe.contains(&format!("rmdir /s /q \"{}\"", data.to_string_lossy())));
-        assert!(!wipe.contains("rmdir /s /q \"C:\\\""), "root path must never be emitted");
-        assert!(!wipe.contains("rmdir /s /q \"/\""), "root path must never be emitted");
-    }
-
-    #[test]
-    fn unix_cleanup_script_respects_delete_data_and_macos_bundles() {
-        #[cfg(not(target_os = "windows"))]
-        {
-            let exe = PathBuf::from("/Users/alice/Applications/Gunwale.app/Contents/MacOS/gunwale");
-            let data = PathBuf::from("/Users/alice/Library/Application Support/Gunwale");
-            let root = PathBuf::from("/");
-
-            let keep = build_unix_cleanup_script(999, &exe, &[data.clone(), root.clone()], false);
-            assert!(keep.contains("kill -0 999"));
-            assert!(!keep.contains("Application Support/Gunwale"));
-            assert!(keep.contains("rm -rf -- '/Users/alice/Applications/Gunwale.app'"));
-            assert!(keep.contains("rm -f -- \"$0\""));
-
-            let wipe = build_unix_cleanup_script(999, &exe, &[data, root], true);
-            assert!(wipe.contains("rm -rf -- '/Users/alice/Library/Application Support/Gunwale'"));
-            assert!(!wipe.contains("rm -rf -- '/'"));
+    fn paths_in(root: &Path) -> Paths {
+        Paths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            web_data_dir: root.join("data").join("web-data"),
         }
     }
 
     #[test]
-    fn find_installed_uninstaller_detects_sibling_file() {
+    fn the_data_stays_unless_asked() {
         let dir = tempfile::tempdir().unwrap();
-        let uninst = dir.path().join("uninstall.exe");
-        std::fs::write(&uninst, b"stub").unwrap();
-        assert_eq!(find_installed_uninstaller(dir.path()), Some(uninst));
+        let program = dir.path().join("program");
+        std::fs::write(&program, b"x").unwrap();
+        let paths = paths_in(dir.path());
+        let keep = Cleanup::new(Some(&program), &paths, false).unwrap();
+        assert_eq!(keep.items, [Item::File(program.clone())]);
+        let erase = Cleanup::new(Some(&program), &paths, true).unwrap();
+        for folder in [&paths.config_dir, &paths.data_dir] {
+            assert!(erase.items.contains(&Item::Folder(folder.clone())), "{:?}", erase.items);
+        }
+        assert_eq!(erase.pid, std::process::id());
+    }
+
+    #[test]
+    fn roots_and_folders_of_the_system_never_reach_a_script() {
+        let root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let paths = Paths { config_dir: root.into(), data_dir: root.into(), web_data_dir: root.into() };
+        assert_eq!(data_items(&paths).into_iter().filter(|i| *i == Item::Folder(root.into())).count(), 0);
+        assert!(matches!(Cleanup::new(Some(root), &paths, false), Err(UninstallError::NotAllowed)));
+        assert_eq!(quote_posix_path(Path::new("/home/a/it's $HOME")).as_deref().filter(|_| cfg!(unix)),
+            cfg!(unix).then_some(r"'/home/a/it'\''s $HOME'"));
+    }
+
+    #[test]
+    fn folders_of_the_organisation_go_when_they_are_empty() {
+        let top = std::env::temp_dir().join(branding::ORGANIZATION);
+        let name = top.join(branding::CONFIG_DIR_NAME);
+        let paths = paths_in(&name);
+        let items = data_items(&paths);
+        let at = |item: Item| items.iter().position(|i| *i == item).unwrap_or_else(|| panic!("{items:?}"));
+        assert!(at(Item::Folder(paths.data_dir.clone())) < at(Item::EmptyFolder(name.clone())));
+        assert!(at(Item::EmptyFolder(name)) < at(Item::EmptyFolder(top)));
+        // Another folder that happens to be above belongs to the person.
+        let items = data_items(&paths_in(&std::env::temp_dir().join("My folder")));
+        assert!(items.iter().all(|i| matches!(i, Item::Folder(_))), "{items:?}");
+    }
+
+    #[test]
+    fn a_folder_with_other_files_is_not_the_portable_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program.exe");
+        std::fs::write(&program, b"x").unwrap();
+        assert_eq!(portable_folder(&program), None, "no PORTABLE.txt: any folder with the program in it");
+        for file in PORTABLE_FILES {
+            std::fs::write(dir.path().join(file), b"x").unwrap();
+        }
+        assert_eq!(portable_folder(&program).as_deref(), Some(dir.path()));
+        std::fs::write(dir.path().join("thesis.docx"), b"x").unwrap();
+        assert_eq!(portable_folder(&program), None);
+    }
+
+    /// The real script, with a program that is still running when it starts and with letters that a
+    /// shell or the code page of a country would change.
+    #[test]
+    fn the_script_waits_for_the_program_and_removes_only_what_it_should() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("João & Zoë 100% (1) '日本'");
+        let app = home.join("app folder");
+        std::fs::create_dir_all(&app).unwrap();
+        let program = app.join(if cfg!(windows) { "program.exe" } else { "program" });
+        let source = if cfg!(windows) { system32("ping.exe") } else { "/bin/sleep".into() };
+        std::fs::copy(source, &program).unwrap();
+        for file in PORTABLE_FILES {
+            std::fs::write(app.join(file), b"x").unwrap();
+        }
+        let paths = paths_in(&home);
+        for folder in [&paths.config_dir, &paths.web_data_dir] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("file"), b"x").unwrap();
+        }
+        let neighbour = home.join("config of the person");
+        std::fs::create_dir(&neighbour).unwrap();
+
+        let args: &[&str] = if cfg!(windows) { &["-n", "3", "127.0.0.1"] } else { &["2"] };
+        let mut running = Command::new(&program).args(args).stdout(Stdio::null()).spawn().unwrap();
+        let mut cleanup = Cleanup::new(Some(&program), &paths, true).unwrap();
+        cleanup.pid = running.id();
+        let script = std::env::temp_dir().join(format!(
+            "{}-uninstall-{}.{}", env!("CARGO_PKG_NAME"), cleanup.pid, if cfg!(windows) { "cmd" } else { "sh" }
+        ));
+        start_cleanup(cleanup).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        assert!(program.exists() && paths.config_dir.exists(), "nothing goes while the program runs");
+        running.wait().unwrap();
+
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while (script.exists() || program.exists()) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!script.exists(), "the script removes itself last");
+        assert!(!program.exists() && !paths.config_dir.exists() && !paths.data_dir.exists());
+        assert_eq!(app.exists(), cfg!(unix), "the folder of the portable copy goes with it on Windows");
+        assert!(neighbour.exists());
     }
 }

@@ -1097,7 +1097,9 @@
     "cancel": "Cancelar",
     "confirm": "Desinstalar",
     "starting": "Abrindo o desinstalador…",
-    "error": "Não foi possível abrir o desinstalador. {error}"
+    "error": "Não foi possível abrir o desinstalador. {error}",
+    "refused": "O sistema não recebeu a permissão, então nada foi removido.",
+    "notAllowed": "Esta cópia pertence ao sistema ou a outra pessoa, então o {app} não pode removê-la. Remova-a do mesmo jeito que foi instalada."
   },
   "contextMenu": {
     "newTabRight": "Nova aba à direita",
