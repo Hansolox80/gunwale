@@ -1262,7 +1262,9 @@ fn run_single_stream(
         }
         // Without a length, the end of the connection looks like the end of the file.
         let has_end = total.is_some() || res.headers().contains_key("transfer-encoding");
-        if std::mem::take(&mut rested) && (stream_err.is_some() || !has_end || total.is_some_and(|t| received < t)) {
+        // The pause can also come while this waits for the server.
+        let rested = std::mem::take(&mut rested) || control.is_paused();
+        if rested && (stream_err.is_some() || !has_end || total.is_some_and(|t| received < t)) {
             tracing::debug!("download {}: the server did not wait, from the start again", request.id);
             received = 0;
             file.set_len(0).map_err(|e| format!("truncate part file: {e}"))?;
@@ -1397,7 +1399,8 @@ mod tests {
 
     #[test]
     fn a_pause_that_the_server_does_not_wait_for_costs_a_new_start() {
-        for with_length in [true, false] {
+        // At once, or when the download waits for more already.
+        for (with_length, pause_after) in [(true, 0), (false, 0), (true, 300), (false, 300)] {
             let payload = deterministic_payload(300_000);
             let (addr, answers) = impatient_server(payload.clone(), with_length);
             let dir = tempfile::tempdir().unwrap();
@@ -1415,9 +1418,10 @@ mod tests {
                 match rx.recv_timeout(Duration::from_secs(20)).expect("the download ends") {
                     DownloaderEvent::Progress { received, .. } if received > 0 && !paused => {
                         paused = true;
-                        control.pause();
                         let control = control.clone();
                         std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(pause_after));
+                            control.pause();
                             std::thread::sleep(Duration::from_millis(1200));
                             control.resume();
                         });
