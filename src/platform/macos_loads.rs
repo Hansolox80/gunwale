@@ -1,22 +1,24 @@
-//! macOS: the loads of a tab that fail, and the links that the person wants in a tab of their own.
+//! macOS: the loads of a tab that fail, the links that the person wants in a tab of their own, and
+//! the downloads that the person cancels.
 //!
 //! wry's delegate tells when a page starts and ends, never that it failed. The methods it lacks
 //! are added to its class, as "Copy image address" is to the class of the views. The one that
 //! decides what loads only passes the address on: ours looks at the click first.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
-use block2::Block;
+use block2::{Block, RcBlock};
 use objc2::ffi::class_addMethod;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
-use objc2_foundation::{NSError, NSString, NSURL};
-use objc2_web_kit::{WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKWebView};
+use objc2_foundation::{NSData, NSError, NSString, NSURL};
+use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKWebView};
 use wry::{WebView, WebViewExtMacOS};
 
 use super::{LinkClick, TabHooks, TabSignal};
@@ -35,9 +37,16 @@ struct TabLinks {
     signal: Rc<dyn Fn(TabSignal)>,
 }
 
+struct Running {
+    download: Weak<WKDownload>,
+    /// Once it has a place on disk.
+    named: Option<(u64, PathBuf)>,
+}
+
 thread_local! {
     static TABS: RefCell<Vec<TabLoads>> = const { RefCell::new(Vec::new()) };
     static LINKS: RefCell<Vec<TabLinks>> = const { RefCell::new(Vec::new()) };
+    static DOWNLOADS: RefCell<Vec<Running>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A click is a moment ago at most when its page asks for the address.
@@ -55,8 +64,13 @@ type Decide = unsafe extern "C-unwind" fn(
     &Block<dyn Fn(WKNavigationActionPolicy)>,
 );
 
-/// wry's own answer to what may load.
+/// `subject`: the action or the answer that turned into a download.
+type Became = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, &AnyObject, &WKDownload);
+
+/// wry's own methods, behind ours.
 static WRY_DECIDES: OnceLock<Decide> = OnceLock::new();
+static WRY_TAKES_ACTION: OnceLock<Became> = OnceLock::new();
+static WRY_TAKES_ANSWER: OnceLock<Became> = OnceLock::new();
 
 /// Add the methods. WebKit asks a delegate which ones it has only when a view gets it, so this
 /// comes before the views of the tabs. The delegate of the top bar is of the same class.
@@ -91,20 +105,107 @@ pub fn extend_delegate(chrome: &WebView) {
         if !added.iter().all(|added| added.as_bool()) {
             tracing::warn!("the navigation delegate has methods of its own for failed loads: {added:?}");
         }
-        let decides = sel!(webView:decidePolicyForNavigationAction:decisionHandler:);
-        let Some(method) = delegate.class().instance_method(decides) else {
-            tracing::warn!("links cannot open in tabs of their own: the navigation delegate does not decide");
-            return;
-        };
-        // SAFETY: both functions have the signature that WebKit's protocol gives the method. It is
-        // only called on the main thread, where this runs too, so nobody calls it in between.
+        // SAFETY: each function has the signature that WebKit's protocol gives its method. They are
+        // only called on the main thread, where this runs too, so nobody calls them in between.
         unsafe {
-            let wrys = std::mem::transmute::<Imp, Decide>(method.implementation());
-            if WRY_DECIDES.set(wrys).is_ok() {
-                method.set_implementation(std::mem::transmute::<Decide, Imp>(decide));
-            }
+            put_in_front(
+                delegate.class(),
+                sel!(webView:decidePolicyForNavigationAction:decisionHandler:),
+                std::mem::transmute::<Decide, Imp>(decide),
+                |wrys| WRY_DECIDES.set(std::mem::transmute::<Imp, Decide>(wrys)).is_ok(),
+            );
+            put_in_front(
+                delegate.class(),
+                sel!(webView:navigationAction:didBecomeDownload:),
+                std::mem::transmute::<Became, Imp>(action_became_download),
+                |wrys| WRY_TAKES_ACTION.set(std::mem::transmute::<Imp, Became>(wrys)).is_ok(),
+            );
+            put_in_front(
+                delegate.class(),
+                sel!(webView:navigationResponse:didBecomeDownload:),
+                std::mem::transmute::<Became, Imp>(answer_became_download),
+                |wrys| WRY_TAKES_ANSWER.set(std::mem::transmute::<Imp, Became>(wrys)).is_ok(),
+            );
         }
     });
+}
+
+/// Replace a method of `class` by `ours`, which calls the one that `keep` got.
+///
+/// # Safety
+/// `ours` must have the signature of the method.
+unsafe fn put_in_front(class: &AnyClass, name: Sel, ours: Imp, keep: impl FnOnce(Imp) -> bool) {
+    let Some(method) = class.instance_method(name) else {
+        tracing::warn!("the navigation delegate has no {name:?}");
+        return;
+    };
+    if keep(method.implementation()) {
+        // SAFETY: the caller's promise.
+        unsafe { method.set_implementation(ours) };
+    }
+}
+
+unsafe extern "C-unwind" fn action_became_download(
+    delegate: &AnyObject,
+    method: Sel,
+    view: &WKWebView,
+    action: &AnyObject,
+    download: &WKDownload,
+) {
+    remember_download(download);
+    if let Some(wrys) = WRY_TAKES_ACTION.get() {
+        // SAFETY: the arguments that WebKit gave us, on the same thread.
+        unsafe { wrys(delegate, method, view, action, download) };
+    }
+}
+
+unsafe extern "C-unwind" fn answer_became_download(
+    delegate: &AnyObject,
+    method: Sel,
+    view: &WKWebView,
+    answer: &AnyObject,
+    download: &WKDownload,
+) {
+    remember_download(download);
+    if let Some(wrys) = WRY_TAKES_ANSWER.get() {
+        // SAFETY: the arguments that WebKit gave us, on the same thread.
+        unsafe { wrys(delegate, method, view, answer, download) };
+    }
+}
+
+fn remember_download(download: &WKDownload) {
+    DOWNLOADS.with_borrow_mut(|list| {
+        list.retain(|d| d.download.load().is_some());
+        list.push(Running { download: Weak::new(download), named: None });
+    });
+}
+
+/// The download of `url` got its place on disk and an id.
+pub fn name_download(url: &str, id: u64, path: PathBuf) {
+    DOWNLOADS.with_borrow_mut(|list| {
+        let asked = |d: &Running| {
+            let download = d.download.load()?;
+            // SAFETY: plain properties of a live object, on the main thread.
+            address(&*unsafe { download.originalRequest() }?.URL()?)
+        };
+        if let Some(download) = list.iter_mut().find(|d| d.named.is_none() && asked(d).as_deref() == Some(url)) {
+            download.named = Some((id, path));
+        }
+    });
+}
+
+/// Stop a download, and remove what it wrote so far.
+pub fn cancel_download(id: u64) {
+    let found = DOWNLOADS.with_borrow_mut(|list| {
+        let at = list.iter().position(|d| d.named.as_ref().is_some_and(|(of, _)| *of == id))?;
+        let running = list.swap_remove(at);
+        Some((running.download.load()?, running.named?.1))
+    });
+    if let Some((download, path)) = found {
+        let stopped = RcBlock::new(move |_: *mut NSData| drop(std::fs::remove_file(&path)));
+        // SAFETY: a live object, on the main thread. WebKit keeps the block.
+        unsafe { download.cancel(Some(&stopped)) };
+    }
 }
 
 /// Tell about the links of this view that the person wants in a tab of their own.

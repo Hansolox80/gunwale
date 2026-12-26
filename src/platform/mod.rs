@@ -100,6 +100,8 @@ mod macos;
 mod macos_loads;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(target_os = "macos")]
+pub use macos_loads::name_download;
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
@@ -125,6 +127,10 @@ fn note_input() {
 /// The engine (WebView2) or `wry` (macOS) does all of it.
 #[cfg(not(target_os = "linux"))]
 pub fn attach_file_inputs(_view: &wry::WebView, _text: Rc<dyn Fn(&str) -> String>) {}
+
+/// The portable handlers don't give the engine's download: only macOS uses them.
+#[cfg(not(target_os = "macos"))]
+pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf) {}
 
 /// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
 #[cfg(not(target_os = "windows"))]

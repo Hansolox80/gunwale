@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
@@ -304,13 +305,15 @@ pub struct DownloadItem {
 #[derive(Debug, Default)]
 pub struct Downloads {
     items: Vec<DownloadItem>,
-    next_id: u64,
     reserved: HashSet<PathBuf>,
 }
 
+/// The windows share the engine's downloads: no two have the same id.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 impl Downloads {
     pub fn new() -> Self {
-        Self { items: Vec::new(), next_id: 1, reserved: HashSet::new() }
+        Self::default()
     }
 
     /// Register a new download and choose where it is saved.
@@ -324,8 +327,7 @@ impl Downloads {
     /// Register a new download at an explicit destination path (e.g. chosen via Save As).
     pub fn start_at(&mut self, url: &str, path: PathBuf, total: Option<u64>, accelerated: bool) -> u64 {
         self.reserved.insert(path.clone());
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let file_name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -464,7 +466,9 @@ impl Downloads {
 
     /// Mark an active/paused download as cancelled and release its reserved path.
     pub fn cancel(&mut self, id: u64) -> Option<&DownloadItem> {
-        let item = self.items.iter_mut().find(|d| d.id == id)?;
+        // The button can be pressed just as the file is finished.
+        let running = |d: &DownloadItem| matches!(d.state, DownloadState::InProgress | DownloadState::Paused);
+        let item = self.items.iter_mut().find(|d| d.id == id && running(d))?;
         self.reserved.remove(&item.path);
         item.state = DownloadState::Cancelled;
         item.speed_bps = 0;
@@ -860,6 +864,25 @@ mod tests {
         assert!(!cancelled.open_when_done);
         assert_eq!(cancelled.error, None);
         assert_eq!(d.toggle_open_when_done(cancel_id), None);
+    }
+
+    #[test]
+    fn a_finished_file_cannot_be_cancelled_any_more() {
+        let mut d = Downloads::new();
+        let (id, path) = d.start("https://x.com/a.zip", Path::new("/dl"), "a.zip", |_| false);
+        d.finish(id, true, None);
+        assert!(d.cancel(id).is_none(), "the click came a moment late");
+        assert_eq!((d.get(id).unwrap().state, &d.get(id).unwrap().path), (DownloadState::Completed, &path));
+    }
+
+    #[test]
+    fn two_windows_never_give_the_same_id() {
+        let (mut a, mut b) = (Downloads::new(), Downloads::new());
+        let mut ids: Vec<u64> = (0..4).map(|n| if n % 2 == 0 { &mut a } else { &mut b }.start_at("https://x.com/", "/dl/a".into(), None, false)).collect();
+        ids.dedup();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
     }
 
     #[test]

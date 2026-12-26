@@ -1327,7 +1327,8 @@ fn with_portable_downloads<'a>(
         .with_download_started_handler(move |url, path| {
             let suggested = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             match (start.start)(&url, &suggested) {
-                Some((_, dest)) => {
+                Some((id, dest)) => {
+                    platform::name_download(&url, id, dest.clone());
                     *path = dest;
                     signal(TabSignal::BecameDownload);
                     true

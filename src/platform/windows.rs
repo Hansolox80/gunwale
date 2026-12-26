@@ -1557,6 +1557,18 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
     }
 }
 
+impl Engine {
+    /// Stop a download of the engine at once.
+    pub fn cancel_download(&self, id: u64) {
+        // Outside of the borrow: the engine reports the end right here.
+        let running = RUNNING_BLOB_DOWNLOADS.with_borrow_mut(|running| running.remove(&id));
+        if let Some(download) = running {
+            // SAFETY: a live COM object, on the thread that made it.
+            let _ = unsafe { download.Cancel() };
+        }
+    }
+}
+
 /// See [`TELLS_LINK_CLICKS`].
 pub fn decide_navigation(_view: &WebView, _may_load: Rc<dyn Fn(&str) -> bool>, _signal: Rc<dyn Fn(TabSignal)>) {}
 
@@ -1750,6 +1762,8 @@ struct PendingBlobDownload {
 thread_local! {
     /// Deferred non-HTTP(S) (`blob:` / `data:`) downloads awaiting an off-thread Save As path.
     static PENDING_BLOB_DOWNLOADS: RefCell<HashMap<u64, PendingBlobDownload>> = RefCell::default();
+    /// The ones that the engine is writing, by id.
+    static RUNNING_BLOB_DOWNLOADS: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::default();
     static NEXT_BLOB_DL_TOKEN: Cell<u64> = const { Cell::new(1) };
 }
 
@@ -1787,6 +1801,7 @@ unsafe fn attach_native_download_progress(
 ) {
     let finished = Rc::new(Cell::new(false));
     let mut tok = 0i64;
+    RUNNING_BLOB_DOWNLOADS.with_borrow_mut(|running| running.insert(id, op.clone()));
 
     {
         let progress_cb = Rc::clone(&hooks.progress);
@@ -1845,6 +1860,9 @@ unsafe fn attach_native_download_progress(
                         finish_cb(id, true, Some(final_path));
                     } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED && !finished_s.replace(true) {
                         finish_cb(id, false, None);
+                    }
+                    if finished_s.get() {
+                        RUNNING_BLOB_DOWNLOADS.with_borrow_mut(|running| running.remove(&id));
                     }
                     Ok(())
                 })),

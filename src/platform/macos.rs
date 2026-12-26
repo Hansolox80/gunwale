@@ -856,6 +856,11 @@ impl Engine {
         start_filter_load(Rc::clone(&self.filter), rules, wanted);
     }
 
+    /// Stop a download of the engine. `wry` has no way to do it.
+    pub fn cancel_download(&self, id: u64) {
+        super::macos_loads::cancel_download(id);
+    }
+
     /// No-op on macOS (window signals come from tao / JS shortcut listeners).
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 

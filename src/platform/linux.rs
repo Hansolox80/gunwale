@@ -1044,12 +1044,15 @@ pub struct Engine {
     /// See [`header_flags`]. Web processes get it when they start.
     header_flags: Rc<Cell<u32>>,
     permissions: PermissionAnswers,
-    _downloads: Rc<RunningDownloads>,
+    downloads: Rc<RunningDownloads>,
 }
+
+/// The id that a download of the engine gets once it has a place on disk.
+type DownloadId = Rc<Cell<Option<u64>>>;
 
 /// The engine's downloads of every window. Some may have ended already.
 #[derive(Default)]
-struct RunningDownloads(RefCell<Vec<glib::WeakRef<webkit2gtk::Download>>>);
+struct RunningDownloads(RefCell<Vec<(DownloadId, glib::WeakRef<webkit2gtk::Download>)>>);
 
 impl RunningDownloads {
     /// One list for all windows, for as long as one is open.
@@ -1064,10 +1067,18 @@ impl RunningDownloads {
         })
     }
 
-    fn add(&self, download: &webkit2gtk::Download) {
+    fn add(&self, id: DownloadId, download: &webkit2gtk::Download) {
         let mut list = self.0.borrow_mut();
-        list.retain(|d| d.upgrade().is_some());
-        list.push(download.downgrade());
+        list.retain(|(_, d)| d.upgrade().is_some());
+        list.push((id, download.downgrade()));
+    }
+
+    fn cancel(&self, id: u64) {
+        let found = self.0.borrow().iter().find(|(of, _)| of.get() == Some(id)).and_then(|(_, d)| d.upgrade());
+        // Outside of the borrow: the engine reports the end right here.
+        if let Some(download) = found {
+            download.cancel();
+        }
     }
 }
 
@@ -1075,7 +1086,7 @@ impl Drop for RunningDownloads {
     /// The last window closed. Told to stop, the engine removes the unfinished file; ended in the
     /// middle of it, it may not.
     fn drop(&mut self) {
-        for download in self.0.take() {
+        for (_, download) in self.0.take() {
             if let Some(download) = download.upgrade() {
                 download.cancel();
             }
@@ -1101,7 +1112,12 @@ impl Engine {
         }
         // Lazy content filter loading: avoid filter I/O and compilation at
         // 0-tab startup or when the blocker is turned off.
-        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags, permissions: Rc::default(), _downloads: running }
+        Self { context, filter, filters_dir: paths.filters_dir(), rules, header_flags, permissions: Rc::default(), downloads: running }
+    }
+
+    /// Stop a download of the engine at once, also when nothing arrives any more.
+    pub fn cancel_download(&self, id: u64) {
+        self.downloads.cancel(id);
     }
 
     /// Use these request headers from now on, also in the pages that are open.
@@ -1971,10 +1987,10 @@ fn connect_downloads(
     running: Weak<RunningDownloads>,
 ) {
     context.connect_download_started(move |_, download| {
+        let id = DownloadId::default();
         if let Some(running) = running.upgrade() {
-            running.add(download);
+            running.add(Rc::clone(&id), download);
         }
-        let id: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let failed = Rc::new(Cell::new(false));
 
         // wry answers `decide-destination` for every download with the folder the program was

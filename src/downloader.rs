@@ -21,7 +21,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::config::DownloadAccelConnections;
@@ -122,6 +122,8 @@ pub struct DownloadControl {
     paused: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     gate: Arc<(Mutex<()>, Condvar)>,
+    /// The unfinished file, while there is one.
+    part: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Default for DownloadControl {
@@ -136,6 +138,7 @@ impl DownloadControl {
             paused: Arc::new(AtomicBool::new(false)),
             cancelled: Arc::new(AtomicBool::new(false)),
             gate: Arc::new((Mutex::new(()), Condvar::new())),
+            part: Arc::default(),
         }
     }
 
@@ -149,11 +152,44 @@ impl DownloadControl {
         self.gate.1.notify_all();
     }
 
+    /// Stop for good. The unfinished file goes here and now: a worker can wait a minute more for a
+    /// silent server, and the browser may be closing.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
+        self.drop_part();
         let _guard = self.gate.0.lock();
         self.gate.1.notify_all();
+    }
+
+    fn part(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.part.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remove the unfinished file. The workers may still have it open: no system minds.
+    fn drop_part(&self) {
+        if let Some(path) = self.part().take()
+            && let Err(e) = fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!("an unfinished download could not be removed: {e}");
+        }
+    }
+
+    /// An empty `<dest>.gwpart`. One left by a download that was killed goes away, and so does a link
+    /// somebody put there: the file it points at stays as it is.
+    fn create_part(&self, path: &Path) -> io::Result<File> {
+        let mut part = self.part();
+        if self.is_cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let file = crate::downloads::create_new(path, false)?;
+        *part = Some(path.to_path_buf());
+        Ok(file)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -261,7 +297,8 @@ fn same_origin(a: &str, b: &str) -> bool {
         && ua.port_or_known_default() == ub.port_or_known_default()
 }
 
-fn part_path_for(dest: &Path) -> PathBuf {
+/// Where a download is until it is whole.
+pub fn part_path_for(dest: &Path) -> PathBuf {
     let mut os = dest.as_os_str().to_os_string();
     os.push(".gwpart");
     PathBuf::from(os)
@@ -466,16 +503,6 @@ pub fn mark_from_internet(path: &Path) -> io::Result<()> {
     }
 }
 
-/// An empty `<dest>.gwpart`. One left by a download that was killed goes away, and so does a link
-/// somebody put there: the file it points at stays as it is.
-fn create_part(path: &Path) -> io::Result<File> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    crate::downloads::create_new(path, false)
-}
-
 /// The part file again, for one more worker. Never through a link.
 fn open_part(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -640,7 +667,6 @@ impl WorkPool {
 enum MultipartOutcome {
     Done,
     FallbackToSingle,
-    Cancelled,
     Failed(String),
 }
 
@@ -649,180 +675,70 @@ fn run_download(
     control: DownloadControl,
     on_event: Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
 ) {
+    let mut total = None;
+    let dest = &request.dest_path;
+    let saved = transfer(&request, &control, &on_event, &mut total).and_then(|()| {
+        let part = control.part().take().ok_or("cancelled")?;
+        finalize_part_file(&part, dest).map_err(|e| {
+            let _ = fs::remove_file(&part);
+            format!("could not save file: {e}")
+        })
+    });
+    control.drop_part();
+    // Whatever the transfer says: once cancelled, its file is gone and nothing works.
+    let cancelled = control.is_cancelled();
+    if cancelled && saved.is_ok() {
+        // While the file got its name.
+        let _ = fs::remove_file(dest);
+    }
+    let success = saved.is_ok() && !cancelled;
+    let error = saved.err().filter(|_| !cancelled);
+    if let Some(error) = &error {
+        tracing::warn!("download {} failed: {error}", request.id);
+    }
+    let final_path = success.then(|| dest.clone());
+    on_event(DownloaderEvent::Finished { id: request.id, success, cancelled, final_path, total, error });
+}
+
+/// Get the whole file into its `.gwpart`. After a cancel the answer means nothing.
+fn transfer(
+    request: &DownloadRequest,
+    control: &DownloadControl,
+    on_event: &Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
+    total: &mut Option<u64>,
+) -> Result<(), String> {
     let part_path = part_path_for(&request.dest_path);
-    if let Some(parent) = request.dest_path.parent()
-        && let Err(e) = fs::create_dir_all(parent)
-    {
-        tracing::warn!("could not create download dir {}: {e}", parent.display());
-        on_event(DownloaderEvent::Finished {
-            id: request.id,
-            success: false,
-            cancelled: false,
-            final_path: None,
-            total: None,
-            error: Some(format!("could not create download folder: {e}")),
-        });
-        return;
+    if let Some(parent) = request.dest_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("could not create download folder: {e}"))?;
     }
-
-    if control.is_cancelled() {
-        let _ = fs::remove_file(&part_path);
-        on_event(DownloaderEvent::Finished {
-            id: request.id,
-            success: false,
-            cancelled: true,
-            final_path: None,
-            total: None,
-            error: None,
-        });
-        return;
-    }
-
     let agent = build_agent();
-    let mut opened = open_download(&agent, &request);
-
-    if control.is_cancelled() {
-        let _ = fs::remove_file(&part_path);
-        on_event(DownloaderEvent::Finished {
-            id: request.id,
-            success: false,
-            cancelled: true,
-            final_path: None,
-            total: opened.total,
-            error: None,
-        });
-        return;
-    }
+    let mut opened = open_download(&agent, request);
+    *total = opened.total;
 
     let want_multipart = request.accelerated
         && opened.supports_range
         && opened.total.is_some_and(|t| t >= request.min_multipart_bytes && t >= MIN_SLICE_BYTES * 2);
-
     if want_multipart
-        && let Some(total) = opened.total
+        && let Some(size) = opened.total
     {
-        let desired = request.connections.resolve(total).clamp(1, MAX_WORKERS);
-        let max_by_size = (total / MIN_SLICE_BYTES).max(1) as usize;
-        let num_workers = desired.min(max_by_size).clamp(1, MAX_WORKERS);
-        if num_workers > 1 {
+        let max_by_size = (size / MIN_SLICE_BYTES).max(1) as usize;
+        let workers = request.connections.resolve(size).min(max_by_size).clamp(1, MAX_WORKERS);
+        if workers > 1 {
             let first = opened.answer.take();
-            match run_multipart(&request, &opened.final_url, first, &part_path, total, num_workers, &control, &on_event)
-            {
-                MultipartOutcome::Done => {
-                    match finalize_part_file(&part_path, &request.dest_path) {
-                        Ok(()) => {
-                            on_event(DownloaderEvent::Finished {
-                                id: request.id,
-                                success: true,
-                                cancelled: false,
-                                final_path: Some(request.dest_path.clone()),
-                                total: Some(total),
-                                error: None,
-                            });
-                        }
-                        Err(e) => {
-                            tracing::warn!("failed to finalize {}: {e}", request.dest_path.display());
-                            let _ = fs::remove_file(&part_path);
-                            on_event(DownloaderEvent::Finished {
-                                id: request.id,
-                                success: false,
-                                cancelled: false,
-                                final_path: None,
-                                total: Some(total),
-                                error: Some(format!("could not save file: {e}")),
-                            });
-                        }
-                    }
-                    return;
-                }
-                MultipartOutcome::Cancelled => {
-                    let _ = fs::remove_file(&part_path);
-                    on_event(DownloaderEvent::Finished {
-                        id: request.id,
-                        success: false,
-                        cancelled: true,
-                        final_path: None,
-                        total: Some(total),
-                        error: None,
-                    });
-                    return;
-                }
-                MultipartOutcome::Failed(err) => {
-                    tracing::warn!("multi-part download {} failed: {err}", request.id);
-                    let _ = fs::remove_file(&part_path);
-                    on_event(DownloaderEvent::Finished {
-                        id: request.id,
-                        success: false,
-                        cancelled: false,
-                        final_path: None,
-                        total: Some(total),
-                        error: Some(err),
-                    });
-                    return;
-                }
+            match run_multipart(request, &opened.final_url, first, &part_path, size, workers, control, on_event) {
+                MultipartOutcome::Done => return Ok(()),
+                MultipartOutcome::Failed(error) => return Err(error),
                 MultipartOutcome::FallbackToSingle => {
-                    tracing::debug!(
-                        "download {}: server rejected parallel ranges, falling back to single-stream",
-                        request.id
-                    );
-                    let _ = fs::remove_file(&part_path);
+                    tracing::debug!("download {}: no parallel ranges, one stream instead", request.id);
+                    control.drop_part();
                     // Re-resolve from the original URL so expiring signed CDN redirects stay fresh.
                     opened.final_url = request.url.clone();
                 }
             }
         }
     }
-
-    // Single-stream path (either small file, non-range server, accelerated=false, or 403/429 fallback).
-    match run_single_stream(&agent, &request, &part_path, opened, &control, &on_event) {
-        SingleOutcome::Done(final_total) => match finalize_part_file(&part_path, &request.dest_path) {
-            Ok(()) => {
-                on_event(DownloaderEvent::Finished {
-                    id: request.id,
-                    success: true,
-                    cancelled: false,
-                    final_path: Some(request.dest_path.clone()),
-                    total: final_total,
-                    error: None,
-                });
-            }
-            Err(e) => {
-                tracing::warn!("failed to finalize {}: {e}", request.dest_path.display());
-                let _ = fs::remove_file(&part_path);
-                on_event(DownloaderEvent::Finished {
-                    id: request.id,
-                    success: false,
-                    cancelled: false,
-                    final_path: None,
-                    total: final_total,
-                    error: Some(format!("could not save file: {e}")),
-                });
-            }
-        },
-        SingleOutcome::Cancelled(total) => {
-            let _ = fs::remove_file(&part_path);
-            on_event(DownloaderEvent::Finished {
-                id: request.id,
-                success: false,
-                cancelled: true,
-                final_path: None,
-                total,
-                error: None,
-            });
-        }
-        SingleOutcome::Failed(err, total) => {
-            tracing::warn!("download {} failed: {err}", request.id);
-            let _ = fs::remove_file(&part_path);
-            on_event(DownloaderEvent::Finished {
-                id: request.id,
-                success: false,
-                cancelled: false,
-                final_path: None,
-                total,
-                error: Some(err),
-            });
-        }
-    }
+    // Either a small file, a server without ranges, no acceleration, or the 403/429 fallback.
+    run_single_stream(&agent, request, &part_path, opened, control, on_event, total)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -839,7 +755,7 @@ fn run_multipart(
     // Pre-allocate exact target size once so every worker can write to its offset
     // through an independent OS file handle with zero lock contention.
     {
-        let file = match create_part(part_path) {
+        let file = match control.create_part(part_path) {
             Ok(f) => f,
             Err(e) => return MultipartOutcome::Failed(format!("create part file: {e}")),
         };
@@ -914,6 +830,10 @@ fn run_multipart(
             break;
         }
         let _ = done_signal.1.wait_timeout(guard, PROGRESS_INTERVAL);
+        if control.is_cancelled() {
+            // Without the workers: one that waits for a silent server ends when its time is up.
+            return MultipartOutcome::Failed("cancelled".to_string());
+        }
         if remaining_workers.load(Ordering::SeqCst) == 0 {
             break;
         }
@@ -932,10 +852,6 @@ fn run_multipart(
     // Join all workers so every OS file handle on `part_path` is closed before rename/delete.
     for h in handles {
         let _ = h.join();
-    }
-
-    if control.is_cancelled() {
-        return MultipartOutcome::Cancelled;
     }
 
     let (fallback, fatal) = match pool.lock() {
@@ -1171,12 +1087,6 @@ fn multipart_worker(
     }
 }
 
-enum SingleOutcome {
-    Done(Option<u64>),
-    Cancelled(Option<u64>),
-    Failed(String, Option<u64>),
-}
-
 fn run_single_stream(
     agent: &ureq::Agent,
     request: &DownloadRequest,
@@ -1184,21 +1094,20 @@ fn run_single_stream(
     opened: Opened,
     control: &DownloadControl,
     on_event: &Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
-) -> SingleOutcome {
-    let file = match create_part(part_path) {
-        Ok(f) => f,
-        Err(e) => return SingleOutcome::Failed(format!("create part file: {e}"), opened.total),
-    };
+    total: &mut Option<u64>,
+) -> Result<(), String> {
+    let cancelled = || Err("cancelled".to_string());
+    let file = control.create_part(part_path).map_err(|e| format!("create part file: {e}"))?;
     let mut buf = vec![0u8; WORKER_BUF_BYTES];
     let mut received = 0u64;
-    let Opened { final_url: mut current_url, mut total, mut supports_range, answer: mut first } = opened;
+    let Opened { final_url: mut current_url, total: _, mut supports_range, answer: mut first } = opened;
     let mut tracker = SpeedTracker::new();
     let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
     let mut attempt = 0usize;
 
     loop {
         if !control.wait_if_paused() {
-            return SingleOutcome::Cancelled(total);
+            return cancelled();
         }
 
         let resuming = received > 0 && supports_range;
@@ -1218,11 +1127,11 @@ fn run_single_stream(
                     let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
                     attempt += 1;
                     if !control.sleep_interruptible(delay) {
-                        return SingleOutcome::Cancelled(total);
+                        return cancelled();
                     }
                     continue;
                 }
-                return SingleOutcome::Failed(format!("network error: {e}"), total);
+                return Err(format!("network error: {e}"));
             }
         };
 
@@ -1232,39 +1141,39 @@ fn run_single_stream(
                 let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
                 attempt += 1;
                 if !control.sleep_interruptible(delay) {
-                    return SingleOutcome::Cancelled(total);
+                    return cancelled();
                 }
                 continue;
             }
-            return SingleOutcome::Failed(format!("HTTP status {status}"), total);
+            return Err(format!("HTTP status {status}"));
         }
         if resuming && status == 200 {
             // Server ignored Range on resume: restart cleanly from byte 0.
             supports_range = false;
             received = 0;
             if let Err(e) = file.set_len(0) {
-                return SingleOutcome::Failed(format!("truncate part file: {e}"), total);
+                return Err(format!("truncate part file: {e}"));
             }
             if let Some(cl) = parse_content_length(&res) {
-                total = Some(cl);
+                *total = Some(cl);
             }
         } else if resuming && status == 206 {
-            if !continues_at(&res, received, total) {
+            if !continues_at(&res, received, *total) {
                 // Not the part we are missing: start over, without asking for parts.
                 supports_range = false;
                 received = 0;
                 if let Err(e) = file.set_len(0) {
-                    return SingleOutcome::Failed(format!("truncate part file: {e}"), total);
+                    return Err(format!("truncate part file: {e}"));
                 }
                 continue;
             }
-            total = content_range_total(&res).or(total);
+            *total = content_range_total(&res).or(*total);
         } else if (200..=299).contains(&status) {
             // A `206` can carry less than the whole file.
             if status != 206
                 && let Some(cl) = parse_content_length(&res)
             {
-                total = Some(cl);
+                *total = Some(cl);
             }
             if res
                 .headers()
@@ -1275,7 +1184,7 @@ fn run_single_stream(
                 supports_range = true;
             }
         } else {
-            return SingleOutcome::Failed(format!("HTTP status {status}"), total);
+            return Err(format!("HTTP status {status}"));
         }
 
         let mut reader = res.body_mut().as_reader();
@@ -1284,14 +1193,14 @@ fn run_single_stream(
 
         loop {
             if control.is_cancelled() {
-                return SingleOutcome::Cancelled(total);
+                return cancelled();
             }
             if control.is_paused() {
-                let (_, _) = tracker.sample(received, total, true);
+                let (_, _) = tracker.sample(received, *total, true);
                 on_event(DownloaderEvent::Progress {
                     id: request.id,
                     received,
-                    total,
+                    total: *total,
                     speed_bps: 0,
                     eta_secs: None,
                     segments: 1,
@@ -1302,7 +1211,7 @@ fn run_single_stream(
                     break;
                 }
                 if !control.wait_if_paused() {
-                    return SingleOutcome::Cancelled(total);
+                    return cancelled();
                 }
             }
 
@@ -1310,17 +1219,17 @@ fn run_single_stream(
                 Ok(0) => break,
                 Ok(n) => {
                     if let Err(e) = write_all_at(&file, received, &buf[..n]) {
-                        return SingleOutcome::Failed(format!("disk write failed: {e}"), total);
+                        return Err(format!("disk write failed: {e}"));
                     }
                     received += n as u64;
                     attempt = 0;
                     if last_emit.elapsed() >= PROGRESS_INTERVAL {
                         last_emit = Instant::now();
-                        let (speed_bps, eta_secs) = tracker.sample(received, total, false);
+                        let (speed_bps, eta_secs) = tracker.sample(received, *total, false);
                         on_event(DownloaderEvent::Progress {
                             id: request.id,
                             received,
-                            total,
+                            total: *total,
                             speed_bps,
                             eta_secs,
                             segments: 1,
@@ -1343,39 +1252,39 @@ fn run_single_stream(
                 let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
                 attempt += 1;
                 if !control.sleep_interruptible(delay) {
-                    return SingleOutcome::Cancelled(total);
+                    return cancelled();
                 }
                 continue;
             }
-            return SingleOutcome::Failed(format!("stream error: {err}"), total);
+            return Err(format!("stream error: {err}"));
         }
-        if let Some(expected) = total
+        if let Some(expected) = *total
             && received < expected
         {
             if supports_range && attempt < SINGLE_RETRY_BACKOFF_MS.len() {
                 let delay = Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[attempt]);
                 attempt += 1;
                 if !control.sleep_interruptible(delay) {
-                    return SingleOutcome::Cancelled(total);
+                    return cancelled();
                 }
                 continue;
             }
-            return SingleOutcome::Failed(format!("short read: {received}/{expected}"), total);
+            return Err(format!("short read: {received}/{expected}"));
         }
 
         let _ = file.sync_data();
         drop(file);
-        let final_total = Some(total.unwrap_or(received));
-        let (speed_bps, _) = tracker.sample(received, final_total, false);
+        *total = Some(total.unwrap_or(received));
+        let (speed_bps, _) = tracker.sample(received, *total, false);
         on_event(DownloaderEvent::Progress {
             id: request.id,
             received,
-            total: final_total,
+            total: *total,
             speed_bps,
             eta_secs: Some(0),
             segments: 1,
         });
-        return SingleOutcome::Done(final_total);
+        return Ok(());
     }
 }
 
@@ -1802,6 +1711,66 @@ mod tests {
         assert!(was_cancelled.load(Ordering::SeqCst));
         assert!(!dest.exists(), "cancelled download must not leave final file");
         assert!(!part.exists(), "cancelled download must delete .gwpart");
+    }
+
+    /// A server that stops in the middle: nothing arrives that would wake the workers up.
+    #[test]
+    fn cancel_does_not_wait_for_a_silent_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut stream in listener.incoming().flatten() {
+                let mut ask = [0; 1024];
+                let n = stream.read(&mut ask).unwrap_or(0);
+                let ask = String::from_utf8_lossy(&ask[..n]).to_ascii_lowercase();
+                let parts = ask.contains("/parts");
+                let from: u64 = ask.split_once("range: bytes=").map_or(0, |(_, r)| r.split_once('-').unwrap().0.parse().unwrap());
+                let head = if parts {
+                    format!("206 Partial Content\r\nContent-Range: bytes {from}-999999/1000000\r\nContent-Length: {}", 1_000_000 - from)
+                } else {
+                    "200 OK\r\nContent-Length: 1000000".to_string()
+                };
+                let _ = write!(stream, "HTTP/1.1 {head}\r\n\r\nbegin");
+                open.push(stream); // and not a byte more
+            }
+        });
+        for kind in ["parts", "stream"] {
+            let dir = tempfile::tempdir().unwrap();
+            let dest = dir.path().join("file.bin");
+            let url = format!("http://{addr}/{kind}");
+            let mut req = DownloadRequest::new(21, url, dest.clone(), true, DownloadAccelConnections::Four);
+            req.min_multipart_bytes = 1;
+            let (tell, told) = std::sync::mpsc::channel();
+            let control = spawn(req, move |ev| drop(tell.send(ev)));
+            let started = Instant::now();
+            while !part_path_for(&dest).exists() && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(part_path_for(&dest).exists(), "{kind}: it started");
+            control.cancel();
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "{kind}: the partial file goes with the cancel");
+            if kind == "parts" {
+                let end = told.iter().find_map(|ev| match ev {
+                    DownloaderEvent::Finished { success, cancelled, .. } => Some((success, cancelled)),
+                    DownloaderEvent::Progress { .. } => None,
+                });
+                assert_eq!(end, Some((false, true)));
+                assert!(started.elapsed() < Duration::from_secs(20), "it does not wait for its workers");
+            }
+            // The same place is free for another try.
+            assert!(DownloadControl::new().create_part(&part_path_for(&dest)).is_ok());
+        }
+    }
+
+    #[test]
+    fn nothing_is_created_after_a_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = DownloadControl::new();
+        control.cancel();
+        assert!(control.create_part(&dir.path().join("a.gwpart")).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

@@ -1434,9 +1434,13 @@ impl Store {
         Ok(())
     }
 
-    /// Downloads that were running when the browser last closed can never
-    /// finish; show them as interrupted.
+    /// Downloads that were running when the browser was killed can never
+    /// finish: show them as interrupted, and take away what they left on disk.
     pub fn fail_unfinished_downloads(&self, at: i64) -> rusqlite::Result<()> {
+        let mut unfinished = self.conn.prepare("SELECT path FROM downloads WHERE state = 'inProgress'")?;
+        for path in unfinished.query_map([], |r| r.get::<_, String>(0))?.flatten() {
+            let _ = std::fs::remove_file(crate::downloader::part_path_for(Path::new(&path)));
+        }
         self.conn.execute(
             "UPDATE downloads SET state = 'failed', finished_at = ?1 WHERE state = 'inProgress'",
             params![at],
@@ -2659,9 +2663,17 @@ mod tests {
         assert_eq!(d.state, DownloadState::Completed);
         assert_eq!(d.path, "/tmp/f (1).zip");
         assert_eq!(d.received, 2048);
-        let id2 = s.add_download("https://a.com/g.zip", "/tmp/g.zip", "g.zip", 30).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (file, part) = (dir.path().join("g.zip"), dir.path().join("g.zip.gwpart"));
+        let mine = dir.path().join("other.zip.gwpart");
+        for path in [&file, &part, &mine] {
+            std::fs::write(path, "x").unwrap();
+        }
+        let id2 = s.add_download("https://a.com/g.zip", file.to_str().unwrap(), "g.zip", 30).unwrap();
         s.fail_unfinished_downloads(40).unwrap();
         assert_eq!(s.downloads(10).unwrap()[0].state, DownloadState::Failed);
+        assert!(!part.exists(), "what a killed browser left");
+        assert!(file.exists() && mine.exists(), "and nothing else");
         s.remove_download(id2).unwrap();
         assert_eq!(s.downloads(10).unwrap().len(), 1);
     }

@@ -849,6 +849,8 @@ impl Browser {
         if let Some(ctrl) = self.active_downloads.remove(&n) {
             ctrl.cancel();
             maybe_shrink_map(&mut self.active_downloads);
+        } else {
+            self.views.engine().cancel_download(n);
         }
         {
             let mut model = self.downloads.borrow_mut();
