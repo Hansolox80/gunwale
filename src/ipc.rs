@@ -95,7 +95,7 @@ impl Capability {
     }
 }
 
-/// Keyboard shortcuts. Names match `ui/shared/common.js` and the init script.
+/// What a keyboard shortcut does. The keys are in [`crate::keys`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Shortcut {
@@ -141,11 +141,30 @@ pub enum Shortcut {
     ToggleBookmarksBar,
     TabSearch,
     ToggleSplit,
+    Home,
+    DuplicateTab,
+    PinTab,
+    MuteTab,
+    SleepTab,
+    CapturePage,
+    OpenStats,
+    OpenPasswords,
+    SearchSettings,
+    CloseWindow,
     /// Escape: closes the find bar / popovers.
     Escape,
 }
 
 impl Shortcut {
+    /// As in messages and in the settings file: `new-tab`.
+    pub fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+
     /// 1-based tab index for `Ctrl+1..8`.
     pub fn tab_number(self) -> Option<usize> {
         Some(match self {
@@ -597,6 +616,10 @@ pub enum IpcMessage {
         #[serde(default)]
         token: Option<String>,
     },
+    /// Settings waits for the new keys of a command (`on`), or not any more.
+    RecordShortcut {
+        on: bool,
+    },
     /// The page of a tab that was hidden has drawn a frame (any tab, with its token).
     PageDrawn {
         token: String,
@@ -955,6 +978,7 @@ impl IpcMessage {
             | Self::ClearNewTabWallpaper
             | Self::UseOpenPagesForStartup
             | Self::SetAutostart { .. }
+            | Self::RecordShortcut { .. }
             | Self::UpdateAdblockLists
             | Self::InstallUpdate
             | Self::RestartForUpdate
@@ -1164,6 +1188,10 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
+    // The program sees the keys before a page does (`crate::keys`). Only Escape comes from there.
+    if let M::Shortcut { action, .. } = msg {
+        return *action == Shortcut::Escape || matches!(cap, Capability::Chrome | Capability::Overlay);
+    }
     match cap {
         Capability::Chrome => matches!(
             msg,
@@ -1234,7 +1262,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SetSplitRatio { .. }
                 | M::TabHover { .. }
                 | M::TabHoverEnd
-                | M::Shortcut { .. }
         ),
         Capability::Overlay => matches!(
             msg,
@@ -1268,7 +1295,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ContextMenuAction { .. }
                 | M::PasswordPromptAction { .. }
                 | M::CloseWindowNow { .. }
-                | M::Shortcut { .. }
         ),
         Capability::Settings => matches!(
             msg,
@@ -1309,6 +1335,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SetAutostart { .. }
                 | M::UseOpenPagesForStartup
                 | M::GetPowerStatus
+                | M::RecordShortcut { .. }
                 | M::OpenPage { .. }
                 | M::ClearDownloads
                 | M::VaultList
@@ -1326,10 +1353,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::VaultWipeAll { .. }
                 | M::CopySecret { .. }
                 | M::UninstallApp { .. }
-                | M::Shortcut { .. }
         ),
         Capability::History => {
-            matches!(msg, M::GetState | M::GetHistory { .. } | M::DeleteHistory { .. } | M::Shortcut { .. })
+            matches!(msg, M::GetState | M::GetHistory { .. } | M::DeleteHistory { .. })
         }
         Capability::Bookmarks => matches!(
             msg,
@@ -1343,7 +1369,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::RenameBookmark { .. }
                 | M::RemoveBookmark { .. }
                 | M::OpenPage { .. }
-                | M::Shortcut { .. }
         ),
         Capability::Downloads => matches!(
             msg,
@@ -1360,7 +1385,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenDownloadsFolder
                 | M::PauseAllDownloads
                 | M::ClearDownloads
-                | M::Shortcut { .. }
         ),
         Capability::About => matches!(
             msg,
@@ -1369,10 +1393,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::CheckForUpdates
                 | M::ShowUpdate
                 | M::OpenPage { .. }
-                | M::Shortcut { .. }
         ),
         Capability::HttpsWarning => {
-            matches!(msg, M::GetState | M::HttpsWarningAction { .. } | M::Shortcut { .. })
+            matches!(msg, M::GetState | M::HttpsWarningAction { .. })
         }
         Capability::Welcome => matches!(
             msg,
@@ -1387,7 +1410,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenDefaultApps
                 | M::OpenPage { .. }
                 | M::GetPowerStatus
-                | M::Shortcut { .. }
         ),
         Capability::Passwords => matches!(
             msg,
@@ -1400,18 +1422,17 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::VaultImportPasswordsCsv { .. }
                 | M::CopySecret { .. }
                 | M::OpenPage { .. }
-                | M::Shortcut { .. }
         ),
         Capability::ErrorPage => {
-            matches!(msg, M::Ready | M::GetState | M::ErrorPageAction { .. } | M::Shortcut { .. })
+            matches!(msg, M::Ready | M::GetState | M::ErrorPageAction { .. })
         }
         Capability::Stats => {
             matches!(
                 msg,
-                M::Ready | M::GetState | M::GetStats { .. } | M::ResetStats { .. } | M::OpenPage { .. } | M::Shortcut { .. }
+                M::Ready | M::GetState | M::GetStats { .. } | M::ResetStats { .. } | M::OpenPage { .. }
             )
         }
-        Capability::Web => matches!(msg, M::Shortcut { .. } | M::LoginEvent { .. }),
+        Capability::Web => matches!(msg, M::LoginEvent { .. }),
     }
 }
 
@@ -1657,6 +1678,7 @@ mod tests {
             r#"{"cmd":"toggleSidebar"}"#,
             r#"{"cmd":"openSidebar","on":true}"#,
             r#"{"cmd":"capturePage"}"#,
+            r#"{"cmd":"recordShortcut","on":true}"#,
             r#"{"cmd":"getNewTabSummary"}"#,
             r#"{"cmd":"setSearchEngine","engine":"brave"}"#,
             r#"{"cmd":"setSidebarWidth","width":240}"#,
@@ -1698,16 +1720,21 @@ mod tests {
     }
 
     #[test]
-    fn website_shortcuts_need_the_right_token() {
-        let ok = r#"{"cmd":"shortcut","action":"new-tab","token":"secret"}"#;
+    fn a_page_can_only_say_that_escape_was_pressed() {
+        let ok = r#"{"cmd":"shortcut","action":"escape","token":"secret"}"#;
         assert!(matches!(
             authorize(Capability::Web, ok, Some("secret")),
-            Ok(IpcMessage::Shortcut { action: Shortcut::NewTab, .. })
+            Ok(IpcMessage::Shortcut { action: Shortcut::Escape, .. })
         ));
         assert_eq!(authorize(Capability::Web, ok, Some("other")), Err(Denied::BadToken));
         assert_eq!(authorize(Capability::Web, ok, None), Err(Denied::BadToken));
-        let missing = r#"{"cmd":"shortcut","action":"new-tab"}"#;
+        let missing = r#"{"cmd":"shortcut","action":"escape"}"#;
         assert_eq!(authorize(Capability::Web, missing, Some("secret")), Err(Denied::BadToken));
+        let new_tab = r#"{"cmd":"shortcut","action":"new-tab","token":"secret"}"#;
+        for cap in [Capability::Web, Capability::Settings, Capability::ErrorPage] {
+            assert_eq!(authorize(cap, new_tab, Some("secret")), Err(Denied::NotAllowed));
+        }
+        assert!(authorize(Capability::Chrome, new_tab, None).is_ok());
     }
 
     #[test]

@@ -44,7 +44,7 @@
     "maximize": "Agrandir",
     "restore": "Restaurer",
     "closeWindow": "Fermer la fenêtre",
-    "toggleSidebar": "Afficher ou masquer la barre latérale (Ctrl+B)",
+    "toggleSidebar": "Afficher ou masquer la barre latérale",
     "tabSearch": "Rechercher un onglet",
     "energySaver": "L’économie d’énergie est activée",
     "splitView": "Écran partagé",
@@ -885,7 +885,8 @@
       "quickLinks": "speed dial sites favoris grille colonnes",
       "notes": "widget bloc-notes brouillon",
       "engines": "google bing ecosia qwant recherche par défaut omnibox",
-      "ownEngines": "mot-clé raccourci youtube github wikipedia personnalisé %s"
+      "ownEngines": "mot-clé raccourci youtube github wikipedia personnalisé %s",
+      "shortcuts": "clavier touches raccourci clavier hotkeys combinaison personnaliser"
     },
     "tabs": {
       "sleeping": "Onglets en veille",
@@ -914,6 +915,41 @@
       "keywordTaken": "{name} utilise déjà ce mot-clé.",
       "keywordSpaces": "Un mot-clé s’écrit en un seul mot, sans espace.",
       "empty": "Aucun pour l’instant."
+    },
+    "shortcuts": {
+      "tabs": "Raccourcis des onglets",
+      "window": "Raccourcis de la fenêtre",
+      "page": "Raccourcis de la page",
+      "open": "Raccourcis pour ouvrir",
+      "hint": "Cliquez sur un raccourci, puis appuyez sur les nouvelles touches. Elles fonctionnent sur toutes les pages, même en cours de chargement ou bloquées.",
+      "tabNumbers": "Aller à l’onglet 1 à 8",
+      "lastTab": "Aller au dernier onglet",
+      "nextTab": "Onglet suivant",
+      "previousTab": "Onglet précédent",
+      "pinTab": "Épingler ou désépingler l’onglet",
+      "muteTab": "Couper ou rétablir le son de l’onglet",
+      "fullscreen": "Plein écran",
+      "sidebar": "Afficher ou masquer la barre latérale",
+      "bookmarksBar": "Afficher ou masquer la barre de favoris",
+      "addressBar": "Aller à la barre d’adresse",
+      "zoomIn": "Zoom avant",
+      "zoomOut": "Zoom arrière",
+      "zoomReset": "Taille réelle",
+      "find": "Rechercher dans la page",
+      "searchSettings": "Rechercher dans les paramètres",
+      "set": "Définir",
+      "press": "Appuyez sur les touches…",
+      "cancelHint": "Échap annule.",
+      "also": "Aussi {keys}",
+      "restore": "Revenir à {keys}",
+      "remove": "Supprimer le raccourci",
+      "writes": "Ajoutez {ctrl}, ou choisissez une touche de fonction comme F7.",
+      "refused": "Ces touches servent à modifier du texte ou appartiennent au système. Choisissez-en d’autres.",
+      "takenTitle": "{keys} est déjà utilisé",
+      "takenText": "C’est le raccourci de « {command} ». L’utiliser plutôt pour « {other} » ?",
+      "take": "L’utiliser ici",
+      "restoreAll": "Rétablir les raccourcis par défaut",
+      "restoreAllText": "Les raccourcis que vous avez modifiés redeviennent ceux d’origine."
     }
   },
   "about": {
@@ -1431,5 +1467,14 @@
     "notifications": "{site} souhaite afficher des notifications",
     "allow": "Autoriser",
     "block": "Bloquer"
+  },
+  "keys": {
+    "shift": "Maj",
+    "pageUp": "Page préc.",
+    "pageDown": "Page suiv.",
+    "home": "Début",
+    "end": "Fin",
+    "insert": "Inser",
+    "delete": "Suppr"
   }
 }

@@ -105,6 +105,10 @@ tempfile = "3"
 # Runs the scripts of the top bar in tests (already in the tree through `webkit2gtk`).
 javascriptcore = { package = "javascriptcore-rs", version = "2.1" }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Presses keys in `tests/engine.rs`.
+objc2-app-kit = { version = "0.3", features = ["NSGraphicsContext"] }
+
 [[test]]
 # Opens a window, and needs the main thread.
 name = "engine"

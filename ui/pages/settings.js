@@ -28,6 +28,7 @@
     restartRequired: [],
     systemDark: true,
     defaultDownloadFolder: "",
+    shortcuts: {},
   };
   var update = { stage: "idle" }; // the last "updateStatus" from Rust
 
@@ -68,6 +69,7 @@
     hide: ["M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z", "M3 13 13 3"],
     copy: ["M6.5 5.5h6v8h-6Z", "M9.5 5.5v-3h-6v8h3"],
     edit: ["m10.6 3.2 2.2 2.2-7 7H3.6v-2.2Z"],
+    restore: ["M3.5 6.2A5 5 0 1 1 3 8.6M3.2 3v3.4h3.4"],
     remove: ["M3 4.5h10M6 4.5V3.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3"],
     search: ["M7 2.75a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5Z", "m10.2 10.2 3.3 3.3"],
   };
@@ -1389,8 +1391,159 @@
       });
     });
 
-    return { render: render };
+    var shortcuts = shortcutList();
+    return {
+      render: function () {
+        render();
+        shortcuts.render();
+      },
+      hide: shortcuts.stop,
+    };
   };
+
+  // The keys of each command. Rust sees them before this page does: while a button waits, it says
+  // which ones were pressed.
+  function shortcutList() {
+    var rows = {};
+    var waiting = null; // the command that gets the next keys
+
+    function nameOf(id) {
+      return rows[/^tab-\d$/.test(id) ? "tab-1" : id].name.textContent;
+    }
+
+    // Under the name of the command.
+    function say(row, text, isProblem) {
+      row.hint.hidden = !text;
+      row.hint.classList.toggle("error", !!isProblem);
+      setText(row.hint, text);
+    }
+
+    function wait(id) {
+      stop();
+      waiting = id;
+      MB.send({ cmd: "recordShortcut", on: true });
+      var row = rows[id];
+      setText(row.button, MB.t("settings.shortcuts.press"));
+      row.button.classList.add("waiting");
+      say(row, MB.t("settings.shortcuts.cancelHint"));
+    }
+
+    function stop() {
+      if (!waiting) return;
+      var id = waiting;
+      waiting = null;
+      MB.send({ cmd: "recordShortcut", on: false });
+      renderRow(id);
+    }
+
+    function change(id, keys) {
+      var changes = config.shortcuts;
+      Object.keys(changes).forEach(function (other) {
+        if (keys && changes[other] === keys) delete changes[other];
+      });
+      if (keys === state.shortcuts[id].usual) delete changes[id];
+      else changes[id] = keys;
+      save();
+    }
+
+    function give(id, keys, label) {
+      var holder = Object.keys(state.shortcuts).filter(function (other) {
+        return other !== id && state.shortcuts[other].keys.indexOf(keys) !== -1;
+      })[0];
+      if (!holder) return change(id, keys);
+      confirmAction({
+        safe: true,
+        title: MB.t("settings.shortcuts.takenTitle", { keys: label }),
+        desc: MB.t("settings.shortcuts.takenText", { command: nameOf(holder), other: nameOf(id) }),
+        confirmLabel: MB.t("settings.shortcuts.take"),
+        onConfirm: function () { change(id, keys); },
+      });
+    }
+
+    handlers.shortcutRecorded = function (msg) {
+      if (!waiting) return MB.send({ cmd: "recordShortcut", on: false });
+      if (msg.problem) return say(rows[waiting], MB.t("settings.shortcuts.refused"), true);
+      var id = waiting;
+      stop();
+      if (msg.keys !== state.shortcuts[id].keys[0]) give(id, msg.keys, msg.label);
+    };
+
+    // What Rust leaves to the page: Escape, and keys that no command can have.
+    function onKey(e) {
+      if (waiting !== this.closest("[data-command]").dataset.command) return;
+      var held = e.ctrlKey || e.metaKey || e.altKey;
+      if (e.key === "Tab" && !held) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") stop();
+      else if (!/^(Control|Shift|Alt|AltGraph|Meta)$/.test(e.key)) {
+        say(rows[waiting], MB.t(held ? "settings.shortcuts.refused" : "settings.shortcuts.writes"), true);
+      }
+    }
+
+    document.querySelectorAll("#shortcut-list [data-command]").forEach(function (node) {
+      var id = node.dataset.command;
+      var text = node.querySelector(".text");
+      var row = rows[id] = { name: text.querySelector(".label"), hint: el("div", "hint") };
+      text.appendChild(row.hint);
+      if (id === "tab-1") {
+        row.fixed = node.appendChild(el("div", "keys fixed"));
+        return;
+      }
+      var tools = node.appendChild(el("div", "row-tools"));
+      row.restore = iconButton("restore", "settings.shortcuts.restore", function () {
+        give(id, state.shortcuts[id].usual, state.shortcuts[id].usualLabel);
+      });
+      row.remove = iconButton("remove", "settings.shortcuts.remove", function () { change(id, ""); });
+      row.button = button("btn keys", "", function () { if (waiting !== id) wait(id); });
+      row.button.setAttribute("aria-labelledby", row.name.id + " keys-" + id);
+      row.button.id = "keys-" + id;
+      row.button.addEventListener("keydown", onKey);
+      row.button.addEventListener("blur", stop);
+      [row.restore, row.remove, row.button].forEach(function (b) { tools.appendChild(b); });
+    });
+
+    function renderRow(id) {
+      var row = rows[id];
+      var now = state.shortcuts[id];
+      if (row.fixed) {
+        var labels = [];
+        for (var n = 1; n <= 8; n++) labels.push(state.shortcuts["tab-" + n].labels[0]);
+        var all = labels.every(Boolean);
+        return setText(row.fixed, all ? labels[0] + " … " + labels[7] : labels.filter(Boolean).join(", "));
+      }
+      if (waiting === id) return;
+      setText(row.button, now.labels[0] || MB.t("settings.shortcuts.set"));
+      row.button.classList.remove("waiting");
+      row.button.classList.toggle("ghost", !now.labels.length);
+      say(row, now.labels.length > 1 ? MB.t("settings.shortcuts.also", { keys: now.labels[1] }) : "");
+      row.remove.hidden = !now.keys.length;
+      row.restore.hidden = !now.usual || now.keys[0] === now.usual;
+      row.restore.title = MB.t("settings.shortcuts.restore", { keys: now.usualLabel });
+      row.restore.setAttribute("aria-label", row.restore.title);
+    }
+
+    onClick("shortcuts-restore", function () {
+      confirmAction({
+        safe: true,
+        title: MB.t("settings.shortcuts.restoreAll"),
+        desc: MB.t("settings.shortcuts.restoreAllText"),
+        confirmLabel: MB.t("settings.shortcuts.restoreAll"),
+        onConfirm: function () {
+          config.shortcuts = {};
+          save();
+        },
+      });
+    });
+
+    return {
+      stop: stop,
+      render: function () {
+        Object.keys(rows).forEach(renderRow);
+        $("shortcuts-restore").disabled = !Object.keys(config.shortcuts).length;
+      },
+    };
+  }
 
   // ------------------------------------------------------------------
   // 6. On startup
@@ -2925,6 +3078,7 @@
 
   function showSection() {
     var id = location.hash.slice(1);
+    if (id === "search") setTimeout(focusSearch); // opened by a shortcut
     if (id === "scripts") id = "userscripts";
     if (!Object.prototype.hasOwnProperty.call(SECTIONS, id)) id = "appearance";
     if (id === activeSection) return;

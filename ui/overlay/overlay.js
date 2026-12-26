@@ -1401,19 +1401,10 @@
       e.preventDefault();
       return;
     }
-    var action = mbResolveShortcut(e, MB.isMac);
-    if (!action) return;
+    if (e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    var finding = current && refs && current.panel === "find";
-    if (action === "escape") {
-      if (finding) MB.send({ cmd: "findClose" });
-      else close();
-    } else if (action === "find" && finding) {
-      focusInput();
-    } else {
-      e.stopPropagation();
-      MB.send({ cmd: "shortcut", action: action });
-    }
+    if (current && refs && current.panel === "find") MB.send({ cmd: "findClose" });
+    else close();
   }, true);
 
   document.addEventListener("contextmenu", function (e) {

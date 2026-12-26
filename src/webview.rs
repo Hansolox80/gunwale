@@ -51,7 +51,6 @@ use crate::protocol::{self, InternalPage};
 use crate::storage::{Job, StorageHandle};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
 
-const SHORTCUTS_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/min/ui/shared/shortcuts.js"));
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/gunwale-48.png");
 
 /// How long to wait for the engine of a copy that just closed, and between two tries.
@@ -305,7 +304,7 @@ const DRAWN_SCRIPT: &str = r#"
 /// clicked (`platform::TELLS_LINK_CLICKS`). A click with the keyboard comes here too.
 const LINK_CLICK_SCRIPT: &str = r#"
   function clicked(e) {
-    if (!e.isTrusted || !(e.button === 1 || (e.button === 0 && (isMac ? e.metaKey : e.ctrlKey)))) return;
+    if (!e.isTrusted || !(e.button === 1 || (e.button === 0 && e.ctrlKey))) return;
     send('{"cmd":"linkClicked","token":"' + TOKEN + '","shift":' + !!e.shiftKey + '}');
   }
   window.addEventListener("click", clicked, true);
@@ -349,12 +348,11 @@ fn new_tab_handler(
     }
 }
 
-/// Initialization script for website tabs: installs the shortcut listener
-/// with the tab's token sealed in a closure. It captures the native message
-/// function at document start, so later page scripts cannot intercept the
-/// token, and it ignores synthetic (untrusted) key events. Escape is reported
-/// without being swallowed (pages use it too). Popup windows (which have an
-/// opener) get no shortcuts. `used_until`: see [`used_script`]; nothing is added once it is over.
+/// Initialization script for the pages of tabs, with the tab's token sealed in a closure. It captures
+/// the native message function at document start, so later page scripts cannot intercept the
+/// token, and it ignores synthetic (untrusted) key events. It tells when Escape is pressed, which
+/// pages use too; the other shortcuts never reach a page (`crate::keys`). Popup windows (which have an
+/// opener) get nothing. `used_until`: see [`used_script`]; nothing is added once it is over.
 /// The first key that writes in a field is told too, once for each page and without the key: the Memory
 /// Saver has to know that there may be something to lose.
 /// Where the engine doesn't say how a link was clicked, the page does ([`LINK_CLICK_SCRIPT`]).
@@ -374,8 +372,7 @@ fn shortcut_script(token: &str, used_until: u64) -> String {
     }}
   }} catch (_) {{}}
   if (!send) return;
-  var isMac = /Mac/.test(navigator.platform || ""), typed = false;
-{SHORTCUTS_JS}
+  var typed = false;
   function writes(e) {{
     var t = e.composedPath()[0], key = e.key || "";
     if (key.length === 1 ? (e.ctrlKey || e.metaKey) && !e.altKey && !/v/i.test(key) : key !== "Process") return false;
@@ -383,19 +380,12 @@ fn shortcut_script(token: &str, used_until: u64) -> String {
   }}
   window.addEventListener("keydown", function (e) {{
     if (!e.isTrusted) return;
-    var action = mbResolveShortcut(e, isMac);
-    if (!action) {{
-      if (!typed && writes(e)) {{
-        typed = true;
-        send('{{"cmd":"pageTyped","token":"' + TOKEN + '"}}');
-      }}
-      return;
+    if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) {{
+      send('{{"cmd":"shortcut","action":"escape","token":"' + TOKEN + '"}}');
+    }} else if (!typed && writes(e)) {{
+      typed = true;
+      send('{{"cmd":"pageTyped","token":"' + TOKEN + '"}}');
     }}
-    if (action !== "escape") {{
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }}
-    send('{{"cmd":"shortcut","action":"' + action + '","token":"' + TOKEN + '"}}');
   }}, true);{clicks}{drawn}{used}
 }})();"#,
         clicks = if platform::TELLS_LINK_CLICKS { "" } else { LINK_CLICK_SCRIPT },
@@ -514,6 +504,7 @@ impl Views {
                 let _ = sig_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
             }));
         }
+        engine.watch_keys(&chrome);
 
         let views = Self {
             tabs: HashMap::new(),
@@ -828,6 +819,7 @@ impl Views {
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = ViewLoads(hooks.loads.clone());
         let address = platform::watch_address(&view, Rc::clone(&hooks.signal));
+        self.engine.watch_keys(&view);
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
@@ -1267,6 +1259,7 @@ impl Views {
         let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
+        self.engine.watch_keys(&view);
         self.overlay = Some(Overlay { view, bounds: Cell::default(), visible: false, hidden_since: Instant::now(), used: open, covered: false });
         Ok(true)
     }
@@ -1569,10 +1562,9 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_script_embeds_token_and_table() {
+    fn shortcut_script_embeds_the_token() {
         let s = shortcut_script("abc123", 0);
         assert!(s.contains("\"abc123\""));
-        assert!(s.contains("function mbResolveShortcut"));
         assert!(s.contains("isTrusted"));
         assert!(s.contains("window.opener"), "popups get no shortcuts");
         // Nothing listens for clicks once no update may restart the browser by itself.

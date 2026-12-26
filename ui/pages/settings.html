@@ -496,6 +496,69 @@
         <div class="group" id="engines-ready" data-title="settings.engines.ready" data-note="settings.engines.readyHint" data-search="settings.words.ownEngines">
           <div class="btn-row" id="engine-ready-list"></div>
         </div>
+
+        <div id="shortcut-list" data-private="no">
+          <div class="group" data-title="settings.shortcuts.tabs" data-note="settings.shortcuts.hint" data-search="settings.words.shortcuts">
+            <div class="card">
+              <div class="setting" data-command="new-tab" data-label="chrome.newTab"></div>
+              <div class="setting" data-command="close-tab" data-label="contextMenu.closeTab"></div>
+              <div class="setting" data-command="reopen-closed-tab" data-label="contextMenu.reopenClosedTab"></div>
+              <div class="setting" data-command="duplicate-tab" data-label="contextMenu.duplicateTab"></div>
+              <div class="setting" data-command="pin-tab" data-label="settings.shortcuts.pinTab"></div>
+              <div class="setting" data-command="mute-tab" data-label="settings.shortcuts.muteTab"></div>
+              <div class="setting" data-command="sleep-tab" data-label="contextMenu.sleepTab"></div>
+              <div class="setting" data-command="next-tab" data-label="settings.shortcuts.nextTab"></div>
+              <div class="setting" data-command="previous-tab" data-label="settings.shortcuts.previousTab"></div>
+              <div class="setting" data-command="tab-1" data-label="settings.shortcuts.tabNumbers"></div>
+              <div class="setting" data-command="last-tab" data-label="settings.shortcuts.lastTab"></div>
+              <div class="setting" data-command="tab-search" data-label="chrome.tabSearch"></div>
+            </div>
+          </div>
+
+          <div class="group" data-title="settings.shortcuts.window" data-search="settings.words.shortcuts">
+            <div class="card">
+              <div class="setting" data-command="new-private-window" data-label="chrome.newPrivateWindow"></div>
+              <div class="setting" data-command="close-window" data-label="chrome.closeWindow"></div>
+              <div class="setting" data-command="toggle-fullscreen" data-label="settings.shortcuts.fullscreen"></div>
+              <div class="setting" data-command="toggle-split" data-label="chrome.splitView"></div>
+              <div class="setting" data-command="toggle-sidebar" data-label="settings.shortcuts.sidebar"></div>
+              <div class="setting" data-command="toggle-bookmarks-bar" data-label="settings.shortcuts.bookmarksBar"></div>
+            </div>
+          </div>
+
+          <div class="group" data-title="settings.shortcuts.page" data-search="settings.words.shortcuts">
+            <div class="card">
+              <div class="setting" data-command="back" data-label="chrome.back"></div>
+              <div class="setting" data-command="forward" data-label="chrome.forward"></div>
+              <div class="setting" data-command="reload" data-label="chrome.reload"></div>
+              <div class="setting" data-command="home" data-label="chrome.home"></div>
+              <div class="setting" data-command="focus-address-bar" data-label="settings.shortcuts.addressBar"></div>
+              <div class="setting" data-command="find" data-label="settings.shortcuts.find"></div>
+              <div class="setting" data-command="bookmark-page" data-label="chrome.bookmarkPage"></div>
+              <div class="setting" data-command="print" data-label="contextMenu.print"></div>
+              <div class="setting" data-command="capture-page" data-label="chrome.capture"></div>
+              <div class="setting" data-command="zoom-in" data-label="settings.shortcuts.zoomIn"></div>
+              <div class="setting" data-command="zoom-out" data-label="settings.shortcuts.zoomOut"></div>
+              <div class="setting" data-command="zoom-reset" data-label="settings.shortcuts.zoomReset"></div>
+            </div>
+          </div>
+
+          <div class="group" data-title="settings.shortcuts.open" data-search="settings.words.shortcuts">
+            <div class="card">
+              <div class="setting" data-command="open-bookmarks" data-label="chrome.bookmarks"></div>
+              <div class="setting" data-command="open-history" data-label="history.title"></div>
+              <div class="setting" data-command="open-downloads" data-label="chrome.downloads"></div>
+              <div class="setting" data-command="open-stats" data-label="chrome.menuStats"></div>
+              <div class="setting" data-command="open-passwords" data-label="passwords.title"></div>
+              <div class="setting" data-command="open-settings" data-label="chrome.settings"></div>
+              <div class="setting" data-command="search-settings" data-label="settings.shortcuts.searchSettings"></div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn" id="shortcuts-restore" type="button" data-i18n="settings.shortcuts.restoreAll"></button>
+          </div>
+        </div>
       </template></section>
 
       <!-- 6. On startup -->

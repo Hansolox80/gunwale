@@ -88,7 +88,11 @@
     $("wordmark-text").textContent = MB.meta.appName || "";
     $("wordmark-version").textContent = version;
     $("wordmark-version").hidden = !version;
-    kbdEl.textContent = MB.isMac ? "\u2318K" : "Ctrl+K";
+    // The person may have given these keys to a command, which gets them first.
+    var keys = MB.isMac ? "\u2318K" : "Ctrl+K";
+    var taken = Object.keys(MB.meta.keys || {}).some(function (command) { return MB.meta.keys[command] === keys; });
+    kbdEl.textContent = taken ? "" : keys;
+    syncKeysHint();
   }
 
   syncBrand();
@@ -224,9 +228,12 @@
   }
 
   function syncSearchClear() {
-    var empty = queryEl.value.length === 0;
-    clearEl.hidden = empty;
-    kbdEl.hidden = !empty;
+    clearEl.hidden = queryEl.value.length === 0;
+    syncKeysHint();
+  }
+
+  function syncKeysHint() {
+    kbdEl.hidden = queryEl.value.length > 0 || !kbdEl.textContent;
   }
 
   function clearSearch() {

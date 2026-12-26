@@ -44,7 +44,7 @@
     "maximize": "Maximizar",
     "restore": "Restaurar",
     "closeWindow": "Fechar janela",
-    "toggleSidebar": "Alternar barra lateral (Ctrl+B)",
+    "toggleSidebar": "Alternar barra lateral",
     "tabSearch": "Pesquisar abas",
     "energySaver": "Economia de energia ativada",
     "splitView": "Visualização dividida",
@@ -885,7 +885,8 @@
       "quickLinks": "speed dial sites favoritos grade colunas",
       "notes": "widget bloco de notas rascunho",
       "engines": "google bing ecosia buscador pesquisa padrão omnibox",
-      "ownEngines": "atalho palavra-chave youtube github wikipedia personalizado %s"
+      "ownEngines": "atalho palavra-chave youtube github wikipedia personalizado %s",
+      "shortcuts": "teclado teclas de atalho hotkeys combinação personalizar"
     },
     "tabs": {
       "sleeping": "Abas suspensas",
@@ -914,6 +915,41 @@
       "keywordTaken": "{name} já usa essa palavra-chave.",
       "keywordSpaces": "A palavra-chave é uma só, sem espaços.",
       "empty": "Nenhum ainda."
+    },
+    "shortcuts": {
+      "tabs": "Atalhos de abas",
+      "window": "Atalhos da janela",
+      "page": "Atalhos da página",
+      "open": "Atalhos para abrir",
+      "hint": "Clique em um atalho e pressione as novas teclas. Elas funcionam em qualquer página, mesmo carregando ou travada.",
+      "tabNumbers": "Ir para a aba 1 a 8",
+      "lastTab": "Ir para a última aba",
+      "nextTab": "Próxima aba",
+      "previousTab": "Aba anterior",
+      "pinTab": "Fixar ou desafixar aba",
+      "muteTab": "Ativar ou desativar o som da aba",
+      "fullscreen": "Tela cheia",
+      "sidebar": "Mostrar ou ocultar a barra lateral",
+      "bookmarksBar": "Mostrar ou ocultar a barra de favoritos",
+      "addressBar": "Ir para a barra de endereço",
+      "zoomIn": "Aumentar zoom",
+      "zoomOut": "Diminuir zoom",
+      "zoomReset": "Zoom normal",
+      "find": "Localizar na página",
+      "searchSettings": "Buscar nas configurações",
+      "set": "Definir",
+      "press": "Pressione as teclas…",
+      "cancelHint": "Esc cancela.",
+      "also": "Também {keys}",
+      "restore": "Voltar para {keys}",
+      "remove": "Remover atalho",
+      "writes": "Combine com {ctrl} ou escolha uma tecla de função, como F7.",
+      "refused": "Essas teclas editam texto ou pertencem ao sistema. Escolha outras.",
+      "takenTitle": "{keys} já está em uso",
+      "takenText": "É o atalho de “{command}”. Usar em “{other}” no lugar?",
+      "take": "Usar aqui",
+      "restoreAll": "Restaurar atalhos padrão",
+      "restoreAllText": "Os atalhos que você mudou voltam a ser os de sempre."
     }
   },
   "about": {
@@ -1431,5 +1467,14 @@
     "notifications": "{site} quer mostrar notificações",
     "allow": "Permitir",
     "block": "Bloquear"
+  },
+  "keys": {
+    "shift": "Shift",
+    "pageUp": "Page Up",
+    "pageDown": "Page Down",
+    "home": "Home",
+    "end": "End",
+    "insert": "Insert",
+    "delete": "Delete"
   }
 }

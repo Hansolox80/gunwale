@@ -1157,6 +1157,36 @@ a.kv {
   white-space: nowrap;
 }
 
+.keys {
+  min-width: 128px;
+}
+
+#shortcut-list > .btn-row {
+  margin-top: 12px;
+}
+
+.keys.waiting {
+  border-color: var(--accent);
+  color: var(--text-secondary);
+}
+
+.keys.fixed {
+  flex: none;
+  padding: 0 12px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* One icon more in each row would be too much to look at. */
+#shortcut-list .row-action {
+  opacity: 0;
+}
+
+#shortcut-list .setting:hover .row-action,
+#shortcut-list .setting:focus-within .row-action {
+  opacity: 1;
+}
+
 /* ---------- Privacy & security ---------- */
 .site-list {
   margin: 0;

@@ -17,7 +17,7 @@ use gunwale::owner_only;
 use gunwale::private_mode::{self, Ending};
 use gunwale::storage::{self, StorageHandle, StorageThread};
 use gunwale::update_install::{self, Helper};
-use gunwale::{branding, platform};
+use gunwale::{branding, keys, platform};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use gunwale::webview::ViewError;
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -204,6 +204,7 @@ fn main() {
         }
     };
     let config = config::load_config(&paths.config_file());
+    keys::use_changes(&config.shortcuts);
     if !branding::FROM_STORE
         && !request.private
         && let Some(update) = update_install::take_staged(&paths.data_dir, &config.updates, &request.urls)

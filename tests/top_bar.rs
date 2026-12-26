@@ -33,7 +33,6 @@ fn run(scenario: &str) {
     let steps = [
         ("fields", &*format!("var FIELDS = {{{}}};", fields())),
         ("dom.js", include_str!("top_bar/dom.js")),
-        ("shortcuts.js", include_str!("../ui/shared/shortcuts.js")),
         ("common.js", include_str!("../ui/shared/common.js")),
         ("newtab.js", include_str!("../ui/shared/newtab.js")),
         ("ntp.js", include_str!("../ui/chrome/ntp.js")),

@@ -49,6 +49,7 @@ use super::{
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
 use crate::energy::PowerStatus;
+use crate::keys::{self, Combo, Key};
 use crate::memory::Pressure;
 
 pub const NATIVE_POPUPS: bool = false;
@@ -131,35 +132,58 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
 }
 
-/// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
-/// can't. The others go through the page (`ui/shared/shortcuts.js`).
-fn shortcut_for(event: &NSEvent) -> Option<&'static str> {
-    // Positions of the keys, the same on every layout.
-    const TAB: u16 = 48;
-    const PAGE_UP: u16 = 116;
-    const PAGE_DOWN: u16 = 121;
-    let held = event.modifierFlags();
-    let has = |flag| held.contains(flag);
-    let shift = has(NSEventModifierFlags::Shift);
-    if has(NSEventModifierFlags::Option) {
-        return None;
-    }
-    match (has(NSEventModifierFlags::Control), has(NSEventModifierFlags::Command)) {
-        (true, false) => match event.keyCode() {
-            TAB => Some(if shift { "previous-tab" } else { "next-tab" }),
-            PAGE_DOWN if !shift => Some("next-tab"),
-            PAGE_UP if !shift => Some("previous-tab"),
-            _ => None,
-        },
-        (false, true) if !shift => {
-            let letter = event.charactersIgnoringModifiers()?.to_string();
-            letter.eq_ignore_ascii_case("w").then_some("close-tab")
+/// F1 to F20, by number.
+const FUNCTION_KEYS: [u16; 20] =
+    [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90];
+
+/// What the keys write on an American keyboard, by number. The spaces are other keys.
+const AMERICAN_KEYBOARD: &str = "asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.  `";
+
+fn key_of(event: &NSEvent) -> Option<Key> {
+    let code = event.keyCode();
+    Some(match code {
+        48 => Key::Tab,
+        116 => Key::PageUp,
+        121 => Key::PageDown,
+        115 => Key::Home,
+        119 => Key::End,
+        114 => Key::Insert,
+        117 => Key::Delete,
+        123 => Key::Left,
+        124 => Key::Right,
+        125 => Key::Down,
+        126 => Key::Up,
+        69 => Key::Char('+'),
+        78 => Key::Char('-'),
+        // The digits on the right.
+        82..=89 => Key::Char(char::from_digit(u32::from(code) - 82, 10)?),
+        91 => Key::Char('8'),
+        92 => Key::Char('9'),
+        _ => {
+            if let Some(at) = FUNCTION_KEYS.iter().position(|c| *c == code) {
+                return Some(Key::F(at as u8 + 1));
+            }
+            let plain = event.charactersByApplyingModifiers(NSEventModifierFlags::empty());
+            let plain = plain.and_then(|text| text.to_string().chars().next());
+            return Key::on_layout(plain, AMERICAN_KEYBOARD.chars().nth(code.into()));
         }
-        _ => None,
-    }
+    })
 }
 
-/// Watches the keys of the window for the shortcuts that must always work, and when it is used.
+/// What the browser does with the keys of this event.
+fn keys_pressed(event: &NSEvent) -> Option<keys::Pressed> {
+    let held = event.modifierFlags();
+    let has = |flag| held.contains(flag);
+    keys::pressed(Combo::new(
+        has(NSEventModifierFlags::Command),
+        has(NSEventModifierFlags::Control),
+        has(NSEventModifierFlags::Option),
+        has(NSEventModifierFlags::Shift),
+        key_of(event)?,
+    ))
+}
+
+/// Watches the keys of the window for the shortcuts, before the page sees them, and when it is used.
 /// Window activation and zoom come through tao events.
 pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -176,9 +200,9 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
         if here {
             super::note_input();
         }
-        match shortcut_for(key).filter(|_| here) {
-            Some(action) => {
-                proxy_cb(WindowEventSignal::Shortcut(action.to_string()));
+        match here.then(|| keys_pressed(key)).flatten() {
+            Some(pressed) => {
+                proxy_cb(WindowEventSignal::Keys(pressed));
                 std::ptr::null_mut() // nobody else gets the key
             }
             None => event.as_ptr(),
@@ -958,8 +982,9 @@ impl Engine {
         super::macos_loads::cancel_download(id);
     }
 
-    /// No-op on macOS (window signals come from tao / JS shortcut listeners).
+    /// The keys come from the window: see [`install_window_hooks`].
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
+    pub fn watch_keys(&self, _view: &WebView) {}
 
     /// WebKit's menu is the system's own on macOS.
     pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
@@ -1040,3 +1065,16 @@ pub fn memory_pressure() -> Pressure {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn american_keys_by_number() {
+        let key = |code: u16| AMERICAN_KEYBOARD.chars().nth(code.into());
+        let found: String = [0, 11, 17, 18, 22, 29, 24, 27, 33, 43, 46, 47, 50].into_iter().filter_map(key).collect();
+        assert_eq!(found, "abt160=-[,m.`");
+        assert_eq!([10, 36, 48, 49].map(key), [Some(' '); 4]);
+        assert_eq!(key(51), None);
+    }
+}

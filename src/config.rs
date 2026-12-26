@@ -18,6 +18,7 @@ use crate::adblock::AdBlockConfig;
 use crate::autofill::AutofillPrefs;
 use crate::branding;
 use crate::energy::EnergySaverConfig;
+use crate::keys;
 use crate::memory::{MAX_AWAKE_LIMIT, SleepAfter};
 use crate::navigation::{self, SearchEngine};
 use crate::platform::{EngineSwitches, LinkClick};
@@ -1297,6 +1298,8 @@ pub struct Config {
     pub downloads: Downloads,
     pub updates: UpdatePrefs,
     pub quick_links: Vec<QuickLink>,
+    /// The keyboard shortcuts that the person changed.
+    pub shortcuts: keys::Changes,
 }
 
 impl Default for Config {
@@ -1321,6 +1324,7 @@ impl Default for Config {
             downloads: Downloads::default(),
             updates: UpdatePrefs::default(),
             quick_links: default_quick_links(),
+            shortcuts: Default::default(),
         }
     }
 }
@@ -1388,6 +1392,7 @@ impl Config {
             self.home_page = branding::internal_url("newtab");
         }
         self.quick_links = sanitize_quick_links(std::mem::take(&mut self.quick_links));
+        keys::tidy(&mut self.shortcuts);
         self.privacy.sanitize();
         self.downloads.folder = self.downloads.folder.trim().to_string();
         if !self.downloads.folder.is_empty() && !Path::new(&self.downloads.folder).is_absolute() {

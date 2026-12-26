@@ -57,6 +57,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::keys::Pressed;
 use crate::loads::{LoadId, LoadSeq};
 use crate::adblock::{NativeFilter, ResourceType};
 
@@ -372,6 +373,9 @@ pub struct DownloadHooks {
     pub folder: Rc<dyn Fn() -> PathBuf>,
 }
 
+/// Cmd does what Ctrl does elsewhere, and both exist.
+pub const MAC_KEYS: bool = cfg!(target_os = "macos");
+
 /// Signals emitted by the native window frame, mouse back/forward buttons,
 /// or native keyboard accelerator hooks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,8 +383,8 @@ pub enum WindowEventSignal {
     /// Mouse back/forward button (`XButton1`/`XButton2`, Linux 8/9, APPCOMMAND).
     NavigateBack,
     NavigateForward,
-    /// Global keyboard shortcut captured natively (deduplicated).
-    Shortcut(String),
+    /// Keys that the browser answers instead of the page.
+    Keys(Pressed),
     /// Window maximize/restore state changed.
     MaximizedChanged(bool),
     /// Window re-activated (`WM_ACTIVATE` WA_ACTIVE/WA_CLICKACTIVE, focus-in).

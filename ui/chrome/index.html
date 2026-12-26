@@ -8,7 +8,6 @@
   <link rel="stylesheet" href="/styles.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
-  <script src="/shared/shortcuts.js"></script>
   <script src="/shared/newtab.js" defer></script>
   <script src="/ntp.js" defer></script>
   <script src="/app.js" defer></script>
@@ -20,7 +19,7 @@
     <header id="bar">
       <div class="row" id="tab-row">
         <div id="tabs" role="tablist"></div>
-        <button id="new-tab" class="icon-btn" type="button" data-i18n-title="chrome.newTab">
+        <button id="new-tab" class="icon-btn" type="button" data-i18n-title="chrome.newTab" data-keys="new-tab">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>
           <span class="new-tab-label" data-i18n="chrome.newTab"></span>
         </button>
@@ -34,7 +33,7 @@
             <button id="split-swap" class="pill-btn" type="button" data-i18n-title="chrome.splitSwap">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/></svg>
             </button>
-            <button id="split-close" class="pill-btn" type="button" data-i18n-title="chrome.splitClose">
+            <button id="split-close" class="pill-btn" type="button" data-i18n-title="chrome.splitClose" data-keys="toggle-split">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
             </button>
           </div>
@@ -64,27 +63,27 @@
             <svg class="win-icon win-icon-max" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1"/></svg>
             <svg class="win-icon win-icon-restore" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" rx="1"/><path d="M3.5 3.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/></svg>
           </button>
-          <button id="win-close" class="win-btn win-close" type="button" data-i18n-title="chrome.closeWindow">
+          <button id="win-close" class="win-btn win-close" type="button" data-i18n-title="chrome.closeWindow" data-keys="close-window">
             <svg class="win-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"/></svg>
           </button>
         </div>
       </div>
       <div class="row" id="tool-row">
-        <button id="sidebar-toggle" class="icon-btn" type="button" data-i18n-title="chrome.toggleSidebar" hidden>
+        <button id="sidebar-toggle" class="icon-btn" type="button" data-i18n-title="chrome.toggleSidebar" data-keys="toggle-sidebar" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg>
         </button>
         <div class="nav" id="nav-group">
-          <button id="back" class="icon-btn" type="button" data-i18n-title="chrome.back" disabled>
+          <button id="back" class="icon-btn" type="button" data-i18n-title="chrome.back" data-keys="back" disabled>
             <svg class="icon" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
           </button>
-          <button id="forward" class="icon-btn" type="button" data-i18n-title="chrome.forward" disabled>
+          <button id="forward" class="icon-btn" type="button" data-i18n-title="chrome.forward" data-keys="forward" disabled>
             <svg class="icon" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>
           </button>
           <button id="reload" class="icon-btn" type="button" data-i18n-title="chrome.reload">
             <svg class="icon icon-reload" viewBox="0 0 16 16"><path d="M12.8 6.2A5 5 0 1 0 13 9"/><path d="M13 3v3.4H9.6"/></svg>
             <svg class="icon icon-stop" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
           </button>
-          <button id="home" class="icon-btn" type="button" data-i18n-title="chrome.home" hidden>
+          <button id="home" class="icon-btn" type="button" data-i18n-title="chrome.home" data-keys="home" hidden>
             <svg class="icon" viewBox="0 0 16 16"><path d="M3 7.2 8 3l5 4.2V13H9.6V9.8H6.4V13H3Z"/></svg>
           </button>
         </div>
@@ -111,29 +110,29 @@
         </form>
         <div class="spacer tool-spacer" id="tool-spacer-right"></div>
         <button id="tab-count" class="icon-btn" type="button" hidden><span aria-hidden="true"></span></button>
-        <button id="tab-search" class="icon-btn" type="button" data-i18n-title="chrome.tabSearch">
+        <button id="tab-search" class="icon-btn" type="button" data-i18n-title="chrome.tabSearch" data-keys="tab-search">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 7.2 8 9.7l2.5-2.5"/></svg>
         </button>
-        <button id="bookmarks-btn" class="icon-btn" type="button" data-i18n-title="chrome.bookmarks" hidden>
+        <button id="bookmarks-btn" class="icon-btn" type="button" data-i18n-title="chrome.bookmarks" data-keys="open-bookmarks" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8h7.6v10.4L8 10.4l-3.8 2.8Z"/></svg>
         </button>
-        <button id="split-btn" class="icon-btn" type="button" data-i18n-title="chrome.splitView" hidden>
+        <button id="split-btn" class="icon-btn" type="button" data-i18n-title="chrome.splitView" data-keys="toggle-split" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M8 3v10"/></svg>
         </button>
-        <button id="capture" class="icon-btn" type="button" data-i18n-title="chrome.capture" hidden>
+        <button id="capture" class="icon-btn" type="button" data-i18n-title="chrome.capture" data-keys="capture-page" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.2h2.4L6 3.5h4l1.1 1.7h2.4v7.6h-11Z"/><circle cx="8" cy="8.8" r="2.2"/></svg>
         </button>
         <button id="downloads" class="icon-btn" type="button" data-i18n-title="chrome.downloads" hidden>
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 3v7M5 7.4 8 10.4l3-3M3.5 12.8h9"/></svg>
           <svg class="ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="ring-track" cx="11" cy="11" r="10"/><circle class="ring-fill" cx="11" cy="11" r="10"/></svg>
         </button>
-        <button id="new-private" class="icon-btn" type="button" data-i18n-title="chrome.newPrivateWindow">
+        <button id="new-private" class="icon-btn" type="button" data-i18n-title="chrome.newPrivateWindow" data-keys="new-private-window">
           <svg class="icon" viewBox="0 0 16 16"><path d="M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6"/><circle cx="5.2" cy="11.2" r="2"/><circle cx="10.8" cy="11.2" r="2"/></svg>
         </button>
-        <button id="stats-btn" class="icon-btn" type="button" data-i18n-title="chrome.menuStats">
+        <button id="stats-btn" class="icon-btn" type="button" data-i18n-title="chrome.menuStats" data-keys="open-stats">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13h10M4.8 13V8.5M8 13V5M11.2 13V6.8"/></svg>
         </button>
-        <button id="settings" class="icon-btn" type="button" data-i18n-title="chrome.settings">
+        <button id="settings" class="icon-btn" type="button" data-i18n-title="chrome.settings" data-keys="open-settings">
           <svg class="icon" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>
         </button>
       </div>

@@ -137,6 +137,7 @@ impl Browser {
             Capability::Settings => json!({
                 "type": "state",
                 "config": self.config,
+                "shortcuts": crate::keys::list(&self.config.language),
                 "appearance": appearance,
                 "stats": stats,
                 "restartRequired": self.waiting_for_restart(),
@@ -276,6 +277,12 @@ impl Browser {
                 }
             }
         }
+    }
+
+    /// The keys of a command changed: the bar writes them in its tooltips.
+    pub(super) fn show_new_keys(&self) {
+        let meta = i18n::meta_json(&self.config.language);
+        self.views.eval_chrome(&format!("window.mb && window.mb.setLocale && window.mb.setLocale(null, {meta});"));
     }
 
     /// Tabs currently showing an internal page.

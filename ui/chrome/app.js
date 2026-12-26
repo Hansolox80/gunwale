@@ -602,7 +602,8 @@
     els.reload.hidden = !showReload;
     els.reload.classList.toggle("loading", !!state.loading);
     var reloadLabel = MB.t(state.loading ? "chrome.stop" : "chrome.reload");
-    if (setTip(els.reload, reloadLabel)) els.reload.setAttribute("aria-label", reloadLabel);
+    var reloadTip = state.loading ? reloadLabel : MB.withKeys(reloadLabel, "reload");
+    if (setTip(els.reload, reloadTip)) els.reload.setAttribute("aria-label", reloadLabel);
     els.reload.disabled = !!state.newTab;
     els.home.hidden = !showHome;
     els.navGroup.hidden = !showBackFwd && !showReload && !showHome;
@@ -653,7 +654,7 @@
     els.star.disabled = !canBookmark;
     els.star.classList.toggle("on", canBookmark && !!state.bookmarked);
     var starLabel = MB.t(canBookmark && state.bookmarked ? "chrome.editBookmark" : "chrome.bookmarkPage");
-    if (setTip(els.star, starLabel)) els.star.setAttribute("aria-label", starLabel);
+    if (setTip(els.star, MB.withKeys(starLabel, "bookmark-page"))) els.star.setAttribute("aria-label", starLabel);
 
     // Downloads.
     var dl = state.downloads || { visible: false, active: 0, progress: null };
@@ -671,7 +672,7 @@
       els.ring.style.strokeDashoffset = ringOffset;
     }
     var dlLabel = dl.active > 0 ? MB.plural("chrome.downloadsActive", dl.active) : MB.t("chrome.downloads");
-    if (setTip(els.downloads, dlLabel)) els.downloads.setAttribute("aria-label", dlLabel);
+    if (setTip(els.downloads, MB.withKeys(dlLabel, "open-downloads"))) els.downloads.setAttribute("aria-label", dlLabel);
 
     var showIndicator = showSleepBtn && !!state.memorySaver;
     els.sleep.hidden = !showIndicator;
@@ -1828,22 +1829,13 @@
     }, 220);
   });
 
-  // Shortcuts while the top bar has focus.
+  // Escape closes a panel. Fields and the New Tab customize drawer have their own. The program sees
+  // the other shortcuts before any page (src/keys.rs).
   window.addEventListener("keydown", function (e) {
-    var action = mbResolveShortcut(e, MB.isMac);
-    if (!action) return;
-    if (action === "escape") {
-      // Fields and the New Tab customize drawer handle their own Escape; elsewhere it closes popovers.
-      if (e.target === els.address || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-      var ntpDrawer = $("ntp-drawer");
-      if (ntpDrawer && !ntpDrawer.hidden) return;
-      MB.send({ cmd: "shortcut", action: action });
-      return;
-    }
-    if (e.target && e.target.tagName === "TEXTAREA" && !e.ctrlKey && !e.metaKey && !e.altKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    MB.send({ cmd: "shortcut", action: action });
+    if (e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    var drawer = $("ntp-drawer");
+    if (!drawer || drawer.hidden) MB.send({ cmd: "shortcut", action: "escape" });
   }, true);
 
   // Toolbar & status-pills right-click context menu (address input keeps native text menu).

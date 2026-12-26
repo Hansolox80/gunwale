@@ -15,6 +15,8 @@ use gunwale::platform::{
     self, DownloadHooks, Engine, EngineOptions, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
     WindowThemeColors,
 };
+#[cfg(not(windows))]
+use gunwale::platform::WindowEventSignal;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -219,6 +221,8 @@ fn main() {
                     if std::env::var_os("MB_KEEP_CLIPBOARD").is_none() {
                         clipboard(&window, &view, &mut check);
                     }
+                    #[cfg(not(windows))]
+                    keyboard(&window, &mut check);
                     // On macOS sites get tabs instead.
                     #[cfg(not(target_os = "macos"))]
                     popup(&engine, &view, &mut check);
@@ -438,6 +442,97 @@ fn click(view: &impl gtk::prelude::IsA<gtk::Widget>, button: u32, keys: gtk::gdk
             ffi::gdk_event_free(event);
         }
     }
+}
+
+/// What the browser is told about the keys that are pressed in its window.
+#[cfg(not(windows))]
+fn told_keys(window: &Window) -> Rc<RefCell<String>> {
+    let told = Rc::new(RefCell::new(String::new()));
+    let write = Rc::clone(&told);
+    let hook = move |signal| {
+        if let WindowEventSignal::Keys(pressed) = signal {
+            *write.borrow_mut() = format!("{pressed:?}");
+        }
+    };
+    platform::install_window_hooks(window, Rc::new(hook));
+    told
+}
+
+/// The shortcuts are answered before a page sees the keys. The numbers are those of the keys.
+#[cfg(target_os = "linux")]
+fn keyboard(window: &Window, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use gtk::gdk::keys::{Key, constants as key};
+    use gtk::gdk::{ModifierType as Held, ffi};
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+
+    let told = told_keys(window);
+    let window: &gtk::Window = window.gtk_window().upcast_ref();
+    let surface = window.window().expect("the window is on screen");
+    let keyboard = surface.display().default_seat().and_then(|seat| seat.keyboard()).expect("a keyboard");
+    let mut press = |name: &str, key: Key, code: u16, held: Held, expected: &str| {
+        // SAFETY: a new event of the kind that has these fields. It owns a reference to its window,
+        // which `gdk_event_free` drops.
+        unsafe {
+            let event = ffi::gdk_event_new(ffi::GDK_KEY_PRESS);
+            let fields = &mut *event.cast::<ffi::GdkEventKey>();
+            fields.window = surface.to_glib_full();
+            (fields.keyval, fields.hardware_keycode, fields.state) = (*key, code, held.bits());
+            ffi::gdk_event_set_device(event, keyboard.to_glib_none().0);
+            gtk::ffi::gtk_widget_event(window.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
+            ffi::gdk_event_free(event);
+        }
+        check(&format!("the browser answers {name}"), &told.take(), expected);
+    };
+    let (none, ctrl, shift, alt) = (Held::empty(), Held::CONTROL_MASK, Held::SHIFT_MASK, Held::MOD1_MASK);
+    press("Ctrl+T", key::t, 28, ctrl, "Command(NewTab)");
+    press("Ctrl+Shift+T", key::T, 28, ctrl | shift, "Command(ReopenClosedTab)");
+    press("Ctrl+Shift+Tab", key::ISO_Left_Tab, 23, ctrl | shift, "Command(PreviousTab)");
+    press("Ctrl and the plus on the right", key::KP_Add, 86, ctrl, "Command(ZoomIn)");
+    press("Alt+Left", key::Left, 113, alt, "Command(Back)");
+    press("F5", key::F5, 71, none, "Command(Reload)");
+    press("not a T alone", key::t, 28, none, "");
+    press("not Ctrl+C", key::c, 54, ctrl, "");
+}
+
+/// As on Linux.
+#[cfg(target_os = "macos")]
+fn keyboard(window: &Window, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags as Held, NSEventType, NSWindow};
+    use objc2_foundation::{NSPoint, NSString};
+    use tao::platform::macos::WindowExtMacOS;
+
+    let told = told_keys(window);
+    let app = NSApplication::sharedApplication(MainThreadMarker::new().expect("the main thread"));
+    // SAFETY: the live window of tao.
+    let number = unsafe { &*(window.ns_window() as *const NSWindow) }.windowNumber();
+    let mut press = |name: &str, text: &str, code: u16, held: Held, expected: &str| {
+        let text = NSString::from_str(text);
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown,
+            NSPoint::new(0.0, 0.0),
+            held,
+            0.0,
+            number,
+            None,
+            &text,
+            &text,
+            false,
+            code,
+        );
+        app.sendEvent(&event.expect("an event"));
+        check(&format!("the browser answers {name}"), &told.take(), expected);
+    };
+    press("Cmd+T", "t", 17, Held::Command, "Command(NewTab)");
+    press("Cmd+Shift+T", "T", 17, Held::Command | Held::Shift, "Command(ReopenClosedTab)");
+    press("Ctrl+Tab", "\t", 48, Held::Control, "Command(NextTab)");
+    press("Cmd+[", "[", 33, Held::Command, "Command(Back)");
+    press("Cmd and the plus on the right", "+", 69, Held::Command, "Command(ZoomIn)");
+    press("F5", "\u{f708}", 96, Held::Function, "Command(Reload)");
+    press("not Option+Left", "\u{f702}", 123, Held::Option, "");
+    press("not Cmd+C", "c", 8, Held::Command, "");
 }
 
 /// A link clicked with Ctrl or the middle button: the program is told, and the page stays where it is.

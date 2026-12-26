@@ -44,7 +44,7 @@
     "maximize": "Maximize",
     "restore": "Restore",
     "closeWindow": "Close window",
-    "toggleSidebar": "Toggle sidebar (Ctrl+B)",
+    "toggleSidebar": "Toggle sidebar",
     "tabSearch": "Search tabs",
     "energySaver": "Energy Saver is on",
     "splitView": "Split view",
@@ -885,7 +885,8 @@
       "quickLinks": "speed dial shortcuts top sites favorites grid columns",
       "notes": "widget notepad scratchpad",
       "engines": "google bing ecosia default search bang omnibox",
-      "ownEngines": "keyword shortcut youtube github wikipedia custom %s"
+      "ownEngines": "keyword shortcut youtube github wikipedia custom %s",
+      "shortcuts": "keyboard hotkeys keybindings key bindings rebind customize"
     },
     "tabs": {
       "sleeping": "Sleeping tabs",
@@ -914,6 +915,41 @@
       "keywordTaken": "{name} already uses this keyword.",
       "keywordSpaces": "A keyword is one word, without spaces.",
       "empty": "None yet."
+    },
+    "shortcuts": {
+      "tabs": "Shortcuts for tabs",
+      "window": "Shortcuts for the window",
+      "page": "Shortcuts for the page",
+      "open": "Shortcuts to open",
+      "hint": "Click a shortcut, then press the new keys. They work in every page, also while it is loading or stuck.",
+      "tabNumbers": "Go to tab 1 to 8",
+      "lastTab": "Go to the last tab",
+      "nextTab": "Next tab",
+      "previousTab": "Previous tab",
+      "pinTab": "Pin or unpin tab",
+      "muteTab": "Mute or unmute tab",
+      "fullscreen": "Full screen",
+      "sidebar": "Show or hide the sidebar",
+      "bookmarksBar": "Show or hide the bookmarks bar",
+      "addressBar": "Go to the address bar",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "zoomReset": "Actual size",
+      "find": "Find in page",
+      "searchSettings": "Search in Settings",
+      "set": "Set",
+      "press": "Press the keys…",
+      "cancelHint": "Esc cancels.",
+      "also": "Also {keys}",
+      "restore": "Back to {keys}",
+      "remove": "Remove shortcut",
+      "writes": "Add {ctrl} to it, or choose a function key such as F7.",
+      "refused": "These keys edit text or belong to the system. Choose others.",
+      "takenTitle": "{keys} is already in use",
+      "takenText": "It is the shortcut for “{command}”. Use it for “{other}” instead?",
+      "take": "Use it here",
+      "restoreAll": "Restore default shortcuts",
+      "restoreAllText": "The shortcuts that you changed go back to the usual ones."
     }
   },
   "about": {
@@ -1431,5 +1467,14 @@
     "notifications": "{site} wants to show notifications",
     "allow": "Allow",
     "block": "Block"
+  },
+  "keys": {
+    "shift": "Shift",
+    "pageUp": "Page Up",
+    "pageDown": "Page Down",
+    "home": "Home",
+    "end": "End",
+    "insert": "Insert",
+    "delete": "Delete"
   }
 }

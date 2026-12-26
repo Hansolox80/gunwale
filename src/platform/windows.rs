@@ -69,9 +69,10 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetActiveWindow, GetAsyncKeyState, GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_F3, VK_F5,
-    VK_F6, VK_F11, VK_LBUTTON, VK_LEFT, VK_MENU, VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS,
-    VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
+    GetActiveWindow, GetAsyncKeyState, GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, ReleaseCapture, VIRTUAL_KEY,
+    VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT,
+    VK_LBUTTON, VK_LCONTROL, VK_LEFT, VK_MENU, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
+    VK_PRIOR, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FOS_FORCEFILESYSTEM,
@@ -102,6 +103,7 @@ use super::{
 use crate::adblock::ResourceType;
 use crate::config::Paths;
 use crate::energy::PowerStatus;
+use crate::keys::{self, Combo, Key};
 use crate::loads::{LoadEnd, LoadTracker};
 use crate::memory::Pressure;
 
@@ -437,94 +439,50 @@ fn dpi_for(hwnd: HWND) -> u32 {
     if dpi == 0 { 96 } else { dpi }
 }
 
-/// Map a Win32 virtual key + modifiers to our shared browser shortcut action
-/// name (matching `ui/shared/shortcuts.js`). Leaves editing keys (`Ctrl+C/V/X/A/Z/Y`),
-/// `Enter`, `Backspace`, `Space`, arrows, `Escape`, `AltGr` (`ctrl && alt`), and
-/// normal typing untouched.
-fn resolve_win32_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> {
-    if vk == u32::from(VK_F11.0) && !ctrl && !alt {
-        return Some("toggle-fullscreen");
+/// The key with this code, on the keyboard in use.
+fn key_of(vk: u32, ctrl: bool) -> Option<Key> {
+    let digit = |first: u32| char::from_digit(vk - first, 10).map(Key::Char);
+    match VIRTUAL_KEY(vk as u16) {
+        VK_TAB => Some(Key::Tab),
+        VK_PRIOR => Some(Key::PageUp),
+        VK_NEXT => Some(Key::PageDown),
+        VK_HOME => Some(Key::Home),
+        VK_END => Some(Key::End),
+        VK_INSERT => Some(Key::Insert),
+        VK_DELETE => Some(Key::Delete),
+        VK_LEFT => Some(Key::Left),
+        VK_RIGHT => Some(Key::Right),
+        VK_UP => Some(Key::Up),
+        VK_DOWN => Some(Key::Down),
+        VK_ADD | VK_OEM_PLUS => Some(Key::Char('+')),
+        VK_SUBTRACT | VK_OEM_MINUS => Some(Key::Char('-')),
+        VK_OEM_COMMA => Some(Key::Char(',')),
+        VK_OEM_PERIOD => Some(Key::Char('.')),
+        _ => match vk {
+            0x30..=0x39 => digit(0x30),
+            0x41..=0x5A => char::from_u32(vk).map(Key::Char),
+            // Alt and the number of a letter, on the keys at the right, write it.
+            0x60..=0x69 if ctrl => digit(0x60),
+            0x70..=0x87 => Some(Key::F((vk - 0x6F) as u8)),
+            // The other signs are on other keys in each country. An accent has the highest bit.
+            0xBA..=0xE2 => {
+                // SAFETY: a plain lookup in the keyboard layout of this thread.
+                let sign = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) };
+                char::from_u32(sign).and_then(Key::of_char)
+            }
+            _ => None,
+        },
     }
-    if vk == u32::from(VK_F6.0) && !ctrl && !alt && !shift {
-        return Some("focus-address-bar");
-    }
-    if vk == u32::from(VK_F5.0) && !alt {
-        return Some("reload");
-    }
-    if vk == u32::from(VK_F3.0) && !alt {
-        return Some("find");
-    }
-    if ctrl && !alt && vk == u32::from(VK_TAB.0) {
-        return Some(if shift { "previous-tab" } else { "next-tab" });
-    }
-    if ctrl && !alt && !shift {
-        if vk == u32::from(VK_NEXT.0) {
-            return Some("next-tab");
-        }
-        if vk == u32::from(VK_PRIOR.0) {
-            return Some("previous-tab");
-        }
-    }
-    if alt && !ctrl && !shift {
-        if vk == u32::from(VK_LEFT.0) {
-            return Some("back");
-        }
-        if vk == u32::from(VK_RIGHT.0) {
-            return Some("forward");
-        }
-    }
-    if alt && shift && !ctrl && vk == u32::from(b'S') {
-        return Some("toggle-split");
-    }
-    // Reject AltGr (`ctrl && alt`) and plain keys.
-    if !ctrl || alt {
+}
+
+/// What the browser does with this key and the ones that are held. The right Alt key comes with a Ctrl
+/// that nobody pressed on keyboards where it writes letters (AltGr).
+fn keys_pressed(vk: u32) -> Option<keys::Pressed> {
+    if key_down(VK_RMENU) && key_down(VK_LCONTROL) {
         return None;
     }
-
-    if vk == u32::from(VK_OEM_PLUS.0) || vk == u32::from(VK_ADD.0) {
-        return Some("zoom-in");
-    }
-    if vk == u32::from(VK_OEM_MINUS.0) || vk == u32::from(VK_SUBTRACT.0) {
-        return Some("zoom-out");
-    }
-    if !shift && (vk == u32::from(b'0') || vk == u32::from(VK_NUMPAD0.0)) {
-        return Some("zoom-reset");
-    }
-
-    if shift {
-        return match vk {
-            v if v == u32::from(b'T') => Some("reopen-closed-tab"),
-            v if v == u32::from(b'N') => Some("new-private-window"),
-            v if v == u32::from(b'O') => Some("open-bookmarks"),
-            v if v == u32::from(b'A') => Some("tab-search"),
-            v if v == u32::from(b'B') => Some("toggle-bookmarks-bar"),
-            _ => None,
-        };
-    }
-
-    match vk {
-        v if v == u32::from(b'R') => Some("reload"),
-        v if v == u32::from(b'T') => Some("new-tab"),
-        v if v == u32::from(b'W') => Some("close-tab"),
-        v if v == u32::from(b'L') => Some("focus-address-bar"),
-        v if v == u32::from(b'F') => Some("find"),
-        v if v == u32::from(VK_OEM_COMMA.0) => Some("open-settings"),
-        v if v == u32::from(b'B') => Some("toggle-sidebar"),
-        v if v == u32::from(b'D') => Some("bookmark-page"),
-        v if v == u32::from(b'H') => Some("open-history"),
-        v if v == u32::from(b'J') => Some("open-downloads"),
-        v if v == u32::from(b'P') => Some("print"),
-        v if v == u32::from(b'1') || v == u32::from(VK_NUMPAD1.0) => Some("tab-1"),
-        v if v == u32::from(b'2') || v == u32::from(VK_NUMPAD1.0) + 1 => Some("tab-2"),
-        v if v == u32::from(b'3') || v == u32::from(VK_NUMPAD1.0) + 2 => Some("tab-3"),
-        v if v == u32::from(b'4') || v == u32::from(VK_NUMPAD1.0) + 3 => Some("tab-4"),
-        v if v == u32::from(b'5') || v == u32::from(VK_NUMPAD1.0) + 4 => Some("tab-5"),
-        v if v == u32::from(b'6') || v == u32::from(VK_NUMPAD1.0) + 5 => Some("tab-6"),
-        v if v == u32::from(b'7') || v == u32::from(VK_NUMPAD1.0) + 6 => Some("tab-7"),
-        v if v == u32::from(b'8') || v == u32::from(VK_NUMPAD1.0) + 7 => Some("tab-8"),
-        v if v == u32::from(b'9') || v == u32::from(VK_NUMPAD9.0) => Some("last-tab"),
-        _ => None,
-    }
+    let ctrl = key_down(VK_CONTROL);
+    keys::pressed(Combo::new(ctrl, false, key_down(VK_MENU), key_down(VK_SHIFT), key_of(vk, ctrl)?))
 }
 
 fn call_orig(orig: WNDPROC, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -743,11 +701,8 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
                     emit_nav(cb, true);
                     return LRESULT(0);
                 }
-                let ctrl = key_down(VK_CONTROL);
-                let shift = key_down(VK_SHIFT);
-                let alt = key_down(VK_MENU);
-                if let Some(action) = resolve_win32_shortcut(vk, ctrl, shift, alt) {
-                    cb(WindowEventSignal::Shortcut(action.to_string()));
+                if let Some(pressed) = keys_pressed(vk) {
+                    cb(WindowEventSignal::Keys(pressed));
                     return LRESULT(0);
                 }
             }
@@ -1635,9 +1590,7 @@ pub fn tab_memory_mb(_view: &WebView) -> Option<f32> {
 
 pub struct Engine {
     chrome: ICoreWebView2,
-    chrome_controller: ICoreWebView2Controller,
     window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
-    chrome_accel_installed: Cell<bool>,
     downloads: DownloadHooks,
 }
 
@@ -1716,23 +1669,20 @@ impl Engine {
         track_focus(chrome);
         Self {
             chrome: chrome.webview(),
-            chrome_controller: chrome.controller(),
             window_signal: Rc::default(),
-            chrome_accel_installed: Cell::new(false),
             downloads,
         }
     }
 
-    /// Register the window-level signal handler for `AcceleratorKeyPressed`
-    /// shortcuts and browser back/forward keys on both the chrome bar and tabs.
+    /// Who answers the keys of the views that [`watch_keys`](Self::watch_keys) knows.
     pub fn set_window_signal_handler(&self, handler: Rc<dyn Fn(WindowEventSignal)>) {
         *self.window_signal.borrow_mut() = Some(handler);
-        if !self.chrome_accel_installed.replace(true) {
-            let slot = Rc::clone(&self.window_signal);
-            if let Err(e) = install_accelerator_hook(&self.chrome_controller, slot) {
-                self.chrome_accel_installed.set(false);
-                tracing::warn!("could not install chrome accelerator hook: {e}");
-            }
+    }
+
+    /// The window doesn't get the keys that are pressed in a view.
+    pub fn watch_keys(&self, view: &WebView) {
+        if let Err(e) = install_accelerator_hook(&view.controller(), Rc::clone(&self.window_signal)) {
+            tracing::warn!("could not watch the keys of a view: {e}");
         }
     }
 
@@ -1760,7 +1710,7 @@ impl Engine {
         // External websites expect a white default canvas when omitting `body { background-color }`.
         set_default_background(view, (255, 255, 255, 255));
         track_focus(view);
-        if let Err(e) = attach(view, hooks, Rc::clone(&self.window_signal), self.downloads.clone()) {
+        if let Err(e) = attach(view, hooks, self.downloads.clone()) {
             tracing::warn!("could not install tab hooks: {e}");
         }
     }
@@ -1865,13 +1815,10 @@ fn install_accelerator_hook(
                     let _ = args.SetHandled(true);
                     return Ok(());
                 }
-                let ctrl = key_down(VK_CONTROL);
-                let shift = key_down(VK_SHIFT);
-                let alt = key_down(VK_MENU);
-                if let Some(action) = resolve_win32_shortcut(vk, ctrl, shift, alt) {
+                if let Some(pressed) = keys_pressed(vk) {
                     let cb = window_signal.borrow().clone();
                     if let Some(cb) = cb {
-                        cb(WindowEventSignal::Shortcut(action.to_string()));
+                        cb(WindowEventSignal::Keys(pressed));
                         let _ = args.SetHandled(true);
                     }
                 }
@@ -2149,7 +2096,6 @@ fn refuse_request(
 fn attach(
     view: &WebView,
     hooks: TabHooks,
-    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
     downloads: DownloadHooks,
 ) -> windows::core::Result<()> {
     let webview = view.webview();
@@ -2747,7 +2693,6 @@ fn attach(
         )?;
     }
 
-    install_accelerator_hook(&view.controller(), window_signal)?;
     Ok(())
 }
 
@@ -2937,11 +2882,24 @@ mod tests {
     }
 
     #[test]
-    fn f6_maps_to_focus_address_bar_without_modifiers() {
-        assert_eq!(resolve_win32_shortcut(u32::from(VK_F6.0), false, false, false), Some("focus-address-bar"));
-        assert_eq!(resolve_win32_shortcut(u32::from(VK_F6.0), true, false, false), None);
-        assert_eq!(resolve_win32_shortcut(u32::from(VK_F6.0), false, true, false), None);
-        assert_eq!(resolve_win32_shortcut(u32::from(VK_F6.0), false, false, true), None);
+    fn keys_have_their_names() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        for (code, key) in [
+            (u32::from(b'T'), Key::Char('T')),
+            (u32::from(b'7'), Key::Char('7')),
+            (u32::from(VK_NUMPAD0.0) + 7, Key::Char('7')),
+            (u32::from(VK_OEM_PLUS.0), Key::Char('+')),
+            (u32::from(VK_SUBTRACT.0), Key::Char('-')),
+            (u32::from(VK_F1.0), Key::F(1)),
+            (u32::from(VK_F24.0), Key::F(24)),
+            (u32::from(VK_NEXT.0), Key::PageDown),
+        ] {
+            assert_eq!(key_of(code, true), Some(key));
+        }
+        assert_eq!(key_of(u32::from(VK_NUMPAD0.0), false), None, "Alt+0151 is a dash");
+        for code in [VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE, VK_SHIFT, VK_MENU, VK_LWIN, VK_PACKET] {
+            assert_eq!(key_of(u32::from(code.0), true), None);
+        }
     }
 
     #[test]

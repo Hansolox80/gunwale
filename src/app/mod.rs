@@ -47,6 +47,7 @@ use crate::energy::{self, PowerStatus};
 use crate::favicons::{self, SharedFavicons};
 use crate::i18n;
 use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
+use crate::keys::{self, Combo, Pressed};
 use crate::launch::LaunchRequest;
 use crate::link_preview;
 use crate::loads::{LoadId, LoadSeq};
@@ -2424,6 +2425,16 @@ impl Browser {
             Shortcut::OpenHistory => self.open_internal(InternalPage::History),
             Shortcut::OpenBookmarks => self.open_internal(InternalPage::Bookmarks),
             Shortcut::OpenDownloads => self.open_internal(InternalPage::Downloads),
+            Shortcut::OpenStats => self.open_internal(InternalPage::Stats),
+            Shortcut::OpenPasswords => self.open_internal(InternalPage::Passwords),
+            Shortcut::SearchSettings => self.search_settings(),
+            Shortcut::Home => self.go_home(),
+            Shortcut::DuplicateTab => self.active_tab_action(TabAction::Duplicate),
+            Shortcut::PinTab => self.active_tab_action(TabAction::TogglePin),
+            Shortcut::MuteTab => self.active_tab_action(TabAction::ToggleMute),
+            Shortcut::SleepTab => self.active_tab_action(TabAction::Sleep),
+            Shortcut::CapturePage => self.capture_page(),
+            Shortcut::CloseWindow => self.views.close_window(),
             Shortcut::Escape => {
                 if self.views.overlay_visible() {
                     self.hide_overlay();
@@ -2435,6 +2446,52 @@ impl Browser {
                 }
             }
             n => self.select_tab(n.tab_number().and_then(|n| self.tabs.nth(n))),
+        }
+    }
+
+    fn active_tab_action(&mut self, action: TabAction) {
+        if let Some(id) = self.tabs.active_id() {
+            self.tab_action(id, action);
+        }
+    }
+
+    fn go_home(&mut self) {
+        let home = self.config.home_page.clone();
+        self.load_in_tab(self.tabs.active_id(), &home);
+    }
+
+    fn search_settings(&mut self) {
+        let is_open = |t: &tabs::Tab| protocol::page_of(&t.url) == Some(InternalPage::Settings);
+        if self.tabs.tabs().iter().any(|t| is_open(t) && self.views.has_view(t.id)) {
+            self.open_internal(InternalPage::Settings);
+            self.open_find();
+        } else {
+            self.open_internal_with_hash(InternalPage::Settings, "search");
+        }
+    }
+
+    /// Settings waits for the new keys of a command, and these came.
+    fn on_keys_recorded(&mut self, combo: Combo) {
+        let settings =
+            self.tabs.active().filter(|t| protocol::page_of(&t.url) == Some(InternalPage::Settings)).map(|t| t.id);
+        let problem = combo.refusal();
+        if problem.is_none() || settings.is_none() {
+            keys::record(false);
+        }
+        match settings {
+            Some(id) => {
+                let label = combo.label(&self.config.language);
+                let msg = serde_json::json!({
+                    "type": "shortcutRecorded", "keys": combo.to_string(), "label": label, "problem": problem,
+                });
+                self.send_to_page(id, Capability::Settings, &msg);
+            }
+            // The page is gone, or another window came to the front.
+            None => {
+                if let Some(command) = keys::command(combo) {
+                    self.shortcut(command);
+                }
+            }
         }
     }
 
@@ -2612,10 +2669,11 @@ impl Browser {
                     self.note_action();
                     self.go_forward();
                 }
-                WindowEventSignal::Shortcut(name) => {
+                WindowEventSignal::Keys(pressed) => {
                     self.note_action();
-                    if let Ok(action) = serde_json::from_value::<Shortcut>(serde_json::Value::String(name)) {
-                        self.shortcut(action);
+                    match pressed {
+                        Pressed::Command(command) => self.shortcut(command),
+                        Pressed::Recorded(combo) => self.on_keys_recorded(combo),
                     }
                 }
                 WindowEventSignal::MaximizedChanged(max) => {
@@ -3672,10 +3730,8 @@ impl Browser {
             IpcMessage::Forward => self.go_forward(),
             IpcMessage::Reload => self.reload(),
             IpcMessage::Stop => self.stop_loading(),
-            IpcMessage::Home => {
-                let home = self.config.home_page.clone();
-                self.load_in_tab(self.tabs.active_id(), &home);
-            }
+            IpcMessage::Home => self.go_home(),
+            IpcMessage::RecordShortcut { on } => keys::record(on),
             IpcMessage::OpenSettings => self.open_internal(InternalPage::Settings),
             IpcMessage::SleepInactiveTabs => {
                 self.sleep_inactive_now();
@@ -4208,7 +4264,7 @@ impl Browser {
             "label": i18n::t(lang, "contextMenu.closeTab"),
             "action": "closeTab",
             "tabId": id,
-            "shortcut": "Ctrl+W",
+            "shortcut": keys::label(Shortcut::CloseTab, lang),
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.closeOtherTabs"),
@@ -4225,7 +4281,7 @@ impl Browser {
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.reopenClosedTab"),
             "action": "reopenClosedTab",
-            "shortcut": "Ctrl+Shift+T",
+            "shortcut": keys::label(Shortcut::ReopenClosedTab, lang),
             "disabled": !can_reopen,
         }));
 
@@ -4331,7 +4387,7 @@ impl Browser {
                     "label": i18n::t(lang, "contextMenu.copy"),
                     "action": "copy",
                     "value": sel,
-                    "shortcut": "Ctrl+C",
+                    "shortcut": keys::editing('C', lang),
                 }));
             }
             let preview = truncate_selection_preview(sel, 28);
@@ -4351,30 +4407,30 @@ impl Browser {
             items.push(serde_json::json!({
                 "label": i18n::t(lang, "contextMenu.undo"),
                 "action": "undo",
-                "shortcut": "Ctrl+Z",
+                "shortcut": keys::editing('Z', lang),
             }));
             items.push(serde_json::json!({
                 "label": i18n::t(lang, "contextMenu.cut"),
                 "action": "cut",
-                "shortcut": "Ctrl+X",
+                "shortcut": keys::editing('X', lang),
                 "disabled": !has_sel,
             }));
             items.push(serde_json::json!({
                 "label": i18n::t(lang, "contextMenu.copy"),
                 "action": "copy",
                 "value": info.selection_text.as_deref().unwrap_or(""),
-                "shortcut": "Ctrl+C",
+                "shortcut": keys::editing('C', lang),
                 "disabled": !has_sel,
             }));
             items.push(serde_json::json!({
                 "label": i18n::t(lang, "contextMenu.paste"),
                 "action": "paste",
-                "shortcut": "Ctrl+V",
+                "shortcut": keys::editing('V', lang),
             }));
             items.push(serde_json::json!({
                 "label": i18n::t(lang, "contextMenu.selectAll"),
                 "action": "selectAll",
-                "shortcut": "Ctrl+A",
+                "shortcut": keys::editing('A', lang),
             }));
             items.push(serde_json::json!({ "type": "separator" }));
         }
@@ -4382,19 +4438,19 @@ impl Browser {
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.back"),
             "action": "back",
-            "shortcut": "Alt+←",
+            "shortcut": keys::label(Shortcut::Back, lang),
             "disabled": !can_back,
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.forward"),
             "action": "forward",
-            "shortcut": "Alt+→",
+            "shortcut": keys::label(Shortcut::Forward, lang),
             "disabled": !can_forward,
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.reload"),
             "action": "reload",
-            "shortcut": "Ctrl+R",
+            "shortcut": keys::label(Shortcut::Reload, lang),
         }));
         items.push(serde_json::json!({ "type": "separator" }));
         items.push(serde_json::json!({
@@ -4406,7 +4462,7 @@ impl Browser {
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.print"),
             "action": "print",
-            "shortcut": "Ctrl+P",
+            "shortcut": keys::label(Shortcut::Print, lang),
         }));
         items.push(serde_json::json!({ "type": "separator" }));
         if platform::VIEW_SOURCE {
@@ -4438,12 +4494,12 @@ impl Browser {
             {
                 "label": i18n::t(lang, "contextMenu.newTab"),
                 "action": "newTab",
-                "shortcut": "Ctrl+T",
+                "shortcut": keys::label(Shortcut::NewTab, lang),
             },
             {
                 "label": i18n::t(lang, "contextMenu.reopenClosedTab"),
                 "action": "reopenClosedTab",
-                "shortcut": "Ctrl+Shift+T",
+                "shortcut": keys::label(Shortcut::ReopenClosedTab, lang),
                 "disabled": !can_reopen,
             },
             { "type": "separator" },
@@ -4454,7 +4510,7 @@ impl Browser {
             {
                 "label": i18n::t(lang, "contextMenu.settings"),
                 "action": "openSettings",
-                "shortcut": "Ctrl+,",
+                "shortcut": keys::label(Shortcut::OpenSettings, lang),
             },
         ]);
         self.show_context_menu(x, y, items);
@@ -5040,6 +5096,10 @@ impl Browser {
     fn apply_config(&mut self, mut next: Config) {
         next.updates = self.config.updates.accept_choices(&next.updates);
         next.new_tab.has_wallpaper = !self.is_private() && self.paths.wallpaper().exists();
+        if self.is_private() {
+            // They are the same in every window.
+            next.shortcuts = self.config.shortcuts.clone();
+        }
         next.sanitize();
         if next.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
@@ -5051,6 +5111,7 @@ impl Browser {
         let theme_changed = next.appearance != self.config.appearance
             || next.performance.energy_saver != self.config.performance.energy_saver;
         let lang_changed = next.language != self.config.language;
+        let keys_changed = next.shortcuts != self.config.shortcuts;
         let filters_changed =
             next.adblock != self.config.adblock || next.privacy.paused_sites != self.config.privacy.paused_sites;
         let notes_turned_on = next.new_tab.show_notes && !self.config.new_tab.show_notes;
@@ -5109,6 +5170,10 @@ impl Browser {
         }
         if theme_changed {
             self.retheme();
+        }
+        if keys_changed {
+            keys::use_changes(&self.config.shortcuts);
+            self.show_new_keys();
         }
         if lang_changed {
             self.views.set_language(&self.config.language);

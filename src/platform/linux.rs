@@ -49,6 +49,7 @@ use crate::adblock::NativeFilter;
 use crate::config::Paths;
 use crate::dialogs::{self, Dialog, DialogGuard};
 use crate::energy::PowerStatus;
+use crate::keys::{self, Combo, Key};
 use crate::loads::{LoadEnd, LoadTracker};
 use crate::memory::Pressure;
 
@@ -294,27 +295,58 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_decorations(false)
 }
 
-/// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
-/// or behind a message can't. The others go through the page (`ui/shared/shortcuts.js`).
-fn shortcut_for(event: &gdk::EventKey) -> Option<&'static str> {
-    use gdk::keys::constants as key;
-    let mods = event.state() & gtk::accelerator_get_default_mod_mask();
-    let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
-    if mods - gdk::ModifierType::SHIFT_MASK != gdk::ModifierType::CONTROL_MASK {
-        return None;
-    }
-    let pressed = event.keyval();
-    match pressed {
-        key::Tab | key::ISO_Left_Tab | key::KP_Tab => Some(if shift { "previous-tab" } else { "next-tab" }),
-        key::Page_Down | key::KP_Page_Down if !shift => Some("next-tab"),
-        key::Page_Up | key::KP_Page_Up if !shift => Some("previous-tab"),
-        // With Caps Lock on it arrives as a capital.
-        key::w | key::W if !shift => Some("close-tab"),
-        _ => None,
-    }
+/// What the key with this number writes on an American keyboard.
+fn on_american_keyboard(code: u16) -> Option<char> {
+    const ROWS: [(u16, &str); 4] = [(10, "1234567890-="), (24, "qwertyuiop[]"), (38, "asdfghjkl;'`"), (51, "\\zxcvbnm,./")];
+    ROWS.iter().find_map(|(first, keys)| keys.chars().nth(code.checked_sub(*first)?.into()))
 }
 
-/// Connect GTK window signals for the shortcuts that must always work, mouse back/forward buttons
+fn key_of(event: &gdk::EventKey) -> Option<Key> {
+    use gdk::keys::constants as key;
+    let value = event.keyval();
+    let digits = *key::KP_0..=*key::KP_9;
+    let functions = *key::F1..=*key::F24;
+    Some(match value {
+        key::Tab | key::ISO_Left_Tab | key::KP_Tab => Key::Tab,
+        key::Page_Up | key::KP_Page_Up => Key::PageUp,
+        key::Page_Down | key::KP_Page_Down => Key::PageDown,
+        key::Home | key::KP_Home => Key::Home,
+        key::End | key::KP_End => Key::End,
+        key::Insert | key::KP_Insert => Key::Insert,
+        key::Delete | key::KP_Delete => Key::Delete,
+        key::Left | key::KP_Left => Key::Left,
+        key::Right | key::KP_Right => Key::Right,
+        key::Up | key::KP_Up => Key::Up,
+        key::Down | key::KP_Down => Key::Down,
+        key::KP_Add => Key::Char('+'),
+        key::KP_Subtract => Key::Char('-'),
+        _ if digits.contains(&*value) => Key::Char(char::from_digit(*value - *key::KP_0, 10)?),
+        _ if functions.contains(&*value) => Key::F((*value - *key::F1) as u8 + 1),
+        _ => {
+            let code = event.hardware_keycode();
+            let keymap = gdk::Keymap::for_display(&gdk::Display::default()?)?;
+            let nothing = gdk::ModifierType::empty();
+            let alone = keymap.translate_keyboard_state(code.into(), nothing, event.group().into());
+            let plain = alone.and_then(|(value, ..)| gdk::keys::Key::from(value).to_unicode());
+            return Key::on_layout(plain, on_american_keyboard(code));
+        }
+    })
+}
+
+/// What the browser does with the keys of this event.
+fn keys_pressed(event: &gdk::EventKey) -> Option<keys::Pressed> {
+    use gdk::ModifierType as Held;
+    let held = event.state();
+    // The right Alt key writes letters on many keyboards, and the desktop has the key with the logo.
+    if held.intersects(Held::MOD5_MASK | Held::SUPER_MASK | Held::HYPER_MASK) {
+        return None;
+    }
+    let has = |key| held.contains(key);
+    let (main, alt, shift) = (has(Held::CONTROL_MASK), has(Held::MOD1_MASK), has(Held::SHIFT_MASK));
+    keys::pressed(Combo::new(main, false, alt, shift, key_of(event)?))
+}
+
+/// Connect GTK window signals for the shortcuts, before the page sees the key, mouse back/forward buttons
 /// (8/9), maximize/restore state changes, and window focus activation.
 pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
     let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
@@ -323,9 +355,9 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
     let cb = Rc::clone(&proxy_cb);
     gtk_window.connect_key_press_event(move |_, event| {
         super::note_input();
-        match shortcut_for(event) {
-            Some(action) => {
-                cb(WindowEventSignal::Shortcut(action.to_string()));
+        match keys_pressed(event) {
+            Some(pressed) => {
+                cb(WindowEventSignal::Keys(pressed));
                 glib::Propagation::Stop
             }
             None => glib::Propagation::Proceed,
@@ -1249,6 +1281,9 @@ impl Engine {
     /// No-op on Linux (window signals come from [`install_window_hooks`]).
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 
+    /// The window gets the keys before its views: see [`install_window_hooks`].
+    pub fn watch_keys(&self, _view: &WebView) {}
+
     /// Load the filter for the current settings and lists, unless it is the one in use.
     fn ensure_filter_loaded(&self) {
         let Some(rules) = (self.rules)() else { return };
@@ -1965,8 +2000,8 @@ fn show_dialog(
         view.connect_map(move |_| shown.upgrade().iter().for_each(|d| d.show())),
         view.connect_destroy(move |_| gone.upgrade().iter().for_each(|d| d.response(gtk::ResponseType::DeleteEvent))),
     ]));
-    // The shortcuts to leave the tab work from here too.
-    dialog.connect_key_press_event(move |_, event| match (&window, shortcut_for(event)) {
+    // The shortcuts work from here too: the window gets the keys again.
+    dialog.connect_key_press_event(move |_, event| match (&window, keys_pressed(event)) {
         (Some(window), Some(_)) => {
             window.event(event);
             glib::Propagation::Stop
@@ -2237,6 +2272,13 @@ fn pressure_in(meminfo: &str) -> Pressure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn american_keys_by_number() {
+        let keys: String = [10, 19, 24, 28, 33, 38, 47, 51, 52, 58, 59, 61].into_iter().filter_map(on_american_keyboard).collect();
+        assert_eq!(keys, "10qtpa;\\zm,/");
+        assert_eq!([9, 22, 23, 36, 37, 50, 62, 65].map(on_american_keyboard), [None; 8]);
+    }
 
     #[test]
     fn the_desktop_tells_its_colours_in_one_box_or_two() {

@@ -259,7 +259,6 @@ pub fn to_load_url(display: &str) -> String {
 const TOKENS_CSS: Packed = packed!("ui/shared/tokens.css");
 const MOTION_CSS: Packed = packed!("ui/shared/motion.css");
 const COMMON_JS: Packed = packed!("ui/shared/common.js");
-const SHORTCUTS_JS: Packed = packed!("ui/shared/shortcuts.js");
 const NEW_TAB_JS: Packed = packed!("ui/shared/newtab.js");
 const CHROME_HTML: Packed = packed!("ui/chrome/index.html");
 const CHROME_CSS: Packed = packed!("ui/chrome/styles.css");
@@ -372,7 +371,6 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         "/shared/tokens.css" => Some((TOKENS_CSS, CSS)),
         "/shared/motion.css" => Some((MOTION_CSS, CSS)),
         "/shared/common.js" => Some((COMMON_JS, JS)),
-        "/shared/shortcuts.js" => Some((SHORTCUTS_JS, JS)),
         "/shared/newtab.js" => Some((NEW_TAB_JS, JS)),
         "/shared/lists.js" => Some((LISTS_JS, JS)),
         _ => None,

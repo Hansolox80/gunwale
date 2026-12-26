@@ -59,9 +59,15 @@
     });
     root.querySelectorAll("[data-i18n-title]").forEach(function (el) {
       var label = t(el.getAttribute("data-i18n-title"));
-      el.setAttribute("title", label);
+      el.setAttribute("title", withKeys(label, el.dataset.keys));
       el.setAttribute("aria-label", label);
     });
+  }
+
+  // "Downloads (Ctrl+J)": a label with the keys of its command, when it has some.
+  function withKeys(label, command) {
+    var keys = META.keys && META.keys[command];
+    return keys ? label + " (" + keys + ")" : label;
   }
 
   // Live locale switching without reloading the document.
@@ -504,5 +510,6 @@
     openLink: openLink,
     meta: META,
     isMac: IS_MAC,
+    withKeys: withKeys,
   };
 })();
