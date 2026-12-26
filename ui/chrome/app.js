@@ -393,7 +393,8 @@
       el.classList.toggle("in-split", inSplit);
       if (group) el.dataset.groupColor = group.color || "blue";
       else delete el.dataset.groupColor;
-      el.hidden = !!(group && group.collapsed);
+      // What is on screen stays in the strip, also when its group is closed.
+      el.hidden = !!(group && group.collapsed && !active && !inSplit);
       var ariaSel = active ? "true" : "false";
       if (el.getAttribute("aria-selected") !== ariaSel) el.setAttribute("aria-selected", ariaSel);
       // The preview card says the same and more.
@@ -771,6 +772,8 @@
           if (firstTab) MB.send({ cmd: "activateTab", id: firstTab.id });
         } else if (firstTab && !activeInGroup) {
           MB.send({ cmd: "activateTab", id: firstTab.id });
+        } else if (!firstTab) {
+          MB.send({ cmd: "newTabInGroup", groupId: gid });
         } else {
           MB.send({ cmd: "toggleTabGroup", id: gid });
         }
@@ -1195,6 +1198,16 @@
     };
   });
 
+  // The tab to put beside the dragged one: the one that was active, or else the first. The New Tab
+  // page can't be half of the window, as this page draws it in the whole of it.
+  function splitPartner(d) {
+    var fits = state ? state.tabs.filter(function (t) { return addressText(t.url, true) !== ""; }) : [];
+    if (!fits.some(function (t) { return t.id === d.id; })) return null;
+    var others = fits.filter(function (t) { return t.id !== d.id; });
+    if (others.some(function (t) { return t.id === d.prevActiveId; })) return d.prevActiveId;
+    return others.length ? others[0].id : null;
+  }
+
   // Bar between two split tabs. With a sidebar this page lies behind the whole window, and the
   // bar is the only part of it left uncovered. In the other layouts the window handles the drag.
   function splitRatioAt(e) {
@@ -1243,8 +1256,8 @@
       els.tabs.classList.add("reordering");
     }
     drag.el.style.transform = drag.vertical ? "translateY(" + dist + "px)" : "translateX(" + dist + "px)";
-    var canSplit = !!(state && state.appearance && state.appearance.allowDragSplit && state.tabs.length >= 2);
-    var nearRight = canSplit && e.clientX >= window.innerWidth - 72;
+    var canSplit = !!(state && state.appearance && state.appearance.allowDragSplit);
+    var nearRight = canSplit && e.clientX >= window.innerWidth - 72 && splitPartner(drag) !== null;
     drag.splitEdge = nearRight ? "right" : null;
     els.splitDropCue.hidden = !nearRight;
     if (nearRight) {
@@ -1295,22 +1308,16 @@
     d.el.classList.remove("dragging");
     els.tabs.classList.remove("reordering");
     d.el.style.transform = "";
-    if (d.splitEdge && state && state.tabs.length >= 2) {
-      var partnerId = (d.prevActiveId != null && d.prevActiveId !== d.id) ? d.prevActiveId : null;
-      if (partnerId === null) {
-        for (var si = 0; si < state.tabs.length; si++) {
-          if (state.tabs[si].id !== d.id) {
-            partnerId = state.tabs[si].id;
-            break;
-          }
-        }
-      }
-      if (partnerId !== null) {
-        var primary = (d.prevActiveId != null && d.prevActiveId !== d.id) ? partnerId : d.id;
-        var secondary = primary === d.id ? partnerId : d.id;
-        MB.send({ cmd: "enterSplitView", primary: primary, secondary: secondary, orientation: "horizontal" });
-        return;
-      }
+    if (d.splitEdge) {
+      var partnerId = splitPartner(d);
+      var first = partnerId === d.prevActiveId;
+      MB.send({
+        cmd: "enterSplitView",
+        primary: first ? partnerId : d.id,
+        secondary: first ? d.id : partnerId,
+        orientation: "horizontal",
+      });
+      return;
     }
     if (!state || !Array.isArray(state.tabs) || !drop) return;
     var draggedTab = null;

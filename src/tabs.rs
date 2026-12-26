@@ -285,6 +285,8 @@ pub struct ClosedTab {
     pub title: String,
     pub pinned: bool,
     pub index: usize,
+    /// The group it was in, which ends with its last tab.
+    pub group: Option<TabGroup>,
     pub omnibox_draft: Option<String>,
     pub search_draft: Option<String>,
 }
@@ -294,6 +296,7 @@ pub struct ClosedTab {
 pub enum Placement {
     End,
     AfterActive,
+    /// Beside the tab that it comes from, in the same group.
     After(TabId),
     At(usize),
 }
@@ -443,7 +446,28 @@ impl TabManager {
         let pinned_count = self.pinned_count();
         let index = if pinned { raw_index.min(pinned_count) } else { raw_index.max(pinned_count) };
         self.tabs.insert(index, tab);
+        if let Placement::After(other) = placement
+            && !pinned
+            && let Some(group) = self.get(other).and_then(|t| t.group_id)
+            && let Some(tab) = self.get_mut(id)
+        {
+            tab.group_id = Some(group);
+        }
+        self.keep_groups_together();
         id
+    }
+
+    /// The strip shows each group in one piece: what landed between its tabs goes after them.
+    fn keep_groups_together(&mut self) {
+        let places: Vec<usize> = (self.tabs.iter().enumerate())
+            .map(|(i, t)| t.group_id.and_then(|g| self.tabs.iter().position(|o| o.group_id == Some(g))).unwrap_or(i))
+            .collect();
+        if places.is_sorted() {
+            return;
+        }
+        let mut tabs: Vec<(usize, Tab)> = places.into_iter().zip(std::mem::take(&mut self.tabs)).collect();
+        tabs.sort_by_key(|&(place, _)| place);
+        self.tabs = tabs.into_iter().map(|(_, tab)| tab).collect();
     }
 
     /// Make `id` the active tab.
@@ -466,10 +490,28 @@ impl TabManager {
         Some(Activation { previous, current: id, needs_wake })
     }
 
-    /// Close a tab and remember it. Chooses the right neighbour (or left) as
-    /// the new active tab when the active one closes.
+    /// The tab to show when the ones in `closing` go: the other half of the split view, or else the
+    /// nearest one, to the right first. A tab of a collapsed group only when there is no other.
+    pub fn next_after_closing(&self, closing: &[TabId]) -> Option<TabId> {
+        let stays = |id: TabId| !closing.contains(&id);
+        let active = self.active?;
+        if let Some(split) = self.split_view.filter(|_| self.is_in_split(active)) {
+            let other = if split.primary == active { split.secondary } else { split.primary };
+            if stays(other) {
+                return Some(other);
+            }
+        }
+        let at = self.index_of(active)?;
+        let near = || self.tabs[at..].iter().chain(self.tabs[..at].iter().rev()).filter(|t| stays(t.id));
+        let shown = |t: &&Tab| !t.group_id.and_then(|g| self.group(g)).is_some_and(|g| g.collapsed);
+        near().find(shown).or_else(|| near().next()).map(|t| t.id)
+    }
+
+    /// Close a tab and remember it. When it was the active one, [`Self::next_after_closing`] says
+    /// which tab takes its place.
     pub fn close(&mut self, id: TabId, now: Instant) -> Option<CloseOutcome> {
         let index = self.index_of(id)?;
+        let next = self.next_after_closing(&[id]);
         let tab = self.tabs.remove(index);
         self.closed.push_back(ClosedTab {
             id,
@@ -477,6 +519,7 @@ impl TabManager {
             title: tab.title,
             pinned: tab.pinned,
             index,
+            group: tab.group_id.and_then(|g| self.group(g)).cloned(),
             omnibox_draft: tab.omnibox_draft,
             search_draft: tab.search_draft,
         });
@@ -493,10 +536,7 @@ impl TabManager {
         let mut activation = None;
         if self.active == Some(id) {
             self.active = None;
-            if !self.tabs.is_empty() {
-                let next = self.tabs[index.min(self.tabs.len() - 1)].id;
-                activation = self.activate(next, now);
-            }
+            activation = next.and_then(|next| self.activate(next, now));
         }
         if self.tabs.capacity() > self.tabs.len().saturating_mul(4) + 16 {
             self.tabs.shrink_to_fit();
@@ -532,6 +572,13 @@ impl TabManager {
         if let Some(tab) = self.get_mut(id) {
             tab.omnibox_draft = closed.omnibox_draft;
             tab.search_draft = closed.search_draft;
+        }
+        if let Some(group) = closed.group {
+            let gid = group.id;
+            if self.group(gid).is_none() {
+                self.groups.push(TabGroup { collapsed: false, ..group });
+            }
+            self.set_tab_group(id, Some(gid));
         }
         id
     }
@@ -607,7 +654,8 @@ impl TabManager {
         }
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
-        true
+        self.keep_groups_together();
+        self.index_of(id) != Some(from)
     }
 
     /// Ids of every tab except `keep` that "Close Other Tabs" should close
@@ -706,10 +754,10 @@ impl TabManager {
             collapsed: false,
             pinned_to_bookmarks,
         });
-        if let Some(tid) = initial_tab
-            && self.get(tid).is_some()
-        {
+        if let Some(tid) = initial_tab {
             self.set_tab_group(tid, Some(gid));
+            // The tab may have closed just before.
+            self.prune_empty_group(gid);
         }
         gid
     }
@@ -741,6 +789,7 @@ impl TabManager {
     pub fn set_group_pinned(&mut self, id: TabGroupId, pinned: bool) -> bool {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
             g.pinned_to_bookmarks = pinned;
+            self.prune_empty_group(id);
             true
         } else {
             false
@@ -771,6 +820,20 @@ impl TabManager {
         if let Some(old_gid) = prev_group {
             self.prune_empty_group(old_gid);
         }
+        // It goes to the others of its group, on the side where it was: they don't come to it.
+        let from = self.index_of(tab_id).unwrap_or(0);
+        let mut others = (self.tabs.iter().enumerate())
+            .filter(|(_, t)| group_id.is_some() && t.group_id == group_id && t.id != tab_id)
+            .map(|(i, _)| i);
+        if let Some(first) = others.next() {
+            let last = others.next_back().unwrap_or(first);
+            if from < first {
+                self.move_tab(tab_id, first - 1);
+            } else if from > last {
+                self.move_tab(tab_id, last + 1);
+            }
+        }
+        self.keep_groups_together();
         true
     }
 
@@ -885,6 +948,12 @@ impl TabManager {
         true
     }
 
+    /// The tab to show beside `id`: the first one after it that `fits`, around the strip.
+    pub fn split_partner(&self, id: TabId, fits: impl Fn(&Tab) -> bool) -> Option<TabId> {
+        let at = self.index_of(id)?;
+        self.tabs[at + 1..].iter().chain(&self.tabs[..at]).find(|t| fits(t)).map(|t| t.id)
+    }
+
     pub fn exit_split(&mut self) -> bool {
         self.split_view.take().is_some()
     }
@@ -979,6 +1048,144 @@ impl TabManager {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// The strip in letters: `P` pinned, a digit for the group, `.` for none.
+    fn strip(m: &TabManager) -> String {
+        let place = |t: &Tab| match t.group_id {
+            Some(g) => g.to_string(),
+            None if t.pinned => "P".into(),
+            None => ".".into(),
+        };
+        m.tabs().iter().map(place).collect()
+    }
+
+    /// Whatever a person does with tabs, and however fast, the strip stays in order.
+    #[test]
+    fn any_order_of_actions_keeps_the_strip_whole() {
+        let now = Instant::now();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n.max(1) as u64) as usize
+        };
+        let mut m = TabManager::new();
+        for step in 0..20_000 {
+            let any = |m: &TabManager, n: usize| m.tabs().get(n % m.len().max(1)).map_or(0, |t| t.id);
+            let a = any(&m, below(99));
+            let b = any(&m, below(99));
+            let group = m.groups().get(below(4)).map(|g| g.id);
+            match below(17) {
+                0 | 1 => {
+                    let place = [Placement::End, Placement::AfterActive, Placement::After(a), Placement::At(below(30))][below(4)];
+                    let id = m.open("https://a.test", "", place, below(6) == 0, below(3) == 0, now);
+                    if below(2) == 0 {
+                        m.activate(id, now);
+                    }
+                }
+                2 | 3 => drop(m.close(a, now)),
+                4 => drop(m.reopen_closed(now)),
+                5 => drop(m.reopen_closed_at(below(30), now)),
+                6 => drop(m.activate(a, now)),
+                7 => drop(m.set_pinned(a, below(2) == 0)),
+                8 => drop(m.move_tab(a, below(30))),
+                9 => drop(m.create_group("g", TabGroupColor::Red, Some(a), below(5) == 0)),
+                10 => drop(m.set_tab_group(a, group)),
+                11 => drop(m.move_tab_to_group(a, group, Some(below(30)).filter(|_| below(2) == 0))),
+                12 => drop(group.map(|g| m.toggle_group_collapsed(g))),
+                13 => drop(group.map(|g| if below(2) == 0 { m.ungroup(g) } else { !m.close_group_tabs(g, now).is_empty() })),
+                14 => drop(m.enter_split(a, b, SplitOrientation::Vertical)),
+                15 => drop(m.set_sleeping(a)),
+                _ => drop(m.close_tabs_to_right(a)),
+            }
+            let shown = strip(&m);
+            let mut runs: Vec<char> = shown.chars().collect();
+            runs.dedup();
+            let groups: Vec<char> = runs.iter().copied().filter(|c| c.is_ascii_digit()).collect();
+            if m.groups().iter().all(|g| g.id < 10) {
+                let mut once = groups.clone();
+                once.sort_unstable();
+                once.dedup();
+                assert_eq!(once.len(), groups.len(), "step {step}: a group in two pieces, {shown}");
+            }
+            let pinned = m.tabs().iter().take_while(|t| t.pinned).count();
+            assert!(m.tabs()[pinned..].iter().all(|t| !t.pinned), "step {step}: {shown}");
+            assert!(m.tabs().iter().all(|t| !(t.pinned && t.group_id.is_some())), "step {step}: {shown}");
+            for t in m.tabs() {
+                assert!(t.group_id.is_none_or(|g| m.group(g).is_some()), "step {step}: a group that is gone");
+                assert_eq!(t.state == TabState::Active, m.active_id() == Some(t.id), "step {step}: {t:?}");
+            }
+            for g in m.groups() {
+                assert!(g.pinned_to_bookmarks || m.tabs().iter().any(|t| t.group_id == Some(g.id)), "step {step}: {g:?}");
+            }
+            assert!(m.active_id().is_none_or(|id| m.get(id).is_some()), "step {step}");
+            assert!(m.split_view().is_none_or(|s| m.get(s.primary).is_some() && m.get(s.secondary).is_some()), "step {step}");
+            assert!(m.next_id_mru().is_none_or(|id| m.get(id).is_some()), "step {step}");
+        }
+    }
+
+    #[test]
+    fn a_new_tab_never_lands_between_the_tabs_of_a_group() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|url| open(&mut m, url, now));
+        let g = m.create_group("g", TabGroupColor::Red, Some(b), false);
+        m.set_tab_group(d, Some(g));
+        assert_eq!(strip(&m), ".11.", "d went to b");
+        m.activate(b, now);
+        m.open("settings", "", Placement::AfterActive, false, false, now);
+        assert_eq!(strip(&m), ".11..", "a page of ours is of no group");
+        m.open("link", "", Placement::After(b), false, false, now);
+        assert_eq!(strip(&m), ".111..", "a link opened from the group is");
+        m.set_tab_group(b, None);
+        assert_eq!(strip(&m), "..11..", "b left where it was, on the side");
+        assert_eq!((m.index_of(a), m.index_of(b)), (Some(0), Some(1)));
+        m.move_tab(c, 3);
+        assert_eq!(strip(&m), "..11..", "and nothing is dropped between them");
+        assert_eq!(m.index_of(c), Some(4));
+    }
+
+    #[test]
+    fn a_tab_comes_back_to_its_group() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let [_, b, c, _] = ["a", "b", "c", "d"].map(|url| open(&mut m, url, now));
+        let g = m.create_group("work", TabGroupColor::Teal, Some(b), false);
+        m.set_tab_group(c, Some(g));
+        m.close(b, now);
+        let b = m.reopen_closed(now).unwrap();
+        assert_eq!((strip(&m), m.index_of(b)), (".11.".into(), Some(1)));
+        // The group ends with its last tab, and comes back with the first one of them.
+        m.toggle_group_collapsed(g);
+        m.close_group_tabs(g, now);
+        assert!(m.groups().is_empty());
+        m.reopen_closed(now);
+        let back = m.groups()[0].clone();
+        assert_eq!((back.name.as_str(), back.color, back.collapsed), ("work", TabGroupColor::Teal, false));
+        m.reopen_closed(now);
+        assert_eq!(strip(&m), ".11.");
+    }
+
+    #[test]
+    fn the_other_half_of_a_split_view_stays_on_screen() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|url| open(&mut m, url, now));
+        m.activate(a, now);
+        m.enter_split(a, d, SplitOrientation::Horizontal);
+        assert_eq!(m.close(a, now).unwrap().activation.unwrap().current, d);
+        assert_eq!(m.split_view(), None);
+        // Without one: the nearest tab that the strip shows.
+        let g = m.create_group("g", TabGroupColor::Red, Some(c), false);
+        m.toggle_group_collapsed(g);
+        assert_eq!(m.next_after_closing(&[d]), Some(b), "not the one in the collapsed group");
+        assert_eq!(m.next_after_closing(&[d, b]), Some(c), "but it is better than none");
+        assert_eq!(m.next_after_closing(&[d, b, c]), None);
+        let page = |t: &Tab| t.url != "c";
+        assert_eq!((m.split_partner(b, page), m.split_partner(d, page)), (Some(d), Some(b)));
+        assert_eq!(m.split_partner(b, |_| false), None);
+    }
 
     fn open(m: &mut TabManager, url: &str, now: Instant) -> TabId {
         m.open(url, url, Placement::End, false, false, now)

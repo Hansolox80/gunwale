@@ -778,7 +778,7 @@ impl Browser {
         let first_url = if show_welcome {
             InternalPage::Welcome.display_url()
         } else if restoring {
-            session.tabs.get(session.active_index).or(session.tabs.first()).map(|t| t.url.clone()).unwrap_or_default()
+            session.tabs.get(session.active_index).or(session.tabs.last()).map(|t| t.url.clone()).unwrap_or_default()
         } else if config.startup_behavior == StartupBehavior::Pages && !config.startup_pages.is_empty() {
             config.startup_pages[0].clone()
         } else {
@@ -1643,7 +1643,21 @@ impl Browser {
         self.relayout();
     }
 
+    /// The New Tab page can't be half of the window: the top bar draws it, in the whole of it.
+    fn fits_in_split(&self, id: TabId) -> bool {
+        self.tabs.get(id).is_some_and(|t| !is_new_tab(&t.url))
+    }
+
+    /// The tab beside which `id` would open: the active one, or the next one in the strip.
+    fn split_partner(&self, id: TabId) -> Option<TabId> {
+        let active = self.tabs.active_id().filter(|&a| a != id && self.fits_in_split(a));
+        active.or_else(|| self.tabs.split_partner(id, |t| !is_new_tab(&t.url)))
+    }
+
     fn enter_split_view(&mut self, primary: TabId, secondary: TabId, orientation: SplitOrientation) {
+        if !self.fits_in_split(primary) || !self.fits_in_split(secondary) {
+            return;
+        }
         let old_split = self.tabs.split_view();
         if !self.tabs.enter_split(primary, secondary, orientation) {
             return;
@@ -1738,7 +1752,7 @@ impl Browser {
             return;
         }
         if let Some(active) = self.tabs.active_id()
-            && let Some(other) = self.tabs.next_id_after(active, true).filter(|&o| o != active)
+            && let Some(other) = self.split_partner(active)
         {
             self.enter_split_view(active, other, SplitOrientation::Horizontal);
         }
@@ -1809,6 +1823,27 @@ impl Browser {
         self.mark_changed();
     }
 
+    /// Close several tabs. The one that stays comes to the front first: no tab in between is loaded
+    /// only to be closed.
+    fn close_tabs(&mut self, mut ids: Vec<TabId>) {
+        let active = self.tabs.active_id();
+        if active.is_some_and(|id| ids.contains(&id)) {
+            match self.tabs.next_after_closing(&ids) {
+                Some(next) => self.activate_tab(next),
+                None => ids.sort_by_key(|&id| active == Some(id)),
+            }
+        }
+        for id in ids {
+            self.close_tab(id);
+        }
+    }
+
+    fn close_group(&mut self, group: TabGroupId) {
+        self.close_tabs(self.tabs.tabs().iter().filter(|t| t.group_id == Some(group)).map(|t| t.id).collect());
+        self.tabs.ungroup(group);
+        self.mark_changed();
+    }
+
     /// Put a tab to sleep. The page is first asked for its scroll position
     /// (and whether media is playing) with a short timeout.
     fn sleep_tab(&mut self, id: TabId, force: bool) {
@@ -1833,6 +1868,10 @@ impl Browser {
 
     fn finish_sleep(&mut self, id: TabId, probe: Option<SleepProbe>) {
         let Some(pending) = self.pending_sleep.remove(&id) else { return };
+        if self.tabs.is_in_split(id) {
+            // It came on screen before the page answered.
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(id) else { return };
         if let Some(p) = probe {
             if p.playing_media && !pending.force {
@@ -1889,10 +1928,8 @@ impl Browser {
             TabAction::Sleep => self.sleep_tab(id, true),
             TabAction::Close => self.close_tab(id),
             TabAction::CloseOthers => {
-                for other in self.tabs.others_to_close(id) {
-                    self.close_tab(other);
-                }
                 self.activate_tab(id);
+                self.close_tabs(self.tabs.others_to_close(id));
             }
             TabAction::AddToNewGroup => {
                 let color = next_group_color(self.tabs.groups().len());
@@ -1906,12 +1943,8 @@ impl Browser {
                 }
             }
             TabAction::OpenInSplit => {
-                let active = self.tabs.active_id();
-                let pair = match active {
-                    Some(act) if act != id => Some((act, id)),
-                    _ => self.tabs.next_id_after(id, true).filter(|&o| o != id).map(|o| (id, o)),
-                };
-                if let Some((primary, secondary)) = pair {
+                if let Some(other) = self.split_partner(id) {
+                    let (primary, secondary) = if self.tabs.active_id() == Some(other) { (other, id) } else { (id, other) };
                     self.enter_split_view(primary, secondary, SplitOrientation::Horizontal);
                 }
             }
@@ -1987,6 +2020,9 @@ impl Browser {
             || navigation::host_of(&old_url).is_some_and(|h| !self.config.privacy.exception_for(&h).is_empty());
 
         if is_new_tab(display_url) {
+            if self.tabs.is_in_split(id) {
+                self.exit_split_view();
+            }
             self.views.destroy_tab_view(id);
             self.tabs.set_loading(id, false);
             self.tabs.set_history(id, false, false);
@@ -3269,15 +3305,7 @@ impl Browser {
                     self.mark_changed();
                 }
             }
-            IpcMessage::CloseTabGroup { id } => {
-                let ids: Vec<TabId> =
-                    self.tabs.tabs().iter().filter(|t| t.group_id == Some(id)).map(|t| t.id).collect();
-                for tid in ids {
-                    self.close_tab(tid);
-                }
-                self.tabs.ungroup(id);
-                self.mark_changed();
-            }
+            IpcMessage::CloseTabGroup { id } => self.close_group(id),
             IpcMessage::EnterSplitView { primary, secondary, orientation } => {
                 self.enter_split_view(primary, secondary, orientation);
             }
@@ -3831,7 +3859,7 @@ impl Browser {
         let has_web_view = self.views.kind(id) == Some(ViewKind::Web);
         let has_view = self.views.has_view(id);
         let in_group = tab.group_id.is_some();
-        let can_split = self.tabs.len() >= 2;
+        let can_split = self.fits_in_split(id) && self.split_partner(id).is_some();
         let can_bookmark = is_web(&tab.url) && !self.is_private();
         let can_copy_url = !tab.url.is_empty() && !is_new_tab(&tab.url);
         let can_reopen = self.tabs.closed_count() > 0;
@@ -4352,10 +4380,7 @@ impl Browser {
             }
             "closeTabsRight" => {
                 if let Some(id) = tab_id {
-                    let to_close = self.tabs.tabs_to_right_to_close(id);
-                    for other in to_close {
-                        self.close_tab(other);
-                    }
+                    self.close_tabs(self.tabs.tabs_to_right_to_close(id));
                 }
             }
             "reopenClosedTab" => self.reopen_closed(),
@@ -4395,13 +4420,7 @@ impl Browser {
             }
             "groupClose" => {
                 if let Some(gid) = group_id {
-                    let ids: Vec<TabId> =
-                        self.tabs.tabs().iter().filter(|t| t.group_id == Some(gid)).map(|t| t.id).collect();
-                    for tid in ids {
-                        self.close_tab(tid);
-                    }
-                    self.tabs.ungroup(gid);
-                    self.mark_changed();
+                    self.close_group(gid);
                 }
             }
             "openLinkNewTab" | "openImageNewTab" => {

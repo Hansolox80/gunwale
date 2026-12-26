@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::adblock::AdBlockConfig;
@@ -988,25 +988,38 @@ pub fn sanitize_quick_links(links: Vec<QuickLink>) -> Vec<QuickLink> {
         .collect()
 }
 
+/// A value of `session.json` that can't be read counts as not there. Another version wrote it, or
+/// the file is damaged: the tabs must not go with it.
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(T::deserialize(Value::deserialize(from)?).unwrap_or_default())
+}
+
+/// The same for each value of a list, which keeps its length: others name their place in it.
+fn each_known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> Result<Vec<T>, D::Error> {
+    let list: Vec<Value> = known(from)?;
+    Ok(list.iter().map(|value| T::deserialize(value).unwrap_or_default()).collect())
+}
+
 /// A tab as stored in `session.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct SessionTab {
     pub url: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "known")]
     pub title: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "known")]
     pub pinned: bool,
     /// Scroll position of a sleeping tab, restored when it wakes up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub scroll: Option<[f64; 2]>,
     /// Position in [`Session::groups`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub group: Option<usize>,
     /// Typed in the address bar and not sent. Only written while the browser restarts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub omnibox_draft: Option<String>,
     /// The same for the New Tab search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub search_draft: Option<String>,
 }
 
@@ -1014,25 +1027,31 @@ pub struct SessionTab {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SessionGroup {
+    #[serde(deserialize_with = "known")]
     pub name: String,
+    #[serde(deserialize_with = "known")]
     pub color: TabGroupColor,
+    #[serde(deserialize_with = "known")]
     pub collapsed: bool,
+    #[serde(deserialize_with = "known")]
     pub pinned_to_bookmarks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Session {
+    #[serde(deserialize_with = "each_known")]
     pub tabs: Vec<SessionTab>,
+    #[serde(deserialize_with = "known")]
     pub active_index: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "each_known", skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SessionGroup>,
     /// The browser closed to install an update: the next start opens these tabs, even when the
     /// person starts with other pages.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "std::ops::Not::not")]
     pub restart: bool,
     /// The window filled the screen when the browser closed for that update.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(deserialize_with = "known", skip_serializing_if = "std::ops::Not::not")]
     pub maximized: bool,
 }
 
@@ -1477,6 +1496,26 @@ mod tests {
         assert_eq!(load_config(&path), Config::default());
         assert!(!path.exists());
         assert!(path.with_extension("json.corrupt").exists());
+    }
+
+    #[test]
+    fn a_value_of_another_version_does_not_take_the_tabs_with_it() {
+        let session: Session = serde_json::from_str(
+            r#"{ "tabs": [
+                { "url": "https://a.test/", "title": 7, "pinned": "yes", "scroll": [1], "group": 1, "new": {} },
+                { "url": null }, 12,
+                { "url": "https://b.test/", "title": "B", "group": -1 } ],
+              "activeIndex": 3, "restart": "maybe",
+              "groups": [ 5, { "name": "Work", "color": "ultraviolet", "collapsed": true } ] }"#,
+        )
+        .unwrap();
+        let urls: Vec<_> = session.tabs.iter().map(|t| t.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.test/", "", "", "https://b.test/"], "each one stays in its place");
+        assert_eq!((session.active_index, session.restart), (3, false));
+        assert_eq!((session.tabs[0].group, session.tabs[3].group), (Some(1), None));
+        assert_eq!(session.groups.len(), 2);
+        assert_eq!((session.groups[1].name.as_str(), session.groups[1].collapsed), ("Work", true));
+        assert_eq!(serde_json::from_str::<Session>(r#"{ "tabs": "none" }"#).unwrap(), Session::default());
     }
 
     #[test]
