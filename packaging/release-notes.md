@@ -33,6 +33,12 @@
 
 ---
 
+## New contributors
+
+Thank you to [@itsvoltre](https://github.com/itsvoltre), who proposed and first wrote several of the changes of 1.0-b7 in [#5](https://github.com/Hansolox80/gunwale/pull/5) and [#6](https://github.com/Hansolox80/gunwale/pull/6): SmartScreen and the mark of the Internet on downloads, videos in screen recordings, search in Settings, French, and the fix for the black maximized window.
+
+---
+
 ## Downloads
 
 ### Windows (x64)

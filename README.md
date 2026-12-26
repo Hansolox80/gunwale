@@ -417,6 +417,10 @@ Gunwale uses **Harbor** (Stable / *Latest*), **Open Sea** (Beta & RC / *Pre-rele
 
 Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep every file of `ui/locales/` in exact key parity with `en.json`, follow [`design.md`](design.md), and keep idle CPU/RAM near zero.
 
+### Contributors
+
+- [@itsvoltre](https://github.com/itsvoltre): proposed and first wrote several of the changes in 1.0-b7, in [#5](https://github.com/Hansolox80/gunwale/pull/5) and [#6](https://github.com/Hansolox80/gunwale/pull/6): SmartScreen and the mark of the Internet on downloads, videos in screen recordings, search in Settings, French, and the fix for the black maximized window.
+
 ## License
 
 Released under the [MIT License](LICENSE). A few libraries and the public-suffix data are under the Mozilla Public License 2.0, and the driver interface of `linux_egl.c` comes from libglvnd: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
