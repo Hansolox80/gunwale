@@ -51,7 +51,8 @@ pub fn sanitize_file_name(name: &str) -> String {
         .filter(|&c| !is_direction_mark(c) && !(before.replace(c) == Some(LOST) && c == LOST))
         .map(|c| if c.is_control() || matches!(c, LOST | '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
         .collect();
-    out = out.trim().trim_end_matches(['.', ' ']).trim_start_matches('.').to_string();
+    // Windows drops the ones at the end, and a file that starts with a point is hidden elsewhere.
+    out = out.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
     let stem = out.split('.').next().unwrap_or("").to_ascii_lowercase();
     if RESERVED.contains(&stem.as_str()) {
         out = format!("_{out}");

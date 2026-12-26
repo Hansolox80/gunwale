@@ -124,6 +124,9 @@ impl InternalPage {
 #[cfg(target_os = "windows")]
 fn load_url_for(host: &str, path: &str) -> String {
     let ending = if known_hosts().any(|known| known == host) { "" } else { UNKNOWN_HOST_ENDING };
+    // Whatever would end the host before that ending: `<scheme>://com\` is `https://<scheme>.com\`.
+    let whole = host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    let host = if whole { host } else { "unknown" };
     format!("https://{PROTOCOL_SCHEME}.{host}{ending}{path}")
 }
 
@@ -517,6 +520,21 @@ mod tests {
 
     fn s(rest: &str) -> String {
         format!("{PROTOCOL_SCHEME}{rest}")
+    }
+
+    #[test]
+    fn an_address_of_ours_never_loads_a_website() {
+        let part = |s: &str| s.replace("app", PROTOCOL_SCHEME);
+        for host in ["com\\", "com\\.evil", "x@evil.com", "x@evil.com\\", "evil.com:443", "com%2f", "co m", "é.com", "com", "com."] {
+            let load = to_load_url(&format!("{PROTOCOL_SCHEME}://{host}/a"));
+            if let Ok(url) = url::Url::parse(&load)
+                && matches!(url.scheme(), "http" | "https")
+            {
+                let real = url.host_str().unwrap_or_default().trim_end_matches('.').to_string();
+                assert!(real.starts_with(&part("app.")) && real.ends_with(".invalid"), "{host} loads {load}");
+                assert!(is_internal(&load), "{host}: {load}");
+            }
+        }
     }
 
     #[test]
