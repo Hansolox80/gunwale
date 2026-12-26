@@ -18,6 +18,7 @@ pub mod favicons;
 pub mod i18n;
 pub mod ipc;
 pub mod launch;
+pub mod link_preview;
 pub mod loads;
 pub mod memory;
 pub mod migration;

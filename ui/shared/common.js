@@ -5,6 +5,7 @@
 
   var STRINGS = window.MB_I18N || {};
   var META = window.MB_META || {};
+  var IS_MAC = /Mac/.test(navigator.platform || "");
   var lastAppearance = null;
 
   if (META.language && document.documentElement) {
@@ -550,6 +551,14 @@
       (META.hosts || []).indexOf(web[1].slice(META.scheme.length + 1)) !== -1;
   }
 
+  // A link of the top bar or of the New Tab page, clicked as in any page: the middle button and Ctrl
+  // give it a tab of its own.
+  function openLink(e, url) {
+    e.preventDefault();
+    if (e.button === 1 || (IS_MAC ? e.metaKey : e.ctrlKey)) send({ cmd: "openLink", url: url, shift: e.shiftKey });
+    else send({ cmd: "navigate", input: url });
+  }
+
   // Read a file that the person chose. Every failure says so: Rust refuses larger ones too.
   var MAX_IMPORT_BYTES = 16 * 1024 * 1024;
   function readFile(file, onText, onError) {
@@ -580,7 +589,8 @@
     monogram: monogram,
     hueFor: hueFor,
     isInternal: isInternal,
+    openLink: openLink,
     meta: META,
-    isMac: /Mac/.test(navigator.platform || ""),
+    isMac: IS_MAC,
   };
 })();

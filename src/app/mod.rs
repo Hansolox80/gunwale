@@ -48,6 +48,7 @@ use crate::favicons::{self, SharedFavicons};
 use crate::i18n;
 use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
 use crate::launch::LaunchRequest;
+use crate::link_preview;
 use crate::loads::{LoadId, LoadSeq};
 use crate::memory::{self, SleepAfter};
 use crate::migration::{
@@ -56,8 +57,8 @@ use crate::migration::{
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, SleepProbe};
 use crate::platform::{
-    self, DownloadHooks, EngineSwitches, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics, WebContextMenuInfo,
-    WindowEventSignal, WindowThemeColors,
+    self, DownloadHooks, EngineSwitches, LinkClick, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
+    WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::preload;
 use crate::privacy::{self, PrivacySettings};
@@ -82,14 +83,16 @@ use crate::zoom;
 use overlay::{FindState, OverlayState};
 use updates::Updates;
 
-/// Minimum time between two session writes.
 /// How often to look at the battery where the system may not report changes.
 const POWER_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// Minimum time between two session writes.
 const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 /// Minimum interval between batched local statistics flushes to SQLite.
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+/// From a click that asks for a tab until the engine, or the page itself, opens it.
+const CLICK_OPENS_WITHIN: Duration = Duration::from_secs(1);
 
 /// Longest time the previous tab stays on screen while the next one is drawn.
 const LEAVING_LIMIT: Duration = Duration::from_millis(250);
@@ -274,6 +277,7 @@ pub enum UserEvent {
         window: WindowId,
         opener: TabId,
         url: String,
+        click: Option<LinkClick>,
     },
     /// An internal page's view wants to show a website or the New Tab page
     /// (or the other way round): the tab needs a view of the other kind.
@@ -547,6 +551,10 @@ pub struct Browser {
     overlay: OverlayState,
     find: FindState,
     leaving: Leaving,
+    /// The last tab opened behind another one, with the tab whose link it was.
+    opened_behind: Option<(TabId, TabId)>,
+    /// How the person just clicked in a page, until the tab for it is asked for.
+    link_click: Option<(TabId, LinkClick, Instant)>,
     pending_sleep: HashMap<TabId, PendingSleep>,
     queries: HashMap<Tag, QueryTarget>,
     next_tag: Tag,
@@ -985,6 +993,8 @@ impl Browser {
             overlay: OverlayState::default(),
             find: FindState::default(),
             leaving: Leaving::default(),
+            opened_behind: None,
+            link_click: None,
             pending_sleep: HashMap::new(),
             queries: HashMap::new(),
             next_tag: 1,
@@ -1083,6 +1093,25 @@ impl Browser {
                     let _ = proxy.send_event(UserEvent::WindowSignal { window, signal: WindowEventSignal::PowerChanged });
                 }),
             ));
+        }
+    }
+
+    /// The colours of the address of a link in a corner of the page.
+    fn link_look(&self) -> link_preview::Look {
+        link_preview::Look::of(theme_colors_for(&self.config, self.is_private(), self.system_dark))
+    }
+
+    /// It follows the settings in the pages that are open too.
+    fn sync_link_previews(&self, switched: bool) {
+        let look = self.link_look();
+        for (id, kind) in self.views.awake() {
+            let script = match (switched, self.config.tabs.link_preview) {
+                (true, true) => link_preview::script(look, kind == ViewKind::Internal),
+                (true, false) => link_preview::END.to_string(),
+                (false, true) => link_preview::repaint(look),
+                (false, false) => return,
+            };
+            self.views.eval_tab(id, &script);
         }
     }
 
@@ -1300,6 +1329,52 @@ impl Browser {
     }
 
     fn open_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
+        let id = self.add_tab(display_url, placement);
+        self.activate_tab(id);
+        id
+    }
+
+    /// Load a page in a tab behind the one on screen. The links that one page opens in a row keep
+    /// their order.
+    fn open_behind(&mut self, opener: Option<TabId>, display_url: &str, placement: Placement) {
+        let last = self.opened_behind.filter(|&(from, id)| Some(from) == opener && self.tabs.get(id).is_some());
+        let placement = match (placement, last) {
+            (Placement::After(tab), Some((from, id))) if tab == from => Placement::After(id),
+            _ => placement,
+        };
+        let id = self.add_tab(display_url, placement);
+        self.opened_behind = opener.map(|from| (from, id));
+        let Some(tab) = self.tabs.get_mut(id).filter(|t| !is_new_tab(&t.url)) else {
+            self.mark_changed();
+            return;
+        };
+        let url = tab.url.clone();
+        tab.state = TabState::Background;
+        self.tabs.set_loading(id, true);
+        self.mark_changed();
+        // Making a view takes a moment: the tab strip answers first.
+        self.flush();
+        if !self.create_view(id, &url, false)
+            && let Some(tab) = self.tabs.get_mut(id)
+        {
+            tab.state = TabState::Sleeping;
+            tab.loading = false;
+            self.mark_changed();
+        }
+    }
+
+    /// Open a link in a tab of its own. `click`: how the person asked for it, or `None` when the
+    /// site chose the tab.
+    fn open_link(&mut self, opener: Option<TabId>, url: &str, placement: Placement, click: Option<LinkClick>) {
+        if self.config.tabs.opens_behind(click) {
+            self.open_behind(opener, url, placement);
+        } else {
+            self.open_tab(url, placement);
+        }
+    }
+
+    /// Put a tab in the strip, without its page.
+    fn add_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
         let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(display_url);
         if stripped_params > 0 {
             self.stats.record_params_stripped(stripped_params);
@@ -1313,7 +1388,6 @@ impl Browser {
             self.https_upgraded.insert(id, (orig, final_url));
         }
         self.refresh_favicon(id);
-        self.activate_tab(id);
         id
     }
 
@@ -1433,6 +1507,7 @@ impl Browser {
             self.close_find();
         }
         self.hide_overlay();
+        self.opened_behind = None;
         let stay_in_split = self.tabs.split_view().is_some_and(|sv| sv.primary == act.current || sv.secondary == act.current);
         let mut previous: Vec<TabId> = Vec::new();
         if !stay_in_split
@@ -2257,7 +2332,7 @@ impl Browser {
             UserEvent::Ipc { source, url, body, .. } => self.on_ipc(source, &url, &body),
             UserEvent::TitleChanged { tab, title, .. } => self.on_title(tab, &title),
             UserEvent::PageLoad { tab, finished, url, .. } => self.on_page_load(tab, finished, &url),
-            UserEvent::NewWindowRequested { opener, url, .. } => self.on_new_window(opener, &url),
+            UserEvent::NewWindowRequested { opener, url, click, .. } => self.on_new_window(opener, &url, click),
             UserEvent::CrossNavigate { tab, url, .. } => {
                 let display = protocol::to_display_url(&url);
                 let ok = is_new_tab(&display) || !protocol::is_internal(&display);
@@ -2390,8 +2465,9 @@ impl Browser {
             return;
         }
         self.tabs.set_loading(tab, !finished);
-        if finished && has_page && self.tabs.get(tab).is_some_and(|t| t.load_pending && t.title.is_empty()) {
-            // Stopped, or nothing to show: the page from before stays, and no engine tells its title again.
+        if finished && has_page && self.tabs.get(tab).is_some_and(|t| t.title.is_empty()) {
+            // The same address again, or a load that was stopped or had nothing to show: the title is
+            // the one from before, and no engine tells it again.
             self.views.eval_tab_with_result(tab, "document.title", ScriptKind::Title);
         }
         if has_page && !is_error_page {
@@ -2421,6 +2497,10 @@ impl Browser {
         if !finished {
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
+            }
+            if self.config.tabs.link_preview {
+                let ours = self.views.kind(tab) == Some(ViewKind::Internal);
+                self.views.eval_tab(tab, &link_preview::script(self.link_look(), ours));
             }
             self.clear_block_counts(tab);
             self.tab_has_saved_passwords.remove(&tab);
@@ -2491,33 +2571,22 @@ impl Browser {
         self.mark_changed();
     }
 
-    fn on_new_window(&mut self, opener: TabId, url: &str) {
+    /// The page of a tab asks for another tab. `click`: what the engine knows about how the person
+    /// clicked; where it can't tell, the page did just before.
+    fn on_new_window(&mut self, opener: TabId, url: &str, click: Option<LinkClick>) {
+        let told = self.link_click.take_if(|(tab, _, at)| *tab == opener && at.elapsed() < CLICK_OPENS_WITHIN);
+        let click = told.map(|(_, click, _)| click).or(click);
         let display = protocol::to_display_url(url);
         // Websites may only open websites.
-        if is_web(&display) {
-            let placement = match self.config.tabs.placement {
-                NewTabPlacement::Next if self.tabs.get(opener).is_some() => Placement::After(opener),
-                _ => Placement::End,
-            };
-            if self.config.tabs.focus_new_tab {
-                self.open_tab(&display, placement);
-            } else {
-                let (final_url, upgraded_from, stripped_params) = self.preprocess_navigation_url(&display);
-                if stripped_params > 0 {
-                    self.stats.record_params_stripped(stripped_params);
-                }
-                let shown = navigation::without_credentials(&final_url).into_owned();
-                let id = self.tabs.open(&shown, "", placement, false, true, Instant::now());
-                self.keep_login_address(id, &shown, &final_url);
-                self.stats.record_tab_opened(self.tabs.len());
-                if let Some(orig) = upgraded_from {
-                    self.stats.record_https_upgrade();
-                    self.https_upgraded.insert(id, (orig, final_url));
-                }
-                self.refresh_favicon(id);
-                self.mark_changed();
-            }
+        let ours = self.views.kind(opener) == Some(ViewKind::Internal) && protocol::loads_in_internal_view(&display);
+        if !is_web(&display) && !ours {
+            return;
         }
+        let placement = match self.config.tabs.placement {
+            NewTabPlacement::Next if self.tabs.get(opener).is_some() => Placement::After(opener),
+            _ => Placement::End,
+        };
+        self.open_link(Some(opener), &display, placement, click);
     }
 
     fn on_tab_signal(&mut self, id: TabId, signal: TabSignal) {
@@ -2557,7 +2626,8 @@ impl Browser {
                     self.set_tab_zoom(id, level, true);
                 }
             }
-            TabSignal::OpenTab(url) => self.on_new_window(id, &url),
+            TabSignal::OpenTab(url) => self.on_new_window(id, &url, None),
+            TabSignal::OpenLink { url, click } => self.on_new_window(id, &url, Some(click)),
             TabSignal::PopupOpened => self.note_popup(),
             TabSignal::CloseRequested => self.close_tab(id),
             TabSignal::LoadStarted(load) => {
@@ -2964,6 +3034,13 @@ impl Browser {
                 let url = target.map_or_else(|| InternalPage::NewTab.display_url(), |t| t.into_url());
                 self.open_tab(&url, Placement::End);
             }
+            IpcMessage::OpenLink { url, shift } => {
+                let target = navigation::resolve_input(&url, self.config.search.engine, &self.config.search.custom_url);
+                if let Some(target) = target {
+                    let opener = self.tabs.active_id();
+                    self.open_link(opener, &target.into_url(), Placement::End, Some(LinkClick { shift }));
+                }
+            }
             IpcMessage::NewPrivateWindow => {
                 let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
             }
@@ -3265,6 +3342,11 @@ impl Browser {
             IpcMessage::PageUsed { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     self.note_page_use(id);
+                }
+            }
+            IpcMessage::LinkClicked { token, shift } => {
+                if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    self.link_click = Some((id, LinkClick { shift }, Instant::now()));
                 }
             }
             IpcMessage::SuggestSelect { index } => {
@@ -4219,8 +4301,8 @@ impl Browser {
                 }
             }
             "openLinkNewTab" | "openImageNewTab" => {
-                if let Some(target) = url.filter(|u| is_web(u)) {
-                    self.open_tab(&target, Placement::AfterActive);
+                if let (Some(target), Some(page)) = (url.filter(|u| is_web(u)), self.tabs.active_id()) {
+                    self.open_link(Some(page), &target, Placement::After(page), Some(LinkClick { shift: false }));
                 }
             }
             "openLinkPrivate" => {
@@ -4632,6 +4714,7 @@ impl Browser {
         let auto_check_changed = next.updates.auto_check != self.config.updates.auto_check
             || next.updates.auto_install != self.config.updates.auto_install;
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
+        let link_preview_changed = next.tabs.link_preview != self.config.tabs.link_preview;
         self.config = next;
         if auto_check_changed {
             self.schedule_update_check(updater::STARTUP_DELAY_SECS);
@@ -4657,6 +4740,9 @@ impl Browser {
             if self.overlay.panel.is_some() {
                 self.overlay.refresh_pending = true;
             }
+        }
+        if theme_changed || link_preview_changed {
+            self.sync_link_previews(link_preview_changed);
         }
         if lang_changed {
             self.views.set_language(&self.config.language);

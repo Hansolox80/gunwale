@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use crate::adblock::AdBlockConfig;
 use crate::autofill::AutofillPrefs;
@@ -17,7 +18,7 @@ use crate::branding;
 use crate::energy::EnergySaverConfig;
 use crate::memory::{SleepAfter, SleepPolicy};
 use crate::navigation::{self, SearchEngine};
-use crate::platform::EngineSwitches;
+use crate::platform::{EngineSwitches, LinkClick};
 use crate::preload::PreloadConfig;
 use crate::privacy::PrivacySettings;
 use crate::tabs::TabGroupColor;
@@ -26,7 +27,7 @@ use crate::updater::UpdatePrefs;
 pub const CONFIG_FILE: &str = "config.json";
 pub const SESSION_FILE: &str = "session.json";
 pub const STORAGE_FILE: &str = "storage.sqlite3";
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 /// Upper bound on quick links kept in the config.
 pub const MAX_QUICK_LINKS: usize = 12;
@@ -132,6 +133,20 @@ fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
 }
 
 impl Theme {
+    pub const ALL: [Theme; 11] = [
+        Self::DefaultDark,
+        Self::OledBlack,
+        Self::Graphite,
+        Self::Midnight,
+        Self::NordDark,
+        Self::CleanLight,
+        Self::CatppuccinMocha,
+        Self::TokyoNight,
+        Self::RosePine,
+        Self::WarmCharcoal,
+        Self::Custom,
+    ];
+
     pub fn is_dark(self) -> bool {
         !matches!(self, Self::CleanLight)
     }
@@ -730,7 +745,12 @@ pub struct TabsPrefs {
     /// When closing the last tab: close the window (true) or open a fresh New Tab (false).
     pub close_window_with_last_tab: bool,
     pub placement: NewTabPlacement,
+    /// Go at once to a tab that the person opens from a link: middle button, Ctrl+click, page menu.
     pub focus_new_tab: bool,
+    /// A tab that a site opens by itself, or for an ordinary click, stays behind.
+    pub site_tabs_behind: bool,
+    /// The address of the link under the pointer, in a corner of the page.
+    pub link_preview: bool,
     pub confirm_close_multiple: bool,
     pub double_click: TabDoubleClick,
     /// Switch between the two most recently used tabs with Ctrl+Tab.
@@ -742,10 +762,23 @@ impl Default for TabsPrefs {
         Self {
             close_window_with_last_tab: false,
             placement: NewTabPlacement::End,
-            focus_new_tab: true,
+            focus_new_tab: false,
+            site_tabs_behind: false,
+            link_preview: true,
             confirm_close_multiple: false,
             double_click: TabDoubleClick::None,
             mru_ctrl_tab: false,
+        }
+    }
+}
+
+impl TabsPrefs {
+    /// Whether the tab of a link stays behind the one on screen. `click` is how the person clicked
+    /// to get it in a tab of its own; without one the site chose the tab.
+    pub fn opens_behind(&self, click: Option<LinkClick>) -> bool {
+        match click {
+            Some(click) => self.focus_new_tab == click.shift,
+            None => self.site_tabs_behind,
         }
     }
 }
@@ -1168,9 +1201,70 @@ pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
 }
 
 pub fn load_config(path: &Path) -> Config {
-    let mut config: Config = load_json_or_default(path);
+    let json: Value = load_json_or_default(path);
+    if json.is_null() {
+        let mut config = Config::default();
+        config.sanitize();
+        return config;
+    }
+    read_config(json)
+}
+
+/// Settings saved by this version or another one, ready to use.
+pub fn read_config(mut json: Value) -> Config {
+    migrate(&mut json);
+    let mut config = Config::deserialize(&json).unwrap_or_else(|e| {
+        tracing::warn!("a setting can't be read ({e}); the others stay");
+        keep_what_is_known(&json)
+    });
     config.sanitize();
     config
+}
+
+/// Bring settings of an older version to the form of this one.
+fn migrate(json: &mut Value) {
+    let version = json.get("version").and_then(Value::as_u64).unwrap_or(1);
+    let Some(tabs) = json.get_mut("tabs").and_then(Value::as_object_mut) else { return };
+    // One switch was for every new tab until 1.0-b7.1. Now it is for the links that a person opens in
+    // a tab, off for everyone at first, and the tabs that sites open have their own.
+    if version < 2
+        && let Some(focus) = tabs.remove("focusNewTab").and_then(|v| v.as_bool())
+    {
+        tabs.insert("siteTabsBehind".into(), Value::Bool(!focus));
+    }
+}
+
+/// The settings one by one: a value from a newer version, such as a theme that this one doesn't
+/// have, must not cost all the others.
+fn keep_what_is_known(json: &Value) -> Config {
+    let mut known = serde_json::to_value(Config::default()).unwrap_or_default();
+    let mut left = vec![(String::new(), json)];
+    while let Some((place, value)) = left.pop() {
+        let Some(slot) = known.pointer_mut(&place) else { continue };
+        if let (Some(names), Some(fields)) = (slot.as_object().filter(|o| !o.is_empty()), value.as_object()) {
+            let inside = fields.iter().filter(|(name, _)| names.contains_key(*name));
+            left.extend(inside.map(|(name, value)| (format!("{place}/{name}"), value)));
+            continue;
+        }
+        let before = std::mem::replace(slot, value.clone());
+        if Config::deserialize(&known).is_ok() {
+            continue;
+        }
+        // Of a list, the entries that can be read.
+        if let Some(slot) = known.pointer_mut(&place) {
+            *slot = before;
+        }
+        for entry in value.as_array().into_iter().flatten() {
+            let Some(list) = known.pointer_mut(&place).and_then(Value::as_array_mut) else { break };
+            list.push(entry.clone());
+            if Config::deserialize(&known).is_err()
+                && let Some(list) = known.pointer_mut(&place).and_then(Value::as_array_mut)
+            {
+                list.pop();
+            }
+        }
+    }
+    Config::deserialize(&known).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1243,6 +1337,54 @@ mod tests {
         assert_eq!(c.appearance.layout, LayoutMode::Compact);
         assert_eq!(c.appearance.accent_color, DEFAULT_ACCENT);
         assert_eq!(c.performance, Performance::default());
+    }
+
+    #[test]
+    fn a_link_opens_behind_unless_shift_or_the_setting_say_otherwise() {
+        let click = |shift| Some(LinkClick { shift });
+        let mut tabs = TabsPrefs::default();
+        assert!(tabs.opens_behind(click(false)) && !tabs.opens_behind(click(true)));
+        assert!(!tabs.opens_behind(None), "a site takes the person along, as in every browser");
+        tabs.focus_new_tab = true;
+        assert!(!tabs.opens_behind(click(false)) && tabs.opens_behind(click(true)));
+        tabs.site_tabs_behind = true;
+        assert!(tabs.opens_behind(None) && !tabs.opens_behind(click(false)));
+    }
+
+    #[test]
+    fn settings_of_1_0_b7_1_keep_their_meaning() {
+        let old = |focus: bool| {
+            read_config(serde_json::json!({ "version": 1, "language": "fr", "tabs": { "focusNewTab": focus, "placement": "next" } }))
+        };
+        // Links in the background are new for everyone. Who kept the tabs of sites behind still does.
+        assert!(!old(true).tabs.focus_new_tab && !old(true).tabs.site_tabs_behind);
+        assert!(!old(false).tabs.focus_new_tab && old(false).tabs.site_tabs_behind);
+        assert_eq!((old(true).tabs.placement, &*old(true).language), (NewTabPlacement::Next, "fr"));
+        // Once only: the choice made since then stays.
+        let mut now = old(false);
+        now.tabs.focus_new_tab = true;
+        let again = read_config(serde_json::to_value(&now).unwrap());
+        assert!(again.tabs.focus_new_tab && again.tabs.site_tabs_behind && again == now);
+    }
+
+    /// Going back to an older version, or a file changed by hand.
+    #[test]
+    fn one_unknown_value_does_not_cost_the_other_settings() {
+        let config = read_config(serde_json::json!({
+            "version": 9,
+            "language": "ru",
+            "appearance": { "theme": "a-theme-of-2030", "density": "compact", "uiScale": "big" },
+            "search": { "engine": "brave" },
+            "quickLinks": [{ "title": "A", "url": "https://a.test/" }, { "title": 7 }],
+            "startupPages": "none",
+            "somethingNew": { "x": 1 },
+        }));
+        assert_eq!((&*config.language, config.search.engine), ("ru", SearchEngine::Brave));
+        assert_eq!((config.appearance.theme, config.appearance.density), (Theme::default(), Density::Compact));
+        assert_eq!(config.appearance.ui_scale, Config::default().appearance.ui_scale);
+        assert!(config.quick_links.iter().any(|l| l.url == "https://a.test/"));
+        assert!(config.startup_pages.is_empty());
+        assert_eq!(read_config(serde_json::json!("nonsense")), read_config(serde_json::json!({})));
     }
 
     #[test]

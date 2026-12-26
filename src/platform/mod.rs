@@ -202,6 +202,36 @@ pub struct WebContextMenuInfo {
     pub is_editable: bool,
 }
 
+/// How the person clicked on a link to get it in a tab of its own: with the middle button, or with
+/// Ctrl (Cmd on macOS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct LinkClick {
+    /// With Shift the tab goes where the settings don't send it.
+    #[serde(default)]
+    pub shift: bool,
+}
+
+impl LinkClick {
+    /// `middle`: the middle button; `command`: Ctrl, or Cmd on macOS.
+    #[cfg(not(target_os = "windows"))]
+    fn of(middle: bool, command: bool, shift: bool) -> Option<Self> {
+        (middle || command).then_some(Self { shift })
+    }
+}
+
+/// Whether a link can have a tab of its own. The others (`mailto:`, `blob:`, `javascript:`) belong
+/// to the page that has them.
+#[cfg(not(target_os = "windows"))]
+fn opens_in_tab(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://") || crate::protocol::is_internal(url)
+}
+
+/// The engine tells about these clicks before it asks for a window.
+#[cfg(not(target_os = "windows"))]
+pub fn link_click_now() -> Option<LinkClick> {
+    None
+}
+
 /// Something the engine reported about a tab.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TabSignal {
@@ -218,6 +248,11 @@ pub enum TabSignal {
     ZoomStep(i8),
     /// A link asked for a new window but should open as a tab.
     OpenTab(String),
+    /// The person wants this link in a tab of its own. Only where [`TELLS_LINK_CLICKS`].
+    OpenLink {
+        url: String,
+        click: LinkClick,
+    },
     /// The page opened a small window of its own (a sign-in).
     PopupOpened,
     /// The page called `window.close()`.

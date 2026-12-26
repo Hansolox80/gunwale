@@ -701,13 +701,10 @@
       });
       a.addEventListener("click", function (e) {
         e.preventDefault();
-        if (editing) return;
-        MB.send({ cmd: "navigate", input: link.url });
+        if (!editing) MB.openLink(e, link.url);
       });
       a.addEventListener("auxclick", function (e) {
-        if (e.button !== 1 || editing) return;
-        e.preventDefault();
-        MB.send({ cmd: "newTab", url: link.url });
+        if (e.button === 1 && !editing) MB.openLink(e, link.url);
       });
       frag.appendChild(a);
     });

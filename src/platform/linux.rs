@@ -32,7 +32,7 @@ use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
     HitTestResultExt, LoadEvent,
-    NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
+    NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
     PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, SettingsExt, URIRequestExt, URIResponseExt,
     UserContentManagerExt, UserMediaPermissionRequestExt, UserMessage, WebContextExt,
     WebProcessTerminationReason,
@@ -42,7 +42,7 @@ use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::update::as_launched;
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
 };
 use crate::adblock::NativeFilter;
@@ -57,6 +57,12 @@ pub const NATIVE_POPUPS: bool = true;
 pub const NATIVE_DOWNLOADS: bool = true;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
+/// See [`decide_navigation`].
+pub const NATIVE_NAVIGATION: bool = true;
+/// The engine says how a link was clicked.
+pub const TELLS_LINK_CLICKS: bool = true;
+/// The key of the shortcuts, in texts.
+pub const COMMAND_KEY: &str = "Ctrl";
 /// Whether the engine has to be told that the window is minimized.
 pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// Web views have no window of their own inside the `gtk::Fixed`: they are
@@ -1600,6 +1606,7 @@ fn create_popup(
         tab_signal(TabSignal::PopupOpened);
     });
     // Nested popups from the popup itself.
+    decide_navigation_of(&popup, Rc::new(|url| !crate::protocol::is_internal(url)), Rc::clone(&signal));
     popup.connect_create(move |p, action| on_create(p, action, &signal, &text));
     popup
 }
@@ -1609,6 +1616,54 @@ fn create_popup(
 // `decide-destination`), so the name is passed along to `download-started`.
 thread_local! {
     static SUGGESTED_NAMES: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
+}
+
+/// Answers what a view may load. `wry` would do it, but only tells the address: WebKit follows a link
+/// in the same tab whatever the button and the keys were.
+pub fn decide_navigation(view: &WebView, may_load: Rc<dyn Fn(&str) -> bool>, signal: Rc<dyn Fn(TabSignal)>) {
+    decide_navigation_of(&view.webview(), may_load, signal);
+}
+
+fn decide_navigation_of(
+    view: &webkit2gtk::WebView,
+    may_load: Rc<dyn Fn(&str) -> bool>,
+    signal: Rc<dyn Fn(TabSignal)>,
+) {
+    view.connect_decide_policy(move |_, decision, kind| {
+        if !matches!(kind, PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction) {
+            return false;
+        }
+        let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|d| d.navigation_action());
+        let Some((action, url)) = action.and_then(|a| Some((a.request()?.uri()?, a))).map(|(url, a)| (a, url)) else {
+            return false;
+        };
+        // A page can make up a click with any key, but not the person who clicks.
+        if action.navigation_type() == NavigationType::LinkClicked && action.is_user_gesture() && super::opens_in_tab(&url)
+        {
+            let keys = gdk::ModifierType::from_bits_truncate(action.modifiers());
+            let shift = keys.contains(gdk::ModifierType::SHIFT_MASK);
+            let command = keys.contains(gdk::ModifierType::CONTROL_MASK);
+            let own_tab = match LinkClick::of(action.mouse_button() == 2, command, shift) {
+                Some(click) => Some(TabSignal::OpenLink { url: url.to_string(), click }),
+                // As in the other engines: a tab on screen.
+                None => shift.then(|| TabSignal::OpenTab(url.to_string())),
+            };
+            if let Some(own_tab) = own_tab {
+                decision.ignore();
+                signal(own_tab);
+                return true;
+            }
+        }
+        if kind == PolicyDecisionType::NewWindowAction {
+            return false; // `on_create` answers
+        }
+        if may_load(&url) {
+            decision.use_();
+        } else {
+            decision.ignore();
+        }
+        true
+    });
 }
 
 /// WebKitGTK ignores responses it can't display (the page stays blank) and

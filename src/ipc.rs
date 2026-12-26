@@ -229,6 +229,12 @@ pub enum IpcMessage {
         #[serde(default)]
         url: Option<String>,
     },
+    /// A bookmark or a link of the New Tab page, in a tab of its own.
+    OpenLink {
+        url: String,
+        #[serde(default)]
+        shift: bool,
+    },
     ActivateTab {
         id: TabId,
     },
@@ -578,6 +584,13 @@ pub enum IpcMessage {
     /// The person clicked, typed or scrolled in the page of a tab (any tab, with its token).
     PageUsed {
         token: String,
+    },
+    /// The person clicked in the page with the middle button or with Ctrl: the engine asks for the
+    /// tab of the link next (any tab, with its token).
+    LinkClicked {
+        token: String,
+        #[serde(default)]
+        shift: bool,
     },
     // --- internal pages ----------------------------------------------------
     /// Ask for the page's state (config, stats, quick links...).
@@ -932,6 +945,8 @@ impl IpcMessage {
             // The window, its tabs and its panels.
             Self::Ready
             | Self::NewTab { .. }
+            | Self::OpenLink { .. }
+            | Self::LinkClicked { .. }
             | Self::ActivateTab { .. }
             | Self::CloseTab { .. }
             | Self::ReopenClosedTab
@@ -1093,7 +1108,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             IpcMessage::Shortcut { token, .. } => token.as_deref(),
             IpcMessage::LoginEvent { token, .. }
             | IpcMessage::PageDrawn { token }
-            | IpcMessage::PageUsed { token } => Some(token.as_str()),
+            | IpcMessage::PageUsed { token }
+            | IpcMessage::LinkClicked { token, .. } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
         match (given, tab_token) {
@@ -1107,7 +1123,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
 /// The capability table.
 pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
-    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. }) {
+    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::LinkClicked { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     match cap {
@@ -1115,6 +1131,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             msg,
             M::Ready
                 | M::NewTab { .. }
+                | M::OpenLink { .. }
                 | M::NewPrivateWindow
                 | M::ShowUpdate
                 | M::RestartForUpdate
@@ -1648,10 +1665,10 @@ mod tests {
 
     #[test]
     fn a_page_of_a_tab_tells_about_itself_with_its_token() {
-        // That it was drawn, and that the person used it.
-        for cmd in ["pageDrawn", "pageUsed"] {
+        // That it was drawn, that the person used it, and how they clicked on a link.
+        for (cmd, is_action) in [("pageDrawn", false), ("pageUsed", false), ("linkClicked", true)] {
             let msg = &format!(r#"{{"cmd":"{cmd}","token":"secret"}}"#);
-            assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| !msg.is_action()));
+            assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| msg.is_action() == is_action));
             assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
             assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
             let bare = format!(r#"{{"cmd":"{cmd}"}}"#);

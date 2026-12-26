@@ -54,6 +54,12 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
 /// Without a handler, wry gives the camera and the microphone to any site.
 pub const NATIVE_PERMISSIONS: bool = false;
+/// The navigation handler of `wry` answers for every page.
+pub const NATIVE_NAVIGATION: bool = false;
+/// The engine says how a link was clicked: see [`decide_navigation`].
+pub const TELLS_LINK_CLICKS: bool = true;
+/// The key of the shortcuts, in texts.
+pub const COMMAND_KEY: &str = "Cmd";
 /// Whether the engine has to be told that the window is minimized.
 pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
@@ -821,6 +827,11 @@ fn start_filter_load(state: SharedState, rules: NativeFilter, wanted: String) {
     RuleLoad { state, store, rules, wanted, lists: Vec::new(), left: Vec::new() }.look_up();
 }
 
+/// `wry` goes on answering, except for a link that the person wants in a tab of its own.
+pub fn decide_navigation(view: &WebView, _may_load: Rc<dyn Fn(&str) -> bool>, signal: Rc<dyn Fn(TabSignal)>) {
+    super::macos_loads::watch_links(&view.webview(), signal);
+}
+
 pub struct Engine {
     filter: SharedState,
     rules: NativeFilterFn,
@@ -828,7 +839,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
-        super::macos_loads::report_failures(chrome);
+        super::macos_loads::extend_delegate(chrome);
         Self { filter: Rc::default(), rules }
     }
 

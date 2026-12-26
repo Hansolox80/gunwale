@@ -86,7 +86,8 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks,
+    TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::ResourceType;
@@ -102,6 +103,12 @@ pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = true;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
+/// The navigation handler of `wry` answers for every page.
+pub const NATIVE_NAVIGATION: bool = false;
+/// The engine asks for a new window without saying how the link was clicked: the page tells first.
+pub const TELLS_LINK_CLICKS: bool = false;
+/// The key of the shortcuts, in texts.
+pub const COMMAND_KEY: &str = "Ctrl";
 /// The engine goes on drawing the pages of a minimized window until it is told not to.
 pub const DRAWS_WHEN_MINIMIZED: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
@@ -1548,6 +1555,17 @@ fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => ResourceType::WebSocket,
         _ => ResourceType::Other,
     }
+}
+
+/// See [`TELLS_LINK_CLICKS`].
+pub fn decide_navigation(_view: &WebView, _may_load: Rc<dyn Fn(&str) -> bool>, _signal: Rc<dyn Fn(TabSignal)>) {}
+
+/// The click that asks for a new window right now, where the page couldn't tell: in a frame of
+/// another site. The middle button is up again by then, so only Ctrl can be seen.
+pub fn link_click_now() -> Option<LinkClick> {
+    // SAFETY: only reads the state of the keyboard.
+    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+    down(VK_CONTROL).then(|| LinkClick { shift: down(VK_SHIFT) })
 }
 
 impl Engine {

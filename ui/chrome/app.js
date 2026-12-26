@@ -778,14 +778,11 @@
       return;
     }
     var b = e.target.closest(".bm");
-    if (b) MB.send({ cmd: "navigate", input: b.dataset.url });
+    if (b) MB.openLink(e, b.dataset.url);
   });
   els.bookmarksBar.addEventListener("auxclick", function (e) {
     var b = e.target.closest(".bm");
-    if (b && e.button === 1) {
-      e.preventDefault();
-      MB.send({ cmd: "newTab", url: b.dataset.url });
-    }
+    if (b && e.button === 1) MB.openLink(e, b.dataset.url);
   });
 
   function renderProgress() {

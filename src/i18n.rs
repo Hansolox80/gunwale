@@ -3,7 +3,8 @@
 //! All UI strings live in `ui/locales/<lang>.json` (nested objects, dot-path
 //! keys). The JSON is embedded in the binary. Web UIs receive it through the
 //! generated `/i18n.js` script; native strings (the tab context menu) use
-//! [`t`]. The `{app}` placeholder is replaced with [`branding::APP_NAME`].
+//! [`t`]. The `{app}` placeholder is replaced with [`branding::APP_NAME`], and `{ctrl}` with the
+//! name of that key on this system ([`platform::COMMAND_KEY`](crate::platform::COMMAND_KEY)).
 //!
 //! Adding a language = adding `ui/locales/<lang>.json`, one line in [`LOCALES`] and
 //! one in `build.rs`. No UI code changes; the tests then check it against English.
@@ -44,7 +45,7 @@ pub fn normalize_language(lang: &str) -> &'static str {
 }
 
 fn parse(json: &str) -> Value {
-    let text = json.replace("{app}", branding::APP_NAME);
+    let text = json.replace("{app}", branding::APP_NAME).replace("{ctrl}", crate::platform::COMMAND_KEY);
     serde_json::from_str(&text).unwrap_or_else(|e| {
         tracing::error!("invalid locale file: {e}");
         Value::Object(Default::default())
@@ -384,7 +385,7 @@ mod tests {
                 "locale {code} must not hardcode the internal scheme"
             );
             assert!(script(code).contains(branding::APP_NAME));
-            assert!(!script(code).contains("{app}"));
+            assert!(!script(code).contains("{app}") && !script(code).contains("{ctrl}"));
         }
     }
 

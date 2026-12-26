@@ -220,17 +220,17 @@ pub struct ImportResult {
 /// Portable settings + userscripts export bundle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct PortableBackup {
+pub struct PortableBackup<C: Default = Config> {
     pub format_version: u32,
-    pub config: Config,
+    pub config: C,
     pub userscripts: serde_json::Value,
 }
 
-impl Default for PortableBackup {
+impl<C: Default> Default for PortableBackup<C> {
     fn default() -> Self {
         Self {
             format_version: PORTABLE_FORMAT_VERSION,
-            config: Config::default(),
+            config: C::default(),
             userscripts: serde_json::Value::Array(Vec::new()),
         }
     }
@@ -2662,16 +2662,18 @@ pub fn export_portable_json(config: &Config, userscripts_json: &serde_json::Valu
 
 /// Import and sanitize a portable settings + userscripts JSON bundle.
 pub fn import_portable_json(raw: &str) -> Result<(Config, serde_json::Value), String> {
-    let mut bundle: PortableBackup =
+    let bundle: PortableBackup<serde_json::Value> =
         serde_json::from_str(raw).map_err(|e| format!("invalid portable backup JSON: {e}"))?;
+    if !bundle.config.is_object() {
+        return Err("invalid portable backup JSON: no settings in it".to_string());
+    }
     if bundle.format_version > PORTABLE_FORMAT_VERSION {
         return Err(format!(
             "unsupported backup format version {} (max supported: {PORTABLE_FORMAT_VERSION})",
             bundle.format_version
         ));
     }
-    bundle.config.sanitize();
-    Ok((bundle.config, bundle.userscripts))
+    Ok((crate::config::read_config(bundle.config), bundle.userscripts))
 }
 
 #[cfg(test)]

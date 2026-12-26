@@ -189,6 +189,8 @@ fn main() {
                     // On macOS sites get tabs instead.
                     #[cfg(not(target_os = "macos"))]
                     popup(&engine, &view, &mut check);
+                    #[cfg(target_os = "linux")]
+                    links(&mut check);
                     #[cfg(windows)]
                     two_windows(target, &mut check);
                     #[cfg(not(windows))]
@@ -360,6 +362,58 @@ fn popup(engine: &Engine, _: &WebView, check: &mut dyn FnMut(&str, &str, &str) -
     unsafe { window.destroy() };
     wait_for(Duration::from_secs(5), || windows() == before);
     check("and it closes with the window of its page", &(windows() - before).to_string(), "0");
+}
+
+/// A link clicked with Ctrl: the program is told, and the page stays where it is.
+#[cfg(target_os = "linux")]
+fn links(check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use gtk::prelude::*;
+    use wry::WebViewBuilderExtUnix;
+
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(400, 300);
+    let html = "<title>links</title><a href='https://a.test/x'>x</a>";
+    let page = WebViewBuilder::new().with_html(html).build_gtk(&window).expect("a web view");
+    let told = Rc::new(RefCell::new(String::new()));
+    let write = Rc::clone(&told);
+    let signal = move |signal| {
+        *write.borrow_mut() = match signal {
+            TabSignal::OpenLink { url, click } => format!("{url} shift={}", click.shift),
+            TabSignal::OpenTab(url) => format!("{url} on screen"),
+            _ => String::new(),
+        }
+    };
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&asked);
+    platform::decide_navigation(
+        &page,
+        Rc::new(move |url| {
+            count.set(count.get() + i32::from(url.contains("a.test")));
+            !url.contains("a.test")
+        }),
+        Rc::new(signal),
+    );
+    window.show_all();
+    for (keys, expected) in [
+        ("ctrlKey: true", "https://a.test/x shift=false"),
+        ("ctrlKey: true, shiftKey: true", "https://a.test/x shift=true"),
+        ("shiftKey: true", "https://a.test/x on screen"),
+    ] {
+        told.borrow_mut().clear();
+        let click = format!(
+            "document.querySelector('a').dispatchEvent(new MouseEvent('click', {{bubbles: true, cancelable: true, {keys}}}))"
+        );
+        page.evaluate_script(&click).expect("the page runs scripts");
+        wait_for(Duration::from_secs(5), || !told.borrow().is_empty());
+        check(&format!("a click on a link with {keys}"), &told.borrow(), expected);
+    }
+    check("is not a load of the same tab", &asked.get().to_string(), "0");
+    page.evaluate_script("document.querySelector('a').click()").expect("the page runs scripts");
+    wait_for(Duration::from_secs(5), || asked.get() > 0);
+    check("an ordinary click is", &asked.get().to_string(), "1");
+    drop(page);
+    // SAFETY: nothing uses the window after this.
+    unsafe { window.destroy() };
 }
 
 #[cfg(windows)]

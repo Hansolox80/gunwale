@@ -271,6 +271,16 @@ const DRAWN_SCRIPT: &str = r#"
   document.addEventListener("visibilitychange", drawn, true);
   drawn();"#;
 
+/// Part of [`shortcut_script`] where the engine asks for the tab of a link without saying how it was
+/// clicked (`platform::TELLS_LINK_CLICKS`). A click with the keyboard comes here too.
+const LINK_CLICK_SCRIPT: &str = r#"
+  function clicked(e) {
+    if (!e.isTrusted || !(e.button === 1 || (e.button === 0 && (isMac ? e.metaKey : e.ctrlKey)))) return;
+    send('{"cmd":"linkClicked","token":"' + TOKEN + '","shift":' + !!e.shiftKey + '}');
+  }
+  window.addEventListener("click", clicked, true);
+  window.addEventListener("auxclick", clicked, true);"#;
+
 /// Part of [`shortcut_script`] where the program doesn't see the clicks, keys and scrolling of a page
 /// (`platform::SEES_INPUT`): the page tells, at most once a second and only `until` that time (Unix
 /// milliseconds). After it no update restarts the browser by itself any more.
@@ -296,12 +306,26 @@ fn unix_millis() -> u64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
 }
 
+/// What a view does when its page asks for a new tab.
+fn new_tab_handler(
+    proxy: EventLoopProxy<UserEvent>,
+    window: tao::window::WindowId,
+    opener: TabId,
+) -> impl Fn(String, wry::NewWindowFeatures) -> NewWindowResponse + 'static {
+    move |url, _| {
+        let click = platform::link_click_now();
+        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener, url, click });
+        NewWindowResponse::Deny
+    }
+}
+
 /// Initialization script for website tabs: installs the shortcut listener
 /// with the tab's token sealed in a closure. It captures the native message
 /// function at document start, so later page scripts cannot intercept the
 /// token, and it ignores synthetic (untrusted) key events. Escape is reported
 /// without being swallowed (pages use it too). Popup windows (which have an
 /// opener) get no shortcuts. `used_until`: see [`used_script`]; nothing is added once it is over.
+/// Where the engine doesn't say how a link was clicked, the page does ([`LINK_CLICK_SCRIPT`]).
 fn shortcut_script(token: &str, used_until: u64) -> String {
     format!(
         r#"(function () {{
@@ -329,8 +353,9 @@ fn shortcut_script(token: &str, used_until: u64) -> String {
       e.stopImmediatePropagation();
     }}
     send('{{"cmd":"shortcut","action":"' + action + '","token":"' + TOKEN + '"}}');
-  }}, true);{drawn}{used}
+  }}, true);{clicks}{drawn}{used}
 }})();"#,
+        clicks = if platform::TELLS_LINK_CLICKS { "" } else { LINK_CLICK_SCRIPT },
         drawn = if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" },
         used = if used_until > unix_millis() { used_script(used_until) } else { String::new() }
     )
@@ -561,6 +586,11 @@ impl Views {
         self.tabs.get(&id).map(|t| &t.view)
     }
 
+    /// The tabs that are awake, with what their views show.
+    pub fn awake(&self) -> impl Iterator<Item = (TabId, ViewKind)> + '_ {
+        self.tabs.iter().map(|(id, tab)| (*id, tab.kind))
+    }
+
     pub fn kind(&self, id: TabId) -> Option<ViewKind> {
         self.tabs.get(&id).map(|t| t.kind)
     }
@@ -687,26 +717,12 @@ impl Views {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
                     .with_initialization_script_for_main_only(shortcuts, true)
-                    .with_navigation_handler(move |url| {
-                        // Internal views only ever show internal pages; anything
-                        // else (a link to a website, the New Tab page) moves the
-                        // tab to a fresh view of the right kind.
-                        if protocol::loads_in_internal_view(&url) || url == "about:blank" {
-                            return true;
-                        }
-                        let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: id, url });
-                        false
-                    })
-                    .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), window_id, id));
                 platform::relate_to_chrome(builder, &self.chrome)
             }
             ViewKind::Web => {
-                let window_proxy = self.proxy.clone();
-                let mut builder = builder
-                    .with_devtools(true)
-                    .with_initialization_script_for_main_only(shortcuts, true)
-                    // Websites can never navigate to our internal pages.
-                    .with_navigation_handler(|url| !protocol::is_internal(&url));
+                let mut builder =
+                    builder.with_devtools(true).with_initialization_script_for_main_only(shortcuts, true);
                 // Performance rule: inject zero bytes when privacy script is empty.
                 if !privacy_script.is_empty() {
                     builder = builder.with_initialization_script(privacy_script);
@@ -719,6 +735,7 @@ impl Views {
                 }
                 if !platform::NATIVE_POPUPS {
                     let signal = Rc::clone(&hooks.signal);
+                    let new_tab = new_tab_handler(self.proxy.clone(), window_id, id);
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         // A sized window.open() (sign-in popups) keeps a real
                         // popup with window.opener; everything else is a tab.
@@ -726,12 +743,7 @@ impl Views {
                             signal(TabSignal::PopupOpened);
                             return NewWindowResponse::Allow;
                         }
-                        let _ = window_proxy.send_event(UserEvent::NewWindowRequested {
-                            window: window_id,
-                            opener: id,
-                            url,
-                        });
-                        NewWindowResponse::Deny
+                        new_tab(url, features)
                     });
                 }
                 if !platform::NATIVE_PERMISSIONS {
@@ -743,9 +755,28 @@ impl Views {
                 builder
             }
         };
+        let may_load: Rc<dyn Fn(&str) -> bool> = match kind {
+            // Internal views only ever show internal pages; anything else (a link to a website, the
+            // New Tab page) moves the tab to a fresh view of the right kind.
+            ViewKind::Internal => Rc::new(move |url| {
+                if protocol::loads_in_internal_view(url) || url == "about:blank" {
+                    return true;
+                }
+                let url = url.to_string();
+                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: id, url });
+                false
+            }),
+            // Websites can never navigate to our internal pages.
+            ViewKind::Web => Rc::new(|url| !protocol::is_internal(url)),
+        };
+        if !platform::NATIVE_NAVIGATION {
+            let may_load = Rc::clone(&may_load);
+            builder = builder.with_navigation_handler(move |url| may_load(&url));
+        }
         let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
+        platform::decide_navigation(&view, may_load, Rc::clone(&hooks.signal));
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = ViewLoads(hooks.loads.clone());
         match kind {
@@ -1445,8 +1476,10 @@ mod tests {
         use crate::privacy::{PrivacyProfile, PrivacySettings, build_protection_script};
         let mut strict = PrivacySettings::default();
         strict.apply_profile(PrivacyProfile::Strict);
+        let look = crate::link_preview::Look::of(WindowThemeColors::default());
         let scripts = [
             shortcut_script("abc123", unix_millis() + 60_000),
+            crate::link_preview::script(look, false),
             crate::autofill::build_login_detector_script("abc123"),
             build_protection_script(&strict, None, 1),
             build_hover_preload_script(PreloadMode::Extended, false, false),

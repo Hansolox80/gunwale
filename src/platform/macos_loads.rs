@@ -1,21 +1,25 @@
-//! macOS: the loads of a tab that fail.
+//! macOS: the loads of a tab that fail, and the links that the person wants in a tab of their own.
 //!
 //! wry's delegate tells when a page starts and ends, never that it failed. The methods it lacks
-//! are added to its class, as "Copy image address" is to the class of the views.
+//! are added to its class, as "Copy image address" is to the class of the views. The one that
+//! decides what loads only passes the address on: ours looks at the click first.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
+use std::time::Duration;
 
+use block2::Block;
 use objc2::ffi::class_addMethod;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
+use objc2_app_kit::NSEventModifierFlags;
 use objc2_foundation::{NSError, NSString, NSURL};
-use objc2_web_kit::WKWebView;
+use objc2_web_kit::{WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKWebView};
 use wry::{WebView, WebViewExtMacOS};
 
-use super::{TabHooks, TabSignal};
+use super::{LinkClick, TabHooks, TabSignal};
 use crate::loads::{LoadEnd, LoadTracker, wkwebview_error_code};
 
 struct TabLoads {
@@ -26,16 +30,37 @@ struct TabLoads {
     tracker: LoadTracker,
 }
 
+struct TabLinks {
+    view: Weak<WKWebView>,
+    signal: Rc<dyn Fn(TabSignal)>,
+}
+
 thread_local! {
     static TABS: RefCell<Vec<TabLoads>> = const { RefCell::new(Vec::new()) };
+    static LINKS: RefCell<Vec<TabLinks>> = const { RefCell::new(Vec::new()) };
 }
+
+/// A click is a moment ago at most when its page asks for the address.
+const CLICK_LOADS_WITHIN: Duration = Duration::from_secs(1);
+/// `WKNavigationAction.buttonNumber` has a bit for each button.
+const MIDDLE_BUTTON: isize = 1 << 2;
 
 type Started = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, *mut AnyObject);
 type Failed = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, *mut AnyObject, &NSError);
+type Decide = unsafe extern "C-unwind" fn(
+    &AnyObject,
+    Sel,
+    &WKWebView,
+    &WKNavigationAction,
+    &Block<dyn Fn(WKNavigationActionPolicy)>,
+);
+
+/// wry's own answer to what may load.
+static WRY_DECIDES: OnceLock<Decide> = OnceLock::new();
 
 /// Add the methods. WebKit asks a delegate which ones it has only when a view gets it, so this
 /// comes before the views of the tabs. The delegate of the top bar is of the same class.
-pub fn report_failures(chrome: &WebView) {
+pub fn extend_delegate(chrome: &WebView) {
     static ADDED: Once = Once::new();
     ADDED.call_once(|| {
         let view = chrome.webview();
@@ -66,7 +91,72 @@ pub fn report_failures(chrome: &WebView) {
         if !added.iter().all(|added| added.as_bool()) {
             tracing::warn!("the navigation delegate has methods of its own for failed loads: {added:?}");
         }
+        let decides = sel!(webView:decidePolicyForNavigationAction:decisionHandler:);
+        let Some(method) = delegate.class().instance_method(decides) else {
+            tracing::warn!("links cannot open in tabs of their own: the navigation delegate does not decide");
+            return;
+        };
+        // SAFETY: both functions have the signature that WebKit's protocol gives the method. It is
+        // only called on the main thread, where this runs too, so nobody calls it in between.
+        unsafe {
+            let wrys = std::mem::transmute::<Imp, Decide>(method.implementation());
+            if WRY_DECIDES.set(wrys).is_ok() {
+                method.set_implementation(std::mem::transmute::<Decide, Imp>(decide));
+            }
+        }
     });
+}
+
+/// Tell about the links of this view that the person wants in a tab of their own.
+pub fn watch_links(view: &WKWebView, signal: Rc<dyn Fn(TabSignal)>) {
+    LINKS.with_borrow_mut(|links| {
+        links.retain(|t| t.view.load().is_some());
+        links.push(TabLinks { view: Weak::new(view), signal });
+    });
+}
+
+unsafe extern "C-unwind" fn decide(
+    delegate: &AnyObject,
+    method: Sel,
+    view: &WKWebView,
+    action: &WKNavigationAction,
+    answer: &Block<dyn Fn(WKNavigationActionPolicy)>,
+) {
+    if let Some(own_tab) = own_tab(action) {
+        let signal = LINKS.with_borrow(|links| {
+            let tab = links.iter().find(|t| t.view.load().is_some_and(|v| std::ptr::eq(&*v, view)))?;
+            Some(Rc::clone(&tab.signal))
+        });
+        if let Some(signal) = signal {
+            answer.call((WKNavigationActionPolicy::Cancel,));
+            signal(own_tab);
+            return;
+        }
+    }
+    match WRY_DECIDES.get() {
+        // SAFETY: the arguments that WebKit gave us, on the same thread.
+        Some(wrys) => unsafe { wrys(delegate, method, view, action, answer) },
+        None => answer.call((WKNavigationActionPolicy::Cancel,)),
+    }
+}
+
+/// What a click on a link asks for, unless it is to follow it in the same tab.
+fn own_tab(action: &WKNavigationAction) -> Option<TabSignal> {
+    // SAFETY: plain properties of a live object, on the main thread.
+    let (kind, button, keys, request) =
+        unsafe { (action.navigationType(), action.buttonNumber(), action.modifierFlags(), action.request()) };
+    // A page can make up a click with any key, but not the person who clicks.
+    let clicked = super::last_input().is_some_and(|at| at.elapsed() < CLICK_LOADS_WITHIN);
+    if kind != WKNavigationType::LinkActivated || !clicked {
+        return None;
+    }
+    let url = address(&*request.URL()?).filter(|url| super::opens_in_tab(url))?;
+    let shift = keys.contains(NSEventModifierFlags::Shift);
+    match LinkClick::of(button == MIDDLE_BUTTON, keys.contains(NSEventModifierFlags::Command), shift) {
+        Some(click) => Some(TabSignal::OpenLink { url, click }),
+        // As in the other engines: a tab on screen.
+        None => shift.then_some(TabSignal::OpenTab(url)),
+    }
 }
 
 /// Report the failures of this view, and forget the views that are gone.
