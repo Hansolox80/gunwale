@@ -42,7 +42,7 @@ use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::update::as_launched;
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
 };
 use crate::adblock::NativeFilter;
@@ -1632,6 +1632,20 @@ fn create_popup(
 // `decide-destination`), so the name is passed along to `download-started`.
 thread_local! {
     static SUGGESTED_NAMES: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
+}
+
+/// Tell when a page gets another address, or another place in its history, without a load.
+pub fn watch_address(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) -> AddressWatch {
+    let view = view.webview();
+    let moved = Rc::clone(&signal);
+    view.connect_uri_notify(move |_| moved(TabSignal::AddressChanged));
+    if let Some(list) = view.back_forward_list() {
+        list.connect_local("changed", false, move |_| {
+            signal(TabSignal::AddressChanged);
+            None
+        });
+    }
+    AddressWatch
 }
 
 /// Answers what a view may load. `wry` would do it, but only tells the address: WebKit follows a link

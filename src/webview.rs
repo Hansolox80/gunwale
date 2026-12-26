@@ -145,6 +145,8 @@ pub struct TabPrivacyOptions {
 }
 
 struct TabView {
+    /// Before the view: it ends first.
+    _address: platform::AddressWatch,
     view: WebView,
     token: String,
     kind: ViewKind,
@@ -779,13 +781,22 @@ impl Views {
         platform::decide_navigation(&view, may_load, Rc::clone(&hooks.signal));
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = ViewLoads(hooks.loads.clone());
+        let address = platform::watch_address(&view, Rc::clone(&hooks.signal));
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
         self.tabs.insert(
             id,
-            TabView { view, token, kind, loads, shown: Cell::new(visible), bounds: Cell::new(bounds) },
+            TabView {
+                _address: address,
+                view,
+                token,
+                kind,
+                loads,
+                shown: Cell::new(visible),
+                bounds: Cell::new(bounds),
+            },
         );
         if let Some(o) = &mut self.overlay {
             o.covered = true;
@@ -1484,7 +1495,7 @@ mod tests {
             crate::autofill::build_login_detector_script("abc123"),
             build_protection_script(&strict, None, 1),
             build_hover_preload_script(PreloadMode::Extended, false, false),
-            crate::page_scripts::cosmetic_hide(".ad { display: none !important; }"),
+            crate::page_scripts::hide(Some(".ad { display: none !important; }"), crate::page_scripts::Hiding::Page, true),
         ];
         for script in &scripts {
             assert!(!script.is_empty());

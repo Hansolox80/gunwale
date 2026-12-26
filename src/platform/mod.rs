@@ -101,7 +101,7 @@ mod macos_loads;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "macos")]
-pub use macos_loads::name_download;
+pub use macos_loads::{AddressWatch, name_download, watch_address};
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
@@ -127,6 +127,10 @@ fn note_input() {
 /// The engine (WebView2) or `wry` (macOS) does all of it.
 #[cfg(not(target_os = "linux"))]
 pub fn attach_file_inputs(_view: &wry::WebView, _text: Rc<dyn Fn(&str) -> String>) {}
+
+/// Whoever tells about a view's address, for as long as the view is there (macOS).
+#[cfg(not(target_os = "macos"))]
+pub struct AddressWatch;
 
 /// The portable handlers don't give the engine's download: only macOS uses them.
 #[cfg(not(target_os = "macos"))]
@@ -243,6 +247,8 @@ pub fn link_click_now() -> Option<LinkClick> {
 pub enum TabSignal {
     /// The page started or stopped playing sound.
     PlayingAudio(bool),
+    /// The address of the page, or its place in the history, may have changed without a load.
+    AddressChanged,
     /// The content blocker stopped a request on this page.
     Blocked {
         domain: Option<String>,

@@ -98,6 +98,20 @@ impl HistoryMove {
     }
 }
 
+/// Whether a page at `from` can get the address `to` by itself. An app can change everything after
+/// the host; anything else needs a load, and until that shows its page the address is not true.
+pub fn is_within_site(from: &str, to: &str) -> bool {
+    let (Ok(from), Ok(to)) = (Url::parse(from), Url::parse(to)) else { return false };
+    let place = |url: &Url| (url.scheme().to_string(), url.host_str().map(str::to_string), url.port_or_known_default());
+    place(&from) == place(&to)
+}
+
+/// Whether two addresses are places in the same page.
+pub fn is_same_page(a: &str, b: &str) -> bool {
+    let page = |url: &str| url.split('#').next().map(str::to_string);
+    page(a) == page(b)
+}
+
 /// Longest address the address bar shows (bytes), the same as the field's `maxlength`.
 pub const SHOWN_URL_LIMIT: usize = 16 * 1024;
 
@@ -407,6 +421,29 @@ mod tests {
 
     fn target(input: &str) -> OmniboxTarget {
         resolve_input(input, SearchEngine::DuckDuckGo, "").unwrap()
+    }
+
+    #[test]
+    fn an_app_can_change_its_own_address_and_no_more() {
+        let page = "https://shop.example/a?x=1#top";
+        for own in ["https://shop.example/b", "https://shop.example:443/", "https://shop.example/a?x=1#end"] {
+            assert!(is_within_site(page, own), "{own}");
+        }
+        for other in [
+            "https://bank.example/",
+            "http://shop.example/a",
+            "https://shop.example:81/",
+            "https://a.shop.example/",
+            "https://shop.example@bank.example/",
+            "",
+            "about:blank",
+            "file:///a",
+        ] {
+            assert!(!is_within_site(page, other), "{other}");
+        }
+        assert!(is_within_site("file:///C:/a.html", "file:///C:/a.html#b"));
+        assert!(is_same_page(page, "https://shop.example/a?x=1") && is_same_page(page, "https://shop.example/a?x=1#b"));
+        assert!(!is_same_page(page, "https://shop.example/a?x=2") && !is_same_page(page, "https://shop.example/"));
     }
 
     #[test]

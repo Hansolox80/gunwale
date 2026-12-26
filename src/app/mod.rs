@@ -55,7 +55,7 @@ use crate::migration::{
     AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
 };
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
-use crate::page_scripts::{self, SleepProbe};
+use crate::page_scripts::{self, Hiding, SleepProbe};
 use crate::platform::{
     self, DownloadHooks, EngineSwitches, LinkClick, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
     WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
@@ -91,6 +91,8 @@ const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+/// See [`Browser::settle_soon`].
+const SETTLES_IN: Duration = Duration::from_millis(1500);
 /// From a click that asks for a tab until the engine, or the page itself, opens it.
 const CLICK_OPENS_WITHIN: Duration = Duration::from_secs(1);
 
@@ -113,7 +115,7 @@ pub enum ScriptKind {
     /// `platform::BLOCK_COUNT_PROBE`).
     BlockProbe,
     /// How many elements the ad-hiding style sheet matched.
-    CosmeticHidden,
+    Hidden,
     /// Whether a restart would lose something the person wrote (automatic updates).
     Unsaved,
     /// The title of the page that stayed.
@@ -442,6 +444,13 @@ struct ClearJob {
     is_factory_reset: bool,
 }
 
+/// A page that has just come.
+struct Settling {
+    at: Instant,
+    /// It came without a load, so nothing has counted it yet.
+    visit: bool,
+}
+
 pub struct Browser {
     views: Views,
     tabs: TabManager,
@@ -548,6 +557,7 @@ pub struct Browser {
     pending_adblock_update: Option<Instant>,
     /// Pages that finished loading before the blocker had its rules.
     unhidden: HashSet<TabId>,
+    settling: HashMap<TabId, Settling>,
     overlay: OverlayState,
     find: FindState,
     leaving: Leaving,
@@ -990,6 +1000,7 @@ impl Browser {
             restart_helper: None,
             pending_adblock_update,
             unhidden: HashSet::new(),
+            settling: HashMap::new(),
             overlay: OverlayState::default(),
             find: FindState::default(),
             leaving: Leaving::default(),
@@ -2412,16 +2423,7 @@ impl Browser {
         }
         let title = tabs::cut(title.trim(), tabs::TITLE_LIMIT);
         self.tabs.set_title(tab, title);
-        // Single-page apps change the URL without a page load; the title
-        // change is a cheap moment to resync it.
-        if let Some(Ok(url)) = self.views.view(tab).map(|v| v.url()) {
-            let display = protocol::to_display_url(&navigation::without_credentials(&url));
-            let keep_error_url =
-                protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
-            if !display.is_empty() && display != "about:blank" && !keep_error_url {
-                self.show_address(tab, &display);
-            }
-        }
+        self.follow_address(tab);
         if self.storage_policy.allows_history_write()
             && let Some(t) = self.tabs.get(tab)
             && is_web(&t.url)
@@ -2433,6 +2435,34 @@ impl Browser {
             self.storage.send(Job::SetTitle { url: t.url.clone(), title: title.to_string() });
         }
         self.mark_changed();
+    }
+
+    /// Take over the address that a page gave itself. Two engines also name the address of a load that
+    /// has shown nothing yet: next to the page that is still there it would be a lie, and one that a
+    /// page can stage. What the person is typing in the bar stays.
+    fn follow_address(&mut self, tab: TabId) {
+        let Some(Ok(url)) = self.views.view(tab).map(|v| v.url()) else { return };
+        let url = protocol::to_display_url(&navigation::without_credentials(&url));
+        let Some(t) = self.tabs.get(tab) else { return };
+        if t.url == url || t.load_pending || !navigation::is_within_site(&t.url, &url) {
+            return;
+        }
+        let new_page = !navigation::is_same_page(&t.url, &url);
+        // A step back or forward inside an app loads nothing, and is no visit.
+        let moved = self.history_moves.remove(&tab).is_some();
+        self.tabs.set_url(tab, &url);
+        self.mark_changed();
+        if new_page && is_web(&url) {
+            self.settle_soon(tab, !moved);
+        }
+    }
+
+    fn sync_history(&mut self, tab: TabId) {
+        if let Some(view) = self.views.view(tab) {
+            let back = view.can_go_back().unwrap_or(false);
+            let forward = view.can_go_forward().unwrap_or(false);
+            self.tabs.set_history(tab, back, forward);
+        }
     }
 
     fn on_page_load(&mut self, tab: TabId, finished: bool, url: &str) {
@@ -2479,11 +2509,7 @@ impl Browser {
                 }
             }
         }
-        if let Some(view) = self.views.view(tab) {
-            let back = view.can_go_back().unwrap_or(false);
-            let forward = view.can_go_forward().unwrap_or(false);
-            self.tabs.set_history(tab, back, forward);
-        }
+        self.sync_history(tab);
         // The end of the page that was left can still arrive: it says nothing about the move.
         let new_visit = self.history_moves.get(&tab) != Some(&HistoryMove::Loading);
         if !finished || !new_visit {
@@ -2503,6 +2529,7 @@ impl Browser {
                 self.views.eval_tab(tab, &link_preview::script(self.link_look(), ours));
             }
             self.clear_block_counts(tab);
+            self.hide_known_ads(tab, &display);
             self.tab_has_saved_passwords.remove(&tab);
             if self.find.tab == Some(tab) {
                 self.close_find();
@@ -2599,6 +2626,13 @@ impl Browser {
                     t.playing_audio = playing;
                 }
                 self.chrome_dirty = true;
+            }
+            TabSignal::AddressChanged => {
+                if self.views.has_view(id) && !self.tab_errors.contains_key(&id) {
+                    self.follow_address(id);
+                    self.sync_history(id);
+                    self.chrome_dirty = true;
+                }
             }
             TabSignal::Blocked { domain, is_tracker } => {
                 if let Some(t) = self.tabs.get_mut(id) {
@@ -2850,7 +2884,7 @@ impl Browser {
             }
             ScriptKind::Find => self.on_find_result(tab, result),
             ScriptKind::BlockProbe => self.on_block_probe(tab, result),
-            ScriptKind::CosmeticHidden => self.on_cosmetic_hidden(tab, result),
+            ScriptKind::Hidden => self.on_hidden(tab, result),
             ScriptKind::Unsaved => self.on_unsaved_probe(tab, result),
             ScriptKind::Title => {
                 if self.tabs.get(tab).is_some_and(|t| !t.loading && t.title.is_empty())
@@ -2880,21 +2914,50 @@ impl Browser {
         self.blocked_cosmetic_by_tab.remove(&tab);
     }
 
-    fn on_cosmetic_hidden(&mut self, tab: TabId, result: &str) {
-        let count = page_scripts::parse_cosmetic_hidden(result);
-        if count == 0 || self.tab_errors.contains_key(&tab) {
+    fn on_hidden(&mut self, tab: TabId, result: &str) {
+        let hidden = page_scripts::parse_hidden(result);
+        if self.tab_errors.contains_key(&tab) {
             return;
         }
         let Some(t) = self.tabs.get_mut(tab) else { return };
-        let before = self.blocked_cosmetic_by_tab.insert(tab, count).unwrap_or(0);
-        t.blocked = t.blocked.saturating_sub(before).saturating_add(count);
-        self.adblock.record_cosmetic_hidden(u64::from(count));
-        self.stats.record_cosmetic_hidden(u64::from(count));
-        if self.tabs.active_id() == Some(tab) {
-            self.chrome_dirty = true;
-            if self.overlay.panel == Some(overlay::PanelKind::Shield) {
-                self.overlay.refresh_pending = true;
+        // The page is asked more than once: only what is new counts.
+        let before = self.blocked_cosmetic_by_tab.get(&tab).copied().unwrap_or(0);
+        let more = hidden.elements.saturating_sub(before);
+        if more > 0 {
+            self.blocked_cosmetic_by_tab.insert(tab, hidden.elements);
+            t.blocked = t.blocked.saturating_add(more);
+            self.adblock.record_cosmetic_hidden(u64::from(more));
+            self.stats.record_cosmetic_hidden(u64::from(more));
+            if self.tabs.active_id() == Some(tab) {
+                self.chrome_dirty = true;
+                if self.overlay.panel == Some(overlay::PanelKind::Shield) {
+                    self.overlay.refresh_pending = true;
+                }
             }
+        }
+        if hidden.classes.is_empty() && hidden.ids.is_empty() {
+            return;
+        }
+        let css = self
+            .tabs
+            .get(tab)
+            .filter(|t| is_web(&t.url))
+            .and_then(|t| self.adblock.cosmetic_css_for_names(&t.url, &hidden.classes, &hidden.ids));
+        if let Some(css) = css {
+            let js = page_scripts::hide(Some(&css), Hiding::Names, false);
+            self.views.eval_tab_with_result(tab, &js, ScriptKind::Hidden);
+        }
+    }
+
+    /// Before the page draws anything: hide what the rules for its address name. No counting yet.
+    fn hide_known_ads(&mut self, tab: TabId, url: &str) {
+        self.settling.remove(&tab);
+        if is_web(url)
+            && !self.adblock.is_inactive_on(url)
+            && self.adblock.is_ready()
+            && let Some(css) = self.adblock.cosmetic_css_for(url)
+        {
+            self.views.eval_tab(tab, &page_scripts::hide(Some(&css), Hiding::Page, false));
         }
     }
 
@@ -2911,12 +2974,47 @@ impl Browser {
         }
         self.unhidden.remove(&tab);
         self.probe_blocked(tab);
-        // Domain-specific lightweight cosmetic element hiding (pure CSS, zero scripts).
-        // Counted by the elements it hides, not by the rules sent.
-        if let Some(css) = self.adblock.cosmetic_css_for(url) {
-            let js = page_scripts::cosmetic_hide(&css);
-            self.views.eval_tab_with_result(tab, &js, ScriptKind::CosmeticHidden);
+        // Pure CSS, no scripts of the lists. Counted by the elements it hides, not by the rules.
+        let css = self.adblock.cosmetic_css_for(url);
+        let look = self.adblock.wants_names();
+        if css.is_some() || look {
+            let js = page_scripts::hide(css.as_deref(), Hiding::Page, look);
+            self.views.eval_tab_with_result(tab, &js, ScriptKind::Hidden);
         }
+        self.settle_soon(tab, false);
+    }
+
+    /// A page has loaded, or an app shows another one (`visit`): see to it in a moment. Its title and
+    /// its ads come by then, and an address that only passes by is no visit.
+    fn settle_soon(&mut self, tab: TabId, visit: bool) {
+        if visit || self.adblock.wants_names() {
+            self.settling.insert(tab, Settling { at: Instant::now() + SETTLES_IN, visit });
+        }
+    }
+
+    fn settle(&mut self, now: Instant) -> Option<Instant> {
+        if self.settling.is_empty() {
+            return None;
+        }
+        let due: Vec<TabId> = self.settling.iter().filter(|(_, s)| now >= s.at).map(|(tab, _)| *tab).collect();
+        for tab in due {
+            let visit = self.settling.remove(&tab).is_some_and(|s| s.visit);
+            let page = self.tabs.get(tab).filter(|t| !t.loading && is_web(&t.url));
+            let Some((url, title)) = page.map(|t| (t.url.clone(), t.title.clone())) else { continue };
+            if !self.views.has_view(tab) || self.tab_errors.contains_key(&tab) || self.engine_errors.contains(&tab) {
+                continue;
+            }
+            if self.adblock.wants_names() && self.adblock.is_ready() && !self.adblock.is_inactive_on(&url) {
+                self.views.eval_tab_with_result(tab, &page_scripts::hide(None, Hiding::Page, true), ScriptKind::Hidden);
+            }
+            if visit {
+                self.stats.record_page_visit(&url);
+                if self.storage_policy.allows_history_write() {
+                    self.storage.send(Job::RecordVisit { url, title });
+                }
+            }
+        }
+        self.settling.values().map(|s| s.at).min()
     }
 
     fn on_adblock_loaded(&mut self) {
@@ -4842,6 +4940,9 @@ impl Browser {
         }
 
         if let Some(at) = self.show_first_list(now) {
+            push_deadline(at);
+        }
+        if let Some(at) = self.settle(now) {
             push_deadline(at);
         }
 

@@ -101,8 +101,10 @@ const COMPACT_TRACKER_RULES: &str = "\
 /// Minimum interval between automatic filter-list update checks (1 week).
 pub const RULES_UPDATE_INTERVAL_SECS: i64 = 7 * 24 * 3600;
 
-/// Maximum number of CSS selectors emitted for a single page.
-pub const MAX_COSMETIC_SELECTORS: usize = 200;
+/// Hiding rules in one style sheet. The public lists have about 1,500 for every page, which take 8 ms
+/// once in a page of 6,000 elements (WebView2). The ones for a class or an id are 54,000: only
+/// those whose names are in the page go there.
+pub const MAX_COSMETIC_SELECTORS: usize = 3_000;
 
 /// Maximum size accepted when downloading a single remote filter-list update (8 MiB).
 pub const MAX_LIST_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024;
@@ -784,6 +786,11 @@ fn is_plain_css(selector: &str) -> bool {
 
 const HIDE: &str = " { display: none !important; }\n";
 
+/// The classes (`.`) or ids (`#`) that the built-in list hides on every site.
+fn known_names(mark: &'static str) -> impl Iterator<Item = &'static str> {
+    ANNOYANCES_RULES.lines().filter_map(move |line| line.trim_end().strip_prefix("##")?.strip_prefix(mark))
+}
+
 /// One rule for each selector: an engine drops a whole rule when it can't read one of its selectors.
 fn format_cosmetic_css(selectors: impl IntoIterator<Item = String>) -> Option<(String, usize)> {
     let mut clean: Vec<String> =
@@ -991,7 +998,13 @@ impl RuleEngine {
         }
         let resources = self.engine.url_cosmetic_resources(page_url);
         let _ignored_script = resources.injected_script;
-        format_cosmetic_css(resources.hide_selectors)
+        let mut selectors = resources.hide_selectors;
+        if !resources.generichide {
+            // Whether they are there or not: cookie banners come later than any look at the page.
+            let known = self.engine.hidden_class_id_selectors(known_names("."), known_names("#"), &resources.exceptions);
+            selectors.extend(known);
+        }
+        format_cosmetic_css(selectors)
     }
 
     /// Returns sanitized hide-selector CSS for `page_url`, or `None` when disabled or empty.
@@ -2420,6 +2433,21 @@ impl AdBlocker {
         self.with_engine(|e| e.as_engine()?.cosmetic_rules_for(page_url))?
     }
 
+    /// Whether the rules may hide classes and ids that [`cosmetic_rules_for`](Self::cosmetic_rules_for)
+    /// leaves out, so that it is worth asking a page which ones it has.
+    pub fn wants_names(&self) -> bool {
+        let cfg = self.config.borrow();
+        cfg.cosmetic_hiding && (cfg.tier != AdBlockTier::Compact || has_cosmetic_rules(&cfg.custom_rules))
+    }
+
+    /// The hiding rules for the `classes` and `ids` that are in the page.
+    pub fn cosmetic_css_for_names(&self, page_url: &str, classes: &[String], ids: &[String]) -> Option<String> {
+        if self.is_inactive_on(page_url) || !self.wants_names() {
+            return None;
+        }
+        self.with_engine(|e| e.as_engine()?.cosmetic_rules_for_elements(page_url, classes, ids))?.map(|(css, _)| css)
+    }
+
     /// Returns true (and counts it) if the request must be blocked.
     /// `source_url` is the page that made the request.
     pub fn check(&self, url: &str, source_url: &str, kind: ResourceType) -> bool {
@@ -2844,6 +2872,13 @@ mod tests {
         let css_annoy = e_annoy.cosmetic_css_for("https://site.example/").expect("annoyance selectors");
         assert!(css_annoy.contains("[id^=\"google_ads_\"]"));
         assert!(!css_annoy.to_ascii_lowercase().contains("</style>"));
+        // Rules for a class or an id too, without a look at the page and on any address.
+        for page in ["https://site.example/", "http://localhost:3000/", "http://192.168.0.7/", "http://[::1]:80/"] {
+            let css = e_annoy.cosmetic_css_for(page).unwrap_or_else(|| panic!("{page}"));
+            for known in [".adsbygoogle", ".cookie-banner", "#onetrust-consent-sdk"] {
+                assert!(css.lines().any(|l| l == format!("{known}{}", HIDE.trim_end())), "{known} on {page}");
+            }
+        }
         let (elem_css, elem_count) = e_annoy
             .cosmetic_rules_for_elements("https://site.example/", &["adsbygoogle".into(), "cookie-banner".into()], &[])
             .expect("element selectors");
@@ -2891,6 +2926,41 @@ mod tests {
             .flat_map(|i| [format!(".a{i}:has-text(x)"), format!(".b{i}")])
             .collect::<Vec<_>>();
         assert_eq!(format_cosmetic_css(many).map(|(_, n)| n), Some(MAX_COSMETIC_SELECTORS));
+    }
+
+    /// The public lists hide 13,000 to 54,000 classes and ids on every site. The matcher only gives
+    /// them for names that it is asked about, and nobody asked: they did nothing.
+    #[test]
+    fn rules_for_a_class_or_an_id_reach_the_pages_that_have_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let lists = dir.path().join("lists.txt");
+        let rules = "[Adblock Plus 2.0]\n##.AdBox\n###topAd\n##.AdBox > .inner\nshop.example#@#.AdBox\n\
+                     @@||quiet.example^$generichide\n##.unused\n";
+        std::fs::write(&lists, rules).unwrap();
+        let b = AdBlocker::new(true, &[]);
+        b.set_override_rules_path(lists);
+        assert!(b.wants_names());
+        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let on = |page: &str| b.cosmetic_css_for_names(page, &names(&["row", "AdBox", "a b", ""]), &names(&["topAd"]));
+        let css = on("https://news.example/").unwrap();
+        let found: Vec<_> = css.lines().map(|l| l.trim_end_matches(HIDE.trim_end())).collect();
+        assert_eq!(found, ["#topAd", ".AdBox", ".AdBox > .inner"]);
+        assert_eq!(on("http://localhost:8080/a").as_deref(), Some(css.as_str()), "also on a page of this computer");
+        assert!(!on("https://shop.example/").unwrap().contains(".AdBox {"), "an exception of the site");
+        assert_eq!(on("https://quiet.example/"), None);
+        assert_eq!(b.cosmetic_css_for_names("https://news.example/", &names(&["row"]), &[]), None);
+
+        b.set_paused_sites(&["news.example".to_string()]);
+        assert_eq!(on("https://news.example/"), None, "the blocker is paused there");
+        for (tier, custom, wants) in
+            [(AdBlockTier::Compact, "", false), (AdBlockTier::Compact, "site.example##.x", true), (AdBlockTier::Full, "", true)]
+        {
+            let cfg = AdBlockConfig { tier, custom_rules: custom.into(), ..AdBlockConfig::default() };
+            b.configure(&cfg, &[]);
+            assert_eq!(b.wants_names(), wants, "{tier:?} {custom}");
+            b.configure(&AdBlockConfig { cosmetic_hiding: false, ..cfg }, &[]);
+            assert!(!b.wants_names());
+        }
     }
 
     #[test]

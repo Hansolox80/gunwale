@@ -110,6 +110,25 @@ fn closed_port() -> String {
     format!("http://{}/", listener.local_addr().expect("its address"))
 }
 
+/// The address of a page on a server of this computer. A page without one can't change it.
+fn app_page() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = format!("http://{}/one", listener.local_addr().expect("its address"));
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let page = "<title>app</title>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            );
+        }
+    });
+    address
+}
+
 fn main() {
     if std::env::var_os("MB_ENGINE_TESTS").is_none() {
         println!("engine: skipped, MB_ENGINE_TESTS is not set");
@@ -151,6 +170,7 @@ fn main() {
     // As in the browser: the engine first, the views of the tabs later.
     let engine = engine_without_downloads(&view, profile.path());
     let mut tab: Option<WebView> = None;
+    let mut app: Option<(platform::AddressWatch, WebView)> = None;
     let told = Told::default();
 
     let mut steps = steps().into_iter();
@@ -171,6 +191,19 @@ fn main() {
         let _alive = &profile;
         match event {
             Event::UserEvent(answer) => {
+                if let Some((_, page)) = &app {
+                    if answer.is_none() {
+                        page.evaluate_script("history.pushState(null, '', '/two')").expect("the page runs scripts");
+                    }
+                    // Also told while it loads: only the address of the end counts.
+                    let there = page.url().is_ok_and(|url| url.ends_with("/two"));
+                    if answer.is_some() && there && page.can_go_back().unwrap_or(false) {
+                        check("an address that a page gives itself is told, and that it can go back", "", "");
+                        app = None;
+                        *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
+                    }
+                    return;
+                }
                 if tab.is_some() {
                     let Some(code) = answer else { return };
                     tab = None;
@@ -195,7 +228,23 @@ fn main() {
                     two_windows(target, &mut check);
                     #[cfg(not(windows))]
                     let _ = target;
-                    *flow = ControlFlow::ExitWithCode(check("every step ran", "", "").min(1));
+                    let loaded = proxy.clone();
+                    let builder = WebViewBuilder::new_with_web_context(&mut context)
+                        .with_url(app_page())
+                        .with_on_page_load_handler(move |event, _| {
+                            if matches!(event, wry::PageLoadEvent::Finished) {
+                                let _ = loaded.send_event(None);
+                            }
+                        });
+                    let page = host.build(&window, platform::configure_builder(builder, options)).expect("the view of an app");
+                    let moved = proxy.clone();
+                    let signal = move |signal| {
+                        if signal == TabSignal::AddressChanged {
+                            let _ = moved.send_event(Some("address".to_string()));
+                        }
+                    };
+                    app = Some((platform::watch_address(&page, Rc::new(signal)), page));
+                    *flow = ControlFlow::WaitUntil(deadline);
                     return;
                 }
                 match (current.take(), answer) {

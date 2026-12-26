@@ -29,8 +29,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
     ContextMenuRequestedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
+    HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    PermissionRequestedEventHandler, SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
     ZoomFactorChangedEventHandler, take_pwstr,
 };
@@ -86,7 +87,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks,
+    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks,
     TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
@@ -1567,6 +1568,36 @@ impl Engine {
             let _ = unsafe { download.Cancel() };
         }
     }
+}
+
+/// Tell when a page gets another address, or another place in its history, without a load.
+pub fn watch_address(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) -> AddressWatch {
+    let webview = view.webview();
+    let moved = Rc::clone(&signal);
+    let source = SourceChangedEventHandler::create(Box::new(move |_, args| {
+        let mut is_load = BOOL::default();
+        if let Some(args) = args {
+            // SAFETY: the engine's own object, inside its event.
+            unsafe { args.IsNewDocument(&mut is_load)? };
+        }
+        if !is_load.as_bool() {
+            moved(TabSignal::AddressChanged);
+        }
+        Ok(())
+    }));
+    let history = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+        signal(TabSignal::AddressChanged);
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: a live view, on the thread that made it.
+    let watched = unsafe {
+        webview.add_SourceChanged(&source, &mut token).and_then(|()| webview.add_HistoryChanged(&history, &mut token))
+    };
+    if let Err(e) = watched {
+        tracing::warn!("addresses that apps change by themselves will not show: {e}");
+    }
+    AddressWatch
 }
 
 /// See [`TELLS_LINK_CLICKS`].

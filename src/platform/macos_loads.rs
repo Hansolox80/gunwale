@@ -1,12 +1,14 @@
-//! macOS: the loads of a tab that fail, the links that the person wants in a tab of their own, and
-//! the downloads that the person cancels.
+//! macOS: the loads of a tab that fail, the links that the person wants in a tab of their own, the
+//! downloads that the person cancels and the addresses that a page changes by itself.
 //!
 //! wry's delegate tells when a page starts and ends, never that it failed. The methods it lacks
 //! are added to its class, as "Copy image address" is to the class of the views. The one that
 //! decides what loads only passes the address on: ours looks at the click first.
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::path::PathBuf;
+use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::{Once, OnceLock};
 use std::time::Duration;
@@ -14,10 +16,12 @@ use std::time::Duration;
 use block2::{Block, RcBlock};
 use objc2::ffi::class_addMethod;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{msg_send, sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, NSObjectProtocol, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSEventModifierFlags;
-use objc2_foundation::{NSData, NSError, NSString, NSURL};
+use objc2_foundation::{
+    NSData, NSError, NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration, NSString, NSURL,
+};
 use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKWebView};
 use wry::{WebView, WebViewExtMacOS};
 
@@ -128,6 +132,69 @@ pub fn extend_delegate(chrome: &WebView) {
             );
         }
     });
+}
+
+/// The properties of a view that change with its address or its history.
+const WATCHED: [&str; 3] = ["URL", "canGoBack", "canGoForward"];
+
+struct Watched {
+    /// Keeps the view until it is no longer observed: AppKit ends a program that forgets that.
+    view: Retained<WKWebView>,
+    signal: Rc<dyn Fn(TabSignal)>,
+}
+
+define_class!(
+    // SAFETY: `NSObject` asks nothing of its subclasses.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Watched]
+    struct Observer;
+
+    impl Observer {
+        // SAFETY: the signature that `NSKeyValueObserving` gives the method.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn changed(&self, _: Option<&NSString>, _: Option<&AnyObject>, _: Option<&AnyObject>, _: *mut c_void) {
+            (self.ivars().signal)(TabSignal::AddressChanged);
+        }
+    }
+
+    // SAFETY: `NSObjectProtocol` asks nothing more than being an object.
+    unsafe impl NSObjectProtocol for Observer {}
+);
+
+/// Tells about the address of a view until it is dropped.
+pub struct AddressWatch(Option<Retained<Observer>>);
+
+impl Drop for AddressWatch {
+    fn drop(&mut self) {
+        let Some(observer) = self.0.take() else { return };
+        for key in WATCHED {
+            // SAFETY: it was added for the same keys, on this thread.
+            unsafe { observer.ivars().view.removeObserver_forKeyPath(&observer, &NSString::from_str(key)) };
+        }
+    }
+}
+
+/// Tell when a page gets another address, or another place in its history, without a load.
+pub fn watch_address(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) -> AddressWatch {
+    let Some(main) = MainThreadMarker::new() else { return AddressWatch(None) };
+    let view = view.webview();
+    let view: &WKWebView = &view;
+    let observer = Observer::alloc(main).set_ivars(Watched { view: view.retain(), signal });
+    // SAFETY: the designated initializer of `NSObject`.
+    let observer: Retained<Observer> = unsafe { msg_send![super(observer), init] };
+    for key in WATCHED {
+        // SAFETY: the observer implements the method, and is removed before either object goes.
+        unsafe {
+            view.addObserver_forKeyPath_options_context(
+                &observer,
+                &NSString::from_str(key),
+                NSKeyValueObservingOptions::empty(),
+                null_mut(),
+            );
+        }
+    }
+    AddressWatch(Some(observer))
 }
 
 /// Replace a method of `class` by `ours`, which calls the one that `keep` got.

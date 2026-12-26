@@ -173,22 +173,65 @@ pub fn has_unsaved(json: &str) -> bool {
     json.trim() != "0"
 }
 
-/// Hides the ads that the site's cosmetic rules name and answers how many
-/// elements they matched. A page that refuses our style sheet has nothing
-/// hidden, so it answers 0.
-pub fn cosmetic_hide(css: &str) -> String {
-    format!("({COSMETIC_BODY})({})", js_string(css))
+/// Which of the two style sheets of hiding rules a page gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hiding {
+    /// The rules for its address.
+    Page,
+    /// The rules for the classes and ids found in it.
+    Names,
 }
 
-const COSMETIC_BODY: &str = "function(css){try{var s=document.getElementById('mb-cosmetic');\
-if(!s){s=document.createElement('style');s.id='mb-cosmetic';(document.head||document.documentElement).appendChild(s);}\
-s.textContent=css;var r=s.sheet?s.sheet.cssRules:[],q=[];for(var i=0;i<r.length;i++)q.push(r[i].selectorText);\
-return q.length?document.querySelectorAll(q.join()).length:0;}catch(_){return 0;}}";
+/// Hide what the rules in `css` name. The answer is for [`parse_hidden`]: how many elements both
+/// sheets hide, and with `look` the classes and ids that the page has.
+///
+/// The sheets are no elements, so frameworks that take over the whole document don't stumble over
+/// them, and a site's security policy lets them in. Old engines get a `<style>`.
+pub fn hide(css: Option<&str>, which: Hiding, look: bool) -> String {
+    let mark = match which {
+        Hiding::Page => "mb-page",
+        Hiding::Names => "mb-names",
+    };
+    let css = css.map_or_else(|| "null".to_string(), js_string);
+    format!("({HIDE_BODY})({css},{},{look})", js_string(mark))
+}
 
-/// Parse [`cosmetic_hide`]'s answer. The page can only affect its own counter,
-/// so an absurd number is capped instead of trusted.
-pub fn parse_cosmetic_hidden(json: &str) -> u32 {
-    serde_json::from_str::<f64>(json).map_or(0, |n| n.clamp(0.0, 9_999.0) as u32)
+const HIDE_BODY: &str = "function(css,mark,look){var d=document,n=0,c=new Set,k=new Set;try{\
+function ours(){var a=[].slice.call(d.adoptedStyleSheets||[]);\
+d.querySelectorAll('style[data-mb]').forEach(function(s){a.push(s.sheet);});\
+return a.filter(function(s){var r=s&&s.cssRules;return r&&r.length&&/^mb-(page|names)$/.test(r[0].selectorText);});}\
+if(css!==null){css=mark+'{}'+css;\
+var s=ours().filter(function(s){return s.cssRules[0].selectorText===mark;})[0];\
+if(s&&s.ownerNode)s.ownerNode.textContent=css;else if(s)s.replaceSync(css);else try{\
+s=new CSSStyleSheet;s.replaceSync(css);d.adoptedStyleSheets=[].slice.call(d.adoptedStyleSheets).concat([s]);\
+}catch(_){s=d.createElement('style');s.setAttribute('data-mb','');s.textContent=css;(d.head||d.documentElement).appendChild(s);}}\
+var q=[];ours().forEach(function(s){for(var r=s.cssRules,i=1;i<r.length;i++)q.push(r[i].selectorText);});\
+if(q.length)n=d.querySelectorAll(q.join()).length;\
+if(look){var w=d.querySelectorAll('[class],[id]');for(var i=0;i<w.length&&i<20000&&c.size+k.size<4000;i++){\
+var l=w[i].classList,id=w[i].getAttribute('id');for(var j=0;j<l.length;j++)if(l[j].length<100)c.add(l[j]);\
+if(id&&id.length<100)k.add(id);}}\
+}catch(_){}return [n,Array.from(c),Array.from(k)];}";
+
+/// The answer of [`hide`].
+#[derive(Debug, Default, PartialEq)]
+pub struct Hidden {
+    pub elements: u32,
+    pub classes: Vec<String>,
+    pub ids: Vec<String>,
+}
+
+/// Read the answer of [`hide`]. The page can only affect its own counter and its own rules, so an
+/// absurd number is capped instead of trusted, and so are the lists.
+pub fn parse_hidden(json: &str) -> Hidden {
+    let Ok((count, classes, ids)) = serde_json::from_str::<(f64, Vec<String>, Vec<String>)>(json) else {
+        return Hidden::default();
+    };
+    let few = |mut names: Vec<String>| {
+        names.truncate(5_000);
+        names.retain(|name| name.len() <= 400);
+        names
+    };
+    Hidden { elements: count.clamp(0.0, 9_999.0) as u32, classes: few(classes), ids: few(ids) }
 }
 
 /// Lists the resources the page references (scripts, images, frames, styles,
@@ -275,15 +318,19 @@ mod tests {
     }
 
     #[test]
-    fn cosmetic_count_comes_from_the_page_and_is_bounded() {
-        let js = cosmetic_hide("a[title=\"x\"], .ad { display: none !important; }");
-        assert!(js.contains(r#"a[title=\"x\"], .ad"#));
-        assert_eq!(parse_cosmetic_hidden("3"), 3);
-        assert_eq!(parse_cosmetic_hidden("3.0"), 3);
-        for bad in ["", "null", "\"7\"", "-4", "{}"] {
-            assert_eq!(parse_cosmetic_hidden(bad), 0, "{bad}");
+    fn hidden_elements_come_from_the_page_and_are_bounded() {
+        let js = hide(Some("a[title=\"x\"] { display: none !important; }"), Hiding::Page, true);
+        assert!(js.contains(r#"a[title=\"x\"] {"#) && js.ends_with(r#","mb-page",true)"#));
+        assert!(hide(None, Hiding::Names, false).ends_with(r#"(null,"mb-names",false)"#));
+        let read = parse_hidden(r#"[3,["ad","ad ão"],["top"]]"#);
+        assert_eq!(read, Hidden { elements: 3, classes: vec!["ad".into(), "ad ão".into()], ids: vec!["top".into()] });
+        for bad in ["", "null", "7", "[1]", "[\"7\",[],[]]", "{}", "[1,[2],[]]"] {
+            assert_eq!(parse_hidden(bad), Hidden::default(), "{bad}");
         }
-        assert_eq!(parse_cosmetic_hidden("1e300"), 9_999);
+        assert_eq!(parse_hidden("[1e300,[],[]]").elements, 9_999);
+        assert_eq!(parse_hidden("[-4,[],[]]").elements, 0);
+        let long = format!("[1,[\"{}\",\"ok\"],[]]", "x".repeat(500));
+        assert_eq!(parse_hidden(&long).classes, ["ok"]);
     }
 
     #[test]
