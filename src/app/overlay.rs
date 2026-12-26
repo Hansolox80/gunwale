@@ -555,7 +555,7 @@ impl Browser {
         if kind == PanelKind::Downloads {
             let model = self.downloads.borrow();
             let mut items: Vec<serde_json::Value> =
-                model.items().iter().take(12).map(super::pages::download_json).collect();
+                model.items().iter().take(12).map(|d| super::pages::download_json(d, &self.config.language)).collect();
             if items.len() < 6 && !self.is_private() {
                 let in_session: Vec<i64> = model.items().iter().filter_map(|d| d.db_id).collect();
                 let remaining = 12usize.saturating_sub(items.len());

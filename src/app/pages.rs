@@ -32,8 +32,8 @@ pub(super) const HISTORY_PAGE: usize = 100;
 /// Stored downloads shown on the Downloads page.
 pub(super) const DOWNLOADS_PAGE: usize = 200;
 
-/// A session download as the UI sees it (`s<n>` ids).
-pub(super) fn download_json(item: &DownloadItem) -> serde_json::Value {
+/// A session download as the UI sees it (`s<n>` ids). Why it failed is said in the language of now.
+pub(super) fn download_json(item: &DownloadItem, language: &str) -> serde_json::Value {
     json!({
         "id": format!("s{}", item.id),
         "fileName": item.file_name,
@@ -47,7 +47,7 @@ pub(super) fn download_json(item: &DownloadItem) -> serde_json::Value {
         "accelerated": item.accelerated,
         "canPause": item.can_pause,
         "openWhenDone": item.open_when_done,
-        "error": item.error,
+        "error": item.error.as_deref().map(|e| downloader::reason_text(language, e)),
     })
 }
 
@@ -533,7 +533,8 @@ impl Browser {
 
     fn send_downloads_page(&self, tab: TabId, cap: Capability) {
         let model = self.downloads.borrow();
-        let session: Vec<serde_json::Value> = model.items().iter().map(download_json).collect();
+        let lang = &self.config.language;
+        let session: Vec<serde_json::Value> = model.items().iter().map(|d| download_json(d, lang)).collect();
         let in_session: Vec<i64> = model.items().iter().filter_map(|d| d.db_id).collect();
         let stored: Vec<serde_json::Value> =
             self.stored_downloads.iter().filter(|r| !in_session.contains(&r.id)).map(record_json).collect();
@@ -700,8 +701,7 @@ impl Browser {
             DownloadNotice::Progress(_) => {}
             DownloadNotice::NoFolder { request } => {
                 let dir = downloads::download_dir(&self.config.downloads.folder);
-                let error = i18n::t(&self.config.language, "downloads.folderUnavailable")
-                    .replace("{folder}", &dir.display().to_string());
+                let error = format!("{}{}", downloader::NO_FOLDER, dir.display());
                 let id = {
                     let mut model = self.downloads.borrow_mut();
                     let (id, _) = model.start(&request.url, &dir, &request.suggested_name, |_| false);
@@ -778,8 +778,7 @@ impl Browser {
                             model.progress(id, cur, Some(t));
                         }
                         model.finish(id, success, final_path);
-                        let reason = error.filter(|_| !success);
-                        model.set_error(id, reason.map(|e| downloader::reason_text(&self.config.language, &e)));
+                        model.set_error(id, error.filter(|_| !success));
                     }
                     if self.storage_policy.allows_download_history_write()
                         && let Some(item) = model.get(id)
@@ -949,7 +948,9 @@ impl Browser {
     pub(super) fn flush_downloads(&mut self) {
         self.downloads_dirty = false;
         self.overlay.data_changed(super::overlay::PanelKind::Downloads);
-        let items: Vec<serde_json::Value> = self.downloads.borrow().items().iter().map(download_json).collect();
+        let lang = &self.config.language;
+        let items: Vec<serde_json::Value> =
+            self.downloads.borrow().items().iter().map(|d| download_json(d, lang)).collect();
         let msg = json!({ "type": "progress", "items": items });
         for tab in self.tabs_showing(InternalPage::Downloads) {
             self.send_to_page(tab, Capability::Downloads, &msg);

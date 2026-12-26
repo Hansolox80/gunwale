@@ -1174,7 +1174,9 @@ impl Browser {
             if restores_tabs(&self.config, &session) && !session.tabs.is_empty() {
                 // An update asked for these tabs once: write the file again without that request.
                 self.session_dirty |= session.restart;
-                return reopen_tabs(&mut self.tabs, &session, now);
+                let active = reopen_tabs(&mut self.tabs, &session, now);
+                translate_titles(&mut self.tabs, &self.config.language);
+                return active;
             }
             match self.config.startup_behavior {
                 StartupBehavior::Pages if !self.config.startup_pages.is_empty() => {
@@ -3607,7 +3609,7 @@ impl Browser {
                 if let Some(id) = source_tab {
                     if self.is_private() {
                         let items: Vec<serde_json::Value> =
-                            self.downloads.borrow().items().iter().map(pages::download_json).collect();
+                            self.downloads.borrow().items().iter().map(|d| pages::download_json(d, &self.config.language)).collect();
                         self.send_to_page(id, cap, &serde_json::json!({ "type": "downloads", "items": items }));
                     } else {
                         self.query(QueryTarget::Page(id, cap), Query::Downloads { limit: pages::DOWNLOADS_PAGE });
@@ -3780,7 +3782,7 @@ impl Browser {
             .into_iter()
             .map(|c| {
                 serde_json::json!({
-                    "label": group_color_label(c),
+                    "label": i18n::t(lang, &format!("overlay.colors.{}", c.as_str())),
                     "action": "groupColor",
                     "groupId": group_id,
                     "value": c.as_str(),
@@ -4659,6 +4661,8 @@ impl Browser {
         if lang_changed {
             self.views.set_language(&self.config.language);
             self.broadcast_locale();
+            translate_titles(&mut self.tabs, &self.config.language);
+            self.downloads_dirty = true;
             self.push_update_status();
             if self.is_private() {
                 let title = format!("{} — {}", branding::APP_NAME, i18n::t(&self.config.language, "chrome.privateBadge"));
@@ -4909,20 +4913,6 @@ fn group_color_hex(color: TabGroupColor) -> &'static str {
     }
 }
 
-fn group_color_label(color: TabGroupColor) -> &'static str {
-    match color {
-        TabGroupColor::Blue => "Blue",
-        TabGroupColor::Purple => "Purple",
-        TabGroupColor::Pink => "Pink",
-        TabGroupColor::Red => "Red",
-        TabGroupColor::Orange => "Orange",
-        TabGroupColor::Yellow => "Yellow",
-        TabGroupColor::Green => "Green",
-        TabGroupColor::Teal => "Teal",
-        TabGroupColor::Gray => "Gray",
-    }
-}
-
 const TOOLBAR_MENU_BUTTONS: [(&str, &str); 9] = [
     ("downloads", "settings.appearance.btnDownloads"),
     ("privateWindow", "settings.appearance.btnPrivate"),
@@ -5129,6 +5119,18 @@ fn reopen_tabs(tabs: &mut TabManager, session: &Session, now: Instant) -> Option
     active.or(ids.last().map(|&(id, _)| id))
 }
 
+/// Tabs with our own pages take the title of the language in use, also while they are asleep.
+fn translate_titles(tabs: &mut TabManager, language: &str) {
+    let ours: Vec<(TabId, &str)> = tabs
+        .tabs()
+        .iter()
+        .filter_map(|t| Some((t.id, protocol::page_of(&t.url)?.title_key()?)))
+        .collect();
+    for (id, key) in ours {
+        tabs.set_title(id, &i18n::t(language, key));
+    }
+}
+
 fn page_cap(page: InternalPage) -> Option<Capability> {
     match page {
         InternalPage::Settings => Some(Capability::Settings),
@@ -5157,6 +5159,26 @@ mod tests {
         let long = "x".repeat(SESSION_URL_LIMIT);
         assert_eq!(session_address(&format!("https://a.test/x?{long}")), "https://a.test/x");
         assert_eq!(session_address(&format!("https://a.test/{long}")), "https://a.test");
+    }
+
+    /// B71-1: what was left in the language before.
+    #[test]
+    fn sleeping_tabs_with_our_pages_follow_the_language() {
+        let mut tabs = TabManager::new();
+        for page in InternalPage::ALL {
+            tabs.open(&page.display_url(), "Einstellungen", Placement::End, false, true, Instant::now());
+        }
+        tabs.open("https://a.test/settings", "Einstellungen", Placement::End, false, true, Instant::now());
+        for lang in ["en", "pt-BR", "fr", "ru"] {
+            translate_titles(&mut tabs, lang);
+            for tab in tabs.tabs() {
+                match protocol::page_of(&tab.url).and_then(InternalPage::title_key) {
+                    Some(key) => assert!(tab.title == i18n::t(lang, key) && tab.title != key, "{lang} {}", tab.url),
+                    None => assert_eq!(tab.title, "Einstellungen", "{}", tab.url),
+                }
+            }
+        }
+        assert!(InternalPage::ALL.into_iter().all(|page| page.opens_in_tab() == page.title_key().is_some()));
     }
 
     #[test]

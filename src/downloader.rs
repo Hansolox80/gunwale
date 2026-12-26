@@ -235,9 +235,15 @@ struct Opened {
     answer: Option<Answer>,
 }
 
+/// Start of the error of a download whose folder can't be used; the folder follows.
+pub const NO_FOLDER: &str = "no folder: ";
+
 /// What the download list says about a failure, in the person's language. `error` is our own text
 /// for the log, which has the details.
 pub fn reason_text(language: &str, error: &str) -> String {
+    if let Some(folder) = error.strip_prefix(NO_FOLDER) {
+        return i18n::t(language, "downloads.folderUnavailable").replace("{folder}", folder);
+    }
     if let Some((_, status)) = error.rsplit_once("HTTP status ") {
         return i18n::t(language, "downloads.reasonServer").replace("{status}", status);
     }
@@ -1684,6 +1690,11 @@ mod tests {
         }
         for error in ["HTTP status 404", "unexpected range HTTP status 404"] {
             assert!(say(error).contains("404") && !say(error).contains("HTTP"), "{error}");
+        }
+        let error = format!("{NO_FOLDER}D:\\Fotos: 2026");
+        for lang in ["en", "pt-BR", "fr", "ru"] {
+            let text = reason_text(lang, &error);
+            assert!(text.contains("D:\\Fotos: 2026") && !text.contains(NO_FOLDER), "{text}");
         }
     }
 

@@ -88,6 +88,24 @@ impl InternalPage {
         )
     }
 
+    /// Text with the title of a page that opens in a tab, for a tab that is asleep. The page sets the
+    /// same one when it loads.
+    pub fn title_key(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Settings => "settings.title",
+            Self::History => "history.title",
+            Self::Bookmarks => "bookmarks.title",
+            Self::Downloads => "downloads.title",
+            Self::About => "about.title",
+            Self::HttpsWarning => "httpsWarning.title",
+            Self::Welcome => "welcome.title",
+            Self::Passwords => "passwords.title",
+            Self::Error => "errorPage.pageTitle",
+            Self::Stats => "stats.title",
+            Self::Chrome | Self::Overlay | Self::NewTab => return None,
+        })
+    }
+
     pub fn from_host(host: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.host().eq_ignore_ascii_case(host))
     }

@@ -163,12 +163,14 @@
   }
 
   var saveTimer = null;
+  var saidLater = false; // the texts of the language just picked are still on their way
   function save(delay) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       saveTimer = null;
+      saidLater = config.language !== MB.meta.language;
       MB.send({ cmd: "saveConfig", config: config });
-      toast(MB.t("settings.saved"));
+      if (!saidLater) toast(MB.t("settings.saved"));
     }, delay || 0);
   }
 
@@ -2768,6 +2770,12 @@
 
   window.mbOnLocaleChange = function () {
     document.title = MB.t("settings.title");
+    if (openDialog) openDialog.close();
+    // What was said about a file or a past change was in the other language.
+    ["files-status", "import-status"].forEach(function (id) { if ($(id)) setStatus($(id), ""); });
+    if (saidLater) toast(MB.t("settings.saved"));
+    else $("toast").classList.remove("show");
+    saidLater = false;
     renderSection(activeSection);
     searchIndex = null;
     renderSearch();
