@@ -260,6 +260,7 @@ const TOKENS_CSS: Packed = packed!("ui/shared/tokens.css");
 const MOTION_CSS: Packed = packed!("ui/shared/motion.css");
 const COMMON_JS: Packed = packed!("ui/shared/common.js");
 const SHORTCUTS_JS: Packed = packed!("ui/shared/shortcuts.js");
+const NEW_TAB_JS: Packed = packed!("ui/shared/newtab.js");
 const CHROME_HTML: Packed = packed!("ui/chrome/index.html");
 const CHROME_CSS: Packed = packed!("ui/chrome/styles.css");
 const CHROME_JS: Packed = packed!("ui/chrome/app.js");
@@ -372,6 +373,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         "/shared/motion.css" => Some((MOTION_CSS, CSS)),
         "/shared/common.js" => Some((COMMON_JS, JS)),
         "/shared/shortcuts.js" => Some((SHORTCUTS_JS, JS)),
+        "/shared/newtab.js" => Some((NEW_TAB_JS, JS)),
         "/shared/lists.js" => Some((LISTS_JS, JS)),
         _ => None,
     };
@@ -478,18 +480,13 @@ pub fn is_wallpaper_url(uri: &str) -> bool {
 }
 
 /// Response for the optional New Tab wallpaper (or 404).
-pub fn wallpaper_response(data: Option<(String, Vec<u8>)>) -> Response<Cow<'static, [u8]>> {
-    let Some((mime, bytes)) = data else {
+pub fn wallpaper_response(jpeg: Option<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let Some(bytes) = jpeg else {
         return respond(StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed(""));
-    };
-    let mime = match mime.as_str() {
-        "image/jpeg" => "image/jpeg",
-        "image/webp" => "image/webp",
-        _ => "image/png",
     };
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_TYPE, "image/jpeg")
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", FAVICON_CSP)
@@ -701,6 +698,7 @@ mod tests {
             ("pages/downloads.js", DOWNLOADS_JS),
             ("pages/lists.js", LISTS_JS),
             ("shared/common.js", COMMON_JS),
+            ("shared/newtab.js", NEW_TAB_JS),
             ("shared/motion.css", MOTION_CSS),
             ("pages/notfound.html", NOT_FOUND_HTML),
             ("pages/notfound.js", NOT_FOUND_JS),

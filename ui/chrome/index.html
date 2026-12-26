@@ -9,6 +9,7 @@
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/shared/shortcuts.js"></script>
+  <script src="/shared/newtab.js" defer></script>
   <script src="/ntp.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
@@ -157,6 +158,7 @@
     <div id="ntp-dim" aria-hidden="true"></div>
     <div class="ntp-inner" id="ntp-inner">
       <div class="ntp-clock" id="ntp-clock" hidden></div>
+      <div class="ntp-date" id="ntp-date" hidden></div>
       <div class="ntp-greeting" id="ntp-greeting" hidden></div>
       <div class="wordmark" id="wordmark">
         <svg class="wordmark-logo" aria-hidden="true"><use href="#ship-mark"/></svg>
@@ -164,7 +166,11 @@
         <span id="wordmark-version" class="wordmark-version" hidden></span>
       </div>
       <form class="search" id="ntp-search" autocomplete="off">
-        <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
+        <label class="search-engine" id="ntp-engine-box">
+          <svg class="icon search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2"/><path d="m10.4 10.4 3 3"/></svg>
+          <svg class="icon search-more" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+          <select id="ntp-engine"></select>
+        </label>
         <input id="ntp-query" type="text" data-address maxlength="16384" spellcheck="false" data-i18n-placeholder="newtab.searchPlaceholder">
         <button type="button" id="ntp-clear" class="ntp-clear" data-i18n-title="newtab.clearSearch" hidden>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>
@@ -173,6 +179,7 @@
       </form>
       <div class="links-header" id="links-header">
         <span data-i18n="newtab.quickLinks"></span>
+        <button class="ghost-btn" id="add-link" type="button" data-i18n="newtab.addLink"></button>
         <button class="ghost-btn" id="edit-links" type="button" data-i18n="newtab.edit"></button>
       </div>
       <div class="links" id="links"></div>

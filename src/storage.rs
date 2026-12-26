@@ -1600,6 +1600,16 @@ impl Store {
     }
 
     /// Aggregate locally stored browsing, privacy, and performance stats for `range`.
+    /// Ads and trackers blocked, and the bytes that sleeping tabs gave back, since the first day.
+    pub fn totals(&self) -> rusqlite::Result<(u64, u64)> {
+        let sum = |row: &rusqlite::Row<'_>, column| row.get::<_, i64>(column).map(|v| v.max(0) as u64);
+        self.conn.query_row(
+            "SELECT COALESCE(SUM(ads_blocked + trackers_blocked), 0), COALESCE(SUM(memory_saved_kb), 0) FROM stats_daily",
+            [],
+            |row| Ok((sum(row, 0)?, sum(row, 1)?.saturating_mul(1024))),
+        )
+    }
+
     pub fn query_stats(&self, range: crate::stats::StatsRange) -> rusqlite::Result<crate::stats::StatsSnapshot> {
         use crate::stats::{DailyPoint, DomainStat, NamedCount, StatsRange, StatsSnapshot};
 
@@ -1889,6 +1899,8 @@ pub enum Query {
     Stats {
         range: crate::stats::StatsRange,
     },
+    /// What the New Tab page sums up.
+    Totals,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1943,6 +1955,10 @@ pub enum Answer {
     ImportUndone(UndoImportResult),
     Cleared,
     StatsLoaded(Box<crate::stats::StatsSnapshot>),
+    Totals {
+        blocked: u64,
+        memory_saved_bytes: u64,
+    },
     StatsReset,
 }
 
@@ -1953,6 +1969,7 @@ pub struct StorageEvent {
 }
 
 type FaviconResponder = Box<dyn FnOnce(Option<(String, Vec<u8>)>) + Send>;
+type FileResponder = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
 
 pub enum Job {
     RecordVisit {
@@ -1995,6 +2012,15 @@ pub enum Job {
     LoadFavicon {
         key: String,
         respond: FaviconResponder,
+    },
+    /// Read a file of the profile for the internal protocol.
+    ReadFile {
+        path: PathBuf,
+        respond: FileResponder,
+    },
+    /// Delete a file, after everything that was sent before to be written in it.
+    RemoveFile {
+        path: PathBuf,
     },
     /// Is the stored icon of `origin` fresh? If not (or missing), the worker
     /// forwards the URL to the fetcher.
@@ -2176,6 +2202,14 @@ fn run(
             }
             continue;
         }
+        if let Job::ReadFile { path, respond } = job {
+            respond(std::fs::read(path).ok());
+            continue;
+        }
+        if let Job::RemoveFile { path } = &job {
+            let _ = std::fs::remove_file(path);
+            continue;
+        }
         if let Job::LoadFavicon { key, respond } = job {
             let found = store.as_ref().and_then(|s| s.favicon_by_key(&key).ok().flatten());
             if let Some((mime, data)) = &found
@@ -2238,6 +2272,10 @@ fn handle(
                 Query::BookmarkFolders => Answer::BookmarkFolders(store.list_bookmark_folders()),
                 Query::LatestImportBatch => Answer::LatestImportBatch(store.latest_import_batch()),
                 Query::Stats { range } => Answer::StatsLoaded(Box::new(store.query_stats(range)?)),
+                Query::Totals => {
+                    let (blocked, memory_saved_bytes) = store.totals()?;
+                    Answer::Totals { blocked, memory_saved_bytes }
+                }
             };
             sink(StorageEvent { tag, answer });
         }
@@ -2397,7 +2435,11 @@ fn handle(
             store.reset_stats()?;
             sink(StorageEvent { tag: 0, answer: Answer::StatsReset });
         }
-        Job::LoadFavicon { .. } | Job::SaveFile { .. } | Job::Shutdown => {}
+        Job::LoadFavicon { .. }
+        | Job::SaveFile { .. }
+        | Job::ReadFile { .. }
+        | Job::RemoveFile { .. }
+        | Job::Shutdown => {}
     }
     Ok(())
 }
@@ -2760,8 +2802,19 @@ mod tests {
         assert!(matches!(ev.answer, Answer::History { ref entries, .. } if entries.len() == 1));
         let file = dir.path().join("cfg").join("x.json");
         h.send(Job::SaveFile { path: file.clone(), bytes: b"{}".to_vec() });
+        // Jobs keep their order: what is read is what was written, and what is deleted stays deleted.
+        let note = dir.path().join("note");
+        let (tx, read) = mpsc::channel();
+        for text in ["one", "two"] {
+            h.send(Job::SaveFile { path: note.clone(), bytes: text.into() });
+            let tx = tx.clone();
+            h.send(Job::ReadFile { path: note.clone(), respond: Box::new(move |bytes| tx.send(bytes).unwrap()) });
+        }
+        h.send(Job::RemoveFile { path: note.clone() });
         worker.shutdown();
         assert_eq!(std::fs::read(&file).unwrap(), b"{}", "pending writes are flushed on shutdown");
+        assert_eq!(read.try_iter().map(Option::unwrap).collect::<Vec<_>>(), [b"one", b"two"]);
+        assert!(!note.exists());
     }
 
     #[test]
@@ -3171,11 +3224,14 @@ mod tests {
         assert_eq!(all.page_visits, 76);
         assert_eq!(all.daily.len(), 4);
         assert_eq!(all.daily[0].day, day_60_ago);
+        assert_eq!(s.totals().unwrap(), (all.total_blocked, all.memory_saved_bytes));
+        assert!(all.memory_saved_bytes > 0);
 
         // Reset clears every stats table cleanly.
         s.reset_stats().unwrap();
         let after_reset = s.query_stats(StatsRange::All).unwrap();
         assert_eq!(after_reset.total_blocked, 0);
+        assert_eq!(s.totals().unwrap(), (0, 0));
         assert_eq!(after_reset.page_visits, 0);
         assert!(after_reset.daily.is_empty());
         assert!(after_reset.top_blocked_domains.is_empty());

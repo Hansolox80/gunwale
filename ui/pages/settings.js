@@ -363,7 +363,8 @@
   // Rows that only matter while something else is chosen.
   function renderDependencies(section) {
     section.querySelectorAll("[data-requires]").forEach(function (row) {
-      var on = meets(row.dataset.requires);
+      // A row in a group that is off is off too.
+      var on = meets(row.dataset.requires) && !row.parentElement.closest("[data-requires].disabled");
       row.classList.toggle("disabled", !on);
       row.querySelectorAll("input, select").forEach(function (c) { c.disabled = !on; });
     });
@@ -373,6 +374,13 @@
   var AFTER_CHANGE = {
     "appearance.toolbarButtons.home": function (on) { config.appearance.showHomeButton = on; },
     "appearance.toolbarButtons.sleepIndicator": function (on) { config.appearance.showMemoryIndicator = on; },
+    "newTab.page": function (page) {
+      if (page !== "address" || config.newTab.customUrl) return true;
+      // Nothing to open yet: saved once there is an address.
+      rerender("newtab");
+      $("nt-address").focus();
+      return false;
+    },
     "appearance.bookmarksBarMode": function (mode) { config.appearance.showBookmarksBar = mode === "always"; },
     "adblock.enabled": function (on) {
       config.privacy.adBlocker = on;
@@ -998,54 +1006,75 @@
   // 3. New Tab page, with a miniature that mirrors every option
   // ------------------------------------------------------------------
 
-  var NEW_TAB_PRESETS = {
-    minimal: { backgroundMode: "solid", showClock: false, showGreeting: false, showSearch: true, showNotes: false, linksColumns: 4 },
-    focus: { backgroundMode: "gradient", showClock: true, showGreeting: true, showSearch: true, showNotes: false, linksColumns: 4 },
-    dashboard: { showClock: true, showGreeting: true, showSearch: true, showNotes: true, linksColumns: 6 },
-  };
-  var MAX_WALLPAPER_BYTES = 2800000;
   var LINK_ICONS = { "wikipedia.org": "wikipedia", "github.com": "github", "youtube.com": "youtube", "news.ycombinator.com": "hackernews" };
 
   SECTIONS.newtab = function () {
+    var root = $("newtab");
     var stage = $("nt-preview-stage");
+    var backdropEl = $("nt-pv-bg");
+    var backdrop = "";
     var greeting = $("nt-greeting-text");
+    var address = $("nt-address");
     var clockTimer = null;
     var renderedLinks = "";
-    var renderDim = bindRange("nt-image-dim", "newTab.imageDim", MB.percent, renderPreview);
+    var renderRanges = [
+      bindRange("nt-image-dim", "newTab.imageDim", MB.percent, renderPreview),
+      bindRange("nt-image-blur", "newTab.imageBlur", function (v) { return MB.percent(Math.round(v * 2.5)); }),
+      bindRange("nt-image-position", "newTab.imagePosition", MB.percent, renderPreview),
+    ];
 
-    Object.keys(NEW_TAB_PRESETS).forEach(function (name) {
-      onClick("nt-preset-" + name, function () {
+    root.querySelectorAll("[data-preset]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
         if (!config) return;
-        Object.assign(config.newTab, NEW_TAB_PRESETS[name]);
-        renderControls($("newtab"));
+        Object.assign(config.newTab, MB.newTab.PRESETS[btn.dataset.preset]);
+        renderControls(root);
         render();
         save();
       });
     });
 
-    var gradients = [0, 1, 2, 3].map(function (n) {
-      var swatch = button("gradient-swatch", null, function () {
-        if (!config) return;
-        config.newTab.gradientPreset = n;
-        render();
-        save();
+    address.addEventListener("change", function () {
+      if (!config) return;
+      var url = normalizeStartupUrl(address.value);
+      setInvalid(address, !url);
+      if (!url) return;
+      config.newTab.customUrl = url;
+      render();
+      save();
+    });
+
+    // One button for each background of a kind; `pref` keeps the one that is chosen.
+    function choices(box, pref, values, dress) {
+      return values.map(function (value) {
+        var swatch = button("backdrop-swatch", null, function () {
+          if (!config) return;
+          config.newTab[pref] = value;
+          render();
+          save();
+        });
+        swatch.setAttribute("role", "radio");
+        dress(swatch, value);
+        box.appendChild(swatch);
+        return function () {
+          var on = config.newTab[pref] === value;
+          swatch.classList.toggle("selected", on);
+          swatch.setAttribute("aria-checked", String(on));
+        };
       });
+    }
+    var renderChoices = choices($("nt-gradients"), "gradientPreset", [0, 1, 2, 3], function (swatch, n) {
       swatch.dataset.grad = String(n);
-      swatch.setAttribute("role", "radio");
       swatch.setAttribute("aria-label", String(n + 1));
-      $("nt-gradient-grid").appendChild(swatch);
-      return swatch;
-    });
+    }).concat(choices($("nt-patterns"), "pattern", MB.newTab.PATTERNS, function (swatch, name) {
+      swatch.innerHTML = MB.newTab.pattern(name);
+      swatch.setAttribute("data-i18n-title", "newtab.pattern" + name[0].toUpperCase() + name.slice(1));
+    }));
+    MB.applyI18n($("nt-patterns"));
 
     pickFile("nt-upload-image", "nt-image-file", function (file) {
-      if (file.type.indexOf("image/") !== 0) return;
-      if (file.size > MAX_WALLPAPER_BYTES) {
-        toast(MB.t("settings.newtab.pictureTooLarge"));
-        return;
-      }
-      var reader = new FileReader();
-      reader.onload = function () { MB.send({ cmd: "setNewTabWallpaper", dataUrl: reader.result }); };
-      reader.readAsDataURL(file);
+      MB.newTab.picture(file).then(function (url) {
+        MB.send({ cmd: "setNewTabWallpaper", dataUrl: url });
+      }, function () { toast(MB.t("newtab.pictureFailed")); });
     });
     onClick("nt-clear-image", function () { MB.send({ cmd: "clearNewTabWallpaper" }); });
     onClick("nt-open-newtab", function () { MB.send({ cmd: "newTab" }); });
@@ -1057,14 +1086,9 @@
       save(350);
     });
 
+    // The picture itself comes with the next state.
     handlers.wallpaperResult = function (msg) {
-      if (!msg.ok) return;
-      state.wallpaperUrl = msg.wallpaperUrl || null;
-      config.newTab.hasWallpaper = !!state.wallpaperUrl;
-      if (state.wallpaperUrl) config.newTab.backgroundMode = "image";
-      renderControls($("newtab"));
-      render();
-      toast(MB.t("settings.saved"));
+      toast(MB.t(msg.ok ? "settings.saved" : "newtab.pictureFailed"));
     };
 
     function renderClock() {
@@ -1074,7 +1098,12 @@
       setText($("nt-pv-clock"), new Intl.DateTimeFormat(MB.meta.language || undefined, {
         hour: nt.clock24h ? "2-digit" : "numeric",
         minute: "2-digit",
+        second: nt.clockSeconds ? "2-digit" : undefined,
         hourCycle: nt.clock24h ? "h23" : "h12",
+      }).format(now));
+      $("nt-pv-date").hidden = !(nt.showClock && nt.showDate);
+      setText($("nt-pv-date"), new Intl.DateTimeFormat(MB.meta.language || undefined, {
+        weekday: "long", day: "numeric", month: "long",
       }).format(now));
       var hour = now.getHours();
       var hello = MB.t(hour < 12 ? "newtab.greetingMorning" : hour < 18 ? "newtab.greetingAfternoon" : "newtab.greetingEvening");
@@ -1104,20 +1133,21 @@
     }
 
     function renderLinks() {
-      // Two rows at most. Four links and the "add" tile share one row of five.
-      var all = config.quickLinks || [];
-      var columns = config.newTab.linksColumns === 4 && all.length === 4 ? 5 : config.newTab.linksColumns;
-      var links = all.slice(0, columns * 2 - 1);
-      var grid = $("nt-pv-links");
-      grid.style.setProperty("--cols", String(columns));
-      $("nt-pv-shortcuts").dataset.cols = String(columns);
-      $("nt-pv-shortcuts").dataset.shape = config.newTab.linksShape;
-      var key = JSON.stringify([links, MB.meta.language]);
+      var nt = config.newTab;
+      // Two rows at most.
+      var links = (config.quickLinks || []).slice(0, nt.linksColumns * 2);
+      var box = $("nt-pv-shortcuts");
+      box.hidden = !nt.showLinks;
+      box.dataset.cols = String(nt.linksColumns);
+      box.dataset.shape = nt.linksShape;
+      box.dataset.size = nt.linksSize;
+      var key = JSON.stringify(links);
       if (key === renderedLinks) return;
       renderedLinks = key;
+      var grid = $("nt-pv-links");
       grid.textContent = "";
       links.forEach(function (link) {
-        var known = LINK_ICONS[MB.hostOf(link.url)];
+        var known = !link.color && LINK_ICONS[MB.hostOf(link.url)];
         var mark;
         if (known) {
           mark = el("img");
@@ -1127,23 +1157,44 @@
           mark = el("span", "nt-pv-mono", MB.monogram(link.title, link.url));
           mark.style.setProperty("--hue", String(MB.hueFor(MB.hostOf(link.url) || link.title || "")));
         }
-        grid.appendChild(previewLink(link.title, mark));
+        var tile = previewLink(link.title, mark);
+        if (link.color) {
+          tile.firstChild.style.background = link.color;
+          tile.firstChild.style.color = MB.contrastRatio(link.color, "#ffffff") >= 3 ? "#ffffff" : "#14171d";
+        }
+        grid.appendChild(tile);
       });
-      grid.appendChild(previewLink(MB.t("newtab.addLink"), el("span", "", "+")));
+    }
+
+    function renderBackdrop() {
+      var nt = config.newTab;
+      var url = nt.backgroundMode === "image" && nt.hasWallpaper && state.wallpaperUrl;
+      var mode = nt.page !== "own" || (nt.backgroundMode === "image" && !url) ? "solid" : nt.backgroundMode;
+      stage.dataset.bg = mode;
+      backdropEl.dataset.grad = String(clamp(nt.gradientPreset, 0, 3));
+      backdropEl.style.backgroundSize = nt.imageFit;
+      var at = nt.imageFit === "contain" ? "50%" : nt.imagePosition + "%";
+      backdropEl.style.backgroundPosition = at + " " + at;
+      $("nt-pv-dim").style.opacity = mode === "image" ? String(clamp(nt.imageDim, 0, 85) / 100) : "0";
+      var wanted = mode + (mode === "pattern" ? nt.pattern : mode === "image" ? url : "");
+      if (wanted === backdrop) return;
+      backdrop = wanted;
+      backdropEl.innerHTML = mode === "pattern" ? MB.newTab.pattern(nt.pattern, stage.clientWidth / 900) : "";
+      backdropEl.style.backgroundImage = mode === "image" ? 'url("' + url.replace(/"/g, "") + '")' : "";
     }
 
     function renderPreview() {
       var nt = config.newTab;
-      var image = nt.backgroundMode === "image" && nt.hasWallpaper && state.wallpaperUrl;
-      stage.dataset.bg = nt.backgroundMode === "gradient" ? "gradient" : image ? "image" : "solid";
-      $("nt-pv-bg").dataset.grad = String(clamp(nt.gradientPreset, 0, 3));
-      $("nt-pv-bg").style.backgroundImage = image ? 'url("' + state.wallpaperUrl.replace(/"/g, "") + '")' : "";
-      $("nt-pv-dim").style.opacity = image ? String(clamp(nt.imageDim, 0, 85) / 100) : "0";
+      renderBackdrop();
+      $("nt-pv-page").hidden = nt.page !== "own";
       // The page shows its name only when there is no clock or greeting.
-      $("nt-pv-brand").hidden = nt.showClock || nt.showGreeting;
+      $("nt-pv-brand").hidden = nt.showClock || nt.showGreeting || !nt.showBrand;
       setText($("nt-pv-wordmark"), MB.meta.appName || "");
       $("nt-pv-search").hidden = !nt.showSearch;
+      $("nt-pv-summary").hidden = !nt.showSummary;
+      setText($("nt-pv-summary"), MB.plural("newtab.summaryBlocked", state.stats ? state.stats.blocked || 0 : 0));
       $("nt-pv-notes").hidden = !nt.showNotes;
+      $("nt-pv-note").hidden = nt.notesCollapsed;
       renderClock();
       renderLinks();
       syncClock();
@@ -1151,16 +1202,18 @@
 
     function render() {
       var nt = config.newTab;
-      $("nt-gradient-row").hidden = nt.backgroundMode !== "gradient";
-      $("nt-image-row").hidden = nt.backgroundMode !== "image";
-      $("nt-dim-row").hidden = nt.backgroundMode !== "image";
-      $("nt-clear-image").hidden = !nt.hasWallpaper;
-      gradients.forEach(function (swatch, n) {
-        swatch.classList.toggle("selected", n === nt.gradientPreset);
-        swatch.setAttribute("aria-checked", n === nt.gradientPreset ? "true" : "false");
+      root.querySelectorAll("[data-preset]").forEach(function (btn) {
+        btn.classList.toggle("active", MB.newTab.follows(nt, btn.dataset.preset));
       });
-      renderDim();
+      $("nt-address-row").hidden = nt.page !== "address";
+      if (document.activeElement !== address) address.value = nt.customUrl;
+      $("nt-gradient-row").hidden = nt.backgroundMode !== "gradient";
+      $("nt-pattern-row").hidden = nt.backgroundMode !== "pattern";
+      root.querySelectorAll(".nt-image").forEach(function (row) { row.hidden = nt.backgroundMode !== "image"; });
+      $("nt-clear-image").hidden = !nt.hasWallpaper;
+      renderChoices.concat(renderRanges).forEach(function (each) { each(); });
       if (document.activeElement !== greeting) greeting.value = nt.greetingText || "";
+      renderDependencies(root);
       renderPreview();
     }
 

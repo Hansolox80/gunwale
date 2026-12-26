@@ -42,5 +42,6 @@ pub mod update_install;
 pub mod updater;
 pub mod userscripts;
 pub mod vault;
+pub mod wallpaper;
 pub mod webview;
 pub mod zoom;

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/settings.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
+  <script src="/shared/newtab.js" defer></script>
   <script src="/settings-search.js" defer></script>
   <script src="/settings.js" defer></script>
 </head>
@@ -287,49 +288,86 @@
 
         <div class="nt-layout">
           <div class="nt-controls">
-            <div class="group" data-title="settings.newtab.presets" data-note="settings.newtab.presetsHint">
-              <div class="btn-row">
-                <button class="btn" id="nt-preset-minimal" type="button" data-i18n="newtab.presetMinimal"></button>
-                <button class="btn" id="nt-preset-focus" type="button" data-i18n="newtab.presetFocus"></button>
-                <button class="btn" id="nt-preset-dashboard" type="button" data-i18n="newtab.presetDashboard"></button>
+            <div class="group" data-title="settings.newtab.pageGroup">
+              <div class="card">
+                <div class="setting" data-segmented="newTab.page" data-private="no" data-label="settings.newtab.page" data-options="own=settings.newtab.pageOwn blank=newtab.presetBlank address=settings.newtab.pageAddress" data-search="settings.words.newTabPage"></div>
+                <div class="setting" id="nt-address-row" data-label="settings.newtab.address" data-hint="settings.newtab.addressHint" hidden>
+                  <input class="field" id="nt-address" type="text" spellcheck="false" data-i18n-placeholder="newtab.linkUrlPlaceholder">
+                </div>
               </div>
             </div>
 
-            <div class="group" data-title="newtab.background">
+            <div class="group" data-title="settings.newtab.presets" data-note="settings.newtab.presetsHint">
+              <div class="btn-row">
+                <button class="btn" data-preset="zen" type="button" data-i18n="newtab.presetZen"></button>
+                <button class="btn" data-preset="classic" type="button" data-i18n="newtab.presetClassic"></button>
+                <button class="btn" data-preset="dashboard" type="button" data-i18n="newtab.presetDashboard"></button>
+                <button class="btn" data-preset="blank" type="button" data-i18n="newtab.presetBlank"></button>
+              </div>
+            </div>
+
+            <div class="group" data-requires="newTab.page=own" data-title="newtab.background">
               <div class="card">
-                <div class="setting" data-segmented="newTab.backgroundMode" data-label="settings.newtab.backgroundType" data-options="solid=newtab.bgSolid gradient=newtab.bgGradient image=newtab.bgImage"></div>
+                <div class="setting" data-segmented="newTab.backgroundMode" data-label="settings.newtab.backgroundType" data-options="solid=newtab.bgSolid gradient=newtab.bgGradient pattern=newtab.bgPattern image=newtab.bgImage" data-search="settings.words.background"></div>
                 <div class="setting" id="nt-gradient-row" hidden>
-                  <div class="gradient-grid" id="nt-gradient-grid" role="radiogroup" data-i18n-title="newtab.bgGradient"></div>
+                  <div class="backdrop-grid" id="nt-gradients" role="radiogroup" data-i18n-title="newtab.bgGradient"></div>
                 </div>
-                <div class="setting" id="nt-image-row" data-private="no" data-label="settings.newtab.picture" data-hint="settings.newtab.pictureHint" hidden>
+                <div class="setting" id="nt-pattern-row" hidden>
+                  <div class="backdrop-grid" id="nt-patterns" role="radiogroup" data-i18n-title="newtab.bgPattern"></div>
+                </div>
+                <div class="setting nt-image" data-private="no" data-label="settings.newtab.picture" data-hint="settings.newtab.pictureHint" hidden>
                   <div class="btn-row">
                     <button class="btn ghost" id="nt-clear-image" type="button" data-i18n="newtab.remove" hidden></button>
                     <button class="btn" id="nt-upload-image" type="button" data-i18n="newtab.chooseImage"></button>
                     <input type="file" id="nt-image-file" accept="image/*" hidden>
                   </div>
                 </div>
-                <div class="setting" id="nt-dim-row" data-label="newtab.imageDim" hidden>
+                <div class="setting nt-image" data-requires="newTab.hasWallpaper" data-label="newtab.imageDim" data-search="settings.words.picture" hidden>
                   <div class="range-row">
                     <input type="range" class="mb-range" id="nt-image-dim" min="0" max="85" step="5">
                     <span class="range-value" id="nt-image-dim-val"></span>
                   </div>
                 </div>
+                <div class="setting nt-image" data-requires="newTab.hasWallpaper" data-label="newtab.imageBlur" data-search="settings.words.picture" hidden>
+                  <div class="range-row">
+                    <input type="range" class="mb-range" id="nt-image-blur" min="0" max="40" step="2">
+                    <span class="range-value" id="nt-image-blur-val"></span>
+                  </div>
+                </div>
+                <div class="setting nt-image" data-requires="newTab.hasWallpaper" data-segmented="newTab.imageFit" data-label="newtab.imageFit" data-options="cover=newtab.fitCover contain=newtab.fitContain" data-search="settings.words.picture" hidden></div>
+                <div class="setting nt-image" data-requires="newTab.hasWallpaper newTab.imageFit=cover" data-label="newtab.imagePosition" data-search="settings.words.picture" hidden>
+                  <div class="range-row">
+                    <input type="range" class="mb-range" id="nt-image-position" min="0" max="100" step="5">
+                    <span class="range-value" id="nt-image-position-val"></span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div class="group" data-title="settings.newtab.content">
+            <div class="group" data-requires="newTab.page=own" data-title="settings.newtab.content">
               <div class="card">
-                <label class="setting" data-switch="newTab.showClock" data-label="newtab.showClock"></label>
+                <label class="setting" data-switch="newTab.showBrand" data-label="newtab.showBrand" data-hint="settings.newtab.brandHint"></label>
+                <label class="setting" data-switch="newTab.showClock" data-label="newtab.showClock" data-search="settings.words.clock"></label>
                 <label class="setting" data-switch="newTab.clock24h" data-requires="newTab.showClock" data-label="newtab.clock24h"></label>
+                <label class="setting" data-switch="newTab.clockSeconds" data-requires="newTab.showClock" data-label="newtab.clockSeconds"></label>
+                <label class="setting" data-switch="newTab.showDate" data-requires="newTab.showClock" data-label="newtab.showDate"></label>
                 <label class="setting" data-switch="newTab.showGreeting" data-label="newtab.showGreeting"></label>
                 <div class="setting" data-requires="newTab.showGreeting" data-label="settings.newtab.greetingName">
                   <input class="field" id="nt-greeting-text" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder">
                 </div>
                 <label class="setting" data-switch="newTab.showSearch" data-label="newtab.showSearch"></label>
-                <div class="setting" data-segmented="newTab.linksColumns" data-number data-label="newtab.linksColumns" data-options="4=4 6=6 8=8"></div>
-                <div class="setting" data-segmented="newTab.linksShape" data-label="newtab.linksShape" data-options="rounded=newtab.shapeRounded square=newtab.shapeSquare circle=newtab.shapeCircle"></div>
-                <label class="setting" data-switch="newTab.showNotes" data-label="newtab.showNotes"></label>
+                <label class="setting" data-switch="newTab.showSummary" data-label="newtab.showSummary" data-search="settings.words.summary"></label>
+                <label class="setting" data-switch="newTab.showNotes" data-label="newtab.showNotes" data-search="settings.words.notes"></label>
                 <label class="setting" data-switch="newTab.hideCustomizeTrigger" data-label="newtab.customizeTriggerHide" data-hint="settings.newtab.cornerButtonHint"></label>
+              </div>
+            </div>
+
+            <div class="group" data-requires="newTab.page=own" data-title="newtab.quickLinks" data-note="settings.newtab.linksHint">
+              <div class="card">
+                <label class="setting" data-switch="newTab.showLinks" data-label="newtab.showLinks" data-search="settings.words.quickLinks"></label>
+                <div class="setting" data-segmented="newTab.linksColumns" data-requires="newTab.showLinks" data-number data-label="newtab.linksColumns" data-options="4=4 5=5 6=6 8=8" data-search="settings.words.quickLinks"></div>
+                <div class="setting" data-segmented="newTab.linksSize" data-requires="newTab.showLinks" data-label="newtab.linksSize" data-options="compact=newtab.sizeCompact medium=newtab.sizeMedium large=newtab.sizeLarge"></div>
+                <div class="setting" data-segmented="newTab.linksShape" data-requires="newTab.showLinks" data-label="newtab.linksShape" data-options="rounded=newtab.shapeRounded square=newtab.shapeSquare circle=newtab.shapeCircle"></div>
               </div>
             </div>
           </div>
@@ -338,8 +376,9 @@
             <div class="nt-stage" id="nt-preview-stage" data-bg="solid" aria-hidden="true">
               <div class="nt-stage-bg" id="nt-pv-bg"></div>
               <div class="nt-stage-dim" id="nt-pv-dim"></div>
-              <div class="nt-stage-page">
+              <div class="nt-stage-page" id="nt-pv-page">
                 <div class="nt-pv-clock" id="nt-pv-clock" hidden></div>
+                <div class="nt-pv-date" id="nt-pv-date" hidden></div>
                 <div class="nt-pv-greeting" id="nt-pv-greeting" hidden></div>
                 <div class="nt-pv-brand" id="nt-pv-brand"><span class="ship-mark small"></span><span id="nt-pv-wordmark"></span></div>
                 <div class="nt-pv-search" id="nt-pv-search">
@@ -350,7 +389,8 @@
                   <div class="nt-pv-heading" data-i18n="newtab.quickLinks"></div>
                   <div class="nt-pv-links" id="nt-pv-links"></div>
                 </div>
-                <div class="nt-pv-notes" id="nt-pv-notes" hidden><div class="nt-pv-heading" data-i18n="newtab.notesTitle"></div><div class="nt-pv-note"></div></div>
+                <div class="nt-pv-summary" id="nt-pv-summary" hidden></div>
+                <div class="nt-pv-notes" id="nt-pv-notes" hidden><div class="nt-pv-heading" data-i18n="newtab.notesTitle"></div><div class="nt-pv-note" id="nt-pv-note"></div></div>
               </div>
             </div>
             <button type="button" class="btn" id="nt-open-newtab" data-i18n="newtab.openNewTab"></button>

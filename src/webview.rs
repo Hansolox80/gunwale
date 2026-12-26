@@ -213,7 +213,8 @@ struct Overlay {
     covered: bool,
 }
 
-type WallpaperSlot = Arc<RwLock<Option<(String, Vec<u8>)>>>;
+/// The file with the picture of the New Tab page.
+type WallpaperSlot = Arc<RwLock<Option<PathBuf>>>;
 
 pub struct Views {
     // Field order matters for drop order: web views first, then the engine
@@ -581,9 +582,9 @@ impl Views {
         }
     }
 
-    pub fn set_wallpaper(&self, data: Option<(String, Vec<u8>)>) {
+    pub fn set_wallpaper(&self, file: Option<PathBuf>) {
         if let Ok(mut guard) = self.wallpaper.write() {
-            *guard = data;
+            *guard = file;
         }
     }
 
@@ -1353,8 +1354,8 @@ impl Views {
 
 /// Register the internal scheme unless the shared context already has it
 /// (WebKitGTK registers schemes per context; other engines per view).
-/// Favicons are served from memory or read from the database on the storage
-/// thread, so the UI thread never waits for disk.
+/// Favicons are served from memory or read from the database, and the New Tab
+/// picture from its file, on the storage thread: the UI thread never waits for disk.
 fn with_protocol<'a>(
     builder: WebViewBuilder<'a>,
     language: Arc<RwLock<String>>,
@@ -1382,8 +1383,13 @@ fn with_protocol<'a>(
             return;
         }
         if protocol::is_wallpaper_url(&uri) {
-            let data = wallpaper.read().ok().and_then(|g| g.clone());
-            responder.respond(protocol::wallpaper_response(data));
+            match wallpaper.read().ok().and_then(|g| g.clone()) {
+                Some(path) => storage.send(Job::ReadFile {
+                    path,
+                    respond: Box::new(move |file| responder.respond(protocol::wallpaper_response(file))),
+                }),
+                None => responder.respond(protocol::wallpaper_response(None)),
+            }
             return;
         }
         let lang = language.read().map(|g| g.clone()).unwrap_or_else(|_| "en".to_string());

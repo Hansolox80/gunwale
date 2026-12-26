@@ -35,6 +35,7 @@ fn run(scenario: &str) {
         ("dom.js", include_str!("top_bar/dom.js")),
         ("shortcuts.js", include_str!("../ui/shared/shortcuts.js")),
         ("common.js", include_str!("../ui/shared/common.js")),
+        ("newtab.js", include_str!("../ui/shared/newtab.js")),
         ("ntp.js", include_str!("../ui/chrome/ntp.js")),
         ("app.js", include_str!("../ui/chrome/app.js")),
         ("state", state),
@@ -645,6 +646,79 @@ fn an_answer_that_is_late_never_takes_back_a_newer_change() {
         same(saver.knowsAll({ edit: 2 }), true, "the answer to the last one");
         same(saver.knowsAll({}), true, "from now on every state is newer");
     "#);
+}
+
+/// The preferences of the New Tab page, all of them, as Rust sends them.
+fn new_tab_prefs(change: impl FnOnce(&mut gunwale::config::NewTabPrefs)) -> String {
+    let mut prefs = gunwale::config::NewTabPrefs::default();
+    change(&mut prefs);
+    serde_json::to_string(&prefs).expect("it is plain data")
+}
+
+#[test]
+fn the_new_tab_page_gives_back_every_preference_when_one_changes() {
+    let prefs = new_tab_prefs(|p| {
+        p.show_notes = true;
+        p.links_columns = 5;
+        p.custom_url = "https://a.example/".into();
+        p.image_blur = 12;
+    });
+    run(&format!(
+        r##"
+        var prefs = {prefs};
+        show(1, "", {{ newTab: {{ quickLinks: [], prefs: prefs, notes: "milk", engines: [] }} }});
+        var notes = document.getElementById("ntp-inner").children.slice(-1)[0];
+        same(notes.className, "ntp-notes", "the notes are there");
+        fire(notes.querySelector("#ntp-notes-toggle"), "click");
+        var saved = messages("saveNewTabPrefs")[0].prefs;
+        var changed = Object.keys(Object.assign({{}}, prefs, saved)).filter(function (key) {{ return saved[key] !== prefs[key]; }});
+        same([changed, saved.notesCollapsed], [["notesCollapsed"], true], "only that one is different");
+        "##
+    ));
+}
+
+#[test]
+fn the_clock_ticks_only_while_the_page_is_on_screen() {
+    let prefs = new_tab_prefs(|p| {
+        p.show_clock = true;
+        p.clock_seconds = true;
+    });
+    run(&format!(
+        r#"
+        var page = {{ newTab: {{ quickLinks: [], prefs: {prefs}, notes: "", engines: [] }} }};
+        var clock = document.getElementById("ntp-clock"), writes = 0, text = "";
+        Object.defineProperty(clock, "textContent", {{ get: function () {{ return text; }}, set: function (t) {{ text = t; writes++; }} }});
+        var waiting = function () {{ return timers.filter(function (t) {{ return t.fn; }}).length; }};
+        show(1, "https://a.example/"); wait(5000); var others = waiting();
+        show(2, "", page); wait(5000); same([/^\d\d:\d\d:\d\d$/.test(text), waiting()], [true, others + 1], "one timer");
+        document.hidden = true; fire(document, "visibilitychange"); same(waiting(), others, "none while the window is hidden");
+        document.hidden = false; fire(document, "visibilitychange"); same(waiting(), others + 1, "it goes on");
+        show(1, "https://a.example/"); wait(5000); same(waiting(), others, "none behind a site");
+        "#
+    ));
+}
+
+#[test]
+fn a_quick_link_keeps_its_colour_when_the_links_are_saved() {
+    let prefs = new_tab_prefs(|_| {});
+    run(&format!(
+        r##"
+        var links = [
+            {{ title: "Mail", url: "https://mail.example/", color: "#10a5a4" }},
+            {{ title: "Maps", url: "https://maps.example/", favicon: "/favicon/1" }},
+            {{ title: "News", url: "https://news.example/" }},
+        ];
+        show(1, "", {{ newTab: {{ quickLinks: links, prefs: {prefs}, notes: "", engines: [] }} }});
+        var tiles = document.getElementById("links").children;
+        same(tiles.length, 3, "one tile each, and none to add another");
+        fire(tiles[0], "dragstart"); fire(tiles[2], "drop");
+        same(messages("saveQuickLinks")[0].links, [
+            {{ title: "Maps", url: "https://maps.example/", color: null }},
+            {{ title: "News", url: "https://news.example/", color: null }},
+            {{ title: "Mail", url: "https://mail.example/", color: "#10a5a4" }},
+        ], "sorted, with the colour and without the picture");
+        "##
+    ));
 }
 
 #[test]

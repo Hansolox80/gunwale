@@ -83,6 +83,10 @@ Object.assign(Element.prototype, {
   appendChild: function (c) { return this.insertBefore(c, null); },
   append: function () { for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]); },
   insertBefore: function (c, before) {
+    if (c.tagName === "FRAGMENT") {
+      c.children.slice().forEach(function (child) { this.insertBefore(child, before); }, this);
+      return c;
+    }
     if (c.remove) c.remove();
     var at = before ? this.children.indexOf(before) : -1;
     this.children.splice(at < 0 ? this.children.length : at, 0, c);

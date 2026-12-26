@@ -848,7 +848,6 @@ pub enum NtpImageFit {
     #[default]
     Cover,
     Contain,
-    Tile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -890,11 +889,11 @@ pub struct NewTabPrefs {
     /// Ambient gradient preset index (0..=3).
     pub gradient_preset: u8,
     pub pattern: NtpPattern,
-    /// True when a custom wallpaper image file exists in `data_dir`.
+    /// Whether the profile holds a picture (`Paths::wallpaper`). A fact, not a choice: nobody else sets it.
     pub has_wallpaper: bool,
     /// Wallpaper dim overlay percentage (0..=85).
     pub image_dim: u8,
-    /// Wallpaper blur in pixels (0..=40).
+    /// Blur of the picture, in its own pixels (0..=40).
     pub image_blur: u8,
     pub image_fit: NtpImageFit,
     /// The part of a taller or wider picture that shows, from one end to the other (0..=100).
@@ -903,6 +902,8 @@ pub struct NewTabPrefs {
     pub clock_24h: bool,
     pub clock_seconds: bool,
     pub show_date: bool,
+    /// The ship and the name, while there is no clock and no greeting.
+    pub show_brand: bool,
     pub show_greeting: bool,
     pub greeting_text: String,
     pub show_search: bool,
@@ -936,6 +937,7 @@ impl Default for NewTabPrefs {
             clock_24h: true,
             clock_seconds: false,
             show_date: false,
+            show_brand: true,
             show_greeting: false,
             greeting_text: String::new(),
             show_search: true,
@@ -1520,8 +1522,8 @@ impl Paths {
         self.config_dir.join("notes.txt")
     }
 
-    pub fn wallpaper_file(&self) -> PathBuf {
-        self.data_dir.join("ntp-wallpaper")
+    pub fn wallpaper(&self) -> crate::wallpaper::Wallpaper {
+        crate::wallpaper::Wallpaper::in_folder(&self.data_dir)
     }
 
     pub fn adblock_cache_file(&self) -> PathBuf {

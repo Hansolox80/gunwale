@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, NewTabPrefs, QuickLink};
 use crate::migration::{DuplicatePolicy, HistoryRange};
+use crate::navigation::SearchEngine;
 use crate::protocol::{self, InternalPage};
 use crate::tabs::{DraftField, SplitOrientation, TabGroupColor, TabGroupId, TabId};
 use crate::updater::UpdateChannel;
@@ -419,6 +420,14 @@ pub enum IpcMessage {
         data_url: String,
     },
     ClearNewTabWallpaper,
+    /// The New Tab page shows what was blocked and saved so far.
+    GetNewTabSummary,
+    /// The engine picked in the search box of the New Tab page. `url`: the template of a custom one.
+    SetSearchEngine {
+        engine: SearchEngine,
+        #[serde(default)]
+        url: String,
+    },
     // --- tab groups, split view, tab search, hover card ---------------------
     CreateTabGroup {
         tab_id: TabId,
@@ -905,6 +914,7 @@ impl IpcMessage {
                 | Self::GetBookmarkFolders
                 | Self::GetLatestImportBatch
                 | Self::GetDownloads
+                | Self::GetNewTabSummary
                 | Self::RestartForUpdate
                 | Self::UpdateLater
         )
@@ -1039,6 +1049,7 @@ impl IpcMessage {
             // Settings of this window only.
             Self::SaveConfig { .. }
             | Self::SaveNewTabPrefs { .. }
+            | Self::SetSearchEngine { .. }
             | Self::SetMemorySaver { .. }
             | Self::SetSitePaused { .. }
             | Self::SetSiteException { .. }
@@ -1055,6 +1066,7 @@ impl IpcMessage {
             // Only reads, or opens something of the system. Each answers for a private window.
             Self::GetState
             | Self::GetStats { .. }
+            | Self::GetNewTabSummary
             | Self::GetPowerStatus
             | Self::GetHistory { .. }
             | Self::GetBookmarks { .. }
@@ -1201,6 +1213,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SetSidebarWidth { .. }
                 | M::SetTitlebarMetrics { .. }
                 | M::SaveNewTabPrefs { .. }
+                | M::GetNewTabSummary
+                | M::SetSearchEngine { .. }
                 | M::SaveNotes { .. }
                 | M::SetNewTabWallpaper { .. }
                 | M::ClearNewTabWallpaper
@@ -1643,6 +1657,8 @@ mod tests {
             r#"{"cmd":"toggleSidebar"}"#,
             r#"{"cmd":"openSidebar","on":true}"#,
             r#"{"cmd":"capturePage"}"#,
+            r#"{"cmd":"getNewTabSummary"}"#,
+            r#"{"cmd":"setSearchEngine","engine":"brave"}"#,
             r#"{"cmd":"setSidebarWidth","width":240}"#,
             r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":140}"#,
             r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,

@@ -1670,8 +1670,8 @@ button.pill:hover {
   --chrome-h: 0px;
 }
 
-/* Backdrop, user-chosen dim, and a dark vignette that keeps text over a
-   wallpaper readable. Fixed, so they stay put while the page scrolls. */
+/* Backdrop (a gradient, a pattern or a picture), the dim that the person chose, and a dark
+   vignette that keeps text over a picture readable. Fixed, so they stay put while the page scrolls. */
 #ntp-bg,
 #ntp-dim,
 #ntp[data-bg="image"]::before {
@@ -1686,7 +1686,37 @@ button.pill:hover {
 }
 
 #ntp-bg {
-  background: var(--bg-page) center / cover;
+  background: var(--bg-page);
+}
+
+#ntp-bg img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--ntp-at) var(--ntp-at);
+}
+
+#ntp[data-fit="contain"] #ntp-bg img {
+  object-fit: contain;
+  object-position: center;
+}
+
+/* Lines and dots in the colour of the text, barely there. */
+.pattern {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--text-primary);
+  opacity: 0.1;
+}
+
+.pattern[data-pattern="dots"] {
+  opacity: 0.22;
+}
+
+.pattern[data-pattern="grid"] {
+  opacity: 0.06;
 }
 
 #ntp-dim {
@@ -1702,7 +1732,7 @@ button.pill:hover {
 
 /* The four gradients people can pick. */
 #ntp[data-bg="gradient"][data-grad="0"] #ntp-bg,
-.ntp-grad-swatch[data-preset="0"] {
+.ntp-swatch[data-grad="0"] {
   background:
     radial-gradient(ellipse 72% 58% at 50% 0%, rgba(var(--accent-rgb), 0.16), transparent 68%),
     radial-gradient(ellipse 52% 45% at 88% 92%, rgba(var(--accent-rgb), 0.08), transparent 70%),
@@ -1710,7 +1740,7 @@ button.pill:hover {
 }
 
 #ntp[data-bg="gradient"][data-grad="1"] #ntp-bg,
-.ntp-grad-swatch[data-preset="1"] {
+.ntp-swatch[data-grad="1"] {
   background:
     radial-gradient(ellipse 68% 55% at 18% 12%, rgba(99, 102, 241, 0.18), transparent 68%),
     radial-gradient(ellipse 60% 52% at 82% 85%, rgba(56, 189, 248, 0.12), transparent 68%),
@@ -1718,7 +1748,7 @@ button.pill:hover {
 }
 
 #ntp[data-bg="gradient"][data-grad="2"] #ntp-bg,
-.ntp-grad-swatch[data-preset="2"] {
+.ntp-swatch[data-grad="2"] {
   background:
     radial-gradient(ellipse 70% 58% at 22% 8%, rgba(16, 185, 129, 0.16), transparent 68%),
     radial-gradient(ellipse 62% 52% at 80% 90%, rgba(14, 165, 233, 0.11), transparent 70%),
@@ -1726,7 +1756,7 @@ button.pill:hover {
 }
 
 #ntp[data-bg="gradient"][data-grad="3"] #ntp-bg,
-.ntp-grad-swatch[data-preset="3"] {
+.ntp-swatch[data-grad="3"] {
   background:
     radial-gradient(ellipse 70% 58% at 80% 10%, rgba(245, 158, 11, 0.14), transparent 68%),
     radial-gradient(ellipse 62% 54% at 18% 88%, rgba(244, 114, 182, 0.11), transparent 70%),
@@ -1736,6 +1766,8 @@ button.pill:hover {
 /* One centred column; every block inside shares its edges. */
 .ntp-inner {
   --cols: 4;
+  --plate: 56px;
+  --link-min: 94px;
   position: relative;
   z-index: 3;
   width: min(600px, 100%);
@@ -1759,6 +1791,16 @@ button.pill:hover {
   width: min(880px, 100%);
 }
 
+#ntp[data-size="compact"] .ntp-inner {
+  --plate: 44px;
+  --link-min: 76px;
+}
+
+#ntp[data-size="large"] .ntp-inner {
+  --plate: 72px;
+  --link-min: 104px;
+}
+
 /* Over a photo the page always uses light text on dark surfaces, whatever the
    theme. Only the tokens change, so every element follows. */
 #ntp[data-bg="image"] .ntp-inner {
@@ -1777,9 +1819,11 @@ button.pill:hover {
 }
 
 #ntp[data-bg="image"] .ntp-clock,
+#ntp[data-bg="image"] .ntp-date,
 #ntp[data-bg="image"] .ntp-greeting,
 #ntp[data-bg="image"] .wordmark,
 #ntp[data-bg="image"] .links-header,
+#ntp[data-bg="image"] .ntp-summary,
 #ntp[data-bg="image"] .link .name {
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
 }
@@ -1817,14 +1861,24 @@ button.pill:hover {
   line-height: 1;
 }
 
+.ntp-clock,
+.ntp-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.ntp-date,
 .ntp-greeting {
   margin-top: 8px;
   color: var(--text-secondary);
   font-size: var(--text-lg);
 }
 
+.ntp-date + .ntp-greeting {
+  margin-top: 4px;
+}
+
 /* Without the clock the greeting is the heading. */
-.ntp-clock[hidden] + .ntp-greeting {
+.ntp-clock[hidden] ~ .ntp-greeting {
   margin-top: 0;
   color: var(--text-primary);
   font-size: var(--text-2xl);
@@ -1839,9 +1893,9 @@ button.pill:hover {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   margin-top: 28px;
-  padding: 0 8px 0 16px;
+  padding: 0 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
   background: var(--bg-input);
@@ -1858,6 +1912,40 @@ button.pill:hover {
 
 .search-icon {
   color: var(--text-tertiary);
+}
+
+/* The list of engines lies over its icons, invisible: the system draws its choices. */
+.search-engine {
+  position: relative;
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  transition: background-color var(--ease);
+}
+
+.search-engine:hover {
+  background: var(--bg-hover);
+}
+
+.search-engine:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+.search-more {
+  width: 10px;
+  height: 10px;
+}
+
+.search-engine select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
 }
 
 .search input {
@@ -1915,7 +2003,7 @@ button.pill:hover {
 
 /* Quiet row above the links and above the notes. */
 .links-header,
-.ntp-notes label {
+.ntp-notes-toggle {
   width: 100%;
   display: flex;
   align-items: center;
@@ -1959,7 +2047,11 @@ button.pill:hover {
 
 /* Line the row up with the outer edges of the first and last icon. */
 .links-header {
-  padding: 0 max(0px, calc(((100% - (var(--cols) - 1) * 8px) / var(--cols) - 56px) / 2));
+  padding: 0 max(0px, calc(((100% - (var(--cols) - 1) * 8px) / var(--cols) - var(--plate)) / 2));
+}
+
+#add-link {
+  margin-left: auto;
 }
 
 .links-header .ghost-btn {
@@ -1969,11 +2061,11 @@ button.pill:hover {
   font-weight: 400;
 }
 
-/* As many of the chosen columns as fit, never narrower than 94px. */
+/* As many of the chosen columns as fit, never narrower than a name needs. */
 .links {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(max(94px, calc((100% - (var(--cols) - 1) * 8px) / var(--cols) - 0.1px)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(max(var(--link-min), calc((100% - (var(--cols) - 1) * 8px) / var(--cols) - 0.1px)), 1fr));
   gap: 8px;
   margin-top: 8px;
 }
@@ -1996,18 +2088,30 @@ button.pill:hover {
 
 .link .mono {
   position: relative;
-  width: 56px;
-  height: 56px;
+  width: var(--plate);
+  height: var(--plate);
   flex: none;
   display: grid;
   place-items: center;
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: calc(var(--plate) / 4);
   background: var(--bg-surface);
   color: hsl(var(--hue, 220) 60% 78%);
   font-weight: 600;
-  font-size: var(--text-xl);
+  font-size: calc(var(--plate) * 0.32);
   transition: background-color var(--ease), border-color var(--ease);
+}
+
+/* A colour that the person gave it. */
+.link .mono.tinted,
+:root[data-polarity] #ntp .link .mono.tinted {
+  border-color: transparent;
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.link:hover .mono.tinted {
+  border-color: var(--border-strong);
 }
 
 #ntp[data-shape="square"] .link .mono {
@@ -2039,8 +2143,8 @@ button.pill:hover {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 28px;
-  height: 28px;
+  width: 50%;
+  height: 50%;
   object-fit: contain;
   opacity: 0;
   transition: opacity var(--ease);
@@ -2056,8 +2160,8 @@ button.pill:hover {
 
 /* The default links: drawn by this page, without a picture to load. */
 .link .mono .mark {
-  width: 28px;
-  height: 28px;
+  width: calc(var(--plate) / 2);
+  height: calc(var(--plate) / 2);
 }
 
 /* The GitHub mark is white; flip it wherever it sits on a light surface. */
@@ -2066,7 +2170,7 @@ button.pill:hover {
   filter: invert(0.88);
 }
 
-:root[data-polarity="light"] #ntp:not([data-bg="image"]) .link:not(.add) .mono {
+:root[data-polarity="light"] #ntp:not([data-bg="image"]) .link .mono {
   color: hsl(var(--hue, 220) 45% 36%);
 }
 
@@ -2078,24 +2182,10 @@ button.pill:hover {
   font-size: var(--text-sm);
 }
 
-.link.add:not(:hover) .mono {
-  background: transparent;
-}
-
-.link.add,
-#ntp .link.add .mono {
-  color: var(--text-secondary);
-}
-
-#ntp .link.add:hover,
-#ntp .link.add:hover .mono {
-  color: var(--text-primary);
-}
-
 .link .remove {
   position: absolute;
   top: 0;
-  left: calc(50% + 16px);
+  left: calc(50% + var(--plate) / 2 - 12px);
   width: 20px;
   height: 20px;
   display: grid;
@@ -2120,9 +2210,44 @@ button.pill:hover {
 .link-form {
   width: 100%;
   display: grid;
-  grid-template-columns: 1fr 1.6fr auto auto;
-  gap: 8px;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 12px 8px;
   margin-top: 16px;
+}
+
+.link-form-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.link-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.link-color {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--tint, transparent);
+  color: var(--text-secondary);
+}
+
+.link-color .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.link-color[aria-checked="true"] {
+  box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 4px var(--accent);
 }
 
 .link-form .field,
@@ -2201,8 +2326,27 @@ button.pill:hover {
   width: 100%;
 }
 
-.ntp-notes label {
+.ntp-notes-toggle {
+  justify-content: flex-start;
+  gap: 4px;
   margin-top: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+}
+
+.ntp-notes-toggle:hover {
+  color: var(--text-primary);
+}
+
+.ntp-notes-toggle .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.ntp-notes-toggle[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
 }
 
 .ntp-notes-input {
@@ -2220,6 +2364,21 @@ button.pill:hover {
   user-select: text;
   -webkit-user-select: text;
   transition: border-color var(--ease);
+}
+
+.ntp-summary {
+  margin-top: 24px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  transition: color var(--ease);
+}
+
+.ntp-summary:hover {
+  color: var(--text-primary);
 }
 
 /* Customize button, revealed when the pointer nears the corner. */
@@ -2323,16 +2482,32 @@ button.pill:hover {
 }
 
 .ntp-presets,
-.ntp-gradients,
 .ntp-image-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ntp-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
 .ntp-presets > *,
-.ntp-gradients > *,
 .ntp-image-actions > * {
   flex: 1 1 auto;
+}
+
+.ntp-field {
+  display: grid;
+  gap: 8px;
+}
+
+.ntp-drawer-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
 }
 
 .drawer-btn {
@@ -2405,23 +2580,19 @@ button.pill:hover {
   box-shadow: var(--focus-ring);
 }
 
-.ntp-grad-swatch {
+.ntp-swatch {
   height: 40px;
   padding: 0;
+  background: var(--bg-page);
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   transition: border-color var(--ease);
 }
 
-.ntp-grad-swatch.active {
+.ntp-swatch.active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
-}
-
-.ntp-image-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 
 .ntp-range-row input {

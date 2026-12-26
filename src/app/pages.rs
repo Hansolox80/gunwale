@@ -334,6 +334,9 @@ impl Browser {
                     self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));
                 }
             }
+            Answer::Totals { blocked, memory_saved_bytes } => {
+                self.views.eval_chrome(&format!("window.mbNtp && window.mbNtp.showSummary({blocked}, {memory_saved_bytes});"));
+            }
             Answer::LatestImportBatch(summary) => {
                 self.latest_import_batch = summary.clone();
                 if let Some(QueryTarget::Page(tab, cap)) = target {
@@ -1211,6 +1214,10 @@ impl Browser {
         self.stored_downloads.clear();
         self.userscripts.rules.clear();
         let _ = std::fs::remove_file(self.paths.userscripts_file());
+        self.paths.wallpaper().remove();
+        self.notes_text.clear();
+        // After the last words that may still wait to be saved.
+        self.storage.send(Job::RemoveFile { path: self.paths.notes_file() });
         if let Some(v) = &self.vault {
             let _ = v.wipe_all();
         }
@@ -1561,49 +1568,68 @@ impl Browser {
         }
     }
 
-    pub(super) fn save_wallpaper_data_url(&mut self, tab: Option<(TabId, Capability)>, data_url: &str) {
-        if self.is_private() {
+    /// Hand the picture of the New Tab page to the views, with the blur that was chosen. The softened
+    /// copy is made the first time it is wanted, and the picture on screen stays until it is there.
+    pub(super) fn show_wallpaper(&mut self) {
+        self.wallpaper_task += 1;
+        if !self.config.new_tab.has_wallpaper {
+            self.views.set_wallpaper(None);
             return;
         }
-        let decoded = decode_image_data_url(data_url);
-        let Some((mime, bytes)) = decoded else {
-            if let Some((t, c)) = tab {
-                self.send_to_page(t, c, &json!({ "type": "wallpaperResult", "ok": false }));
-            }
+        let (picture, blur) = (self.paths.wallpaper(), self.config.new_tab.image_blur);
+        let file = picture.file(blur);
+        if file.is_file() {
+            self.place_wallpaper(file);
             return;
-        };
-        let path = self.paths.wallpaper_file();
-        if crate::config::write_atomic(&path, &bytes).is_ok() {
-            self.wallpaper_version = self.wallpaper_version.wrapping_add(1);
-            self.views.set_wallpaper(Some((mime, bytes)));
+        }
+        let (proxy, window, task) = (self.proxy.clone(), self.views.window_id(), self.wallpaper_task);
+        std::thread::spawn(move || {
+            if let Some(picture) = picture.softened(blur) {
+                let _ = proxy.send_event(UserEvent::WallpaperSoftened { window, task, blur, picture });
+            }
+        });
+    }
+
+    pub(super) fn place_wallpaper(&mut self, file: PathBuf) {
+        self.wallpaper_version += 1;
+        self.views.set_wallpaper(Some(file));
+        self.chrome_dirty = true;
+        for tab in self.tabs_showing(InternalPage::Settings) {
+            self.send_page_state(tab, Capability::Settings);
+        }
+    }
+
+    pub(super) fn save_wallpaper_data_url(&mut self, tab: Option<(TabId, Capability)>, data_url: &str) {
+        if self.is_private() {
+            return; // the picture belongs to the normal profile
+        }
+        let saved = crate::wallpaper::from_data_url(data_url).is_some_and(|picture| {
+            let result = self.paths.wallpaper().save(&picture);
+            result.inspect_err(|e| tracing::warn!("could not keep the New Tab picture: {e}")).is_ok()
+        });
+        if saved {
             let mut next = self.config.clone();
-            next.new_tab.has_wallpaper = true;
             next.new_tab.background_mode = crate::config::NtpBackgroundMode::Image;
             self.apply_config(next);
-            if let Some((t, c)) = tab {
-                self.send_to_page(
-                    t,
-                    c,
-                    &json!({ "type": "wallpaperResult", "ok": true, "wallpaperUrl": protocol::wallpaper_url(self.wallpaper_version) }),
-                );
-            }
+            self.show_wallpaper();
+        }
+        if let Some((tab, cap)) = tab {
+            self.send_to_page(tab, cap, &json!({ "type": "wallpaperResult", "ok": saved }));
         }
     }
 
     pub(super) fn clear_wallpaper(&mut self, tab: Option<(TabId, Capability)>) {
         if self.is_private() {
-            return; // the picture belongs to the normal profile
+            return;
         }
-        let _ = std::fs::remove_file(self.paths.wallpaper_file());
-        self.views.set_wallpaper(None);
+        self.paths.wallpaper().remove();
         let mut next = self.config.clone();
-        next.new_tab.has_wallpaper = false;
         if next.new_tab.background_mode == crate::config::NtpBackgroundMode::Image {
             next.new_tab.background_mode = crate::config::NtpBackgroundMode::Solid;
         }
         self.apply_config(next);
-        if let Some((t, c)) = tab {
-            self.send_to_page(t, c, &json!({ "type": "wallpaperResult", "ok": true, "wallpaperUrl": null }));
+        if let Some((tab, cap)) = tab {
+            self.send_page_state(tab, cap);
         }
     }
 
@@ -2468,52 +2494,6 @@ fn finish_job(db_id: i64, item: &DownloadItem) -> Job {
         path: Some(item.path.display().to_string()),
         received: i64::try_from(item.received).unwrap_or(i64::MAX),
     }
-}
-
-/// Decode and optionally downscale a user-selected wallpaper data URL to max 1920x1080 JPEG/PNG.
-fn decode_image_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
-    let (header, b64) = data_url.split_once(',')?;
-    if !header.starts_with("data:image/") || !header.ends_with(";base64") {
-        return None;
-    }
-    let raw = decode_base64(b64.trim())?;
-    if raw.is_empty() || raw.len() > 8 * 1024 * 1024 {
-        return None;
-    }
-    let mut img = image::load_from_memory(&raw).ok()?.into_rgb8();
-    drop(raw);
-    if let Some((width, height)) = crate::favicons::shrink_to_fit(img.dimensions(), (1920, 1080)) {
-        img = image::imageops::resize(&img, width, height, image::imageops::FilterType::Triangle);
-    }
-    let mut out = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg).ok()?;
-    Some(("image/jpeg".to_string(), out))
-}
-
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let mut buf = 0u32;
-    let mut bits = 0u8;
-    for b in input.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => break,
-            b' ' | b'\r' | b'\n' | b'\t' => continue,
-            _ => return None,
-        };
-        buf = (buf << 6) | u32::from(val);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 #[cfg(test)]

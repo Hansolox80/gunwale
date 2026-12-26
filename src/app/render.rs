@@ -1,13 +1,15 @@
 //! The top bar state snapshot (`window.mb.update(...)`), pushed at most once
 //! per event-loop iteration.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 
 use super::{Browser, is_new_tab, is_web};
 use crate::branding;
 use crate::config::{NewTabPrefs, QuickLink, TabDoubleClick, Theme};
 use crate::energy::PowerStatus;
-use crate::navigation::{self, Security};
+use crate::navigation::{self, SearchEngine, Security};
 use crate::protocol;
 use crate::storage::DownloadState;
 use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState, cut};
@@ -41,6 +43,19 @@ struct NewTabInfo<'a> {
     prefs: &'a NewTabPrefs,
     wallpaper_url: Option<String>,
     notes: &'a str,
+    /// What the search box can search with.
+    engines: Vec<EngineInfo<'a>>,
+}
+
+#[derive(Serialize)]
+struct EngineInfo<'a> {
+    name: Cow<'a, str>,
+    engine: SearchEngine,
+    /// The template of a custom one.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    url: &'a str,
+    /// In use.
+    on: bool,
 }
 
 /// A Quick Link with its site icon, if one is cached.
@@ -50,6 +65,8 @@ struct LinkInfo<'a> {
     title: &'a str,
     url: &'a str,
     favicon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -143,7 +160,31 @@ impl Browser {
             .or_else(|| {
                 crate::favicons::lookup_favicon_key(&self.favicon_keys, &link.url).map(protocol::favicon_url)
             });
-        LinkInfo { title: &link.title, url: &link.url, favicon }
+        LinkInfo { title: &link.title, url: &link.url, favicon, color: link.color.as_deref() }
+    }
+
+    fn engines(&self) -> Vec<EngineInfo<'_>> {
+        let search = &self.config.search;
+        let custom = search.engine == SearchEngine::Custom;
+        let built_in = SearchEngine::BUILT_IN.iter().map(|&(engine, name)| EngineInfo {
+            name: Cow::Borrowed(name),
+            engine,
+            url: "",
+            on: search.engine == engine,
+        });
+        let saved = search.engines.iter().map(|e| EngineInfo {
+            name: Cow::Borrowed(&e.name),
+            engine: SearchEngine::Custom,
+            url: &e.url,
+            on: custom && e.url == search.custom_url,
+        });
+        let mut engines: Vec<_> = built_in.chain(saved).collect();
+        // One that has only an address goes by the name of its site.
+        if custom && !engines.iter().any(|e| e.on) {
+            let name = navigation::host_of(&search.custom_url).unwrap_or_default();
+            engines.push(EngineInfo { name: Cow::Owned(name), engine: search.engine, url: &search.custom_url, on: true });
+        }
+        engines
     }
 
     /// Push the top bar state if anything changed since the last push.
@@ -296,6 +337,7 @@ impl Browser {
                 prefs: &self.config.new_tab,
                 wallpaper_url,
                 notes: if is_private { "" } else { &self.notes_text },
+                engines: self.engines(),
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
             bookmarkable: web && !is_private,

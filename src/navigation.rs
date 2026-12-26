@@ -25,6 +25,14 @@ pub enum SearchEngine {
 }
 
 impl SearchEngine {
+    /// The ones that come with the browser, with their names.
+    pub const BUILT_IN: [(Self, &'static str); 4] = [
+        (Self::DuckDuckGo, "DuckDuckGo"),
+        (Self::Google, "Google"),
+        (Self::Brave, "Brave Search"),
+        (Self::Startpage, "Startpage"),
+    ];
+
     /// Query template; `%s` is replaced by the URL-encoded query.
     pub fn template(self) -> &'static str {
         match self {

@@ -38,7 +38,7 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    Config, LayoutMode, NewTabPage, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
+    Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
     ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
@@ -322,6 +322,13 @@ pub enum UserEvent {
         url: String,
         picture: Vec<u8>,
     },
+    /// The softened copy of the New Tab picture, for the `task` that asked for it.
+    WallpaperSoftened {
+        window: WindowId,
+        task: u64,
+        blur: u8,
+        picture: Vec<u8>,
+    },
     DataCleared {
         window: WindowId,
         ok: bool,
@@ -527,7 +534,10 @@ pub struct Browser {
     userscripts: UserScriptStore,
     /// Local New Tab scratchpad notes (loaded lazily only if enabled).
     notes_text: String,
+    /// Changes with the picture that the views get: part of its address.
     wallpaper_version: u64,
+    /// The last time a picture was asked for. An older softened copy comes too late.
+    wallpaper_task: u64,
     /// Cached detected browsers (empty until the user opens Migration).
     detected_browsers: Vec<DetectedBrowser>,
     /// Hardware acceleration as applied at startup (changes need a restart).
@@ -753,6 +763,7 @@ impl Browser {
         config.performance.restore_tabs = false;
         config.home_page = InternalPage::NewTab.display_url();
         config.new_tab.page = NewTabPage::Own;
+        config.new_tab.has_wallpaper = false;
         Self::build(
             target,
             proxy,
@@ -946,14 +957,7 @@ impl Browser {
         } else {
             String::new()
         };
-        let wallpaper_loaded = (!is_private && config.new_tab.has_wallpaper)
-            .then(|| std::fs::read(paths.wallpaper_file()).ok())
-            .flatten()
-            .map(|bytes| ("image/jpeg".to_string(), bytes));
         let maximized = maximized || views.is_maximized();
-        if wallpaper_loaded.is_some() {
-            views.set_wallpaper(wallpaper_loaded);
-        }
 
         let mut browser = Self {
             views,
@@ -996,6 +1000,7 @@ impl Browser {
             userscripts,
             notes_text,
             wallpaper_version: 1,
+            wallpaper_task: 0,
             detected_browsers: Vec::new(),
             power_status,
             power_watch: None,
@@ -1046,6 +1051,7 @@ impl Browser {
         browser.sync_power_watch();
         browser.sync_theme_watch();
         browser.watch_first_use();
+        browser.show_wallpaper();
         browser.open_first_tabs(session, launch_urls);
         browser.start_updates();
         if !is_private {
@@ -1410,7 +1416,14 @@ impl Browser {
     /// An empty tab, with the page that the person chose for it.
     fn open_new_tab(&mut self, placement: Placement) -> TabId {
         let url = self.config.new_tab_url();
-        self.open_tab(&url, placement)
+        let id = self.open_tab(&url, placement);
+        if !is_new_tab(&url) {
+            // A site is there to begin with: the next letters are still for the address bar. It
+            // learns of the new tab first, because that takes the keyboard away from it.
+            self.flush();
+            self.focus_address_bar();
+        }
+        id
     }
 
     /// Where a new tab goes when it doesn't come from a place of its own in the strip.
@@ -2549,6 +2562,14 @@ impl Browser {
                     self.cards.keep(tab, &url, picture);
                 }
             }
+            UserEvent::WallpaperSoftened { task, blur, picture, .. } => {
+                if task == self.wallpaper_task {
+                    let file = self.paths.wallpaper().file(blur);
+                    self.storage.send(Job::SaveFile { path: file.clone(), bytes: picture });
+                    self.paths.wallpaper().keep_only(blur);
+                    self.place_wallpaper(file);
+                }
+            }
             UserEvent::DataCleared { ok, .. } => self.clear_step_done(ok),
             UserEvent::KeyringAnswered { unlocked, .. } => self.on_keyring_answered(unlocked),
             UserEvent::Menu(id) => {
@@ -3427,6 +3448,20 @@ impl Browser {
             IpcMessage::SaveNewTabPrefs { prefs } => {
                 let mut next = self.config.clone();
                 next.new_tab = prefs;
+                self.apply_config(next);
+            }
+            IpcMessage::GetNewTabSummary => {
+                if !self.is_private() {
+                    self.flush_stats(Instant::now());
+                    self.query(QueryTarget::Startup, Query::Totals);
+                }
+            }
+            IpcMessage::SetSearchEngine { engine, url } => {
+                let mut next = self.config.clone();
+                next.search.engine = engine;
+                if engine == SearchEngine::Custom {
+                    next.search.custom_url = url;
+                }
                 self.apply_config(next);
             }
             IpcMessage::SaveNotes { text } => self.save_notes(&text),
@@ -4735,9 +4770,7 @@ impl Browser {
                 }
             }
             "customizeNewTab" => {
-                self.views.eval_chrome(
-                    "(function(){var m={type:'openNtpCustomize'};if(window.mb&&window.mb.onMessage)window.mb.onMessage(m);if(window.mb&&window.mb.openNtpCustomize)window.mb.openNtpCustomize();if(window.mbNtp&&window.mbNtp.openCustomize)window.mbNtp.openCustomize();window.dispatchEvent(new CustomEvent('mb-message',{detail:m}));})();",
-                );
+                self.views.eval_chrome("window.mb && window.mb.openNtpCustomize();");
             }
             "openStats" => self.open_internal(InternalPage::Stats),
             "openSettings" => self.open_internal(InternalPage::Settings),
@@ -5010,6 +5043,7 @@ impl Browser {
 
     fn apply_config(&mut self, mut next: Config) {
         next.updates = self.config.updates.accept_choices(&next.updates);
+        next.new_tab.has_wallpaper = !self.is_private() && self.paths.wallpaper().exists();
         next.sanitize();
         if next.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
@@ -5047,6 +5081,8 @@ impl Browser {
             || next.updates.auto_install != self.config.updates.auto_install;
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         let link_preview_changed = next.tabs.link_preview != self.config.tabs.link_preview;
+        let picture = |prefs: &NewTabPrefs| (prefs.has_wallpaper, prefs.image_blur);
+        let picture_changed = picture(&next.new_tab) != picture(&self.config.new_tab);
         self.config = next;
         if !self.shows_card_pictures() {
             self.cards.clear();
@@ -5068,6 +5104,9 @@ impl Browser {
         }
         if self.storage_policy.allows_config_write() {
             self.save_file(self.paths.config_file(), &self.config);
+        }
+        if picture_changed {
+            self.show_wallpaper();
         }
         if link_preview_changed {
             self.sync_link_previews(true);
