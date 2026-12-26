@@ -35,7 +35,7 @@ body:
     attributes:
       label: Gunwale version
       description: Settings, About.
-      placeholder: 1.0-b7.1
+      placeholder: 1.0-b8
     validations:
       required: true
   - type: dropdown
