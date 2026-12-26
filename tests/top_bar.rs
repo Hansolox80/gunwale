@@ -148,6 +148,20 @@ fn the_login_detector_never_copies_huge_values() {
 }
 
 #[test]
+fn the_text_cursor_rests_when_nobody_types() {
+    run(r#"
+        show(1, "https://a.example/");
+        var rests = function () { return document.body.classList.contains("caret-rests"); };
+        fire(document, "focusin"); ADDRESS.focus(); wait(4900);
+        same(rests(), false, "it blinks at first");
+        fire(document, "keydown", { key: "a", code: "KeyA" }); wait(4900);
+        same(rests(), false, "each key starts again");
+        wait(200); same(rests(), true, "then it rests");
+        fire(document, "input"); same(rests(), false, "and blinks with the next letter");
+    "#);
+}
+
+#[test]
 fn calls_work_and_sites_do_not_learn_the_local_address() {
     use gunwale::privacy::{PrivacySettings, build_protection_script};
     let script = |settings: PrivacySettings| build_protection_script(&settings, Some("a.example"), 1);

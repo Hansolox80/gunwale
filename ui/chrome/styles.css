@@ -2633,3 +2633,9 @@ button.pill:hover {
   padding: 12px 16px;
   border-top: 1px solid var(--border-subtle);
 }
+
+/* See `blinkAgain` in app.js. Engines that don't know it go on blinking. */
+.caret-rests input,
+.caret-rests textarea {
+  caret-animation: manual;
+}

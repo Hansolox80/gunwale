@@ -1802,6 +1802,20 @@
     prepareOverlay(); // the list of suggestions comes with the first letter
   });
 
+  // A cursor that blinks draws the bar again for as long as nobody types. It rests after 5 seconds,
+  // as the system's own does, and stays in sight.
+  var caretTimer = 0;
+  function blinkAgain() {
+    clearTimeout(caretTimer);
+    document.body.classList.remove("caret-rests");
+    caretTimer = setTimeout(function () {
+      document.body.classList.add("caret-rests");
+    }, 5000);
+  }
+  ["focusin", "keydown", "input", "pointerdown"].forEach(function (type) {
+    document.addEventListener(type, blinkAgain, true);
+  });
+
   els.address.addEventListener("focus", function () {
     clearTimeout(blurTimer);
     if (draft !== null) return;
