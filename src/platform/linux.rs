@@ -400,16 +400,18 @@ pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
 }
 
 /// Pages follow the GTK setting of [`apply_window_theme`].
+/// Pages follow GTK, see [`apply_window_theme`].
+pub const PAGE_THEME_PER_VIEW: bool = false;
 pub fn set_page_theme(_view: &WebView, _dark: bool) {}
 
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
-    // Dark/light GTK variant: affects the title bar (CSD), the lists of drop-down
-    // fields and the system's dialogs.
+    // Dark/light GTK variant: affects what pages are told, the lists of their drop-down fields and
+    // the system's dialogs. The title bar is ours.
     if let Some(settings) = gtk::Settings::default() {
         settings.reset_property("gtk-theme-name");
-        settings.set_gtk_application_prefer_dark_theme(colors.dark);
+        settings.set_gtk_application_prefer_dark_theme(colors.dark_pages);
         // Many themes come in one variant only: use GTK's own instead, which has both.
-        if gtk_theme_is_dark().is_some_and(|dark| dark != colors.dark) {
+        if gtk_theme_is_dark().is_some_and(|dark| dark != colors.dark_pages) {
             settings.set_gtk_theme_name(Some("Adwaita"));
         }
     }
@@ -611,8 +613,88 @@ impl Drop for PowerWatch {
     }
 }
 
-/// Detect whether the active GTK theme prefers dark mode; defaults to `true`.
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_SETTINGS: &str = "org.freedesktop.portal.Settings";
+const APPEARANCE: &str = "org.freedesktop.appearance";
+
+/// The mode of the desktop, from the portal that all of the current ones have. `None` also when it has
+/// no preference.
+fn desktop_prefers_dark() -> Option<bool> {
+    let question = (APPEARANCE, "color-scheme").to_variant();
+    let answer = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+        .and_then(|bus| {
+            bus.call_sync(
+                Some(PORTAL),
+                PORTAL_PATH,
+                PORTAL_SETTINGS,
+                "Read",
+                Some(&question),
+                None,
+                gio::DBusCallFlags::NONE,
+                500,
+                gio::Cancellable::NONE,
+            )
+        })
+        .inspect_err(|e| tracing::debug!("the desktop doesn't tell its colours: {e}"))
+        .ok()?;
+    scheme_in(&answer)
+}
+
+/// The number is wrapped in one or more variants, which differs between versions of the portal.
+fn scheme_in(answer: &glib::Variant) -> Option<bool> {
+    let mut value = answer.clone();
+    while matches!(value.type_().as_str(), "v" | "(v)") {
+        value = if value.is_container() && value.type_().as_str() == "(v)" { value.child_value(0) } else { value.as_variant()? };
+    }
+    match value.get::<u32>()? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// Tells when the desktop goes from light to dark, or back, while it lives.
+pub struct ThemeWatch {
+    subscription: Rc<RefCell<Option<gio::SignalSubscription>>>,
+    cancel: gio::Cancellable,
+}
+
+impl ThemeWatch {
+    pub fn start(on_change: Rc<dyn Fn()>) -> Self {
+        let watch = Self { subscription: Rc::default(), cancel: gio::Cancellable::new() };
+        let slot = Rc::clone(&watch.subscription);
+        gio::bus_get(gio::BusType::Session, Some(&watch.cancel), move |bus| {
+            let bus = match bus {
+                Ok(bus) => bus,
+                Err(e) => return tracing::debug!("no changes of the desktop's colours: {e}"),
+            };
+            *slot.borrow_mut() = Some(bus.subscribe_to_signal(
+                Some(PORTAL),
+                Some(PORTAL_SETTINGS),
+                Some("SettingChanged"),
+                Some(PORTAL_PATH),
+                Some(APPEARANCE),
+                gio::DBusSignalFlags::NONE,
+                move |_| on_change(),
+            ));
+        });
+        watch
+    }
+}
+
+impl Drop for ThemeWatch {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.subscription.borrow_mut().take();
+    }
+}
+
+/// Whether the desktop is dark: what its portal says, else the GTK theme. Defaults to `true`.
 pub fn system_prefers_dark() -> bool {
+    if let Some(dark) = desktop_prefers_dark() {
+        return dark;
+    }
     let Some(settings) = gtk::Settings::default() else {
         return true;
     };
@@ -2125,6 +2207,16 @@ fn pressure_in(meminfo: &str) -> Pressure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_tells_its_colours_in_one_box_or_two() {
+        for (scheme, dark) in [(0u32, None), (1, Some(true)), (2, Some(false)), (7, None)] {
+            let one = (scheme.to_variant(),).to_variant();
+            let two = (scheme.to_variant().to_variant(),).to_variant();
+            assert_eq!([scheme_in(&one), scheme_in(&two)], [dark, dark], "{one} {two}");
+        }
+        assert_eq!(scheme_in(&("dark".to_variant(),).to_variant()), None);
+    }
 
     #[test]
     fn the_kernel_tells_how_much_memory_there_is() {

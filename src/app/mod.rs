@@ -38,7 +38,7 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    ColorMode, Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
+    Config, LayoutMode, NewTabPlacement, Paths, QuickLink, Session, SessionGroup, SessionTab, StartupBehavior, Theme,
     ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
@@ -524,6 +524,7 @@ pub struct Browser {
     power_status: PowerStatus,
     /// Present only while the Energy Saver follows the battery.
     power_watch: Option<platform::PowerWatch>,
+    theme_watch: Option<platform::ThemeWatch>,
     next_power_check: Instant,
     /// OS dark mode preference (queried once at startup and when switching to System mode).
     system_dark: bool,
@@ -593,9 +594,10 @@ fn random_seed() -> u64 {
 }
 
 fn theme_colors_for(config: &Config, private: bool, system_dark: bool) -> WindowThemeColors {
-    let resolved = config.appearance.resolved_theme(system_dark);
-    let (bg, text, dark) = resolved.window_colors_with_custom(private, &config.appearance.custom_theme);
-    WindowThemeColors { bg, text, dark }
+    let look = &config.appearance;
+    let tint = private.then_some(look.private_tint);
+    let (bg, text, dark) = look.resolved_theme(system_dark).window_colors_with_custom(tint, &look.custom_theme);
+    WindowThemeColors { bg, text, dark, dark_pages: look.site_colors.dark(dark, system_dark) }
 }
 
 fn next_group_color(index: usize) -> TabGroupColor {
@@ -805,7 +807,7 @@ impl Browser {
         } else {
             PowerStatus::default()
         };
-        let system_dark = platform::system_prefers_dark();
+        let system_dark = config.appearance.follows_system() && platform::system_prefers_dark();
         let theme_colors = theme_colors_for(&config, is_private, system_dark);
         let title = if is_private {
             format!("{} — {}", branding::APP_NAME, i18n::t(&config.language, "chrome.privateBadge"))
@@ -978,6 +980,7 @@ impl Browser {
             detected_browsers: Vec::new(),
             power_status,
             power_watch: None,
+            theme_watch: None,
             next_power_check: now + POWER_CHECK_INTERVAL,
             system_dark,
             vault: None,
@@ -1020,6 +1023,7 @@ impl Browser {
         };
         browser.sync_titlebar_metrics();
         browser.sync_power_watch();
+        browser.sync_theme_watch();
         browser.watch_first_use();
         browser.open_first_tabs(session, launch_urls);
         browser.start_updates();
@@ -1069,6 +1073,7 @@ impl Browser {
         let mut val = serde_json::to_value(&self.config.appearance).unwrap_or_else(|_| serde_json::json!({}));
         if let Some(obj) = val.as_object_mut() {
             obj.insert("resolvedTheme".to_string(), serde_json::json!(self.resolved_theme()));
+            obj.insert("systemDark".to_string(), serde_json::json!(self.system_dark));
             obj.insert("energySaverActive".to_string(), serde_json::json!(self.energy_saver_active()));
         }
         val
@@ -1098,6 +1103,38 @@ impl Browser {
     }
 
     /// Listen to the battery and the charger only while the Energy Saver depends on them.
+    /// Listen to the system only while the colours follow it.
+    fn sync_theme_watch(&mut self) {
+        if !self.config.appearance.follows_system() {
+            self.theme_watch = None;
+        } else if self.theme_watch.is_none() {
+            let (window, proxy) = (self.window_id(), self.proxy.clone());
+            self.theme_watch = Some(platform::ThemeWatch::start(Rc::new(move || {
+                let _ = proxy.send_event(UserEvent::WindowSignal { window, signal: WindowEventSignal::SystemThemeChanged });
+            })));
+        }
+    }
+
+    fn on_system_theme(&mut self) {
+        let dark = platform::system_prefers_dark();
+        if dark == self.system_dark || !self.config.appearance.follows_system() {
+            return;
+        }
+        self.system_dark = dark;
+        self.retheme();
+    }
+
+    /// Everything takes the colours of the settings: the window, our pages and what sites are told.
+    fn retheme(&mut self) {
+        self.views.set_window_theme(theme_colors_for(&self.config, self.is_private(), self.system_dark));
+        self.broadcast_appearance_to_internal_pages();
+        if self.overlay.panel.is_some() {
+            self.overlay.refresh_pending = true;
+        }
+        self.sync_link_previews(false);
+        self.chrome_dirty = true;
+    }
+
     fn sync_power_watch(&mut self) {
         if !self.config.performance.energy_saver.mode.follows_battery() {
             self.power_watch = None;
@@ -1243,12 +1280,7 @@ impl Browser {
     }
 
     pub fn sync_titlebar_metrics(&self) {
-        let drag_height = match (self.config.appearance.layout, self.config.appearance.density) {
-            (LayoutMode::Standard, crate::config::Density::Comfortable) => 40,
-            (LayoutMode::Standard, crate::config::Density::Compact) => 34,
-            (_, crate::config::Density::Comfortable) => 44,
-            (_, crate::config::Density::Compact) => 38,
-        };
+        let drag_height = self.config.appearance.drag_height();
         let right_reserved = if platform::CUSTOM_WINDOW_CONTROLS { 138 } else { 44 };
         let left_reserved = platform::MACOS_TRAFFIC_LIGHTS_PAD + 200;
         self.views.set_titlebar_metrics(TitlebarMetrics {
@@ -2441,6 +2473,7 @@ impl Browser {
                 }
                 WindowEventSignal::Activated => self.on_window_focused(),
                 WindowEventSignal::PowerChanged => self.refresh_power_status(),
+                WindowEventSignal::SystemThemeChanged => self.on_system_theme(),
             },
             UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } | UserEvent::Quit => {}
         }
@@ -4831,22 +4864,14 @@ impl Browser {
     fn apply_config(&mut self, mut next: Config) {
         next.updates = self.config.updates.accept_choices(&next.updates);
         next.sanitize();
-        if next.appearance.color_mode == ColorMode::System {
+        if next.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
         }
         let relayout = next.appearance.chrome_height() != self.config.appearance.chrome_height()
             || next.appearance.layout != self.config.appearance.layout
             || next.appearance.sidebar_width_px() != self.config.appearance.sidebar_width_px()
             || next.appearance.bookmarks_bar_mode != self.config.appearance.bookmarks_bar_mode;
-        let theme_changed = next.appearance.theme != self.config.appearance.theme
-            || next.appearance.color_mode != self.config.appearance.color_mode
-            || next.appearance.custom_theme != self.config.appearance.custom_theme
-            || next.appearance.accent_color != self.config.appearance.accent_color
-            || next.appearance.corner_style != self.config.appearance.corner_style
-            || next.appearance.border_intensity != self.config.appearance.border_intensity
-            || next.appearance.ui_font != self.config.appearance.ui_font
-            || next.appearance.ui_scale != self.config.appearance.ui_scale
-            || next.appearance.motion != self.config.appearance.motion
+        let theme_changed = next.appearance != self.config.appearance
             || next.performance.energy_saver != self.config.performance.energy_saver;
         let lang_changed = next.language != self.config.language;
         let filters_changed =
@@ -4882,6 +4907,7 @@ impl Browser {
                 self.call_off_staged();
             }
         }
+        self.sync_theme_watch();
         if energy_mode_changed {
             // Decide with the battery as it is now, not as it was at the last look.
             self.refresh_power_status();
@@ -4893,16 +4919,11 @@ impl Browser {
         if self.storage_policy.allows_config_write() {
             self.save_file(self.paths.config_file(), &self.config);
         }
-        if theme_changed {
-            self.views.set_window_theme(theme_colors_for(&self.config, self.is_private(), self.system_dark));
-            // Propagate theme/appearance immediately to every open internal page & overlay.
-            self.broadcast_appearance_to_internal_pages();
-            if self.overlay.panel.is_some() {
-                self.overlay.refresh_pending = true;
-            }
+        if link_preview_changed {
+            self.sync_link_previews(true);
         }
-        if theme_changed || link_preview_changed {
-            self.sync_link_previews(link_preview_changed);
+        if theme_changed {
+            self.retheme();
         }
         if lang_changed {
             self.views.set_language(&self.config.language);
@@ -5434,6 +5455,7 @@ fn page_cap(page: InternalPage) -> Option<Capability> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ColorMode;
 
     #[test]
     fn addresses_in_the_session_file_are_short_and_can_be_opened_again() {

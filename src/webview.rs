@@ -218,7 +218,8 @@ pub struct Views {
     proxy: EventLoopProxy<UserEvent>,
     switches: EngineSwitches,
     is_private: bool,
-    dark_theme: bool,
+    /// What pages are told about light and dark.
+    dark_pages: bool,
     bg_rgba: (u8, u8, u8, u8),
     language: Arc<RwLock<String>>,
     wallpaper: WallpaperSlot,
@@ -446,7 +447,7 @@ impl Views {
                 switches,
                 is_chrome: true,
                 is_private,
-                dark_theme: theme_colors.dark,
+                dark_pages: theme_colors.dark_pages,
                 block_third_party_cookies: false,
                 block_webgl: false,
                 webrtc_ip_protection: false,
@@ -514,7 +515,7 @@ impl Views {
             proxy,
             switches,
             is_private,
-            dark_theme: theme_colors.dark,
+            dark_pages: theme_colors.dark_pages,
             bg_rgba,
             language,
             wallpaper,
@@ -544,11 +545,16 @@ impl Views {
     }
 
     pub fn set_window_theme(&mut self, colors: WindowThemeColors) {
-        self.dark_theme = colors.dark;
+        self.dark_pages = colors.dark_pages;
         self.bg_rgba = (colors.bg.0, colors.bg.1, colors.bg.2, 255);
         self.window.set_theme(Some(if colors.dark { Theme::Dark } else { Theme::Light }));
         platform::apply_window_theme(&self.window, colors);
-        platform::set_page_theme(&self.chrome, colors.dark);
+        platform::set_page_theme(&self.chrome, colors.dark_pages);
+        if platform::PAGE_THEME_PER_VIEW {
+            for t in self.tabs.values().filter(|t| t.kind == ViewKind::Web) {
+                platform::set_page_theme(&t.view, colors.dark_pages);
+            }
+        }
     }
 
     /// Interface text in the language in use at the time of the call.
@@ -689,7 +695,7 @@ impl Views {
             switches: self.switches,
             is_chrome: false,
             is_private: self.is_private,
-            dark_theme: self.dark_theme,
+            dark_pages: self.dark_pages,
             block_third_party_cookies: privacy_opts.block_third_party_cookies,
             block_webgl: privacy_opts.block_webgl,
             webrtc_ip_protection: privacy_opts.webrtc_ip_protection,
@@ -1206,7 +1212,7 @@ impl Views {
             switches: self.switches,
             is_chrome: true,
             is_private: self.is_private,
-            dark_theme: self.dark_theme,
+            dark_pages: self.dark_pages,
             block_third_party_cookies: false,
             block_webgl: false,
             webrtc_ip_protection: false,

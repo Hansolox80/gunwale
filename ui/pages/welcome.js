@@ -26,28 +26,10 @@
   var loadingPreview = false;
   var importing = false;
 
+  // The rest is in Settings.
   var THEMES = [
-    "default-dark",
-    "oled-black",
-    "graphite",
-    "midnight",
-    "nord-dark",
-    "clean-light",
-    "catppuccin-mocha",
-    "tokyo-night",
-    "rose-pine",
-    "warm-charcoal",
-  ];
-
-  var ACCENTS = [
-    "#5e8bff",
-    "#8b7bff",
-    "#c678dd",
-    "#ff6b8b",
-    "#f5a524",
-    "#4cc38a",
-    "#2ec4b6",
-    "#9aa4b2",
+    "default-dark", "oled-black", "graphite", "midnight", "nord-dark",
+    "catppuccin-mocha", "tokyo-night", "rose-pine", "clean-light", "catppuccin-latte",
   ];
 
   var PRIVACY_KEYS = [
@@ -344,6 +326,11 @@
     return preview;
   }
 
+  function applyLook() {
+    var a = config.appearance;
+    MB.applyAppearance(Object.assign({}, a, { resolvedTheme: a.colorMode === "light" ? a.lightTheme : a.theme }));
+  }
+
   function buildThemeGrid() {
     var grid = $("w-theme-grid");
     grid.textContent = "";
@@ -365,8 +352,10 @@
       btn.appendChild(name);
       btn.addEventListener("click", function () {
         if (!config) return;
-        config.appearance.theme = id;
-        MB.applyAppearance(config.appearance);
+        var light = MB.THEMES.light.indexOf(id) !== -1;
+        config.appearance[light ? "lightTheme" : "theme"] = id;
+        config.appearance.colorMode = light ? "light" : "dark";
+        applyLook();
         renderAppearance();
         saveConfig();
       });
@@ -377,17 +366,21 @@
   function buildSwatches() {
     var box = $("w-swatches");
     box.textContent = "";
-    ACCENTS.forEach(function (color) {
+    Object.keys(MB.ACCENTS).forEach(function (name) {
+      var color = MB.ACCENTS[name];
       var b = document.createElement("button");
       b.type = "button";
       b.className = "swatch";
       b.dataset.color = color;
       b.style.setProperty("--c", color);
-      b.setAttribute("aria-label", color);
+      b.setAttribute("data-i18n-title", "settings.appearance.accents." + name);
+      b.title = MB.t(b.dataset.i18nTitle);
+      b.setAttribute("aria-label", b.title);
       b.addEventListener("click", function () {
         if (!config) return;
         config.appearance.accentColor = color;
-        MB.applyAppearance(config.appearance);
+        config.appearance.accentFromTheme = false;
+        applyLook();
         renderAppearance();
         saveConfig();
       });
@@ -399,14 +392,15 @@
     el.addEventListener("change", function () {
       if (!config || !el.checked) return;
       config.appearance.layout = el.value;
-      MB.applyAppearance(config.appearance);
+      applyLook();
       saveConfig();
     });
   });
 
   function renderAppearance() {
-    var theme = (config && config.appearance && config.appearance.theme) || "default-dark";
-    var accent = ((config && config.appearance && config.appearance.accentColor) || "#5e8bff").toLowerCase();
+    var look = document.documentElement;
+    var theme = look.dataset.theme || "default-dark";
+    var accent = getComputedStyle(look).getPropertyValue("--accent").trim().toLowerCase();
     var layout = (config && config.appearance && config.appearance.layout) || "standard";
 
     document.querySelectorAll("#w-theme-grid .theme-card").forEach(function (card) {

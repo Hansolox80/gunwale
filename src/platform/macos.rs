@@ -35,7 +35,7 @@ use objc2_app_kit::{
     NSUserInterfaceItemIdentification, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
-use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSString, NSURL, NSUserDefaults};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
@@ -236,7 +236,18 @@ pub fn open_default_apps_settings() -> bool {
 pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
 
 /// Pages follow the window, see [`apply_window_theme`].
-pub fn set_page_theme(_view: &WebView, _dark: bool) {}
+/// Each view tells its own page, see [`set_page_theme`].
+pub const PAGE_THEME_PER_VIEW: bool = true;
+
+/// Tell the page of a view which colour scheme the browser uses. Without this it follows the window.
+pub fn set_page_theme(view: &WebView, dark: bool) {
+    view.webview().setAppearance(appearance(dark).as_deref());
+}
+
+fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
+    // SAFETY: names of AppKit, constants.
+    NSAppearance::appearanceNamed(unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } })
+}
 
 /// Switch the native `NSWindow` appearance between Dark Aqua and Aqua so the
 /// title bar and system surfaces match the active browser theme.
@@ -245,12 +256,9 @@ pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {
     if ptr.is_null() {
         return;
     }
-    // SAFETY: static AppKit appearance name constants.
-    let name = unsafe { if colors.dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
-    let appearance = NSAppearance::appearanceNamed(name);
     // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
     let ns_window = unsafe { &*ptr };
-    ns_window.setAppearance(appearance.as_deref());
+    ns_window.setAppearance(appearance(colors.dark).as_deref());
 }
 
 pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) -> WebViewBuilder<'_> {
@@ -521,9 +529,76 @@ impl Drop for PowerWatch {
     }
 }
 
-/// Default to dark theme preference on macOS.
+/// The mode of the system. It has a name only while it is dark.
 pub fn system_prefers_dark() -> bool {
-    true
+    NSUserDefaults::standardUserDefaults()
+        .stringForKey(&NSString::from_str("AppleInterfaceStyle"))
+        .is_some_and(|style| style.to_string().eq_ignore_ascii_case("dark"))
+}
+
+type ThemeCallback = Rc<dyn Fn()>;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFNotificationCenterGetDistributedCenter() -> *mut c_void;
+    fn CFNotificationCenterAddObserver(
+        center: *mut c_void,
+        observer: *const c_void,
+        callback: extern "C" fn(*mut c_void, *mut c_void, *const c_void, *const c_void, *const c_void),
+        name: *const c_void,
+        object: *const c_void,
+        suspension: isize,
+    );
+    fn CFNotificationCenterRemoveEveryObserver(center: *mut c_void, observer: *const c_void);
+}
+
+/// Tells when the system goes from light to dark, or back, while it lives.
+pub struct ThemeWatch {
+    /// Its address is the name of the observer; the box must not move.
+    on_change: Box<ThemeCallback>,
+}
+
+impl ThemeWatch {
+    pub fn start(on_change: Rc<dyn Fn()>) -> Self {
+        extern "C" fn changed(
+            _center: *mut c_void,
+            observer: *mut c_void,
+            _name: *const c_void,
+            _object: *const c_void,
+            _info: *const c_void,
+        ) {
+            // SAFETY: the box of the watch, which takes the observer back before it goes away. Both
+            // happen on the main thread, whose run loop makes this call.
+            let on_change = unsafe { &*observer.cast::<ThemeCallback>() };
+            on_change();
+        }
+        const DELIVER_IMMEDIATELY: isize = 4;
+        let watch = Self { on_change: Box::new(on_change) };
+        let name = NSString::from_str("AppleInterfaceThemeChangedNotification");
+        // SAFETY: an NSString is a CFString, and the center copies it.
+        unsafe {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDistributedCenter(),
+                watch.observer(),
+                changed,
+                Retained::as_ptr(&name).cast(),
+                std::ptr::null(),
+                DELIVER_IMMEDIATELY,
+            );
+        }
+        watch
+    }
+
+    fn observer(&self) -> *const c_void {
+        std::ptr::from_ref(&*self.on_change).cast()
+    }
+}
+
+impl Drop for ThemeWatch {
+    fn drop(&mut self) {
+        // SAFETY: the observer that `start` added.
+        unsafe { CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDistributedCenter(), self.observer()) };
+    }
 }
 
 /// Open the system folder panel. It stays above every window, so it needs none of ours.

@@ -162,8 +162,8 @@ pub struct EngineOptions {
     pub is_chrome: bool,
     /// True for isolated Private Browsing windows.
     pub is_private: bool,
-    /// True when the active theme is dark; false for Clean Light.
-    pub dark_theme: bool,
+    /// What pages are told about light and dark.
+    pub dark_pages: bool,
     /// Restrict third-party cookies natively where supported.
     pub block_third_party_cookies: bool,
     /// Disable WebGL natively where supported.
@@ -178,11 +178,13 @@ pub struct WindowThemeColors {
     pub bg: (u8, u8, u8),
     pub text: (u8, u8, u8),
     pub dark: bool,
+    /// What pages are told, which the person can choose apart.
+    pub dark_pages: bool,
 }
 
 impl Default for WindowThemeColors {
     fn default() -> Self {
-        Self { bg: (13, 15, 18), text: (0xee, 0xf1, 0xf6), dark: true }
+        Self { bg: (13, 15, 18), text: (0xee, 0xf1, 0xf6), dark: true, dark_pages: true }
     }
 }
 
@@ -375,6 +377,8 @@ pub enum WindowEventSignal {
     Activated,
     /// The charger was connected or disconnected, or the battery charge changed.
     PowerChanged,
+    /// The system went from light to dark, or back.
+    SystemThemeChanged,
 }
 
 /// Draggable titlebar geometry in logical pixels, used by native frameless

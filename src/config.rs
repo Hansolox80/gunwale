@@ -34,6 +34,12 @@ pub const MAX_QUICK_LINKS: usize = 12;
 
 pub const DEFAULT_ACCENT: &str = "#5e8bff";
 
+/// Themes of their own that a person can keep.
+pub const MAX_SAVED_THEMES: usize = 30;
+
+/// Search engines with a keyword.
+pub const MAX_KEYWORD_ENGINES: usize = 50;
+
 /// Upper bound on sites where the Ad & Tracker Blocker is paused.
 pub const MAX_PAUSED_SITES: usize = 1_000;
 
@@ -41,6 +47,7 @@ pub const MAX_PAUSED_SITES: usize = 1_000;
 #[serde(rename_all = "camelCase")]
 pub enum CornerStyle {
     Sharp,
+    Subtle,
     #[default]
     Balanced,
     Rounded,
@@ -65,9 +72,11 @@ impl LayoutMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Density {
+    /// The standard one.
     #[default]
     Comfortable,
     Compact,
+    Spacious,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -84,7 +93,70 @@ pub enum Theme {
     TokyoNight,
     RosePine,
     WarmCharcoal,
+    GruvboxDark,
+    EverforestDark,
+    Dracula,
+    HighContrastDark,
+    CatppuccinLatte,
+    RosePineDawn,
+    SolarizedLight,
+    HighContrastLight,
     Custom,
+}
+
+/// How far the surfaces of a theme of one's own stand out from each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SurfaceContrast {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+/// The colour that tells a private window apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivateTint {
+    #[default]
+    Violet,
+    Slate,
+    Indigo,
+    Amber,
+    /// The accent of the theme, on its own surfaces.
+    Theme,
+}
+
+/// How a tab shows that it sleeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SleepingTabStyle {
+    #[default]
+    Dimmed,
+    Ring,
+    None,
+}
+
+/// What sites are told about light and dark (`prefers-color-scheme`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SiteColors {
+    #[default]
+    Theme,
+    Dark,
+    Light,
+    System,
+}
+
+impl SiteColors {
+    pub fn dark(self, theme_dark: bool, system_dark: bool) -> bool {
+        match self {
+            Self::Theme => theme_dark,
+            Self::Dark => true,
+            Self::Light => false,
+            Self::System => system_dark,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -94,15 +166,44 @@ pub enum BorderIntensity {
     #[default]
     Subtle,
     Crisp,
+    Strong,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CustomTheme {
+    /// Empty until the person keeps it under a name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub base_color: String,
     pub surface_color: String,
     pub accent_color: String,
     pub border_intensity: BorderIntensity,
+    pub contrast: SurfaceContrast,
+}
+
+impl CustomTheme {
+    fn sanitize(&mut self) {
+        let usual = Self::default();
+        let colors = [
+            (&mut self.base_color, usual.base_color),
+            (&mut self.surface_color, usual.surface_color),
+            (&mut self.accent_color, usual.accent_color),
+        ];
+        for (color, usual) in colors {
+            if !is_hex_color(color) {
+                *color = usual;
+            }
+            color.make_ascii_lowercase();
+        }
+        self.name = short_text(&self.name, 40);
+    }
+}
+
+/// One line of text of a person, without control characters.
+fn short_text(text: &str, letters: usize) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().chars().take(letters).collect::<String>().trim_end().to_string()
 }
 
 impl Default for CustomTheme {
@@ -110,8 +211,10 @@ impl Default for CustomTheme {
         Self {
             base_color: "#0f1117".to_string(),
             surface_color: "#181c26".to_string(),
+            name: String::new(),
             accent_color: DEFAULT_ACCENT.to_string(),
             border_intensity: BorderIntensity::Subtle,
+            contrast: SurfaceContrast::Normal,
         }
     }
 }
@@ -133,22 +236,57 @@ fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
 }
 
 impl Theme {
-    pub const ALL: [Theme; 11] = [
+    pub const ALL: [Theme; 19] = [
         Self::DefaultDark,
         Self::OledBlack,
         Self::Graphite,
         Self::Midnight,
         Self::NordDark,
-        Self::CleanLight,
         Self::CatppuccinMocha,
         Self::TokyoNight,
         Self::RosePine,
         Self::WarmCharcoal,
+        Self::GruvboxDark,
+        Self::EverforestDark,
+        Self::Dracula,
+        Self::HighContrastDark,
+        Self::CleanLight,
+        Self::CatppuccinLatte,
+        Self::RosePineDawn,
+        Self::SolarizedLight,
+        Self::HighContrastLight,
         Self::Custom,
     ];
 
     pub fn is_dark(self) -> bool {
-        !matches!(self, Self::CleanLight)
+        !matches!(
+            self,
+            Self::CleanLight
+                | Self::CatppuccinLatte
+                | Self::RosePineDawn
+                | Self::SolarizedLight
+                | Self::HighContrastLight
+        )
+    }
+
+    /// The accent that comes with the theme: `--theme-accent` of `ui/shared/tokens.css`.
+    pub fn accent(self) -> &'static str {
+        match self {
+            Self::NordDark => "#88c0d0",
+            Self::CatppuccinMocha => "#cba6f7",
+            Self::TokyoNight => "#7aa2f7",
+            Self::RosePine => "#c4a7e7",
+            Self::WarmCharcoal => "#e0a872",
+            Self::GruvboxDark => "#fe8019",
+            Self::EverforestDark => "#a7c080",
+            Self::Dracula => "#bd93f9",
+            Self::HighContrastDark => "#ffe600",
+            Self::CatppuccinLatte => "#8839ef",
+            Self::RosePineDawn => "#907aa9",
+            Self::SolarizedLight => "#268bd2",
+            Self::HighContrastLight => "#0037da",
+            _ => DEFAULT_ACCENT,
+        }
     }
 
     pub fn is_dark_with_custom(self, custom: &CustomTheme) -> bool {
@@ -159,21 +297,26 @@ impl Theme {
     }
 
     /// Native window chrome colors `(bg_rgb, text_rgb, dark_mode)` matching `ui/shared/tokens.css`.
-    pub fn window_colors(self, private: bool) -> ((u8, u8, u8), (u8, u8, u8), bool) {
-        self.window_colors_with_custom(private, &CustomTheme::default())
-    }
-
+    /// `private`: the tint of a private window.
     pub fn window_colors_with_custom(
         self,
-        private: bool,
+        private: Option<PrivateTint>,
         custom: &CustomTheme,
     ) -> ((u8, u8, u8), (u8, u8, u8), bool) {
-        if private {
-            return if self.is_dark_with_custom(custom) {
-                ((0x13, 0x11, 0x1c), (0xee, 0xf1, 0xf6), true)
-            } else {
-                ((0xef, 0xec, 0xf8), (0x14, 0x17, 0x1f), false)
-            };
+        let dark = self.is_dark_with_custom(custom);
+        let tinted = private.and_then(|tint| match (tint, dark) {
+            (PrivateTint::Violet, true) => Some((0x13, 0x11, 0x1c)),
+            (PrivateTint::Violet, false) => Some((0xef, 0xec, 0xf8)),
+            (PrivateTint::Slate, true) => Some((0x12, 0x16, 0x1c)),
+            (PrivateTint::Slate, false) => Some((0xe9, 0xed, 0xf2)),
+            (PrivateTint::Indigo, true) => Some((0x10, 0x13, 0x22)),
+            (PrivateTint::Indigo, false) => Some((0xea, 0xed, 0xfa)),
+            (PrivateTint::Amber, true) => Some((0x1a, 0x15, 0x0d)),
+            (PrivateTint::Amber, false) => Some((0xf8, 0xf0, 0xe2)),
+            (PrivateTint::Theme, _) => None,
+        });
+        if let Some(bg) = tinted {
+            return (bg, if dark { (0xee, 0xf1, 0xf6) } else { (0x14, 0x17, 0x1f) }, dark);
         }
         match self {
             Self::DefaultDark => ((0x0e, 0x11, 0x16), (0xee, 0xf1, 0xf6), true),
@@ -186,6 +329,14 @@ impl Theme {
             Self::TokyoNight => ((0x16, 0x16, 0x1e), (0xc0, 0xca, 0xf5), true),
             Self::RosePine => ((0x19, 0x17, 0x24), (0xe0, 0xde, 0xf4), true),
             Self::WarmCharcoal => ((0x17, 0x15, 0x14), (0xf0, 0xea, 0xe2), true),
+            Self::GruvboxDark => ((0x1d, 0x20, 0x21), (0xeb, 0xdb, 0xb2), true),
+            Self::EverforestDark => ((0x23, 0x2a, 0x2e), (0xd3, 0xc6, 0xaa), true),
+            Self::Dracula => ((0x21, 0x22, 0x2c), (0xf8, 0xf8, 0xf2), true),
+            Self::HighContrastDark => ((0x00, 0x00, 0x00), (0xff, 0xff, 0xff), true),
+            Self::CatppuccinLatte => ((0xe6, 0xe9, 0xef), (0x4c, 0x4f, 0x69), false),
+            Self::RosePineDawn => ((0xf2, 0xe9, 0xe1), (0x57, 0x52, 0x79), false),
+            Self::SolarizedLight => ((0xee, 0xe8, 0xd5), (0x07, 0x36, 0x42), false),
+            Self::HighContrastLight => ((0xff, 0xff, 0xff), (0x00, 0x00, 0x00), false),
             Self::Custom => {
                 let bg = parse_hex_rgb(&custom.base_color).unwrap_or((0x0f, 0x11, 0x17));
                 let dark = is_rgb_dark(bg);
@@ -339,7 +490,9 @@ pub enum MotionLevel {
     #[default]
     Smooth,
     Snappy,
+    /// Colours still fade, nothing moves.
     Reduced,
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +509,13 @@ pub struct ToolbarButtons {
     pub sleep_indicator: bool,
     pub energy_indicator: bool,
     pub stats: bool,
+    pub bookmarks: bool,
+    pub split_view: bool,
+    pub sidebar: bool,
+    pub capture: bool,
+    pub tab_count: bool,
+    /// The zoom level in the address bar, while it isn't the usual one.
+    pub zoom: bool,
     pub order: Vec<String>,
 }
 
@@ -373,6 +533,12 @@ impl Default for ToolbarButtons {
             sleep_indicator: true,
             energy_indicator: true,
             stats: true,
+            bookmarks: false,
+            split_view: false,
+            sidebar: false,
+            capture: false,
+            tab_count: false,
+            zoom: true,
             order: default_toolbar_order(),
         }
     }
@@ -383,7 +549,12 @@ pub fn default_toolbar_order() -> Vec<String> {
         "backForward",
         "reload",
         "home",
+        "sidebar",
+        "tabCount",
         "tabSearch",
+        "bookmarks",
+        "splitView",
+        "capture",
         "downloads",
         "privateWindow",
         "stats",
@@ -396,10 +567,18 @@ pub fn default_toolbar_order() -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Appearance {
+    /// The dark one, or a theme of one's own.
     pub theme: Theme,
+    /// The one for light mode, and for the day when the system decides.
+    pub light_theme: Theme,
     pub color_mode: ColorMode,
     pub custom_theme: CustomTheme,
+    /// Themes of one's own, each under its name.
+    pub saved_themes: Vec<CustomTheme>,
     pub accent_color: String,
+    /// Each theme brings its own accent; `accent_color` waits for its turn.
+    pub accent_from_theme: bool,
+    pub private_tint: PrivateTint,
     pub corner_style: CornerStyle,
     pub border_intensity: BorderIntensity,
     pub layout: LayoutMode,
@@ -414,6 +593,7 @@ pub struct Appearance {
     pub tab_width: TabWidth,
     pub tab_overflow: TabOverflow,
     pub close_button_mode: CloseButtonMode,
+    pub sleeping_tabs: SleepingTabStyle,
     pub show_tab_groups_in_bookmarks: bool,
     pub auto_pin_tab_groups: bool,
     pub hover_card: HoverCardPrefs,
@@ -421,14 +601,19 @@ pub struct Appearance {
     pub omnibox_style: OmniboxStyle,
     pub omnibox_align: OmniboxAlign,
     pub show_full_url: bool,
+    /// The sign of the search engine in the address bar while a search is typed.
+    pub show_engine_icon: bool,
+    /// Complete a known address in the bar while it is typed.
+    pub inline_completion: bool,
     pub toolbar_buttons: ToolbarButtons,
     pub bookmarks_bar_mode: BookmarksBarMode,
     pub ui_font: UiFont,
-    /// Percentage: 90, 95, 100, 105, 110.
+    /// Percentage: 90, 95, 100, 105, 110, 120.
     pub ui_scale: u32,
     pub motion: MotionLevel,
     pub web_font_size: WebFontSize,
     pub web_fonts: WebFonts,
+    pub site_colors: SiteColors,
     /// Legacy fields kept in sync with `toolbar_buttons` & `bookmarks_bar_mode`.
     pub show_home_button: bool,
     pub show_memory_indicator: bool,
@@ -439,9 +624,13 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            light_theme: Theme::CleanLight,
             color_mode: ColorMode::default(),
             custom_theme: CustomTheme::default(),
+            saved_themes: Vec::new(),
             accent_color: DEFAULT_ACCENT.to_string(),
+            accent_from_theme: true,
+            private_tint: PrivateTint::default(),
             corner_style: CornerStyle::default(),
             border_intensity: BorderIntensity::default(),
             layout: LayoutMode::default(),
@@ -454,6 +643,7 @@ impl Default for Appearance {
             tab_width: TabWidth::default(),
             tab_overflow: TabOverflow::default(),
             close_button_mode: CloseButtonMode::default(),
+            sleeping_tabs: SleepingTabStyle::default(),
             show_tab_groups_in_bookmarks: true,
             auto_pin_tab_groups: false,
             hover_card: HoverCardPrefs::default(),
@@ -461,6 +651,8 @@ impl Default for Appearance {
             omnibox_style: OmniboxStyle::default(),
             omnibox_align: OmniboxAlign::default(),
             show_full_url: false,
+            show_engine_icon: true,
+            inline_completion: true,
             toolbar_buttons: ToolbarButtons::default(),
             bookmarks_bar_mode: BookmarksBarMode::NewTab,
             ui_font: UiFont::default(),
@@ -468,6 +660,7 @@ impl Default for Appearance {
             motion: MotionLevel::default(),
             web_font_size: WebFontSize::default(),
             web_fonts: WebFonts::default(),
+            site_colors: SiteColors::default(),
             show_home_button: false,
             show_memory_indicator: true,
             show_bookmarks_bar: false,
@@ -476,17 +669,66 @@ impl Default for Appearance {
 }
 
 impl Appearance {
-    /// Resolve the active theme taking `color_mode` (`Dark` / `Light` / `System`)
-    /// into account without overwriting the user's chosen dark preset.
+    /// The theme in use. A light and a dark one are chosen apart, so that the mode can change
+    /// without either being lost.
     pub fn resolved_theme(&self, system_dark: bool) -> Theme {
         match self.color_mode {
-            ColorMode::Light => Theme::CleanLight,
-            ColorMode::System if !system_dark => Theme::CleanLight,
-            ColorMode::System if self.theme == Theme::CleanLight => Theme::DefaultDark,
-            ColorMode::Dark if self.theme == Theme::CleanLight => Theme::DefaultDark,
+            ColorMode::Light => self.light_theme,
+            ColorMode::System if !system_dark => self.light_theme,
             _ => self.theme,
         }
     }
+
+    /// Whether something here depends on the light or dark mode of the system.
+    pub fn follows_system(&self) -> bool {
+        self.color_mode == ColorMode::System || self.site_colors == SiteColors::System
+    }
+
+    fn sanitize(&mut self) {
+        if !is_hex_color(&self.accent_color) {
+            self.accent_color = DEFAULT_ACCENT.to_string();
+        }
+        self.accent_color.make_ascii_lowercase();
+        // Each place takes a theme of its kind, or one of the person's own.
+        if self.theme != Theme::Custom && !self.theme.is_dark() {
+            self.theme = Theme::default();
+        }
+        if self.light_theme != Theme::Custom && self.light_theme.is_dark() {
+            self.light_theme = Theme::CleanLight;
+        }
+        self.custom_theme.sanitize();
+        self.saved_themes.iter_mut().for_each(CustomTheme::sanitize);
+        let mut names = std::collections::HashSet::new();
+        self.saved_themes.retain(|t| !t.name.is_empty() && names.insert(t.name.to_lowercase()));
+        self.saved_themes.truncate(MAX_SAVED_THEMES);
+        self.sidebar_width = self.sidebar_width.clamp(160, 360);
+        if !self.layout.is_sidebar() {
+            self.layout_before_sidebar = None;
+        }
+        self.ui_scale = match self.ui_scale {
+            0..=92 => 90,
+            93..=97 => 95,
+            98..=102 => 100,
+            103..=107 => 105,
+            108..=114 => 110,
+            _ => 120,
+        };
+        self.web_fonts.min_size = self.web_fonts.min_size.min(24);
+        // Its button never opened anything, and is gone since 1.0.0-beta.4.
+        self.toolbar_buttons.order.retain(|name| name != "sidePanel");
+        // Buttons that came later take their usual place, after the one before them.
+        for (i, name) in default_toolbar_order().into_iter().enumerate() {
+            let order = &mut self.toolbar_buttons.order;
+            if !order.contains(&name) {
+                order.insert(i.min(order.len()), name);
+            }
+        }
+        // Keep legacy booleans & new modular fields aligned.
+        self.show_home_button = self.toolbar_buttons.home;
+        self.show_memory_indicator = self.toolbar_buttons.sleep_indicator;
+        self.show_bookmarks_bar = self.bookmarks_bar_mode == BookmarksBarMode::Always;
+    }
+
     pub fn bookmarks_bar_visible(&self, on_new_tab: bool) -> bool {
         match self.bookmarks_bar_mode {
             BookmarksBarMode::Always => true,
@@ -506,10 +748,24 @@ impl Appearance {
         let bar = match (self.layout, self.density) {
             (LayoutMode::Standard, Density::Comfortable) => 82,
             (LayoutMode::Standard, Density::Compact) => 70,
-            (LayoutMode::Compact | LayoutMode::SidebarLeft | LayoutMode::SidebarRight, Density::Comfortable) => 44,
-            (LayoutMode::Compact | LayoutMode::SidebarLeft | LayoutMode::SidebarRight, Density::Compact) => 38,
+            (LayoutMode::Standard, Density::Spacious) => 94,
+            (_, Density::Comfortable) => 44,
+            (_, Density::Compact) => 38,
+            (_, Density::Spacious) => 50,
         };
         bar + if self.bookmarks_bar_visible(on_new_tab) { self.bookmarks_bar_height() } else { 0 }
+    }
+
+    /// Height of the strip that moves the window: the tabs, or the only row.
+    pub fn drag_height(&self) -> u32 {
+        match (self.layout, self.density) {
+            (LayoutMode::Standard, Density::Comfortable) => 40,
+            (LayoutMode::Standard, Density::Compact) => 34,
+            (LayoutMode::Standard, Density::Spacious) => 46,
+            (_, Density::Comfortable) => 44,
+            (_, Density::Compact) => 38,
+            (_, Density::Spacious) => 50,
+        }
     }
 
     /// What `Ctrl+B` does: show the tabs in a sidebar and go back to the layout
@@ -541,11 +797,8 @@ impl Appearance {
         match self.density {
             Density::Comfortable => 30,
             Density::Compact => 26,
+            Density::Spacious => 34,
         }
-    }
-
-    pub fn dark_theme(&self) -> bool {
-        self.theme.is_dark_with_custom(&self.custom_theme)
     }
 }
 
@@ -555,7 +808,49 @@ pub enum NtpBackgroundMode {
     #[default]
     Solid,
     Gradient,
+    Pattern,
     Image,
+}
+
+/// Lines and dots that the page draws itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NtpPattern {
+    #[default]
+    Dots,
+    Grid,
+    Contours,
+    Waves,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NtpImageFit {
+    #[default]
+    Cover,
+    Contain,
+    Tile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NtpLinkSize {
+    Compact,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// What a new tab opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum NewTabPage {
+    /// The page that these settings are about.
+    #[default]
+    Own,
+    Blank,
+    /// `custom_url`.
+    Address,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -570,22 +865,37 @@ pub enum NtpLinkShape {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NewTabPrefs {
+    pub page: NewTabPage,
+    pub custom_url: String,
     pub background_mode: NtpBackgroundMode,
     /// Ambient gradient preset index (0..=3).
     pub gradient_preset: u8,
+    pub pattern: NtpPattern,
     /// True when a custom wallpaper image file exists in `data_dir`.
     pub has_wallpaper: bool,
     /// Wallpaper dim overlay percentage (0..=85).
     pub image_dim: u8,
+    /// Wallpaper blur in pixels (0..=40).
+    pub image_blur: u8,
+    pub image_fit: NtpImageFit,
+    /// The part of a taller or wider picture that shows, from one end to the other (0..=100).
+    pub image_position: u8,
     pub show_clock: bool,
     pub clock_24h: bool,
+    pub clock_seconds: bool,
+    pub show_date: bool,
     pub show_greeting: bool,
     pub greeting_text: String,
     pub show_search: bool,
-    /// 4, 6 or 8 columns.
+    pub show_links: bool,
+    /// 4, 5, 6 or 8 columns.
     pub links_columns: u8,
     pub links_shape: NtpLinkShape,
+    pub links_size: NtpLinkSize,
+    /// What the blocker stopped and what sleeping tabs gave back.
+    pub show_summary: bool,
     pub show_notes: bool,
+    pub notes_collapsed: bool,
     /// Hide the hover-reveal customize button in the bottom-right corner of New Tab.
     pub hide_customize_trigger: bool,
 }
@@ -593,19 +903,62 @@ pub struct NewTabPrefs {
 impl Default for NewTabPrefs {
     fn default() -> Self {
         Self {
+            page: NewTabPage::Own,
+            custom_url: String::new(),
             background_mode: NtpBackgroundMode::Solid,
             gradient_preset: 0,
+            pattern: NtpPattern::Dots,
             has_wallpaper: false,
             image_dim: 45,
+            image_blur: 0,
+            image_fit: NtpImageFit::Cover,
+            image_position: 50,
             show_clock: false,
             clock_24h: true,
+            clock_seconds: false,
+            show_date: false,
             show_greeting: false,
             greeting_text: String::new(),
             show_search: true,
+            show_links: true,
             links_columns: 4,
             links_shape: NtpLinkShape::Rounded,
+            links_size: NtpLinkSize::Medium,
+            show_summary: false,
             show_notes: false,
+            notes_collapsed: false,
             hide_customize_trigger: true,
+        }
+    }
+}
+
+impl NewTabPrefs {
+    /// The address that a new tab opens, when it isn't our own page.
+    pub fn address(&self) -> Option<&str> {
+        match self.page {
+            NewTabPage::Own => None,
+            NewTabPage::Blank => Some("about:blank"),
+            NewTabPage::Address => Some(&self.custom_url),
+        }
+    }
+
+    fn sanitize(&mut self) {
+        self.gradient_preset = self.gradient_preset.min(3);
+        self.image_dim = self.image_dim.min(85);
+        self.image_blur = self.image_blur.min(40);
+        self.image_position = self.image_position.min(100);
+        self.greeting_text = short_text(&self.greeting_text, 60);
+        self.links_columns = match self.links_columns {
+            0..=4 => 4,
+            5 => 5,
+            6..=7 => 6,
+            _ => 8,
+        };
+        self.custom_url = navigation::normalize_url(&self.custom_url)
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+            .unwrap_or_default();
+        if self.page == NewTabPage::Address && self.custom_url.is_empty() {
+            self.page = NewTabPage::Own;
         }
     }
 }
@@ -682,6 +1035,42 @@ pub struct Search {
     pub engine: SearchEngine,
     /// Template for `SearchEngine::Custom`, e.g. `https://example.com/?q=%s`.
     pub custom_url: String,
+    /// Other places to search: the keyword and a space come before the words.
+    pub engines: Vec<KeywordEngine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KeywordEngine {
+    pub name: String,
+    pub keyword: String,
+    /// `%s` stands for the words.
+    pub url: String,
+}
+
+impl Search {
+    fn sanitize(&mut self) {
+        self.custom_url = self.custom_url.trim().to_string();
+        if self.engine == SearchEngine::Custom && !navigation::is_valid_custom_template(&self.custom_url) {
+            self.engine = SearchEngine::default();
+        }
+        for engine in &mut self.engines {
+            engine.url = engine.url.trim().to_string();
+            engine.keyword = short_text(&engine.keyword, 24).to_lowercase();
+            engine.name = short_text(&engine.name, 40);
+            if engine.name.is_empty() {
+                engine.name = navigation::host_of(&engine.url).unwrap_or_default();
+            }
+        }
+        let mut keywords = std::collections::HashSet::new();
+        self.engines.retain(|e| {
+            navigation::is_valid_custom_template(&e.url)
+                && !e.keyword.is_empty()
+                && !e.keyword.contains(char::is_whitespace)
+                && keywords.insert(e.keyword.clone())
+        });
+        self.engines.truncate(MAX_KEYWORD_ENGINES);
+    }
 }
 
 /// Privacy preferences (expanded in Phase 3, fully backward-compatible with Phase 2 JSON).
@@ -758,6 +1147,8 @@ pub struct TabsPrefs {
     pub double_click: TabDoubleClick,
     /// Switch between the two most recently used tabs with Ctrl+Tab.
     pub mru_ctrl_tab: bool,
+    /// The wheel over the tabs changes tabs, instead of scrolling them.
+    pub wheel_switches: bool,
 }
 
 impl Default for TabsPrefs {
@@ -771,6 +1162,7 @@ impl Default for TabsPrefs {
             confirm_close_multiple: false,
             double_click: TabDoubleClick::None,
             mru_ctrl_tab: false,
+            wheel_switches: false,
         }
     }
 }
@@ -790,6 +1182,9 @@ impl TabsPrefs {
 pub struct QuickLink {
     pub title: String,
     pub url: String,
+    /// The colour of its letter, instead of the site's icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -852,7 +1247,7 @@ fn default_quick_links() -> Vec<QuickLink> {
         ("Hacker News", "https://news.ycombinator.com/"),
     ]
     .into_iter()
-    .map(|(t, u)| QuickLink { title: t.to_string(), url: u.to_string() })
+    .map(|(t, u)| QuickLink { title: t.to_string(), url: u.to_string(), color: None })
     .collect()
 }
 
@@ -879,55 +1274,12 @@ impl Config {
         self.version = CONFIG_VERSION;
         self.updates.sanitize(branding::APP_VERSION);
         self.performance.awake_limit = self.performance.awake_limit.min(MAX_AWAKE_LIMIT);
-        if !is_hex_color(&self.appearance.accent_color) {
-            self.appearance.accent_color = DEFAULT_ACCENT.to_string();
-        }
-        self.appearance.accent_color.make_ascii_lowercase();
-        if !is_hex_color(&self.appearance.custom_theme.base_color) {
-            self.appearance.custom_theme.base_color = CustomTheme::default().base_color;
-        }
-        if !is_hex_color(&self.appearance.custom_theme.surface_color) {
-            self.appearance.custom_theme.surface_color = CustomTheme::default().surface_color;
-        }
-        if !is_hex_color(&self.appearance.custom_theme.accent_color) {
-            self.appearance.custom_theme.accent_color = DEFAULT_ACCENT.to_string();
-        }
-        self.appearance.custom_theme.base_color.make_ascii_lowercase();
-        self.appearance.custom_theme.surface_color.make_ascii_lowercase();
-        self.appearance.custom_theme.accent_color.make_ascii_lowercase();
-        self.appearance.sidebar_width = self.appearance.sidebar_width.clamp(160, 360);
-        if !self.appearance.layout.is_sidebar() {
-            self.appearance.layout_before_sidebar = None;
-        }
-        self.appearance.ui_scale = match self.appearance.ui_scale {
-            0..=92 => 90,
-            93..=97 => 95,
-            98..=102 => 100,
-            103..=107 => 105,
-            _ => 110,
-        };
-        // Keep legacy booleans & new modular fields aligned.
-        self.appearance.show_home_button = self.appearance.toolbar_buttons.home;
-        self.appearance.show_memory_indicator = self.appearance.toolbar_buttons.sleep_indicator;
-        self.appearance.show_bookmarks_bar = self.appearance.bookmarks_bar_mode == BookmarksBarMode::Always;
+        self.appearance.sanitize();
+        self.new_tab.sanitize();
+        self.search.sanitize();
         // Keep legacy privacy.ad_blocker and adblock.enabled synchronized.
         self.privacy.ad_blocker = self.adblock.enabled;
-        // New Tab prefs bounds.
-        self.new_tab.gradient_preset = self.new_tab.gradient_preset.min(3);
-        self.new_tab.image_dim = self.new_tab.image_dim.min(85);
-        self.new_tab.greeting_text = self.new_tab.greeting_text.trim().chars().take(60).collect();
-        self.new_tab.links_columns = match self.new_tab.links_columns {
-            0..=5 => 4,
-            6..=7 => 6,
-            _ => 8,
-        };
         self.default_zoom = self.default_zoom.clamp(50, 200);
-        self.appearance.web_fonts.min_size = self.appearance.web_fonts.min_size.min(24);
-        if self.appearance.toolbar_buttons.order.is_empty() {
-            self.appearance.toolbar_buttons.order = default_toolbar_order();
-        }
-        // Its button never opened anything, and is gone since 1.0.0-beta.4.
-        self.appearance.toolbar_buttons.order.retain(|name| name != "sidePanel");
         self.autofill.sanitize();
         self.startup_pages = crate::startup::sanitize_startup_pages(&self.startup_pages);
         if self.startup_behavior == StartupBehavior::Pages && self.startup_pages.is_empty() {
@@ -943,11 +1295,6 @@ impl Config {
         self.language = crate::i18n::normalize_language(&self.language).to_string();
         if navigation::normalize_url(&self.home_page).is_none() {
             self.home_page = branding::internal_url("newtab");
-        }
-        self.search.custom_url = self.search.custom_url.trim().to_string();
-        if self.search.engine == SearchEngine::Custom && !navigation::is_valid_custom_template(&self.search.custom_url)
-        {
-            self.search.engine = SearchEngine::default();
         }
         self.quick_links = sanitize_quick_links(std::mem::take(&mut self.quick_links));
         self.privacy.sanitize();
@@ -987,7 +1334,8 @@ pub fn sanitize_quick_links(links: Vec<QuickLink>) -> Vec<QuickLink> {
             }
             let title: String = l.title.trim().chars().take(40).collect();
             let title = if title.is_empty() { navigation::host_of(&url).unwrap_or_else(|| url.clone()) } else { title };
-            Some(QuickLink { title, url })
+            let color = l.color.filter(|c| is_hex_color(c)).map(|c| c.to_ascii_lowercase());
+            Some(QuickLink { title, url, color })
         })
         .take(MAX_QUICK_LINKS)
         .collect()
@@ -1178,6 +1526,28 @@ fn maybe_migrate_legacy_dir(new_dir: &Path, old_dir: &Path) {
     }
 }
 
+/// Another program can have a file open for a moment, such as a virus scanner or a backup. Windows
+/// lets nobody replace it meanwhile, or read it at all: try again for about a second.
+pub fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    let mut wait = 5;
+    loop {
+        match action() {
+            Err(e)
+                if cfg!(windows)
+                    && wait < 700
+                    && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait *= 2;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Write `bytes` to a file of the profile atomically. Only the owner may read it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
@@ -1245,16 +1615,26 @@ pub fn read_config(mut json: Value) -> Config {
     config
 }
 
-/// Bring settings of an older version to the form of this one.
+/// Bring settings of an older version to the form of this one: nothing that a person chose may look
+/// or work in another way after an update.
 fn migrate(json: &mut Value) {
     let version = json.get("version").and_then(Value::as_u64).unwrap_or(1);
-    let Some(tabs) = json.get_mut("tabs").and_then(Value::as_object_mut) else { return };
+    if version >= 2 {
+        return;
+    }
     // One switch was for every new tab until 1.0-b7.1. Now it is for the links that a person opens in
     // a tab, off for everyone at first, and the tabs that sites open have their own.
-    if version < 2
+    if let Some(tabs) = json.get_mut("tabs").and_then(Value::as_object_mut)
         && let Some(focus) = tabs.remove("focusNewTab").and_then(|v| v.as_bool())
     {
         tabs.insert("siteTabsBehind".into(), Value::Bool(!focus));
+    }
+    // Themes bring their own accent now. Where that would change what the person sees, it stays off.
+    if let Some(look) = json.get_mut("appearance").and_then(Value::as_object_mut) {
+        let theme = look.get("theme").and_then(|t| Theme::deserialize(t).ok()).unwrap_or_default();
+        let accent = look.get("accentColor").and_then(Value::as_str).unwrap_or(DEFAULT_ACCENT);
+        let same = accent.eq_ignore_ascii_case(theme.accent());
+        look.entry("accentFromTheme").or_insert(Value::Bool(same));
     }
 }
 
@@ -1391,6 +1771,132 @@ mod tests {
         assert!(again.tabs.focus_new_tab && again.tabs.site_tabs_behind && again == now);
     }
 
+    /// Themes bring their own accent now. What people saw before stays as it was.
+    #[test]
+    fn an_update_changes_nobodys_colours() {
+        let look = |theme: &str, mode: &str, accent: &str| {
+            let old = serde_json::json!({
+                "version": 1,
+                "appearance": { "theme": theme, "colorMode": mode, "accentColor": accent, "uiScale": 110 },
+            });
+            let a = read_config(old).appearance;
+            let accent = |dark| {
+                let theme = a.resolved_theme(dark);
+                (theme, if a.accent_from_theme { theme.accent().to_string() } else { a.accent_color.clone() })
+            };
+            (accent(true), accent(false))
+        };
+        let blue = || DEFAULT_ACCENT.to_string();
+        for (theme, mode, accent, dark, light) in [
+            ("default-dark", "dark", DEFAULT_ACCENT, Theme::DefaultDark, Theme::DefaultDark),
+            ("nord-dark", "dark", DEFAULT_ACCENT, Theme::NordDark, Theme::NordDark),
+            ("nord-dark", "system", "#4CC38A", Theme::NordDark, Theme::CleanLight),
+            ("nord-dark", "light", DEFAULT_ACCENT, Theme::CleanLight, Theme::CleanLight),
+            // The light theme sat in the only place for a theme, and the mode decided.
+            ("clean-light", "dark", DEFAULT_ACCENT, Theme::DefaultDark, Theme::DefaultDark),
+            ("clean-light", "system", DEFAULT_ACCENT, Theme::DefaultDark, Theme::CleanLight),
+        ] {
+            let accent = accent.to_ascii_lowercase();
+            assert_eq!(look(theme, mode, &accent), ((dark, accent.clone()), (light, accent.clone())), "{theme} {mode}");
+        }
+        assert_eq!(look("default-dark", "dark", DEFAULT_ACCENT).0.1, blue());
+        // A new profile takes the accent of each theme.
+        assert!(Config::default().appearance.accent_from_theme);
+    }
+
+    #[test]
+    fn themes_stay_in_their_place_and_saved_ones_have_a_name_each() {
+        let mut a = Appearance { theme: Theme::SolarizedLight, light_theme: Theme::Dracula, ..Default::default() };
+        let mine = |name: &str, base: &str| CustomTheme { name: name.into(), base_color: base.into(), ..Default::default() };
+        a.saved_themes = vec![mine(" Harbour\n", "#ABCDEF"), mine("harbour", "#111111"), mine("  ", "#222222"), mine("Sea", "blue")];
+        a.sanitize();
+        assert_eq!((a.theme, a.light_theme), (Theme::DefaultDark, Theme::CleanLight));
+        let kept: Vec<_> = a.saved_themes.iter().map(|t| (&*t.name, &*t.base_color)).collect();
+        assert_eq!(kept, [("Harbour", "#abcdef"), ("Sea", &*CustomTheme::default().base_color)]);
+        // One of one's own fits both places.
+        (a.theme, a.light_theme) = (Theme::Custom, Theme::Custom);
+        a.sanitize();
+        assert_eq!((a.theme, a.light_theme), (Theme::Custom, Theme::Custom));
+        a.saved_themes = (0..90).map(|i| mine(&i.to_string(), "#000000")).collect();
+        a.sanitize();
+        assert_eq!(a.saved_themes.len(), MAX_SAVED_THEMES);
+        assert_eq!(serde_json::from_str::<Appearance>(&serde_json::to_string(&a).unwrap()).unwrap(), a);
+    }
+
+    #[test]
+    fn sites_can_have_other_colours_than_the_browser() {
+        for (choice, answers) in [
+            (SiteColors::Theme, [true, true, false, false]),
+            (SiteColors::System, [true, false, true, false]),
+            (SiteColors::Dark, [true; 4]),
+            (SiteColors::Light, [false; 4]),
+        ] {
+            let told = [(true, true), (true, false), (false, true), (false, false)].map(|(t, s)| choice.dark(t, s));
+            assert_eq!(told, answers, "{choice:?}");
+        }
+        let mut a = Appearance::default();
+        assert!(!a.follows_system());
+        a.site_colors = SiteColors::System;
+        assert!(a.follows_system());
+    }
+
+    /// Buttons that are newer than the settings file.
+    #[test]
+    fn new_buttons_take_their_usual_place_among_the_old_ones() {
+        let old = ["home", "backForward", "reload", "tabSearch", "sidePanel", "downloads", "privateWindow", "stats"];
+        let mut a = Appearance::default();
+        a.toolbar_buttons.order = old.map(String::from).to_vec();
+        a.sanitize();
+        let order = &a.toolbar_buttons.order;
+        let place = |name: &str| order.iter().position(|n| n == name).unwrap();
+        assert!(order.len() == default_toolbar_order().len() && !order.contains(&"sidePanel".to_string()));
+        assert!(place("home") < place("backForward") && place("backForward") < place("reload"), "{order:?}");
+        assert!(place("reload") < place("capture") && place("capture") < place("stats"), "{order:?}");
+        let before = a.clone();
+        a.sanitize();
+        assert_eq!(a, before);
+    }
+
+    #[test]
+    fn the_new_tab_page_can_be_another_one() {
+        let mut nt = NewTabPrefs { page: NewTabPage::Address, custom_url: "example.com/start".into(), ..Default::default() };
+        nt.sanitize();
+        assert_eq!(nt.address(), Some("https://example.com/start"));
+        for bad in ["", "javascript:alert(1)", "file:///c:/x.html", "not a page"] {
+            let mut nt = NewTabPrefs { page: NewTabPage::Address, custom_url: bad.into(), ..Default::default() };
+            nt.sanitize();
+            assert_eq!((nt.page, nt.address()), (NewTabPage::Own, None), "{bad}");
+        }
+        assert_eq!(NewTabPrefs { page: NewTabPage::Blank, ..Default::default() }.address(), Some("about:blank"));
+        let mut nt = NewTabPrefs { links_columns: 7, image_blur: 99, image_position: 200, image_dim: 99, ..Default::default() };
+        nt.sanitize();
+        assert_eq!((nt.links_columns, nt.image_blur, nt.image_position, nt.image_dim), (6, 40, 100, 85));
+    }
+
+    #[test]
+    fn search_engines_have_one_keyword_each() {
+        let engine = |name: &str, keyword: &str, url: &str| KeywordEngine {
+            name: name.into(),
+            keyword: keyword.into(),
+            url: url.into(),
+        };
+        let mut search = Search {
+            engines: vec![
+                engine("YouTube", " YT ", " https://www.youtube.com/results?search_query=%s "),
+                engine("", "gh", "https://github.com/search?q=%s"),
+                engine("Twice", "yt", "https://example.com/?q=%s"),
+                engine("Two words", "a b", "https://example.com/?q=%s"),
+                engine("Words at the end", "end", "https://example.com/?q="),
+                engine("Script", "js", "javascript:alert(%s)"),
+                engine("No keyword", "", "https://example.com/?q=%s"),
+            ],
+            ..Default::default()
+        };
+        search.sanitize();
+        let kept: Vec<_> = search.engines.iter().map(|e| (&*e.name, &*e.keyword)).collect();
+        assert_eq!(kept, [("YouTube", "yt"), ("github.com", "gh"), ("Words at the end", "end")]);
+    }
+
     /// Going back to an older version, or a file changed by hand.
     #[test]
     fn one_unknown_value_does_not_cost_the_other_settings() {
@@ -1419,20 +1925,20 @@ mod tests {
         c.search.custom_url = "javascript:alert(1)".into();
         c.home_page = "   ".into();
         c.quick_links = vec![
-            QuickLink { title: " ".into(), url: "example.com".into() },
-            QuickLink { title: "Bad".into(), url: "not a url".into() },
-            QuickLink { title: "Internal".into(), url: branding::internal_url("settings") },
+            QuickLink { title: " ".into(), url: "example.com".into(), color: None },
+            QuickLink { title: "Bad".into(), url: "not a url".into(), color: None },
+            QuickLink { title: "Internal".into(), url: branding::internal_url("settings"), color: None },
         ];
         c.sanitize();
         assert_eq!(c.appearance.accent_color, DEFAULT_ACCENT);
         assert_eq!(c.search.engine, SearchEngine::DuckDuckGo);
         assert_eq!(c.home_page, branding::internal_url("newtab"));
-        assert_eq!(c.quick_links, vec![QuickLink { title: "example.com".into(), url: "https://example.com/".into() }]);
+        assert_eq!(c.quick_links, vec![QuickLink { title: "example.com".into(), url: "https://example.com/".into(), color: None }]);
     }
 
     #[test]
     fn quick_links_are_capped() {
-        let links = (0..30).map(|i| QuickLink { title: format!("{i}"), url: format!("site{i}.com") }).collect();
+        let links = (0..30).map(|i| QuickLink { title: format!("{i}"), url: format!("site{i}.com"), color: None }).collect();
         assert_eq!(sanitize_quick_links(links).len(), MAX_QUICK_LINKS);
     }
 
@@ -1465,6 +1971,15 @@ mod tests {
     }
 
     #[test]
+    fn the_scale_of_the_interface_keeps_what_was_chosen() {
+        for (saved, now) in [(90, 90), (95, 95), (100, 100), (105, 105), (110, 110), (112, 110), (120, 120), (300, 120), (0, 90)] {
+            let mut a = Appearance { ui_scale: saved, ..Default::default() };
+            a.sanitize();
+            assert_eq!(a.ui_scale, now, "{saved}");
+        }
+    }
+
+    #[test]
     fn chrome_heights_are_ordered() {
         let mut a = Appearance::default();
         let standard = a.chrome_height();
@@ -1472,6 +1987,39 @@ mod tests {
         let compact = a.chrome_height();
         a.density = Density::Compact;
         assert!(standard > compact && compact > a.chrome_height());
+        for layout in [LayoutMode::Standard, LayoutMode::Compact, LayoutMode::SidebarLeft, LayoutMode::SidebarRight] {
+            let height = |density| Appearance { layout, density, ..Default::default() }.chrome_height();
+            assert!(height(Density::Compact) < height(Density::Comfortable));
+            assert!(height(Density::Comfortable) < height(Density::Spacious), "{layout:?}");
+        }
+    }
+
+    /// A virus scanner or a backup reads the file just when a setting is saved.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        save_json(&path, &Config::default()).unwrap();
+        let in_use = |share: u32| {
+            let file = fs::OpenOptions::new().read(true).share_mode(share).open(&path).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                drop(file);
+            })
+        };
+        let mut config = Config::default();
+        config.appearance.density = Density::Compact;
+        const FILE_SHARE_READ: u32 = 1;
+        let reader = in_use(FILE_SHARE_READ);
+        save_json(&path, &config).unwrap();
+        reader.join().unwrap();
+        // Nobody else may even read it: these settings would be taken for lost and written over.
+        let reader = in_use(0);
+        assert_eq!(load_config(&path).appearance.density, Density::Compact);
+        reader.join().unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no copy stays behind");
     }
 
     #[test]
@@ -1526,28 +2074,6 @@ mod tests {
     #[test]
     fn session_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-/// Another program can have a file open for a moment, such as a virus scanner or a backup. Windows
-/// lets nobody replace it meanwhile, or read it at all: try again for about a second.
-pub fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    const ACCESS_DENIED: i32 = 5;
-    const SHARING_VIOLATION: i32 = 32;
-    const LOCK_VIOLATION: i32 = 33;
-    let mut wait = 5;
-    loop {
-        match action() {
-            Err(e)
-                if cfg!(windows)
-                    && wait < 700
-                    && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)) =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(wait));
-                wait *= 2;
-            }
-            result => return result,
-        }
-    }
-}
-
         let path = dir.path().join(SESSION_FILE);
         let s = Session {
             tabs: vec![
@@ -1605,31 +2131,3 @@ pub fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> 
         assert!(!parsed.private_window);
     }
 }
-    }
-
-    /// A virus scanner or a backup reads the file just when a setting is saved.
-    #[cfg(windows)]
-    #[test]
-    fn a_file_in_use_is_waited_for() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.json");
-        save_json(&path, &Config::default()).unwrap();
-        let in_use = |share: u32| {
-            let file = fs::OpenOptions::new().read(true).share_mode(share).open(&path).unwrap();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(120));
-                drop(file);
-            })
-        };
-        let mut config = Config::default();
-        config.appearance.density = Density::Compact;
-        const FILE_SHARE_READ: u32 = 1;
-        let reader = in_use(FILE_SHARE_READ);
-        save_json(&path, &config).unwrap();
-        reader.join().unwrap();
-        // Nobody else may even read it: these settings would be taken for lost and written over.
-        let reader = in_use(0);
-        assert_eq!(load_config(&path).appearance.density, Density::Compact);
-        reader.join().unwrap();
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no copy stays behind");

@@ -526,7 +526,7 @@ a.kv {
   cursor: pointer;
 }
 
-.color-input input {
+.color-input input[type="color"] {
   width: 44px;
   height: 28px;
   padding: 0;
@@ -536,16 +536,18 @@ a.kv {
   cursor: pointer;
 }
 
-.color-input input::-webkit-color-swatch-wrapper {
+.color-input input[type="color"]::-webkit-color-swatch-wrapper {
   padding: 2px;
 }
 
-.color-input input::-webkit-color-swatch {
+.color-input input[type="color"]::-webkit-color-swatch {
   border: 0;
   border-radius: var(--radius-xs);
 }
 
-.color-hex {
+.field.color-hex {
+  width: 86px;
+  flex: none;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -561,14 +563,13 @@ a.kv {
   color: var(--warning);
 }
 
-/* ---------- Theme cards ----------
-   Eleven cards; Custom takes two cells so every row is full. */
-#theme-grid {
+/* ---------- Theme cards ---------- */
+#appearance .theme-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
-#theme-grid .theme-card {
+#appearance .theme-card {
   gap: 4px;
   padding: 0;
   border: 0;
@@ -576,44 +577,216 @@ a.kv {
   background: none;
 }
 
-#theme-grid .theme-card:last-child {
-  grid-column: span 2;
-}
-
-#theme-grid .theme-preview {
+#appearance .theme-preview {
   height: 64px;
   border-radius: var(--radius);
 }
 
-#theme-grid .theme-card:hover .theme-preview {
+#appearance .theme-card:hover .theme-preview {
   border-color: var(--text-tertiary);
 }
 
-#theme-grid .theme-card.selected .theme-preview {
+#appearance .theme-card.selected .theme-preview {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-#theme-grid .theme-card:focus-visible {
+#appearance .theme-card:focus-visible {
   box-shadow: none;
 }
 
-#theme-grid .theme-card:focus-visible .theme-preview {
+#appearance .theme-card:focus-visible .theme-preview {
   box-shadow: var(--focus-ring);
 }
 
-#theme-grid .theme-name {
+#appearance .theme-name {
   color: var(--text-secondary);
 }
 
-#theme-grid .theme-card.selected .theme-name {
+#appearance .theme-card.selected .theme-name {
   color: var(--text-primary);
 }
 
 @media (max-width: 900px) {
-  #theme-grid {
+  #appearance .theme-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ---------- The person's own theme: a small window in its colours, and the themes kept ---------- */
+.studio {
+  margin: 16px 16px 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-page);
+}
+
+.studio i,
+.studio b,
+.studio span {
+  display: block;
+}
+
+.studio-tabs,
+.studio-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 0;
+  background: var(--bg-chrome);
+}
+
+.studio-tabs i {
+  width: 120px;
+  height: 22px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+}
+
+.studio-tabs i.on {
+  background: var(--bg-elevated);
+}
+
+.studio-tabs b {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-tertiary);
+}
+
+.studio-tabs .on b {
+  background: var(--text-primary);
+}
+
+.studio-bar {
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.studio-bar i {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-hover);
+}
+
+.studio-bar span {
+  flex: 1;
+  height: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+}
+
+.studio-page {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px;
+}
+
+.studio-text {
+  flex: 1;
+  max-width: 300px;
+}
+
+.studio-text b,
+.studio-text i {
+  height: 5px;
+  margin-bottom: 8px;
+  border-radius: 3px;
+  background: var(--text-secondary);
+}
+
+.studio-text b {
+  width: 46%;
+  height: 8px;
+  margin-bottom: 12px;
+  background: var(--text-primary);
+}
+
+.studio-text i + i {
+  width: 72%;
+}
+
+.studio-button {
+  width: 76px;
+  height: 22px;
+  margin-top: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-fill);
+}
+
+.studio-menu {
+  width: 150px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.studio-menu i {
+  height: 18px;
+  border-radius: var(--radius-sm);
+}
+
+.studio-menu i.on {
+  background: var(--bg-active);
+}
+
+.saved-themes {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.saved-theme {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.saved-theme > .field {
+  flex: 1;
+}
+
+.saved-theme-name {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.saved-theme-name:hover {
+  background: var(--bg-hover);
+}
+
+.saved-theme-name[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+
+.saved-theme-name i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.saved-theme-name span {
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- New Tab page ---------- */
@@ -885,12 +1058,10 @@ a.kv {
   font-weight: 400;
 }
 
-:root[data-theme="clean-light"] .nt-stage:not([data-bg="image"]) .nt-pv-icon,
 :root[data-polarity="light"] .nt-stage:not([data-bg="image"]) .nt-pv-icon {
   color: hsl(var(--hue, 220) 46% 34%);
 }
 
-:root[data-theme="clean-light"] .nt-stage:not([data-bg="image"]) img[src$="github.svg"],
 :root[data-polarity="light"] .nt-stage:not([data-bg="image"]) img[src$="github.svg"] {
   filter: invert(1);
 }

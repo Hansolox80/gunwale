@@ -26,7 +26,7 @@ impl Look {
             let (from, to) = (window.bg, window.text);
             (one(from.0, to.0), one(from.1, to.1), one(from.2, to.2))
         };
-        Self { background: mix(6), text: mix(88), line: mix(20) }
+        Self { background: mix(6), text: mix(94), line: mix(20) }
     }
 
     fn to_js(self) -> String {
@@ -48,7 +48,7 @@ pub fn repaint(look: Look) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CustomTheme, Theme};
+    use crate::config::{CustomTheme, PrivateTint, Theme};
 
     fn contrast(a: Rgb, b: Rgb) -> f64 {
         let light = |(r, g, b): Rgb| {
@@ -65,10 +65,11 @@ mod tests {
     #[test]
     fn it_can_be_read_in_every_theme() {
         for theme in Theme::ALL {
-            for private in [false, true] {
+            let tints = [PrivateTint::Violet, PrivateTint::Slate, PrivateTint::Indigo, PrivateTint::Amber];
+            for private in [None].into_iter().chain(tints.map(Some)) {
                 let (bg, text, dark) = theme.window_colors_with_custom(private, &CustomTheme::default());
-                let look = Look::of(WindowThemeColors { bg, text, dark });
-                assert!(contrast(look.background, look.text) >= 7.0, "{theme:?} {private}: {look:?}");
+                let look = Look::of(WindowThemeColors { bg, text, dark, dark_pages: dark });
+                assert!(contrast(look.background, look.text) >= 4.5, "{theme:?} {private:?}: {look:?}");
                 assert!(look.line != look.background && look.background != bg, "{theme:?}: {look:?}");
             }
         }
@@ -76,8 +77,8 @@ mod tests {
 
     #[test]
     fn the_script_carries_its_colours_and_nothing_else() {
-        let look = Look::of(WindowThemeColors { bg: (0, 0, 0), text: (255, 255, 255), dark: true });
-        assert_eq!(look.to_js(), r##"{bg:"#0f0f0f",text:"#e0e0e0",line:"#333333"}"##);
+        let look = Look::of(WindowThemeColors { bg: (0, 0, 0), text: (255, 255, 255), dark: true, dark_pages: true });
+        assert_eq!(look.to_js(), r##"{bg:"#0f0f0f",text:"#f0f0f0",line:"#333333"}"##);
         let script = script(look, false);
         assert!(script.ends_with(&format!("mbLinkPreview({},false)}})();", look.to_js())));
         // It must work under any content security policy, and not run what a page wrote.

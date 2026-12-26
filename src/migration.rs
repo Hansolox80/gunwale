@@ -1901,7 +1901,7 @@ pub fn extract_top_quick_links(
         if seen_keys.insert(key) {
             let url = format!("{}/", score.origin);
             let title = quick_link_title(&score.title, &score.origin);
-            out.push(QuickLink { title, url });
+            out.push(QuickLink { title, url, color: None });
         }
     }
 
@@ -1916,7 +1916,7 @@ pub fn extract_top_quick_links(
             if seen_keys.insert(key) {
                 let url = format!("{origin}/");
                 let title = quick_link_title(&bm.title, &origin);
-                out.push(QuickLink { title, url });
+                out.push(QuickLink { title, url, color: None });
             }
         }
     }
@@ -3005,7 +3005,7 @@ mod tests {
             has_top_sites: true,
             has_search_engines: false,
         };
-        let existing_ql = vec![QuickLink { title: "GitHub".into(), url: "https://github.com/".into() }];
+        let existing_ql = vec![QuickLink { title: "GitHub".into(), url: "https://github.com/".into(), color: None }];
         let opts = ImportOptions { bookmarks: true, history: true, quick_links: true };
 
         let (res, added_ql) = import_from_profile(&browser, &opts, &store, &existing_ql);

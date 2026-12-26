@@ -79,7 +79,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST,
+    PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
     WINDOWPLACEMENT, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
@@ -656,6 +656,16 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
             }
             call_orig(orig_proc, hwnd, msg, wparam, lparam)
         }
+        WM_SETTINGCHANGE => {
+            // SAFETY: with this message Windows passes null or the name of what changed.
+            let name = (lparam.0 != 0).then(|| unsafe { PCWSTR(lparam.0 as *const u16).to_string() });
+            if matches!(name, Some(Ok(name)) if name == "ImmersiveColorSet")
+                && let Some(cb) = &on_signal
+            {
+                cb(WindowEventSignal::SystemThemeChanged);
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
         WM_POWERBROADCAST => {
             if matches!(wparam.0 as u32, PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE | PBT_APMRESUMEAUTOMATIC)
                 && let Some(cb) = &on_signal
@@ -912,6 +922,9 @@ fn page_theme(dark: bool) -> wry::Theme {
     if dark { wry::Theme::Dark } else { wry::Theme::Light }
 }
 
+/// One call tells the whole profile, see [`set_page_theme`].
+pub const PAGE_THEME_PER_VIEW: bool = false;
+
 /// Tell every page of the profile, open or not, which colour scheme the browser uses.
 pub fn set_page_theme(view: &WebView, dark: bool) {
     if let Err(e) = view.set_theme(page_theme(dark)) {
@@ -936,7 +949,7 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
         .with_https_scheme(true)
         .with_additional_browser_args(browser_args(options.switches))
         .with_incognito(options.is_private)
-        .with_theme(page_theme(options.dark_theme))
+        .with_theme(page_theme(options.dark_pages))
         // The slim bar over the page, as in Edge on Windows 11, instead of a white 17 px column.
         // An option of WebView2, not a switch; it has to be the same in the whole profile.
         // Pages that style their own bars keep them.
@@ -1417,6 +1430,15 @@ impl Drop for PowerWatch {
             // SAFETY: a handle from `RegisterPowerSettingNotification`, released once.
             let _ = unsafe { UnregisterPowerSettingNotification(handle) };
         }
+    }
+}
+
+/// Every window hears about it, as [`WindowEventSignal::SystemThemeChanged`].
+pub struct ThemeWatch;
+
+impl ThemeWatch {
+    pub fn start(_on_change: Rc<dyn Fn()>) -> Self {
+        Self
     }
 }
 

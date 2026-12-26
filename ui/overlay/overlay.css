@@ -434,7 +434,6 @@ body::after {
   text-align: center;
 }
 
-:root[data-theme="clean-light"] .mono,
 :root[data-polarity="light"] .mono {
   background: hsl(var(--hue, 220) 32% 88%);
   color: hsl(var(--hue, 220) 42% 28%);

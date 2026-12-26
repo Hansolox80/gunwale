@@ -23,7 +23,14 @@
   --dur-exit: 65ms;
 }
 
-:root[data-motion="reduced"],
+/* Colours fade, nothing moves. */
+:root[data-motion="reduced"] {
+  --dur-fast: 90ms;
+  --dur-med: 90ms;
+  --dur-exit: 60ms;
+}
+
+:root[data-motion="off"],
 :root[data-energy-saver="true"] {
   --dur-fast: 0ms;
   --dur-med: 0ms;
@@ -39,7 +46,14 @@
 
 :root[data-motion="reduced"] *,
 :root[data-motion="reduced"] *::before,
-:root[data-motion="reduced"] *::after,
+:root[data-motion="reduced"] *::after {
+  transition-property: opacity, color, background-color, border-color !important;
+  animation: none !important;
+}
+
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after,
 :root[data-energy-saver="true"] *,
 :root[data-energy-saver="true"] *::before,
 :root[data-energy-saver="true"] *::after {
@@ -136,10 +150,10 @@
     transform var(--dur-fast) var(--ease-standard);
 }
 
-:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .btn:not(:disabled):active,
-:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .drawer-btn:not(:disabled):active,
-:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .primary-btn:not(:disabled):active,
-:root:not([data-motion="reduced"]):not([data-energy-saver="true"]) .icon-btn:not(:disabled):active {
+:root:not([data-motion="reduced"], [data-motion="off"], [data-energy-saver="true"]) .btn:not(:disabled):active,
+:root:not([data-motion="reduced"], [data-motion="off"], [data-energy-saver="true"]) .drawer-btn:not(:disabled):active,
+:root:not([data-motion="reduced"], [data-motion="off"], [data-energy-saver="true"]) .primary-btn:not(:disabled):active,
+:root:not([data-motion="reduced"], [data-motion="off"], [data-energy-saver="true"]) .icon-btn:not(:disabled):active {
   transform: scale(0.97);
 }
 

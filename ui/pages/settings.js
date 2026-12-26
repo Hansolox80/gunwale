@@ -26,6 +26,7 @@
     wallpaperUrl: null,
     latestImportBatch: null,
     restartRequired: [],
+    systemDark: true,
     defaultDownloadFolder: "",
   };
   var update = { stage: "idle" }; // the last "updateStatus" from Rust
@@ -214,10 +215,9 @@
   // ------------------------------------------------------------------
 
   function resolvedTheme(a) {
-    var dark = a.theme === "clean-light" ? "default-dark" : a.theme;
-    if (a.colorMode === "light") return "clean-light";
-    if (a.colorMode === "system" && !window.matchMedia("(prefers-color-scheme: dark)").matches) return "clean-light";
-    return dark;
+    // The program knows the mode of the system: pages are told what the person chose for sites.
+    var light = a.colorMode === "light" || (a.colorMode === "system" && state.systemDark === false);
+    return light ? a.lightTheme : a.theme;
   }
 
   function applyLocalAppearance() {
@@ -364,15 +364,6 @@
     "appearance.toolbarButtons.home": function (on) { config.appearance.showHomeButton = on; },
     "appearance.toolbarButtons.sleepIndicator": function (on) { config.appearance.showMemoryIndicator = on; },
     "appearance.bookmarksBarMode": function (mode) { config.appearance.showBookmarksBar = mode === "always"; },
-    // The custom theme and the regular border setting stay in step.
-    "appearance.customTheme.borderIntensity": function (value) {
-      config.appearance.borderIntensity = value;
-      renderControls($("appearance"));
-    },
-    "appearance.borderIntensity": function (value) {
-      if (config.appearance.theme === "custom") config.appearance.customTheme.borderIntensity = value;
-      renderControls($("appearance"));
-    },
     "adblock.enabled": function (on) {
       config.privacy.adBlocker = on;
       syncPrivacyProfile();
@@ -620,26 +611,14 @@
   // 1. Appearance
   // ------------------------------------------------------------------
 
-  var THEMES = [
-    "default-dark", "oled-black", "graphite", "midnight", "nord-dark", "clean-light",
-    "catppuccin-mocha", "tokyo-night", "rose-pine", "warm-charcoal", "custom",
-  ];
-  var ACCENTS = {
-    blue: "#5e8bff",
-    violet: "#8b7bff",
-    purple: "#c678dd",
-    pink: "#ff6b8b",
-    amber: "#f5a524",
-    green: "#4cc38a",
-    teal: "#2ec4b6",
-    gray: "#9aa4b2",
-  };
   var DEFAULT_CUSTOM_THEME = {
     baseColor: "#0f1117",
     surfaceColor: "#181c26",
     accentColor: "#5e8bff",
     borderIntensity: "subtle",
+    contrast: "normal",
   };
+  var MAX_SAVED_THEMES = 30;
 
   // Miniature browser window, coloured per theme in pages.css.
   var THEME_PREVIEW =
@@ -653,35 +632,53 @@
     var renderZoom = bindRange("default-zoom", "defaultZoom", MB.percent);
     var renderMinSize = bindRange("web-font-min-size", "appearance.webFonts.minSize", function (v) { return v + " px"; });
 
-    // Theme cards
-    var cards = THEMES.map(function (id) {
-      var card = button("theme-card", null, function () { pickTheme(id); });
-      var preview = el("span", "theme-preview");
-      preview.dataset.themePreview = id;
-      preview.innerHTML = THEME_PREVIEW;
-      card.dataset.themeId = id;
-      card.setAttribute("role", "radio");
-      card.appendChild(preview);
-      card.appendChild(label("span", "theme-name", "settings.appearance.themes." + id));
-      $("theme-grid").appendChild(card);
-      return card;
-    });
+    // Theme cards: one list for each mode, and the person's own theme in both.
+    function themeGrid(host, place, ids) {
+      return ids.concat("custom").map(function (id) {
+        var card = button("theme-card", null, function () {
+          if (!config) return;
+          config.appearance[place] = id;
+          apply();
+          save();
+        });
+        var preview = el("span", "theme-preview");
+        preview.dataset.themePreview = id;
+        preview.innerHTML = THEME_PREVIEW;
+        card.dataset.themeId = id;
+        card.setAttribute("role", "radio");
+        card.appendChild(preview);
+        card.appendChild(label("span", "theme-name", "settings.appearance.themes." + id));
+        host.appendChild(card);
+        return card;
+      });
+    }
+    var grids = {
+      theme: themeGrid($("dark-themes"), "theme", MB.THEMES.dark),
+      lightTheme: themeGrid($("light-themes"), "lightTheme", MB.THEMES.light),
+    };
 
-    function pickTheme(id) {
-      if (!config) return;
-      config.appearance.theme = id;
-      if (id === "clean-light") config.appearance.colorMode = "light";
-      else if (config.appearance.colorMode === "light") config.appearance.colorMode = "dark";
-      apply();
-      save();
+    function usesCustom() {
+      return resolvedTheme(config.appearance) === "custom";
+    }
+
+    // A colour typed as text, with or without the "#".
+    function bindHex(id, use) {
+      var input = $(id);
+      input.addEventListener("input", function () { setInvalid(input, false); });
+      input.addEventListener("change", function () {
+        var color = input.value.trim().toLowerCase().replace(/^#?/, "#");
+        if (/^#[0-9a-f]{3}$/.test(color)) color = color.replace(/[0-9a-f]/g, "$&$&");
+        setInvalid(input, !isHexColor(color));
+        if (config && isHexColor(color)) use(color);
+      });
     }
 
     // Accent
     var customAccent = $("custom-color");
-    var swatches = Object.keys(ACCENTS).map(function (name) {
-      var swatch = button("swatch", null, function () { setAccent(ACCENTS[name]); });
-      swatch.dataset.color = ACCENTS[name];
-      swatch.style.setProperty("--c", ACCENTS[name]);
+    var swatches = Object.keys(MB.ACCENTS).map(function (name) {
+      var swatch = button("swatch", null, function () { setAccent(MB.ACCENTS[name]); });
+      swatch.dataset.color = MB.ACCENTS[name];
+      swatch.style.setProperty("--c", MB.ACCENTS[name]);
       swatch.setAttribute("data-i18n-title", "settings.appearance.accents." + name);
       $("swatches").insertBefore(swatch, $("custom-color-wrap"));
       return swatch;
@@ -690,35 +687,48 @@
     function setAccent(color, delay) {
       if (!config) return;
       config.appearance.accentColor = color;
-      if (config.appearance.theme === "custom") config.appearance.customTheme.accentColor = color;
+      if (usesCustom()) config.appearance.customTheme.accentColor = color;
+      else config.appearance.accentFromTheme = false;
       apply();
       save(delay);
     }
     customAccent.addEventListener("input", function () { setAccent(customAccent.value.toLowerCase(), 250); });
+    bindHex("custom-color-hex", setAccent);
 
-    // Custom theme
+    // The person's own theme
     var colors = [
-      { key: "baseColor", input: $("ct-base") },
-      { key: "surfaceColor", input: $("ct-surface") },
-      { key: "accentColor", input: $("ct-accent") },
+      { key: "baseColor", input: $("ct-base"), preview: "--tp-bg" },
+      { key: "surfaceColor", input: $("ct-surface"), preview: "--tp-omni" },
+      { key: "accentColor", input: $("ct-accent"), preview: "--tp-accent" },
     ];
     colors.forEach(function (c) {
-      c.input.addEventListener("input", function () {
+      function use(color, delay) {
         if (!config) return;
-        config.appearance.customTheme[c.key] = c.input.value.toLowerCase();
-        if (c.key === "accentColor") config.appearance.accentColor = c.input.value.toLowerCase();
+        config.appearance.customTheme[c.key] = color;
         apply();
-        save(200);
-      });
+        save(delay);
+      }
+      c.input.addEventListener("input", function () { use(c.input.value.toLowerCase(), 200); });
+      bindHex(c.input.id + "-hex", use);
     });
 
     function useCustomTheme(theme) {
-      config.appearance.customTheme = theme;
-      config.appearance.accentColor = theme.accentColor;
-      config.appearance.borderIntensity = theme.borderIntensity;
+      config.appearance.customTheme = Object.assign({ name: "" }, DEFAULT_CUSTOM_THEME, theme);
       apply();
       save();
     }
+
+    // Any theme can be the start: its colours are those of its card.
+    var from = $("ct-from");
+    from.addEventListener("change", function () {
+      var card = $("custom-theme-card-wrap").parentNode.querySelector('[data-theme-preview="' + from.value + '"]');
+      from.value = "";
+      if (!config || !card) return;
+      var look = getComputedStyle(card);
+      var theme = {};
+      colors.forEach(function (c) { theme[c.key] = look.getPropertyValue(c.preview).trim().toLowerCase(); });
+      useCustomTheme(theme);
+    });
 
     onClick("ct-export", function () {
       if (!config) return;
@@ -738,20 +748,109 @@
           toast(MB.t("settings.customTheme.invalidFile"));
           return;
         }
-        config.appearance.theme = "custom";
-        config.appearance.colorMode = "dark";
         useCustomTheme({
+          name: typeof theme.name === "string" ? theme.name.trim().slice(0, 40) : "",
           baseColor: theme.baseColor.toLowerCase(),
           surfaceColor: theme.surfaceColor.toLowerCase(),
           accentColor: theme.accentColor.toLowerCase(),
-          borderIntensity: ["none", "subtle", "crisp"].indexOf(theme.borderIntensity) !== -1 ? theme.borderIntensity : "subtle",
+          borderIntensity: ["none", "subtle", "crisp", "strong"].indexOf(theme.borderIntensity) !== -1 ? theme.borderIntensity : "subtle",
+          contrast: ["low", "normal", "high"].indexOf(theme.contrast) !== -1 ? theme.contrast : "normal",
         });
       }, toast);
     });
 
     onClick("ct-reset", function () {
-      if (config) useCustomTheme(Object.assign({}, DEFAULT_CUSTOM_THEME));
+      if (config) useCustomTheme({});
     });
+
+    // Themes kept under a name. Saving under a name that exists replaces that theme.
+    var themeName = $("ct-name");
+    var renaming = null;
+
+    function savedAt(name) {
+      return config.appearance.savedThemes.findIndex(function (t) { return t.name.toLowerCase() === name.toLowerCase(); });
+    }
+
+    function keepTheme() {
+      if (!config) return;
+      var saved = config.appearance.savedThemes;
+      var name = themeName.value.trim();
+      var at = savedAt(name);
+      setInvalid(themeName, !name);
+      if (!name) return themeName.focus();
+      if (at === -1 && saved.length >= MAX_SAVED_THEMES) return toast(MB.t("settings.customTheme.tooMany", { count: MAX_SAVED_THEMES }));
+      config.appearance.customTheme.name = name;
+      saved.splice(at === -1 ? saved.length : at, at === -1 ? 0 : 1, Object.assign({}, config.appearance.customTheme));
+      renderSaved();
+      save();
+    }
+    onClick("ct-save", keepTheme);
+    onEnter(themeName, keepTheme);
+    themeName.addEventListener("input", function () { setInvalid(themeName, false); });
+
+    function renameTheme(theme, name) {
+      renaming = null;
+      var at = savedAt(name);
+      if (name && (at === -1 || config.appearance.savedThemes[at] === theme)) {
+        if (config.appearance.customTheme.name === theme.name) config.appearance.customTheme.name = name;
+        theme.name = name;
+        save();
+      } else if (name) {
+        toast(MB.t("settings.customTheme.nameTaken"));
+      }
+      renderSaved();
+    }
+
+    function removeTheme(theme) {
+      config.appearance.savedThemes = config.appearance.savedThemes.filter(function (t) { return t !== theme; });
+      renderSaved();
+      save();
+    }
+
+    function renderSaved() {
+      var a = config.appearance;
+      var list = $("ct-saved");
+      list.textContent = "";
+      list.hidden = !a.savedThemes.length;
+      a.savedThemes.forEach(function (theme) {
+        var row = el("div", "saved-theme");
+        if (renaming === theme.name) {
+          var input = el("input", "field");
+          input.maxLength = 40;
+          input.value = theme.name;
+          onEnter(input, function () { renameTheme(theme, input.value.trim()); });
+          input.addEventListener("keydown", function (e) { if (e.key === "Escape") renameTheme(theme, ""); });
+          row.appendChild(input);
+          row.appendChild(button("btn", MB.t("newtab.save"), function () { renameTheme(theme, input.value.trim()); }));
+          list.appendChild(row);
+          input.focus();
+          input.select();
+          return;
+        }
+        var use = button("saved-theme-name", null, function () { useCustomTheme(theme); });
+        use.setAttribute("aria-pressed", String(a.customTheme.name === theme.name));
+        colors.forEach(function (c) {
+          var dot = el("i");
+          dot.style.background = theme[c.key];
+          use.appendChild(dot);
+        });
+        use.appendChild(el("span", "", theme.name));
+        row.appendChild(use);
+        row.appendChild(iconButton("edit", "settings.customTheme.rename", function () {
+          renaming = theme.name;
+          renderSaved();
+        }));
+        row.appendChild(iconButton("remove", "newtab.remove", function () { removeTheme(theme); }));
+        list.appendChild(row);
+      });
+      if (document.activeElement !== themeName) themeName.value = a.customTheme.name || "";
+    }
+
+    // The accent and the kind of theme change which rows matter.
+    AFTER_CHANGE["appearance.accentFromTheme"] = AFTER_CHANGE["appearance.colorMode"] = function () {
+      applyLocalAppearance();
+      renderTheme();
+    };
 
     function apply() {
       applyLocalAppearance();
@@ -761,30 +860,39 @@
 
     function renderTheme() {
       var a = config.appearance;
-      var custom = a.theme === "custom";
-      cards.forEach(function (card) {
-        var on = card.dataset.themeId === a.theme;
-        card.classList.toggle("selected", on);
-        card.setAttribute("aria-checked", on ? "true" : "false");
+      var custom = usesCustom();
+      $("dark-theme-row").hidden = a.colorMode === "light";
+      $("light-theme-row").hidden = a.colorMode === "dark";
+      Object.keys(grids).forEach(function (place) {
+        grids[place].forEach(function (card) {
+          var on = card.dataset.themeId === a[place];
+          card.classList.toggle("selected", on);
+          card.setAttribute("aria-checked", on ? "true" : "false");
+        });
       });
 
+      var accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().toLowerCase();
+      var chosen = custom || !a.accentFromTheme;
       var preset = false;
       swatches.forEach(function (swatch) {
-        var on = swatch.dataset.color === a.accentColor.toLowerCase();
+        var on = chosen && swatch.dataset.color === accent;
         preset = preset || on;
         swatch.classList.toggle("selected", on);
         swatch.setAttribute("aria-pressed", on ? "true" : "false");
       });
-      $("custom-color-wrap").classList.toggle("selected", !preset);
-      customAccent.value = a.accentColor;
+      $("accent-theme-row").hidden = custom;
+      $("custom-color-wrap").classList.toggle("selected", chosen && !preset);
+      customAccent.value = accent;
+      if (document.activeElement !== $("custom-color-hex")) $("custom-color-hex").value = accent;
 
       $("custom-theme-card-wrap").hidden = !custom;
       $("border-row").hidden = custom; // the custom theme has its own border setting
       if (!custom) return;
       colors.forEach(function (c) {
         var value = isHexColor(a.customTheme[c.key]) ? a.customTheme[c.key].toLowerCase() : DEFAULT_CUSTOM_THEME[c.key];
+        var hex = $(c.input.id + "-hex");
         c.input.value = value;
-        $(c.input.id + "-hex").textContent = value;
+        if (document.activeElement !== hex) hex.value = value;
       });
       // MB.applyAppearance picks light or dark text from the base colour.
       var ink = document.documentElement.dataset.polarity === "light" ? "#14171f" : "#eef1f6";
@@ -793,6 +901,20 @@
         ratio: ratio.toFixed(1),
       }));
       $("ct-contrast").classList.toggle("low", ratio < 4.5);
+      renderSaved();
+    }
+
+    function renderFrom() {
+      if (from.dataset.language === MB.meta.language) return; // it may be open
+      from.dataset.language = MB.meta.language;
+      from.textContent = "";
+      ["", "dark", "light"].forEach(function (kind) {
+        (kind ? MB.THEMES[kind] : [""]).forEach(function (id) {
+          var option = el("option", "", MB.t(id ? "settings.appearance.themes." + id : "settings.customTheme.choose"));
+          option.value = id;
+          from.appendChild(option);
+        });
+      });
     }
 
     return {
@@ -800,6 +922,7 @@
         renderLanguage();
         renderZoom();
         renderMinSize();
+        renderFrom();
         renderTheme();
       },
     };

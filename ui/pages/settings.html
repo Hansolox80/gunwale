@@ -102,34 +102,52 @@
         <div class="group" data-title="settings.appearance.theme">
           <div class="card">
             <div class="setting" data-segmented="appearance.colorMode" data-label="settings.appearance.colorMode" data-options="dark=settings.appearance.colorDark light=settings.appearance.colorLight system=settings.appearance.colorSystem"></div>
-            <div class="setting stack" data-label="settings.appearance.colorTheme">
-              <div class="theme-grid" id="theme-grid" role="radiogroup"></div>
+            <div class="setting stack" id="dark-theme-row" data-label="settings.appearance.darkTheme" data-search="settings.words.themes">
+              <div class="theme-grid" id="dark-themes" role="radiogroup"></div>
             </div>
-            <div class="setting" data-label="settings.appearance.accent" data-hint="settings.appearance.accentHint">
+            <div class="setting stack" id="light-theme-row" data-label="settings.appearance.lightTheme" data-search="settings.words.themes">
+              <div class="theme-grid" id="light-themes" role="radiogroup"></div>
+            </div>
+            <label class="setting" id="accent-theme-row" data-switch="appearance.accentFromTheme" data-label="settings.appearance.accentFromTheme"></label>
+            <div class="setting" data-label="settings.appearance.accent" data-hint="settings.appearance.accentHint" data-search="settings.words.colors">
               <div class="swatches" id="swatches" role="group">
                 <label class="color-picker" id="custom-color-wrap" data-i18n-title="settings.appearance.customColor">
                   <input type="color" id="custom-color">
                 </label>
+                <input class="field color-hex" id="custom-color-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" data-i18n-title="settings.appearance.colorCode">
               </div>
             </div>
-            <div class="setting" data-segmented="appearance.cornerStyle" data-label="settings.appearance.corners" data-options="sharp=settings.appearance.sharp balanced=settings.appearance.balanced rounded=settings.appearance.rounded"></div>
-            <div class="setting" id="border-row" data-segmented="appearance.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp"></div>
+            <div class="setting" data-segmented="appearance.cornerStyle" data-label="settings.appearance.corners" data-options="sharp=settings.appearance.sharp subtle=settings.appearance.cornersSubtle balanced=settings.appearance.balanced rounded=settings.appearance.rounded" data-search="settings.words.corners"></div>
+            <div class="setting" id="border-row" data-segmented="appearance.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp strong=settings.customTheme.borderStrong"></div>
+            <div class="setting" data-select="appearance.privateTint" data-label="settings.appearance.privateTint" data-options="violet=settings.appearance.accents.violet slate=settings.appearance.tintSlate indigo=settings.appearance.tintIndigo amber=settings.appearance.accents.amber theme=settings.appearance.tintTheme" data-search="settings.words.privateWindow"></div>
           </div>
         </div>
 
-        <!-- Shown only while the Custom theme is selected -->
-        <div class="group" id="custom-theme-card-wrap" data-title="settings.customTheme.title" hidden>
+        <!-- Shown only while the Custom theme is in use -->
+        <div class="group" id="custom-theme-card-wrap" data-title="settings.customTheme.title" data-search="settings.words.customTheme" hidden>
           <div class="card">
+            <div class="studio" aria-hidden="true">
+              <div class="studio-tabs"><i class="on"><b></b></i><i><b></b></i></div>
+              <div class="studio-bar"><i></i><i></i><span></span></div>
+              <div class="studio-page">
+                <div class="studio-text"><b></b><i></i><i></i><span class="studio-button"></span></div>
+                <div class="studio-menu"><i></i><i class="on"></i><i></i></div>
+              </div>
+            </div>
+            <div class="setting" data-label="settings.customTheme.startFrom" data-hint="settings.customTheme.startFromHint">
+              <select class="field" id="ct-from"></select>
+            </div>
             <div class="setting" data-label="settings.customTheme.baseColor" data-hint="settings.customTheme.baseColorHint">
-              <label class="color-input"><span class="color-hex" id="ct-base-hex"></span><input type="color" id="ct-base"></label>
+              <label class="color-input"><input class="field color-hex" id="ct-base-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off"><input type="color" id="ct-base"></label>
             </div>
             <div class="setting" data-label="settings.customTheme.surfaceColor" data-hint="settings.customTheme.surfaceColorHint">
-              <label class="color-input"><span class="color-hex" id="ct-surface-hex"></span><input type="color" id="ct-surface"></label>
+              <label class="color-input"><input class="field color-hex" id="ct-surface-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off"><input type="color" id="ct-surface"></label>
             </div>
             <div class="setting" data-label="settings.customTheme.accentColor">
-              <label class="color-input"><span class="color-hex" id="ct-accent-hex"></span><input type="color" id="ct-accent"></label>
+              <label class="color-input"><input class="field color-hex" id="ct-accent-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off"><input type="color" id="ct-accent"></label>
             </div>
-            <div class="setting" data-segmented="appearance.customTheme.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp"></div>
+            <div class="setting" data-segmented="appearance.customTheme.contrast" data-label="settings.customTheme.contrast" data-hint="settings.customTheme.contrastHint" data-options="low=settings.customTheme.contrastLevelLow normal=settings.customTheme.contrastLevelNormal high=settings.customTheme.contrastLevelHigh"></div>
+            <div class="setting" data-segmented="appearance.customTheme.borderIntensity" data-label="settings.customTheme.borders" data-options="none=settings.customTheme.borderNone subtle=settings.customTheme.borderSubtle crisp=settings.customTheme.borderCrisp strong=settings.customTheme.borderStrong"></div>
             <div class="setting">
               <span class="contrast" id="ct-contrast" role="status"></span>
               <div class="btn-row">
@@ -137,6 +155,13 @@
                 <input type="file" id="ct-import-file" accept=".json" hidden>
                 <button class="btn" id="ct-export" type="button" data-i18n="settings.customTheme.exportTheme"></button>
                 <button class="btn ghost" id="ct-reset" type="button" data-i18n="settings.customTheme.resetTheme"></button>
+              </div>
+            </div>
+            <div class="setting stack" data-label="settings.customTheme.mine" data-hint="settings.customTheme.mineHint">
+              <div class="saved-themes" id="ct-saved"></div>
+              <div class="field-row">
+                <input class="field" id="ct-name" type="text" maxlength="40" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.customTheme.name">
+                <button class="btn" id="ct-save" type="button" data-i18n="settings.customTheme.keep"></button>
               </div>
             </div>
           </div>
@@ -148,8 +173,8 @@
               <select class="field" id="language-select"></select>
             </div>
             <div class="setting" data-select="appearance.uiFont" data-label="settings.appearance.uiFont" data-options="system=settings.appearance.fontSystem sans=settings.appearance.fontSans geometric=settings.appearance.fontGeometric mono=settings.appearance.fontMono"></div>
-            <div class="setting" data-select="appearance.uiScale" data-number data-label="settings.appearance.uiScale" data-options="90=90% 95=95% 100=100% 105=105% 110=110%"></div>
-            <div class="setting" data-segmented="appearance.motion" data-label="settings.appearance.motion" data-options="smooth=settings.appearance.motionSmooth snappy=settings.appearance.motionSnappy reduced=settings.appearance.motionReduced"></div>
+            <div class="setting" data-select="appearance.uiScale" data-number data-label="settings.appearance.uiScale" data-options="90=90% 95=95% 100=100% 105=105% 110=110% 120=120%"></div>
+            <div class="setting" data-segmented="appearance.motion" data-label="settings.appearance.motion" data-options="smooth=settings.appearance.motionSmooth snappy=settings.appearance.motionSnappy reduced=settings.appearance.motionReduced off=settings.appearance.motionOff" data-search="settings.words.motion"></div>
           </div>
         </div>
 
@@ -161,6 +186,7 @@
                 <span class="range-value" id="default-zoom-val"></span>
               </div>
             </div>
+            <div class="setting" data-select="appearance.siteColors" data-label="settings.appearance.siteColors" data-hint="settings.appearance.siteColorsHint" data-options="theme=settings.appearance.siteColorsTheme system=settings.appearance.siteColorsSystem dark=settings.appearance.colorDark light=settings.appearance.colorLight" data-search="settings.words.themes"></div>
             <div class="setting" data-select="appearance.webFontSize" data-label="settings.appearance.webFontSize" data-options="verySmall=settings.appearance.fontVerySmall small=settings.appearance.fontSmall medium=settings.appearance.fontMedium large=settings.appearance.fontLarge veryLarge=settings.appearance.fontVeryLarge"></div>
             <div class="setting" data-label="settings.appearance.webFontMinSize">
               <div class="range-row">

@@ -58,7 +58,7 @@ fn steps() -> Vec<Step> {
 }
 
 fn set_theme(window: &Window, view: &WebView, dark: bool) {
-    platform::apply_window_theme(window, WindowThemeColors { dark, ..Default::default() });
+    platform::apply_window_theme(window, WindowThemeColors { dark, dark_pages: dark, ..Default::default() });
     platform::set_page_theme(view, dark);
 }
 
@@ -146,7 +146,7 @@ fn main() {
         switches: gunwale::config::Config::default().engine_switches(),
         is_chrome: false,
         is_private: false,
-        dark_theme: true,
+        dark_pages: true,
         block_third_party_cookies: false,
         block_webgl: false,
         webrtc_ip_protection: false,
