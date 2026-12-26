@@ -741,7 +741,7 @@
     }
     actions.appendChild(active
       ? iconButton("close", "overlay.cancel", command("cancelDownload"))
-      : iconButton("close", "overlay.downloadsRemove", command("removeDownload")));
+      : iconButton("close", "overlay.downloadsRemove", MB.single(command("removeDownload"))));
 
     row.node.append(icon("file"), name, actions, main);
     return row;
@@ -845,9 +845,12 @@
         e.stopPropagation();
         MB.send({ cmd: "closeTab", id: tab.id });
       });
+      closeBtn.title += " (Delete)";
       closeBtn.tabIndex = -1;
       closeBtn.addEventListener("mousedown", function (e) { e.preventDefault(); }); // keep typing focus
       node.appendChild(closeBtn);
+      node.setAttribute("aria-keyshortcuts", "Delete");
+      refs.rows[refs.rows.length - 1].remove = function () { MB.send({ cmd: "closeTab", id: tab.id }); };
     });
 
     if (closed.length) refs.results.appendChild(el("h3", "section-title", MB.t("overlay.tabSearchClosed")));
@@ -1382,6 +1385,12 @@
       if (e.key === "Enter") {
         rows[Math.max(refs.selected, 0)].activate();
         close();
+        return true;
+      }
+      // After the last letter there is nothing to erase: the key closes the selected tab.
+      var remove = rows[Math.max(refs.selected, 0)].remove;
+      if (e.key === "Delete" && !e.shiftKey && !e.repeat && remove && refs.input.selectionStart === refs.input.value.length) {
+        remove();
         return true;
       }
     }

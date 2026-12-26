@@ -49,6 +49,14 @@
     return Math.round(value) + (/^(fr|ru)$/.test(META.language) ? "\u00a0%" : "%");
   }
 
+  // For a button that takes its row away: the second click of a double click would hit the next row,
+  // which moved up. The keyboard has no `detail`.
+  function single(run) {
+    return function (e) {
+      if (!(e.detail > 1)) run.call(this, e);
+    };
+  }
+
   function applyI18n(root) {
     root = root || document;
     root.querySelectorAll("[data-i18n]").forEach(function (el) {
@@ -500,6 +508,7 @@
     readFile: readFile,
     t: t,
     plural: plural,
+    single: single,
     percent: percent,
     applyI18n: applyI18n,
     setLocale: setLocale,

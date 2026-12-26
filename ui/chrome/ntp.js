@@ -39,7 +39,7 @@
   var notesTimer = null;
   var notesDirty = false;
   var dragIndex = -1;
-  var formLink = -1; // the link in the form; -1 for a new one
+  var formLink = null; // the link in the form; null for a new one
   var formColor = null;
   var enginesKey = "";
   var summary = null; // [blocked, bytes]
@@ -354,6 +354,7 @@
       remove.addEventListener("click", function (e) {
         e.preventDefault();
         e.stopPropagation();
+        if (e.detail > 1) return; // a double click: the next link is here now
         closeForm();
         links.splice(index, 1);
         saveLinks();
@@ -418,9 +419,10 @@
   }
 
   function moveLink(from, to) {
-    if (from === to || from >= links.length || to < 0 || to >= links.length) return;
+    if (from === to || from < 0 || from >= links.length || to < 0 || to >= links.length) return;
     links.splice(to, 0, links.splice(from, 1)[0]);
     saveLinks();
+    if (form) syncForm();
   }
 
   function sameLinks(a, b) {
@@ -482,10 +484,9 @@
         form.url.focus();
         return;
       }
-      var old = links[formLink];
       var link = { title: form.title.value.trim(), url: url, color: formColor };
-      if (old && old.url === url) link.favicon = old.favicon;
-      if (old) links[formLink] = link;
+      if (formLink && formLink.url === url) link.favicon = formLink.favicon;
+      if (formLink) links[links.indexOf(formLink)] = link;
       else links.push(link);
       closeForm();
       saveLinks();
@@ -493,25 +494,33 @@
   }
 
   function syncForm() {
-    form.before.hidden = form.after.hidden = formLink < 0;
-    form.before.disabled = formLink === 0;
-    form.after.disabled = formLink === links.length - 1;
+    form.before.hidden = form.after.hidden = !formLink;
+    form.before.disabled = links[0] === formLink;
+    form.after.disabled = links[links.length - 1] === formLink;
     form.colors.forEach(function (btn) {
       btn.setAttribute("aria-checked", String((btn.dataset.color || null) === formColor));
     });
   }
 
   function shiftLink(by) {
-    moveLink(formLink, formLink + by);
-    formLink += by;
+    var at = links.indexOf(formLink);
+    moveLink(at, at + by);
+  }
+
+  // The links came again, as new objects: the form stays with its link, or closes when it is gone.
+  function followLink() {
+    if (!formLink) return;
+    var same = links.filter(function (link) { return link.url === formLink.url && link.title === formLink.title; })[0];
+    if (!same) return closeForm();
+    formLink = same;
     syncForm();
   }
 
   // `index`: the link to edit, or -1 for a new one.
   function openForm(index) {
     ensureForm();
-    var link = links[index] || { title: "", url: "", color: null };
-    formLink = index;
+    formLink = links[index] || null;
+    var link = formLink || { title: "", url: "", color: null };
     formColor = link.color || null;
     form.title.value = link.title;
     form.url.value = link.url;
@@ -523,7 +532,7 @@
 
   function closeForm() {
     if (form) form.el.hidden = true;
-    formLink = -1;
+    formLink = null;
   }
 
   addLinkBtn.addEventListener("click", function () { openForm(-1); });
@@ -888,6 +897,7 @@
         var next = Array.isArray(info.quickLinks) ? info.quickLinks.slice() : [];
         if (linksStale || !sameLinks(next, links)) {
           links = next;
+          followLink();
           renderLinks();
         }
         syncDrawer();

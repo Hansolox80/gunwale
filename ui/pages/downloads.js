@@ -84,7 +84,7 @@
     } else {
       add("retry", "downloads.retry", "retryDownload");
     }
-    box.appendChild(L.iconButton("close", "downloads.remove", function () {
+    box.appendChild(L.removeButton("downloads.remove", function () {
       MB.send({ cmd: "removeDownload", id: id });
       items = items.filter(function (d) { return d.id !== item.id; });
       render();
@@ -122,7 +122,9 @@
       entry.bar.appendChild(el("span"));
       texts.appendChild(entry.bar);
     } else if (item.state === "completed") {
-      node.addEventListener("dblclick", sender("openDownload", id));
+      node.addEventListener("dblclick", function (e) {
+        if (!e.target.closest("button, a")) MB.send({ cmd: "openDownload", id: id });
+      });
     }
 
     var detail = el("span", "row-line");

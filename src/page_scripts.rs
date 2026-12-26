@@ -51,7 +51,7 @@ pub fn font_sizes(size: u32, min: u32) -> String {
 const FONT_SIZES_BODY: &str = r#"function(size,min){var d=document,w=window;
 if(w.__mbFonts){w.__mbFonts(size,min);return;}
 if(size===16&&!min)return;
-var sheet=null,timer=0,fresh=[],seen=null,raised=[],SKIP=/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE|HEAD)$/,FIELD=/^(INPUT|TEXTAREA|SELECT|BUTTON)$/;
+var sheet=null,timer=0,fresh=[],seen=null,raised=[],full=2000,SKIP=/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE|HEAD)$/,FIELD=/^(INPUT|TEXTAREA|SELECT|BUTTON)$/;
 function px(e){return parseFloat(getComputedStyle(e).fontSize);}
 function root(){try{
 if(!sheet||[].indexOf.call(d.adoptedStyleSheets,sheet)<0){if(size===16&&!sheet)return;sheet=new CSSStyleSheet;d.adoptedStyleSheets=[].slice.call(d.adoptedStyleSheets).concat([sheet]);}
@@ -64,7 +64,8 @@ list.forEach(function(e){if(!(e instanceof HTMLElement)||SKIP.test(e.nodeName)||
 var those=new Set(small);
 small.forEach(function(e){[].forEach.call(e.children,function(c){if(c instanceof HTMLElement&&!those.has(c))keep.push([c,px(c)]);});});
 keep.forEach(function(k){if(k[1]>=min)set(k[0],k[1]+"px","");});
-small.forEach(function(e){set(e,min+"px","important");});}
+small.forEach(function(e){set(e,min+"px","important");});
+if(raised.length>full){raised=raised.filter(function(r){return r[0].deref();});full=2*raised.length+2000;}}
 function all(e){return [e].concat([].slice.call(e.querySelectorAll?e.querySelectorAll("*"):[]));}
 function start(){root();if(!d.body)return;look(all(d.body));
 if(!seen&&min){seen=new MutationObserver(function(list){list.forEach(function(m){[].forEach.call(m.addedNodes,function(n){n=n.nodeType===3?n.parentElement:n;if(n)fresh.push(n);});});

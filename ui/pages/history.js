@@ -55,7 +55,7 @@
     link.appendChild(texts);
     item.appendChild(link);
     item.appendChild(el("span", "row-meta", L.timeLabel(entry.lastVisit)));
-    item.appendChild(L.iconButton("close", "history.remove", function () { remove(entry, item); }));
+    item.appendChild(L.removeButton("history.remove", function () { remove(entry, item); }));
     return item;
   }
 

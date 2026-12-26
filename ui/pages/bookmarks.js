@@ -31,6 +31,16 @@
     MB.send({ cmd: "getBookmarks", query: text });
   }
 
+  // While a name is being changed the lists stay as they are: drawing them again would throw away
+  // what was typed. What came meanwhile shows when the editor closes.
+  function isEditing() {
+    return editing !== null || editingFolderId !== null;
+  }
+
+  function closeEditors() {
+    editing = editingFolderId = null;
+  }
+
   function requestFolders() {
     MB.send({ cmd: "getBookmarkFolders" });
   }
@@ -150,6 +160,7 @@
     var rowEl = el("div", "folder-row" + (active ? " active" : ""));
     var btn = L.button("folder-btn" + (depth ? " folder-indent-" + depth : ""), null, function () {
       activeFolder = id;
+      closeEditors();
       render();
     });
     if (active) btn.setAttribute("aria-current", "true");
@@ -197,10 +208,11 @@
     form.appendChild(input);
 
     var acts = el("div", "folder-inline-actions");
-    var cancel = L.button("btn ghost", MB.t("bookmarks.cancel"), function () {
-      editingFolderId = null;
-      renderFolders();
-    });
+    function done() {
+      closeEditors();
+      render();
+    }
+    var cancel = L.button("btn ghost", MB.t("bookmarks.cancel"), done);
     var save = el("button", "btn primary", MB.t("bookmarks.save"));
     save.type = "submit";
     acts.appendChild(cancel);
@@ -212,17 +224,15 @@
       var nextName = input.value.trim();
       if (nextName) {
         MB.send({ cmd: "renameBookmarkFolder", id: folder.id, name: nextName });
-        folder.name = nextName;
+        folders.forEach(function (f) { if (f.id === folder.id) f.name = nextName; });
         refreshSoon();
       }
-      editingFolderId = null;
-      render();
+      done();
     });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
         e.preventDefault();
-        editingFolderId = null;
-        renderFolders();
+        done();
       }
     });
     setTimeout(function () {
@@ -250,8 +260,9 @@
       var rowEl = folderRow(f.id, f.name, "folder", counts.byId[f.id], entry.depth);
       var actions = el("div", "folder-row-actions");
       actions.appendChild(L.iconButton("edit", "bookmarks.renameFolder", function () {
+        closeEditors();
         editingFolderId = f.id;
-        renderFolders();
+        render();
       }));
       actions.appendChild(deleteFolderButton(f));
       rowEl.appendChild(actions);
@@ -332,10 +343,11 @@
     input.setAttribute("aria-label", MB.t("bookmarks.rename"));
     item.appendChild(input);
 
-    var cancel = L.button("btn ghost", MB.t("bookmarks.cancel"), function () {
-      editing = null;
-      renderList();
-    });
+    function done() {
+      closeEditors();
+      render();
+    }
+    var cancel = L.button("btn ghost", MB.t("bookmarks.cancel"), done);
     var save = el("button", "btn primary", MB.t("bookmarks.save"));
     save.type = "submit";
     item.appendChild(cancel);
@@ -346,17 +358,15 @@
       var title = input.value.trim();
       if (title) {
         MB.send({ cmd: "renameBookmark", url: bookmark.url, title: title });
-        bookmark.title = title;
+        items.forEach(function (b) { if (b.url === bookmark.url) b.title = title; });
       }
-      editing = null;
-      renderList();
+      done();
     });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        editing = null;
-        renderList();
+        done();
       }
     });
     setTimeout(function () {
@@ -383,10 +393,11 @@
 
     var actions = el("span", "row-actions");
     actions.appendChild(L.iconButton("edit", "bookmarks.rename", function () {
+      closeEditors();
       editing = bookmark.url;
-      renderList();
+      render();
     }));
-    actions.appendChild(L.iconButton("close", "bookmarks.remove", function () {
+    actions.appendChild(L.removeButton("bookmarks.remove", function () {
       MB.send({ cmd: "removeBookmark", url: bookmark.url });
       items = items.filter(function (b) { return b.url !== bookmark.url; });
       if (text) counts.all -= 1;
@@ -435,7 +446,8 @@
         if (typeof activeFolder === "number" && !folders.some(function (f) { return f.id === activeFolder; })) {
           activeFolder = "all";
         }
-        render();
+        if (editingFolderId !== null && !folders.some(function (f) { return f.id === editingFolderId; })) closeEditors();
+        if (!isEditing()) render();
       }
     } else if (msg.type === "bookmarks") {
       var nextItems = Array.isArray(msg.items) ? msg.items : [];
@@ -448,16 +460,14 @@
         activeFolder = "all";
         unchanged = false;
       }
-      if (editing && !items.some(function (b) { return b.url === editing; })) {
-        editing = null;
+      if (editing !== null && !items.some(function (b) { return b.url === editing; })) {
+        closeEditors();
         unchanged = false;
       }
-      if (!unchanged) render();
+      if (!unchanged && !isEditing()) render();
     } else if (msg.type === "bookmarksChanged") {
-      if (!editing && editingFolderId === null) {
-        requestFolders();
-        request();
-      }
+      requestFolders();
+      request();
     }
   });
 
@@ -467,6 +477,7 @@
 
   L.bindSearch(query, function (value) {
     text = value;
+    closeEditors();
     request();
   });
 

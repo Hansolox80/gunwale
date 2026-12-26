@@ -403,9 +403,10 @@
 
   $("stats-reset-btn").addEventListener("click", function () { toggleModal(true); });
   $("stats-reset-cancel").addEventListener("click", function () { toggleModal(false); });
-  modal.addEventListener("click", function (e) {
+  // Not with the second click of a double click, which opened the dialog.
+  modal.addEventListener("click", MB.single(function (e) {
     if (e.target === modal) toggleModal(false);
-  });
+  }));
   confirmBtn.addEventListener("click", function () {
     if (!armed) {
       armed = true;

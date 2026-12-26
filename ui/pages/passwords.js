@@ -86,14 +86,12 @@
     modalConfirm.textContent = opts.confirmLabel || MB.t("modal.confirmAction");
     modalConfirm.className = opts.tone === "primary" ? "btn primary" : "btn confirm";
 
+    modalCheckRow.hidden = opts.mode !== "checkbox";
+    modalTypeRow.hidden = opts.mode !== "type";
     if (opts.mode === "checkbox") {
-      modalCheckRow.hidden = false;
-      modalTypeRow.hidden = true;
       modalAck.checked = false;
       modalAckLabel.textContent = opts.ackLabel || "";
-    } else {
-      modalCheckRow.hidden = true;
-      modalTypeRow.hidden = false;
+    } else if (opts.mode === "type") {
       modalTypeLabel.textContent = MB.t("modal.typeToConfirm", { word: opts.word || "" });
       modalTypeInput.value = "";
       modalTypeInput.placeholder = opts.word || "";
@@ -101,7 +99,7 @@
 
     updateModalState();
     modalBackdrop.hidden = false;
-    (opts.mode === "type" ? modalTypeInput : modalAck).focus();
+    (opts.mode === "type" ? modalTypeInput : opts.mode === "checkbox" ? modalAck : modalCancel).focus();
   }
 
   modalAck.addEventListener("change", updateModalState);
@@ -113,9 +111,13 @@
     }
   });
   modalCancel.addEventListener("click", closeModal);
-  modalBackdrop.addEventListener("click", function (e) {
-    if (e.target === modalBackdrop) closeModal();
+  modalBackdrop.addEventListener("mousedown", function (e) {
+    if (e.target === modalBackdrop) e.preventDefault(); // the focus stays in the dialog
   });
+  // Not with the second click of a double click, which opened the dialog.
+  modalBackdrop.addEventListener("click", MB.single(function (e) {
+    if (e.target === modalBackdrop) closeModal();
+  }));
   modalConfirm.addEventListener("click", function () {
     if (!activeModal || modalConfirm.disabled) return;
     var cb = activeModal.onConfirm;
@@ -196,7 +198,12 @@
     });
     var edit = L.iconButton("edit", "settings.autofill.edit", function () { openForm(item); });
     var remove = L.iconButton("trash", "settings.autofill.delete", function () {
-      MB.send({ cmd: "vaultDeletePassword", id: item.id });
+      openModal({
+        title: MB.t("modal.deleteItemTitle", { name: host }),
+        desc: MB.t("modal.deleteVaultItemDesc"),
+        confirmLabel: MB.t("modal.delete"),
+        onConfirm: function () { MB.send({ cmd: "vaultDeletePassword", id: item.id }); },
+      });
     });
     edit.disabled = remove.disabled = isPrivate;
     [reveal, copy, edit, remove].forEach(function (b) { actions.appendChild(b); });

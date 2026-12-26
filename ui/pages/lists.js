@@ -53,10 +53,23 @@
 
   // Icon-only row button with an accessible name.
   function iconButton(name, titleKey, onClick) {
-    var b = button("row-action", null, onClick);
+    var b = button("row-action", null, MB.single(onClick));
     b.title = MB.t(titleKey);
     b.setAttribute("aria-label", b.title);
     b.appendChild(icon(name));
+    return b;
+  }
+
+  // The × of a row. Whoever uses the keyboard goes on from the row that takes its place.
+  function removeButton(titleKey, onRemove) {
+    var b = iconButton("close", titleKey, function (e) {
+      var rows = document.getElementsByClassName("list-row");
+      var at = Array.prototype.indexOf.call(rows, b.closest(".list-row"));
+      onRemove();
+      var next = e.detail === 0 && rows[Math.min(at, rows.length - 1)];
+      var buttons = next ? next.querySelectorAll(".row-action") : [];
+      if (buttons.length) buttons[buttons.length - 1].focus();
+    });
     return b;
   }
 
@@ -251,6 +264,7 @@
     icon: icon,
     button: button,
     iconButton: iconButton,
+    removeButton: removeButton,
     formatBytes: formatBytes,
     formatSpeed: formatSpeed,
     formatEta: formatEta,

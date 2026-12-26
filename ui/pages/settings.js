@@ -89,7 +89,7 @@
   }
 
   function iconButton(name, titleKey, onClick) {
-    var b = button("row-action", null, onClick);
+    var b = button("row-action", null, MB.single(onClick));
     b.title = MB.t(titleKey);
     b.setAttribute("aria-label", b.title);
     b.appendChild(icon(name));
@@ -421,7 +421,10 @@
       var root = $(id);
       MB.applyI18n(root);
       root.addEventListener("mousedown", function (e) {
-        if (e.target === root && openDialog) openDialog.close();
+        // Not with the second press of a double click, which opened the dialog.
+        if (e.target !== root || !openDialog) return;
+        if (e.detail < 2) openDialog.close();
+        else e.preventDefault(); // the focus stays in the dialog
       });
     });
     wireConfirmDialog();
