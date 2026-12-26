@@ -94,11 +94,12 @@ def level(program):
     return re.findall(rb'requestedExecutionLevel level="(\w+)"', program.read_bytes())
 
 
-def try_mode(setup, folder, everyone):
+def try_mode(setup, work, everyone):
     mode, root = ("AllUsers", MACHINE) if everyone else ("CurrentUser", USER)
     there = lambda: places(folder, everyone)
     left = lambda: [name for name, is_there in there().items() if is_there]
     entry = lambda: values(root, rf"{UNINSTALL}\{NAME}") or {}
+    folder = work / "Folder with a ção"
     print(f"-- {mode}")
 
     check(run(f'"{setup}" /S /{mode} /D={folder}') == 0, "installs")
@@ -126,10 +127,16 @@ def try_mode(setup, folder, everyone):
 
     check(run(f'"{setup}" /S /{mode} /D={folder}') == 0, "installs again")
     (shell_folder(0x19 if everyone else 0x10) / f"{NAME}.lnk").unlink()
+    # As in a real update: the program that waits for the end of the browser runs from the old file.
+    old = folder / "gunwale.exe.old"
+    waiting = subprocess.Popen([folder / "gunwale.exe", "--apply-update", "nothing"], stdin=subprocess.PIPE, cwd=work)
     check(run(f'"{setup}" /S /UPDATE /{mode}') == 0, "updates itself")
     check([name for name, is_there in there().items() if not is_there] == ["desktop"],
           "in the same folder, without the shortcut that the person had removed")
-    check((folder / "gunwale.exe.old").exists(), "the program from before is there to go back to")
+    check(old.exists(), "the program from before is there to go back to")
+    check(run(f'"{setup}" /S /ROLLBACK=0.0.0 /{mode}') == 0 and not old.exists() and (folder / "gunwale.exe").exists()
+          and entry().get("DisplayVersion") == "0.0.0", "and it goes back")
+    waiting.communicate(b"")
     set_autostart(r"C:\Another folder\gunwale.exe")
     run(entry()["QuietUninstallString"] + " /REMOVE_DATA=1")
     check(wait_for(lambda: not left()), f"nothing is left: {left()}")
@@ -151,7 +158,7 @@ def main():
             for base in (ROAMING, LOCAL):
                 (base / DATA).mkdir(exist_ok=True)
                 (base / DATA / "file").write_text("x")
-            try_mode(setup, work / "Folder with a ção", everyone)
+            try_mode(setup, work, everyone)
         if not admin:
             code = run(f'"{setup}" /S /AllUsers')
             check(code == NEEDS_ADMIN and not any(places(work / "nowhere", True).values()),
