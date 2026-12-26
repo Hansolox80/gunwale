@@ -886,7 +886,9 @@
       "notes": "widget notepad scratchpad",
       "engines": "google bing ecosia default search bang omnibox",
       "ownEngines": "keyword shortcut youtube github wikipedia custom %s",
-      "shortcuts": "keyboard hotkeys keybindings key bindings rebind customize"
+      "shortcuts": "keyboard hotkeys keybindings key bindings rebind customize",
+      "customization": "export import backup copy json share transfer move sync another computer",
+      "restore": "reset default undo original factory theme layout"
     },
     "tabs": {
       "sleeping": "Sleeping tabs",
@@ -950,6 +952,23 @@
       "take": "Use it here",
       "restoreAll": "Restore default shortcuts",
       "restoreAllText": "The shortcuts that you changed go back to the usual ones."
+    },
+    "customization": {
+      "title": "Your customization",
+      "file": "Customization in one file",
+      "fileHint": "Themes, layout, toolbar, tabs, New Tab page, search engines and shortcuts. No passwords, cookies or history.",
+      "importTitle": "Use the customization of this file?",
+      "importText": "It takes the place of yours: themes, layout, tabs, New Tab page, search engines and shortcuts. To keep yours, export it first. Only use files from people you trust: they also choose where your searches go.",
+      "imported": "Customization imported.",
+      "importedSearch": "Customization imported. Your searches now go to {engine}.",
+      "none": "There is no customization in this file.",
+      "restore": "Restore only the appearance",
+      "restoreHint": "Theme, layout, toolbar and text go back to the default.",
+      "restoreButton": "Restore…",
+      "restoreTitle": "Restore the default appearance?",
+      "restoreText": "Theme, layout, toolbar, the look of the tabs and text go back to the default. Your saved themes, the New Tab page, search engines and shortcuts stay as they are.",
+      "restoreConfirm": "Restore",
+      "restored": "The appearance is back to the default."
     }
   },
   "about": {

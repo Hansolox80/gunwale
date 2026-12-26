@@ -1363,6 +1363,15 @@ impl Config {
         }
     }
 
+    /// What "Appearance" and "Layout & toolbar" show, as it came, and with it how the tabs look. The
+    /// themes that the person made stay on their list.
+    pub fn reset_appearance(&mut self) {
+        let before = std::mem::take(&mut self.appearance);
+        self.appearance.custom_theme = before.custom_theme;
+        self.appearance.saved_themes = before.saved_themes;
+        self.default_zoom = Self::default().default_zoom;
+    }
+
     /// Repair values that came from disk or from the settings page so the rest
     /// of the app can trust them.
     pub fn sanitize(&mut self) {
@@ -1701,11 +1710,16 @@ pub fn load_config(path: &Path) -> Config {
 }
 
 /// Settings saved by this version or another one, ready to use.
-pub fn read_config(mut json: Value) -> Config {
+pub fn read_config(json: Value) -> Config {
+    read_over(&Config::default(), json)
+}
+
+/// The same, with the values of `base` where one can't be read.
+pub fn read_over(base: &Config, mut json: Value) -> Config {
     migrate(&mut json);
     let mut config = Config::deserialize(&json).unwrap_or_else(|e| {
         tracing::warn!("a setting can't be read ({e}); the others stay");
-        keep_what_is_known(&json)
+        keep_what_is_known(base, &json)
     });
     config.sanitize();
     config
@@ -1713,7 +1727,7 @@ pub fn read_config(mut json: Value) -> Config {
 
 /// Bring settings of an older version to the form of this one: nothing that a person chose may look
 /// or work in another way after an update.
-fn migrate(json: &mut Value) {
+pub fn migrate(json: &mut Value) {
     let version = json.get("version").and_then(Value::as_u64).unwrap_or(1);
     if version >= 2 {
         return;
@@ -1736,8 +1750,8 @@ fn migrate(json: &mut Value) {
 
 /// The settings one by one: a value from a newer version, such as a theme that this one doesn't
 /// have, must not cost all the others.
-fn keep_what_is_known(json: &Value) -> Config {
-    let mut known = serde_json::to_value(Config::default()).unwrap_or_default();
+fn keep_what_is_known(base: &Config, json: &Value) -> Config {
+    let mut known = serde_json::to_value(base).unwrap_or_default();
     let mut left = vec![(String::new(), json)];
     while let Some((place, value)) = left.pop() {
         let Some(slot) = known.pointer_mut(&place) else { continue };
@@ -1751,10 +1765,11 @@ fn keep_what_is_known(json: &Value) -> Config {
             continue;
         }
         // Of a list, the entries that can be read.
+        let entries = value.as_array().filter(|_| before.is_array());
         if let Some(slot) = known.pointer_mut(&place) {
-            *slot = before;
+            *slot = if entries.is_some() { Value::Array(Vec::new()) } else { before };
         }
-        for entry in value.as_array().into_iter().flatten() {
+        for entry in entries.into_iter().flatten() {
             let Some(list) = known.pointer_mut(&place).and_then(Value::as_array_mut) else { break };
             list.push(entry.clone());
             if Config::deserialize(&known).is_err()
@@ -1788,6 +1803,27 @@ mod tests {
         c.appearance.sidebar_collapsed = false;
         c.appearance.toggle_sidebar();
         assert_eq!((c.appearance.layout, c.appearance.sidebar_collapsed), (LayoutMode::SidebarRight, true));
+    }
+
+    #[test]
+    fn restoring_the_appearance_leaves_the_rest() {
+        let mut c = Config { default_zoom: 130, home_page: "https://a.test/".into(), ..Default::default() };
+        c.appearance.theme = Theme::Dracula;
+        c.appearance.layout = LayoutMode::SidebarRight;
+        c.appearance.custom_theme.name = "Mine".into();
+        c.appearance.saved_themes = vec![c.appearance.custom_theme.clone()];
+        c.new_tab.show_clock = true;
+        c.shortcuts.insert("new-tab".into(), "Mod+Shift+Y".into());
+        let mut expected = c.clone();
+        c.reset_appearance();
+        expected.default_zoom = 100;
+        expected.appearance = Appearance {
+            custom_theme: c.appearance.custom_theme.clone(),
+            saved_themes: c.appearance.saved_themes.clone(),
+            ..Default::default()
+        };
+        assert_eq!(c, expected);
+        assert_eq!(c.appearance.saved_themes[0].name, "Mine");
     }
 
     #[test]

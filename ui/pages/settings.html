@@ -230,6 +230,22 @@
             </div>
           </div>
         </div>
+
+        <div class="group" data-title="settings.customization.title" data-private="no">
+          <div class="card">
+            <div class="setting" data-label="settings.customization.file" data-hint="settings.customization.fileHint" data-search="settings.words.customization">
+              <div class="btn-row">
+                <button class="btn" id="look-import" type="button" data-i18n="settings.migration.importJson"></button>
+                <input type="file" id="look-import-file" accept=".json" hidden>
+                <button class="btn" id="look-export" type="button" data-i18n="settings.migration.exportJson"></button>
+              </div>
+            </div>
+            <div class="setting" data-label="settings.customization.restore" data-hint="settings.customization.restoreHint" data-search="settings.words.restore">
+              <button class="btn" id="look-restore" type="button" data-i18n="settings.customization.restoreButton"></button>
+            </div>
+          </div>
+          <p class="footnote" id="look-status" role="status" hidden></p>
+        </div>
       </template></section>
 
       <!-- 2. Layout & toolbar -->

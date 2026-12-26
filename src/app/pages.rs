@@ -12,6 +12,7 @@ use super::{
     UserEvent, is_new_tab, maybe_shrink_map,
 };
 use crate::config::{Config, StartupBehavior};
+use crate::customization;
 use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
 use crate::energy;
@@ -1156,7 +1157,8 @@ impl Browser {
             M::ImportFromBrowser { .. }
             | M::ImportFromBrowserV3 { .. }
             | M::ImportBookmarksHtml { .. }
-            | M::ImportPortableConfig { .. } => return self.import_failed(tab, cap, "privateNotice"),
+            | M::ImportPortableConfig { .. }
+            | M::ImportCustomization { .. } => return self.import_failed(tab, cap, "privateNotice"),
             M::ClearBrowsingData { .. } => "cleared",
             M::DeleteAllBookmarks { .. } => "bookmarksDeleted",
             M::FactoryReset { .. } => "factoryResetDone",
@@ -1957,11 +1959,54 @@ impl Browser {
                 self.send_to_page(tab, cap, &json!({ "type": "portableImported", "ok": true }));
                 self.send_page_state(tab, cap);
             }
+            // The other file that the browser writes.
+            Err(_) if self.use_customization(raw) => {
+                self.send_to_page(tab, cap, &json!({ "type": "portableImported", "ok": true }));
+                self.send_page_state(tab, cap);
+            }
             Err(e) => {
                 tracing::warn!("settings backup not imported: {e}");
                 self.import_failed(tab, cap, "importNotBackup");
             }
         }
+    }
+
+    pub(super) fn export_customization(&self, tab: TabId, cap: Capability) {
+        let picture =
+            self.config.new_tab.has_wallpaper.then(|| std::fs::read(self.paths.wallpaper().file(0)).ok()).flatten();
+        let saved = customization::write(&self.config, picture.as_deref())
+            .map_err(std::io::Error::other)
+            .and_then(|json| self.save_export("customization.json", json.as_bytes(), false));
+        self.send_to_page(tab, cap, &export_result("customizationExported", saved));
+    }
+
+    pub(super) fn import_customization(&mut self, tab: TabId, cap: Capability, raw: &str) {
+        if raw.len() > ipc::IMPORT_LIMIT {
+            return self.import_failed(tab, cap, "importTooLarge");
+        }
+        let answers = |config: &Config| (config.search.engine, config.search.custom_url.clone());
+        let before = answers(&self.config);
+        let ok = self.use_customization(raw);
+        // Somebody else may have made the file: say where the searches go from now on.
+        let engine = (answers(&self.config) != before).then(|| self.config.search.engine_name().into_owned());
+        self.send_to_page(tab, cap, &json!({ "type": "customizationImported", "ok": ok, "engine": engine }));
+        self.send_page_state(tab, cap);
+    }
+
+    /// False when there is no customization in the file.
+    fn use_customization(&mut self, raw: &str) -> bool {
+        let Some(found) = customization::read(raw, &self.config) else { return false };
+        // First, so that the page finds its picture.
+        let picture = found.picture.and_then(|url| crate::wallpaper::from_data_url(&url));
+        let new_picture = picture.is_some_and(|picture| {
+            let result = self.paths.wallpaper().save(&picture);
+            result.inspect_err(|e| tracing::warn!("could not keep the New Tab picture: {e}")).is_ok()
+        });
+        self.apply_config(found.config);
+        if new_picture {
+            self.show_wallpaper();
+        }
+        true
     }
 
     // ------------------------------------------------------------------

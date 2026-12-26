@@ -3966,6 +3966,24 @@ impl Browser {
                     self.import_portable_config(id, cap, &json);
                 }
             }
+            IpcMessage::ExportCustomization => {
+                if let Some(id) = source_tab {
+                    self.export_customization(id, cap);
+                }
+            }
+            IpcMessage::ImportCustomization { json } => {
+                if let Some(id) = source_tab {
+                    self.import_customization(id, cap, &json);
+                }
+            }
+            IpcMessage::ResetAppearance => {
+                let mut next = self.config.clone();
+                next.reset_appearance();
+                self.apply_config(next);
+                if let Some(id) = source_tab {
+                    self.send_page_state(id, cap);
+                }
+            }
             IpcMessage::GetUserscripts => {
                 if let Some(id) = source_tab {
                     self.send_userscripts(id, cap);

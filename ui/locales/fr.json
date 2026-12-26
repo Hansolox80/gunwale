@@ -320,7 +320,7 @@
       "placementNext": "À côté de l’onglet actif",
       "placementEnd": "À la fin",
       "focusNewTab": "Aller aussitôt aux onglets ouverts depuis un lien",
-      "focusNewTabHint": "Si l’option est désactivée, le bouton central, {ctrl}+clic et « Ouvrir le lien dans un nouvel onglet » chargent la page en arrière-plan. Avec Maj, c’est l’inverse.",
+      "focusNewTabHint": "Si l’option est désactivée, le bouton central, {ctrl}+clic et « Ouvrir le lien dans un nouvel onglet » chargent la page en arrière-plan. Avec Maj, c’est l’inverse.",
       "siteTabsBehind": "Garder en arrière-plan les onglets ouverts par les sites",
       "siteTabsBehindHint": "Pour les liens qu’un site ouvre toujours dans un nouvel onglet.",
       "linkPreview": "Afficher l’adresse des liens",
@@ -886,7 +886,9 @@
       "notes": "widget bloc-notes brouillon",
       "engines": "google bing ecosia qwant recherche par défaut omnibox",
       "ownEngines": "mot-clé raccourci youtube github wikipedia personnalisé %s",
-      "shortcuts": "clavier touches raccourci clavier hotkeys combinaison personnaliser"
+      "shortcuts": "clavier touches raccourci clavier hotkeys combinaison personnaliser",
+      "customization": "exporter importer sauvegarde copie json partager transférer synchroniser autre ordinateur",
+      "restore": "réinitialiser défaut annuler origine usine thème disposition"
     },
     "tabs": {
       "sleeping": "Onglets en veille",
@@ -903,7 +905,7 @@
     "engines": {
       "main": "Moteur de recherche",
       "own": "Vos moteurs de recherche",
-      "ownHint": "Avec un mot-clé, ils répondent directement depuis la barre d’adresse : saisissez « yt rust », par exemple.",
+      "ownHint": "Avec un mot-clé, ils répondent directement depuis la barre d’adresse : saisissez « yt rust », par exemple.",
       "add": "Ajouter un moteur",
       "ready": "Moteurs connus",
       "readyHint": "Cliquez sur l’un d’eux pour l’ajouter.",
@@ -946,10 +948,27 @@
       "writes": "Ajoutez {ctrl}, ou choisissez une touche de fonction comme F7.",
       "refused": "Ces touches servent à modifier du texte ou appartiennent au système. Choisissez-en d’autres.",
       "takenTitle": "{keys} est déjà utilisé",
-      "takenText": "C’est le raccourci de « {command} ». L’utiliser plutôt pour « {other} » ?",
+      "takenText": "C’est le raccourci de « {command} ». L’utiliser plutôt pour « {other} » ?",
       "take": "L’utiliser ici",
       "restoreAll": "Rétablir les raccourcis par défaut",
       "restoreAllText": "Les raccourcis que vous avez modifiés redeviennent ceux d’origine."
+    },
+    "customization": {
+      "title": "Votre personnalisation",
+      "file": "Personnalisation dans un fichier",
+      "fileHint": "Thèmes, disposition, barre d’outils, onglets, page Nouvel onglet, moteurs de recherche et raccourcis. Sans mots de passe, cookies ni historique.",
+      "importTitle": "Utiliser la personnalisation de ce fichier ?",
+      "importText": "Elle remplace la vôtre : thèmes, disposition, onglets, page Nouvel onglet, moteurs de recherche et raccourcis. Pour garder la vôtre, exportez-la d’abord. N’utilisez que des fichiers de personnes de confiance : ils choisissent aussi où vont vos recherches.",
+      "imported": "Personnalisation importée.",
+      "importedSearch": "Personnalisation importée. Vos recherches passent maintenant par {engine}.",
+      "none": "Ce fichier ne contient pas de personnalisation.",
+      "restore": "Rétablir uniquement l’apparence",
+      "restoreHint": "Le thème, la disposition, la barre d’outils et le texte reviennent aux valeurs par défaut.",
+      "restoreButton": "Rétablir…",
+      "restoreTitle": "Rétablir l’apparence par défaut ?",
+      "restoreText": "Le thème, la disposition, la barre d’outils, l’aspect des onglets et le texte reviennent aux valeurs par défaut. Vos thèmes enregistrés, la page Nouvel onglet, les moteurs de recherche et les raccourcis ne changent pas.",
+      "restoreConfirm": "Rétablir",
+      "restored": "L’apparence par défaut est rétablie."
     }
   },
   "about": {
@@ -994,7 +1013,7 @@
     "findPrevious": "Résultat précédent (Maj+Entrée)",
     "findNext": "Résultat suivant (Entrée)",
     "close": "Fermer (Échap)",
-    "closeTabsOne": "Fermer {count} onglet ?",
+    "closeTabsOne": "Fermer {count} onglet ?",
     "bookmarkAdded": "Favori ajouté",
     "bookmarkEdit": "Modifier le favori",
     "bookmarkName": "Nom",
@@ -1065,7 +1084,7 @@
       "teal": "Turquoise",
       "gray": "Gris"
     },
-    "closeTabsOther": "Fermer {count} onglets ?",
+    "closeTabsOther": "Fermer {count} onglets ?",
     "closeTabsBack": "Ils s’ouvriront de nouveau au prochain démarrage de {app}.",
     "closeWindow": "Fermer la fenêtre",
     "dontAskAgain": "Ne plus demander"
@@ -1155,7 +1174,7 @@
   },
   "passwords": {
     "keyringLocked": "Déverrouillez le trousseau du système pour ouvrir le coffre.",
-    "keyMissing": "La clé de ce coffre a disparu ou ne s’ouvre pas sur cet ordinateur : rien ne peut y être lu. Effacez le coffre dans Paramètres pour en créer un nouveau.",
+    "keyMissing": "La clé de ce coffre a disparu ou ne s’ouvre pas sur cet ordinateur : rien ne peut y être lu. Effacez le coffre dans Paramètres pour en créer un nouveau.",
     "damaged": "Le fichier du coffre est endommagé et ne s’ouvre pas. Effacez le coffre dans Paramètres pour en créer un nouveau.",
     "someDamaged": "Certains éléments enregistrés sont endommagés et ne peuvent pas être affichés.",
     "title": "Mots de passe",

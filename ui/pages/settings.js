@@ -652,6 +652,45 @@
     var renderZoom = bindRange("default-zoom", "defaultZoom", MB.percent);
     var renderMinSize = bindRange("web-font-min-size", "appearance.webFonts.minSize", function (v) { return v + " px"; });
 
+    // The whole customization in a file, and the way back to the first appearance.
+    function lookStatus(text, isError) {
+      setStatus($("look-status"), text, isError ? "error" : "ok");
+    }
+    onClick("look-export", function () { MB.send({ cmd: "exportCustomization" }); });
+    handlers.customizationExported = function (msg) {
+      if (msg.ok) lookStatus(MB.t("settings.migration.fileSaved", { path: msg.path || "" }));
+      else lookStatus(MB.t("settings.migration.exportFailed", { error: msg.error || "" }), true);
+    };
+    pickFile("look-import", "look-import-file", function (file) {
+      confirmAction({
+        title: MB.t("settings.customization.importTitle"),
+        desc: MB.t("settings.customization.importText"),
+        confirmLabel: MB.t("settings.migration.importJson"),
+        safe: true,
+        onConfirm: function () {
+          MB.readFile(file, function (text) {
+            MB.send({ cmd: "importCustomization", json: text });
+          }, function (error) { handlers.importFailed({ error: error }); });
+        },
+      });
+    });
+    handlers.customizationImported = function (msg) {
+      if (!msg.ok) lookStatus(MB.t("settings.customization.none"), true);
+      else if (msg.engine) lookStatus(MB.t("settings.customization.importedSearch", { engine: msg.engine }));
+      else lookStatus(MB.t("settings.customization.imported"));
+    };
+    onClick("look-restore", function () {
+      confirmAction({
+        title: MB.t("settings.customization.restoreTitle"),
+        desc: MB.t("settings.customization.restoreText"),
+        confirmLabel: MB.t("settings.customization.restoreConfirm"),
+        onConfirm: function () {
+          MB.send({ cmd: "resetAppearance" });
+          lookStatus(MB.t("settings.customization.restored"));
+        },
+      });
+    });
+
     // Theme cards: one list for each mode, and the person's own theme in both.
     function themeGrid(host, place, ids) {
       return ids.concat("custom").map(function (id) {

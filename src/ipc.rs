@@ -731,6 +731,12 @@ pub enum IpcMessage {
     ImportPortableConfig {
         json: String,
     },
+    /// Save themes, layout, New Tab page, search engines and shortcuts as a file (see `customization`).
+    ExportCustomization,
+    /// Use the customization of a file. The other settings stay.
+    ImportCustomization { json: String },
+    /// Themes, layout and toolbar as they came. The rest of the customization stays.
+    ResetAppearance,
     /// Load per-site userscript & custom CSS rules.
     GetUserscripts,
     /// Save per-site userscript & custom CSS rules.
@@ -968,6 +974,9 @@ impl IpcMessage {
             | Self::ImportBookmarksHtml { .. }
             | Self::ExportPortableConfig
             | Self::ImportPortableConfig { .. }
+            | Self::ExportCustomization
+            | Self::ImportCustomization { .. }
+            | Self::ResetAppearance
             | Self::ImportFromBrowser { .. }
             | Self::ImportFromBrowserV3 { .. }
             | Self::UndoImportBatch { .. }
@@ -1139,7 +1148,7 @@ pub const IMPORT_LIMIT: usize = 16 * 1024 * 1024;
 /// Whether the message carries a whole file. The command is always its first field.
 pub fn is_import(body: &str) -> bool {
     let start = &body.as_bytes()[..body.len().min(48)];
-    ["importBookmarksHtml", "importPortableConfig", "vaultImportPasswordsCsv"]
+    ["importBookmarksHtml", "importPortableConfig", "importCustomization", "vaultImportPasswordsCsv"]
         .iter()
         .any(|cmd| start.windows(cmd.len()).any(|part| part == cmd.as_bytes()))
 }
@@ -1319,6 +1328,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ExportPortableConfig
                 | M::ExportTheme { .. }
                 | M::ImportPortableConfig { .. }
+                | M::ExportCustomization
+                | M::ImportCustomization { .. }
+                | M::ResetAppearance
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
                 | M::UpdateAdblockLists
@@ -1452,7 +1464,12 @@ mod tests {
     #[test]
     fn whole_files_can_be_imported() {
         let message = |cmd: &str, field: &str, bytes: usize| format!(r#"{{"cmd":"{cmd}","{field}":"{}"}}"#, "x".repeat(bytes));
-        let files = [("importBookmarksHtml", "html"), ("importPortableConfig", "json"), ("vaultImportPasswordsCsv", "csv")];
+        let files = [
+            ("importBookmarksHtml", "html"),
+            ("importPortableConfig", "json"),
+            ("importCustomization", "json"),
+            ("vaultImportPasswordsCsv", "csv"),
+        ];
         for (cmd, field) in files {
             let body = message(cmd, field, 9 * 1024 * 1024);
             assert!(authorize(Capability::Settings, &body, None).is_ok(), "{cmd}");
@@ -1584,6 +1601,9 @@ mod tests {
             r#"{"cmd":"vaultExportPasswordsCsv"}"#,
             r#"{"cmd":"importPortableConfig","json":"{}"}"#,
             r#"{"cmd":"exportPortableConfig"}"#,
+            r#"{"cmd":"importCustomization","json":"{}"}"#,
+            r#"{"cmd":"exportCustomization"}"#,
+            r#"{"cmd":"resetAppearance"}"#,
             r#"{"cmd":"setAutostart","enabled":true}"#,
             r#"{"cmd":"uninstallApp","deleteData":true}"#,
             r#"{"cmd":"useOpenPagesForStartup"}"#,
@@ -1634,6 +1654,9 @@ mod tests {
             r#"{"cmd":"exportPortableConfig"}"#,
             r##"{"cmd":"exportTheme","theme":{"baseColor":"#101010","surfaceColor":"#202020","accentColor":"#303030"}}"##,
             r#"{"cmd":"importPortableConfig","json":"{}"}"#,
+            r#"{"cmd":"exportCustomization"}"#,
+            r#"{"cmd":"importCustomization","json":"{}"}"#,
+            r#"{"cmd":"resetAppearance"}"#,
             r#"{"cmd":"getUserscripts"}"#,
             r#"{"cmd":"saveUserscripts","rules":[]}"#,
             r#"{"cmd":"checkForUpdates"}"#,

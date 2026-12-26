@@ -886,7 +886,9 @@
       "notes": "widget bloco de notas rascunho",
       "engines": "google bing ecosia buscador pesquisa padrão omnibox",
       "ownEngines": "atalho palavra-chave youtube github wikipedia personalizado %s",
-      "shortcuts": "teclado teclas de atalho hotkeys combinação personalizar"
+      "shortcuts": "teclado teclas de atalho hotkeys combinação personalizar",
+      "customization": "exportar importar backup cópia json compartilhar levar transferir sincronizar outro computador",
+      "restore": "redefinir resetar padrão desfazer original de fábrica tema layout"
     },
     "tabs": {
       "sleeping": "Abas suspensas",
@@ -950,6 +952,23 @@
       "take": "Usar aqui",
       "restoreAll": "Restaurar atalhos padrão",
       "restoreAllText": "Os atalhos que você mudou voltam a ser os de sempre."
+    },
+    "customization": {
+      "title": "Sua personalização",
+      "file": "Personalização em um arquivo",
+      "fileHint": "Temas, layout, barra, abas, página Nova aba, mecanismos de busca e atalhos. Sem senhas, cookies ou histórico.",
+      "importTitle": "Usar a personalização deste arquivo?",
+      "importText": "Ela toma o lugar da sua: temas, layout, abas, página Nova aba, mecanismos de busca e atalhos. Para guardar a sua, exporte antes. Use só arquivos de quem você confia: eles também decidem para onde vão as suas pesquisas.",
+      "imported": "Personalização importada.",
+      "importedSearch": "Personalização importada. Suas pesquisas agora vão para {engine}.",
+      "none": "Não há uma personalização neste arquivo.",
+      "restore": "Restaurar apenas a aparência",
+      "restoreHint": "Tema, layout, barra e texto voltam ao padrão.",
+      "restoreButton": "Restaurar…",
+      "restoreTitle": "Restaurar a aparência padrão?",
+      "restoreText": "Tema, layout, barra, visual das abas e texto voltam ao padrão. Seus temas salvos, a página Nova aba, os mecanismos de busca e os atalhos continuam como estão.",
+      "restoreConfirm": "Restaurar",
+      "restored": "A aparência voltou ao padrão."
     }
   },
   "about": {
