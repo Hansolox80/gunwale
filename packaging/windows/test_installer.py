@@ -83,7 +83,7 @@ def wait_for(what, seconds=25):
 
 
 def set_autostart(program):
-    with winreg.OpenKey(USER, RUN, 0, winreg.KEY_SET_VALUE) as k:
+    with winreg.CreateKeyEx(USER, RUN, 0, winreg.KEY_SET_VALUE) as k:
         if program:
             winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, f'"{program}" --autostart')
         else:

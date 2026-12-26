@@ -413,16 +413,50 @@ fn popup(engine: &Engine, _: &WebView, check: &mut dyn FnMut(&str, &str, &str) -
     check("and it closes with the window of its page", &(windows() - before).to_string(), "0");
 }
 
-/// A link clicked with Ctrl: the program is told, and the page stays where it is.
+/// A click of the person in the middle of a view, as GTK hands it over. WebKit does not tell which
+/// keys were down in a click that a script made.
+#[cfg(target_os = "linux")]
+fn click(view: &impl gtk::prelude::IsA<gtk::Widget>, button: u32, keys: gtk::gdk::ModifierType) {
+    use gtk::gdk::ffi;
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+
+    let window = view.window().expect("the view is on screen");
+    let pointer = window.display().default_seat().and_then(|seat| seat.pointer()).expect("a mouse");
+    for kind in [ffi::GDK_BUTTON_PRESS, ffi::GDK_BUTTON_RELEASE] {
+        // SAFETY: a new event of the kind that has these fields. It owns a reference to its window,
+        // which `gdk_event_free` drops.
+        unsafe {
+            let event = ffi::gdk_event_new(kind);
+            let fields = &mut *event.cast::<ffi::GdkEventButton>();
+            fields.window = window.to_glib_full();
+            fields.button = button;
+            fields.state = keys.bits();
+            (fields.x, fields.y) = (f64::from(view.allocated_width()) / 2.0, f64::from(view.allocated_height()) / 2.0);
+            ffi::gdk_event_set_device(event, pointer.to_glib_none().0);
+            gtk::ffi::gtk_widget_event(view.as_ref().to_glib_none().0, event);
+            ffi::gdk_event_free(event);
+        }
+    }
+}
+
+/// A link clicked with Ctrl or the middle button: the program is told, and the page stays where it is.
 #[cfg(target_os = "linux")]
 fn links(check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     use gtk::prelude::*;
-    use wry::WebViewBuilderExtUnix;
+    use gtk::gdk::ModifierType as Keys;
+    use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
     window.set_default_size(400, 300);
-    let html = "<title>links</title><a href='https://a.test/x'>x</a>";
-    let page = WebViewBuilder::new().with_html(html).build_gtk(&window).expect("a web view");
+    let html = "<title>links</title><a href='https://a.test/x' style='position:fixed;inset:0'>x</a>";
+    let ready = Rc::new(std::cell::Cell::new(false));
+    let loaded = Rc::clone(&ready);
+    let page = WebViewBuilder::new()
+        .with_html(html)
+        .with_on_page_load_handler(move |event, _| loaded.set(matches!(event, wry::PageLoadEvent::Finished)))
+        .build_gtk(&window)
+        .expect("a web view");
     let told = Rc::new(RefCell::new(String::new()));
     let write = Rc::clone(&told);
     let signal = move |signal| {
@@ -443,21 +477,24 @@ fn links(check: &mut dyn FnMut(&str, &str, &str) -> i32) {
         Rc::new(signal),
     );
     window.show_all();
-    for (keys, expected) in [
-        ("ctrlKey: true", "https://a.test/x shift=false"),
-        ("ctrlKey: true, shiftKey: true", "https://a.test/x shift=true"),
-        ("shiftKey: true", "https://a.test/x on screen"),
+    wait_for(Duration::from_secs(10), || ready.get());
+    // Until the page has been drawn there is nothing to click on.
+    wait_for(Duration::from_millis(500), || false);
+    let view = page.webview();
+    for (name, button, keys, expected) in [
+        ("Ctrl", 1, Keys::CONTROL_MASK, "https://a.test/x shift=false"),
+        ("Ctrl and Shift", 1, Keys::CONTROL_MASK | Keys::SHIFT_MASK, "https://a.test/x shift=true"),
+        ("the middle button", 2, Keys::empty(), "https://a.test/x shift=false"),
+        ("the middle button and Shift", 2, Keys::SHIFT_MASK, "https://a.test/x shift=true"),
+        ("Shift", 1, Keys::SHIFT_MASK, "https://a.test/x on screen"),
     ] {
         told.borrow_mut().clear();
-        let click = format!(
-            "document.querySelector('a').dispatchEvent(new MouseEvent('click', {{bubbles: true, cancelable: true, {keys}}}))"
-        );
-        page.evaluate_script(&click).expect("the page runs scripts");
+        click(&view, button, keys);
         wait_for(Duration::from_secs(5), || !told.borrow().is_empty());
-        check(&format!("a click on a link with {keys}"), &told.borrow(), expected);
+        check(&format!("a click on a link with {name}"), &told.borrow(), expected);
     }
     check("is not a load of the same tab", &asked.get().to_string(), "0");
-    page.evaluate_script("document.querySelector('a').click()").expect("the page runs scripts");
+    click(&view, 1, Keys::empty());
     wait_for(Duration::from_secs(5), || asked.get() > 0);
     check("an ordinary click is", &asked.get().to_string(), "1");
     drop(page);
