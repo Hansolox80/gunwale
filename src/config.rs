@@ -1189,7 +1189,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    if let Err(e) = fs::rename(&tmp, path) {
+    if let Err(e) = patiently(|| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
@@ -1204,7 +1204,7 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 /// Load JSON or fall back to defaults. A corrupt file is moved aside (never
 /// silently overwritten) so the user's data can still be recovered by hand.
 pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let text = match fs::read_to_string(path) {
+    let text = match patiently(|| fs::read_to_string(path)) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
@@ -1526,6 +1526,28 @@ mod tests {
     #[test]
     fn session_round_trip() {
         let dir = tempfile::tempdir().unwrap();
+/// Another program can have a file open for a moment, such as a virus scanner or a backup. Windows
+/// lets nobody replace it meanwhile, or read it at all: try again for about a second.
+pub fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    let mut wait = 5;
+    loop {
+        match action() {
+            Err(e)
+                if cfg!(windows)
+                    && wait < 700
+                    && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION)) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                wait *= 2;
+            }
+            result => return result,
+        }
+    }
+}
+
         let path = dir.path().join(SESSION_FILE);
         let s = Session {
             tabs: vec![
@@ -1583,3 +1605,31 @@ mod tests {
         assert!(!parsed.private_window);
     }
 }
+    }
+
+    /// A virus scanner or a backup reads the file just when a setting is saved.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        save_json(&path, &Config::default()).unwrap();
+        let in_use = |share: u32| {
+            let file = fs::OpenOptions::new().read(true).share_mode(share).open(&path).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                drop(file);
+            })
+        };
+        let mut config = Config::default();
+        config.appearance.density = Density::Compact;
+        const FILE_SHARE_READ: u32 = 1;
+        let reader = in_use(FILE_SHARE_READ);
+        save_json(&path, &config).unwrap();
+        reader.join().unwrap();
+        // Nobody else may even read it: these settings would be taken for lost and written over.
+        let reader = in_use(0);
+        assert_eq!(load_config(&path).appearance.density, Density::Compact);
+        reader.join().unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no copy stays behind");

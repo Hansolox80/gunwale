@@ -525,7 +525,7 @@ fn finalize_part_file(part: &Path, dest: &Path) -> io::Result<()> {
     if let Err(e) = mark_from_internet(part) {
         tracing::warn!("a download could not be marked as coming from the Internet: {e}");
     }
-    match fs::rename(part, dest) {
+    match crate::config::patiently(|| fs::rename(part, dest)) {
         Ok(()) => Ok(()),
         Err(first_err) => {
             #[cfg(windows)]

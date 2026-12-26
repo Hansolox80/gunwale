@@ -823,7 +823,7 @@ fn write_bytes_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.write_all(data)?;
         f.flush()?;
         drop(f);
-        fs::rename(&tmp, path)
+        crate::config::patiently(|| fs::rename(&tmp, path))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
