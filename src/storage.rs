@@ -1289,90 +1289,6 @@ impl Store {
         }
     }
 
-    /// Batch-import bookmarks inside one transaction, deduplicating by URL.
-    /// Returns `(inserted, skipped)`.
-    pub fn import_bookmarks_batch(&self, items: &[(String, String, i64)]) -> rusqlite::Result<(usize, usize)> {
-        if items.is_empty() {
-            return Ok((0, 0));
-        }
-        let now = unix_now();
-        let mut inserted = 0usize;
-        let mut skipped = 0usize;
-        self.conn.execute_batch("BEGIN")?;
-        let res = (|| -> rusqlite::Result<()> {
-            let mut position: i64 =
-                self.conn.query_row("SELECT COALESCE(MAX(position), 0) FROM bookmarks", [], |r| r.get(0))?;
-            let mut stmt = self.conn.prepare_cached(
-                "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for (url, title, added_at) in items {
-                let (url, added_at) = (&*lower_host(url), sane_time(*added_at, now));
-                if !is_recordable(url) {
-                    skipped += 1;
-                    continue;
-                }
-                position += 1;
-                let n = stmt.execute(params![url, title, added_at, position])?;
-                if n > 0 {
-                    inserted += 1;
-                } else {
-                    skipped += 1;
-                }
-            }
-            Ok(())
-        })();
-        match res {
-            Ok(()) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok((inserted, skipped))
-            }
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
-        }
-    }
-
-    /// Batch-import history entries inside one transaction, preserving max visit counts and latest timestamps.
-    pub fn import_history_batch(&self, items: &[(String, String, i64, i64)]) -> rusqlite::Result<usize> {
-        if items.is_empty() {
-            return Ok(0);
-        }
-        let now = unix_now();
-        let mut imported = 0usize;
-        self.conn.execute_batch("BEGIN")?;
-        let res = (|| -> rusqlite::Result<()> {
-            let mut stmt = self.conn.prepare_cached(
-                "INSERT INTO history (url, title, visit_count, last_visit) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(url) DO UPDATE SET
-                     visit_count = MAX(visit_count, excluded.visit_count),
-                     last_visit = MAX(last_visit, excluded.last_visit),
-                     title = CASE WHEN title = '' AND excluded.title <> '' THEN excluded.title ELSE title END",
-            )?;
-            for (url, title, visits, last_visit) in items {
-                let (url, last_visit) = (&history_address(url), sane_time(*last_visit, now));
-                if !is_recordable(url) {
-                    continue;
-                }
-                let visits = (*visits).max(1);
-                stmt.execute(params![url, title, visits, last_visit])?;
-                imported += 1;
-            }
-            self.prune_history()?;
-            Ok(())
-        })();
-        match res {
-            Ok(()) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(imported)
-            }
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
-        }
-    }
-
     pub fn favicon_by_key(&self, key: &str) -> rusqlite::Result<Option<(String, Vec<u8>)>> {
         self.conn
             .query_row("SELECT mime, data FROM favicons WHERE key = ?1", params![key], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1930,15 +1846,9 @@ pub enum Answer {
     },
     /// Bookmarks changed (added, renamed or removed).
     BookmarksChanged,
-    /// Batch import finished.
-    Imported {
-        bookmarks_imported: usize,
-        bookmarks_skipped: usize,
-        history_imported: usize,
-    },
     BookmarkFolders(Vec<BookmarkFolder>),
     LatestImportBatch(Option<ImportBatchSummary>),
-    ImportBatchV3 {
+    Imported {
         batch_id: String,
         bookmarks_added: usize,
         folders_added: usize,
@@ -2041,12 +1951,6 @@ pub enum Job {
         tag: Tag,
         what: ClearSelection,
     },
-    /// Batch import from another browser or Netscape HTML.
-    ImportBatch {
-        tag: Tag,
-        bookmarks: Vec<(String, String, i64)>,
-        history: Vec<(String, String, i64, i64)>,
-    },
     CreateBookmarkFolder {
         tag: Tag,
         name: String,
@@ -2068,8 +1972,8 @@ pub enum Job {
         url: String,
         folder_id: Option<i64>,
     },
-    /// Schema v3 batch import preserving nested folders, duplicate policy, and batch undo metadata.
-    ImportBatchV3 {
+    /// What was read from another browser or a file, with its folders. It can be undone as a whole.
+    ImportBatch {
         tag: Tag,
         batch_id: String,
         source_name: String,
@@ -2325,22 +2229,6 @@ fn handle(
             }
             sink(StorageEvent { tag, answer: Answer::Cleared });
         }
-        Job::ImportBatch { tag, bookmarks, history } => {
-            let (bm_in, bm_skip) = store.import_bookmarks_batch(&bookmarks)?;
-            let hist_in = store.import_history_batch(&history)?;
-            if bm_in > 0 {
-                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
-            }
-            store.shrink_memory();
-            sink(StorageEvent {
-                tag,
-                answer: Answer::Imported {
-                    bookmarks_imported: bm_in,
-                    bookmarks_skipped: bm_skip,
-                    history_imported: hist_in,
-                },
-            });
-        }
         Job::CreateBookmarkFolder { tag, name, parent_id, is_toolbar } => {
             let _ = store.create_bookmark_folder(&name, parent_id, is_toolbar);
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
@@ -2366,7 +2254,7 @@ fn handle(
                 sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
             }
         }
-        Job::ImportBatchV3 {
+        Job::ImportBatch {
             tag,
             batch_id,
             source_name,
@@ -2401,7 +2289,7 @@ fn handle(
             store.shrink_memory();
             sink(StorageEvent {
                 tag,
-                answer: Answer::ImportBatchV3 {
+                answer: Answer::Imported {
                     batch_id,
                     bookmarks_added: bm_added,
                     folders_added,
@@ -2529,12 +2417,16 @@ mod tests {
         let now = unix_now();
         s.record_visit("https://me:secret@a.test/x", "A", now).unwrap();
         let far = i64::MAX / 1_000_000;
-        s.import_history_batch(&[
-            ("HTTPS://B.Test/Path".into(), "B".into(), 1, far),
-            ("https://u:p@c.test/".into(), "C".into(), 1, -5),
-        ])
-        .unwrap();
-        s.import_bookmarks_batch(&[("https://GitHub.com/".into(), "G".into(), far)]).unwrap();
+        let entry = |url: &str, title: &str, last_visit| HistoryEntry {
+            url: url.into(),
+            title: title.into(),
+            visit_count: 1,
+            last_visit,
+            favicon: None,
+        };
+        s.import_history_with_batch(&[entry("HTTPS://B.Test/Path", "B", far), entry("https://u:p@c.test/", "C", -5)], None);
+        let github = ImportBookmark { url: "https://GitHub.com/".into(), title: "G".into(), added_at: far, folder_index: None };
+        s.import_bookmarks_with_folders(&[], &[github], "", DuplicatePolicy::Skip);
         s.add_download("https://me:secret@a.test/f.zip", "/tmp/f.zip", "f.zip", now).unwrap();
         let all = s.history("", 10, 0).unwrap();
         let urls: Vec<&str> = all.iter().map(|e| e.url.as_str()).collect();

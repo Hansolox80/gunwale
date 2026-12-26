@@ -38,7 +38,7 @@ use crate::adblock::{self, AdBlocker, ListUpdateResult};
 use crate::autofill;
 use crate::branding;
 use crate::config::{
-    Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, QuickLink, Session, SessionGroup, SessionTab, Search, StartupBehavior, Theme,
+    Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, Session, SessionGroup, SessionTab, Search, StartupBehavior, Theme,
     ToolbarButtons, WebFontSize, WebFonts,
 };
 use crate::downloader::DownloadControl;
@@ -52,9 +52,7 @@ use crate::launch::LaunchRequest;
 use crate::link_preview;
 use crate::loads::{LoadId, LoadSeq};
 use crate::memory;
-use crate::migration::{
-    AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
-};
+use crate::migration::{BrowserPreview, DetectedBrowser, DuplicatePolicy, Found, ImportOptions};
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, Hiding, SleepProbe};
 use crate::pictures;
@@ -68,7 +66,7 @@ use crate::private_mode::{PrivateProfile, StoragePolicy};
 use crate::protocol::{self, InternalPage};
 use crate::stats::{StatsRange, StatsRecorder};
 use crate::storage::{
-    Bookmark, BookmarkFolder, DownloadRecord, HistoryEntry, ImportBatchSummary, ImportBookmark, ImportFolder, Job,
+    Bookmark, BookmarkFolder, DownloadRecord, ImportBatchSummary, Job,
     Query, StorageEvent, StorageHandle, Tag, unix_now,
 };
 use crate::tabs::{
@@ -254,16 +252,9 @@ pub(super) struct TabErrorInfo {
 /// Extracted data returned from the off-UI migration thread.
 #[derive(Debug, Clone)]
 pub struct MigrationPayload {
-    pub batch_id: Option<String>,
     pub source_name: String,
-    pub folders: Vec<ImportFolder>,
-    pub bookmarks_v3: Vec<ImportBookmark>,
-    pub bookmarks: Vec<(String, String, i64)>,
-    pub history: Vec<HistoryEntry>,
-    pub quick_links: Vec<QuickLink>,
-    pub search_engines: Vec<DetectedSearchEngine>,
+    pub found: Found,
     pub duplicate_policy: DuplicatePolicy,
-    pub errors: Vec<String>,
 }
 
 /// Events delivered to the event loop from web view callbacks, the storage
@@ -435,15 +426,11 @@ enum QueryTarget {
     ImportReply {
         tab: TabId,
         cap: Capability,
-        quick_links_added: usize,
-    },
-    ImportReplyV3 {
-        tab: TabId,
-        cap: Capability,
         source_name: String,
         quick_links_added: usize,
         search_engines_found: usize,
-        errors: Vec<String>,
+        /// What the person must know about an import that brought only a part.
+        warning: Option<String>,
     },
 }
 
@@ -3805,7 +3792,13 @@ impl Browser {
                     self.apply_config(next);
                 }
             }
-            IpcMessage::OpenPage { page } => self.open_internal(page.page()),
+            // Only a name can follow the `#`, whoever sent it.
+            IpcMessage::OpenPage { page, section }
+                if !section.is_empty() && section.bytes().all(|b| b.is_ascii_lowercase()) =>
+            {
+                self.open_internal_with_hash(page.page(), &section);
+            }
+            IpcMessage::OpenPage { page, .. } => self.open_internal(page.page()),
             IpcMessage::Navigate { input } => {
                 let from_chrome_ui = matches!(source, Source::Chrome | Source::Overlay);
                 if from_chrome_ui {
@@ -3889,17 +3882,12 @@ impl Browser {
                     self.detect_browsers(id, cap);
                 }
             }
-            IpcMessage::ImportFromBrowser { browser_id, bookmarks, history, quick_links } => {
-                if let Some(id) = source_tab {
-                    self.import_from_browser(id, cap, &browser_id, ImportOptions { bookmarks, history, quick_links });
-                }
-            }
             IpcMessage::PreviewBrowser { browser_id, history_range } => {
                 if let Some(id) = source_tab {
                     self.preview_browser(id, cap, &browser_id, history_range);
                 }
             }
-            IpcMessage::ImportFromBrowserV3 {
+            IpcMessage::ImportFromBrowser {
                 browser_id,
                 bookmarks,
                 preserve_folders,
@@ -3910,11 +3898,11 @@ impl Browser {
                 duplicate_policy,
             } => {
                 if let Some(id) = source_tab {
-                    self.import_from_browser_v3(
+                    self.import_from_browser(
                         id,
                         cap,
                         &browser_id,
-                        AdvancedImportOptions {
+                        ImportOptions {
                             bookmarks,
                             preserve_folders,
                             history,

@@ -384,8 +384,11 @@ pub enum IpcMessage {
     SaveQuickLinks {
         links: Vec<QuickLink>,
     },
+    /// `section`: the part of Settings to show.
     OpenPage {
         page: PageName,
+        #[serde(default)]
+        section: String,
     },
     /// Open a new isolated Private Browsing window.
     NewPrivateWindow,
@@ -676,16 +679,6 @@ pub enum IpcMessage {
     },
     /// Scan installed browsers for migration.
     DetectBrowsers,
-    /// Import data from a detected browser profile.
-    ImportFromBrowser {
-        browser_id: String,
-        #[serde(default = "default_true")]
-        bookmarks: bool,
-        #[serde(default)]
-        history: bool,
-        #[serde(default)]
-        quick_links: bool,
-    },
     /// Preview real item counts before importing from a browser profile.
     PreviewBrowser {
         browser_id: String,
@@ -693,7 +686,7 @@ pub enum IpcMessage {
         history_range: HistoryRange,
     },
     /// Import data with full folder hierarchy, history filter, search engines & batch undo.
-    ImportFromBrowserV3 {
+    ImportFromBrowser {
         browser_id: String,
         #[serde(default = "default_true")]
         bookmarks: bool,
@@ -978,7 +971,6 @@ impl IpcMessage {
             | Self::ImportCustomization { .. }
             | Self::ResetAppearance
             | Self::ImportFromBrowser { .. }
-            | Self::ImportFromBrowserV3 { .. }
             | Self::UndoImportBatch { .. }
             | Self::SaveUserscripts { .. }
             | Self::SaveQuickLinks { .. }
@@ -1320,7 +1312,6 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::DetectBrowsers
                 | M::PreviewBrowser { .. }
                 | M::ImportFromBrowser { .. }
-                | M::ImportFromBrowserV3 { .. }
                 | M::GetLatestImportBatch
                 | M::UndoImportBatch { .. }
                 | M::ExportBookmarksHtml
@@ -1415,7 +1406,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SaveConfig { .. }
                 | M::DetectBrowsers
                 | M::PreviewBrowser { .. }
-                | M::ImportFromBrowserV3 { .. }
+                | M::ImportFromBrowser { .. }
                 | M::GetLatestImportBatch
                 | M::UndoImportBatch { .. }
                 | M::CompleteOnboarding
@@ -1714,7 +1705,6 @@ mod tests {
             r#"{"cmd":"clearNewTabWallpaper"}"#,
             r#"{"cmd":"reloadWithoutProtections"}"#,
             r#"{"cmd":"previewBrowser","browserId":"chrome:Default"}"#,
-            r#"{"cmd":"importFromBrowserV3","browserId":"chrome:Default"}"#,
             r#"{"cmd":"getLatestImportBatch"}"#,
             r#"{"cmd":"undoImportBatch","batchId":"b1"}"#,
             r#"{"cmd":"updateAdblockLists"}"#,

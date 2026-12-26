@@ -219,8 +219,9 @@
     MB.send({ cmd: "closeOverlay", focus: true });
   }
 
-  function openPage(page) {
-    MB.send({ cmd: "openPage", page: page });
+  // `section`: the part of Settings that the row is about.
+  function openPage(page, section) {
+    MB.send({ cmd: "openPage", page: page, section: section || "" });
     close();
   }
 
@@ -502,7 +503,7 @@
       });
       panel.appendChild(section);
     }
-    panel.appendChild(foot(MB.t("overlay.shieldSettings"), function () { openPage("settings"); }));
+    panel.appendChild(foot(MB.t("overlay.shieldSettings"), function () { openPage("settings", "privacy"); }));
     patchShield(content);
   }
 
@@ -601,7 +602,7 @@
     moreStrip.append(
       pauseAll,
       option("overlay.downloadsClearFinished", function () { MB.send({ cmd: "clearDownloads" }); }),
-      option("overlay.downloadsSettings", function () { openPage("settings"); })
+      option("overlay.downloadsSettings", function () { openPage("settings", "downloads"); })
     );
     moreStrip.hidden = true;
 

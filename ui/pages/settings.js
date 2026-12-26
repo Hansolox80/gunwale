@@ -2599,6 +2599,7 @@
     var scanning = false;
     var scanned = false;
     var preview = null;
+    var previewWarning = "";
     var loadingPreview = false;
     var importing = false;
     var pendingFile = null; // "html" | "json"
@@ -2711,7 +2712,7 @@
     onClick("wiz-next-1", function () {
       if (!selected()) return;
       setStep(2);
-      if (!preview || preview.browserId !== selectedId) requestPreview();
+      if (!preview || preview.browserId !== selectedId || previewWarning) requestPreview();
       else renderPreview();
     });
     onClick("wiz-back-2", function () { setStep(1); });
@@ -2727,8 +2728,11 @@
     historyRange.addEventListener("change", function () { if (selected()) requestPreview(); });
 
     handlers.browserPreview = function (msg) {
+      // The answer about what was chosen before can come last.
+      if (msg.preview.browserId !== selectedId || msg.preview.historyRange !== historyRange.value) return;
       loadingPreview = false;
-      preview = msg.preview || null;
+      preview = msg.preview;
+      previewWarning = msg.warning || "";
       renderPreview();
     };
 
@@ -2737,7 +2741,8 @@
       if (!b) return;
       setText($("wiz-selected-name"), b.profileName && b.profileName !== b.name ? b.name + " (" + b.profileName + ")" : b.name);
       var engineName = preview && preview.detectedDefaultSearch && preview.detectedDefaultSearch.name;
-      setStatus($("wiz-preview-hint"), loadingPreview
+      if (preview && previewWarning) setStatus($("wiz-preview-hint"), previewWarning, "error");
+      else setStatus($("wiz-preview-hint"), loadingPreview
         ? MB.t("settings.migration.previewLoading")
         : engineName ? MB.t("settings.migration.previewEngine", { name: engineName }) : "");
       $("import-kinds").querySelectorAll("[data-count]").forEach(function (node) {
@@ -2773,9 +2778,7 @@
     var PROGRESS_TEXT = {
       history: "progressHistory",
       search: "progressSearch",
-      searchEngines: "progressSearch",
       saving: "progressSaving",
-      done: "progressSaving",
     };
 
     function showProgress(stage, percent) {
@@ -2796,7 +2799,7 @@
       renderImportButton();
       showProgress("reading", 5);
       MB.send({
-        cmd: "importFromBrowserV3",
+        cmd: "importFromBrowser",
         browserId: selectedId,
         bookmarks: chosen(impBookmarks),
         preserveFolders: chosen(impFolders),
@@ -2839,9 +2842,8 @@
       }
 
       var fromFile = kind === "html" || kind === "json" || kind === "portable";
-      var error = msg.error || (Array.isArray(msg.errors) ? msg.errors.join("; ") : "");
-      if (msg.ok === false || (error && msg.ok !== true)) {
-        var failed = MB.t("settings.migration.importFailed", { error: error });
+      if (msg.ok === false) {
+        var failed = MB.t("settings.migration.importFailed", { error: msg.error || "" });
         if (fromFile) {
           setStatus($("files-status"), failed, "error");
           toast(failed);
@@ -2858,7 +2860,7 @@
         MB.send({ cmd: "getUserscripts" });
         return;
       }
-      showResult("", "", [
+      showResult(msg.warning || "", "error", [
         ["importBookmarks", pick(msg.bookmarksImported, msg.bookmarksAdded)],
         ["foldersAdded", msg.foldersAdded || 0],
         ["importHistory", pick(msg.historyImported, msg.historyAdded)],

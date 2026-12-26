@@ -179,11 +179,10 @@ fn names_of_files() {
 fn imported_files() {
     many(4, 2_000, |r| {
         let text = r.text(60);
-        for bookmark in migration::import_netscape_html(&text) {
+        for bookmark in migration::import_netscape_html_tree(&text).bookmarks {
             assert!(!bookmark.url.is_empty(), "{text:?}");
         }
-        migration::import_netscape_html_tree(&text);
-        let _ = migration::parse_chromium_bookmarks_json(&text);
+        let _ = migration::parse_chromium_bookmarks_tree(&text);
         let _ = migration::import_portable_json(&text);
         vault::parse_passwords_csv(&text);
         vault::derive_last4(&text);

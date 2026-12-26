@@ -18,7 +18,7 @@ use crate::downloads::{self, DownloadItem};
 use crate::energy;
 use crate::i18n;
 use crate::ipc::{self, Capability, ClearRange, IpcMessage, Source};
-use crate::migration::{self, AdvancedImportOptions, BrowserFamily, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
+use crate::migration::{self, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
 use crate::platform::{self, ClearKinds};
 use crate::protocol::{self, InternalPage};
 use crate::startup;
@@ -351,7 +351,7 @@ impl Browser {
                     self.send_to_page(tab, cap, &json!({ "type": "latestImportBatch", "batch": summary }));
                 }
             }
-            Answer::ImportBatchV3 {
+            Answer::Imported {
                 batch_id,
                 bookmarks_added,
                 folders_added,
@@ -359,13 +359,13 @@ impl Browser {
                 history_added,
                 history_skipped,
             } => {
-                if let Some(QueryTarget::ImportReplyV3 {
+                if let Some(QueryTarget::ImportReply {
                     tab,
                     cap,
                     source_name,
                     quick_links_added,
                     search_engines_found,
-                    errors,
+                    warning,
                 }) = target
                 {
                     let summary = ImportBatchSummary {
@@ -393,7 +393,7 @@ impl Browser {
                             "historySkipped": history_skipped,
                             "quickLinksAdded": quick_links_added,
                             "searchEnginesFound": search_engines_found,
-                            "errors": errors,
+                            "warning": warning,
                             "latestImportBatch": summary,
                         }),
                     );
@@ -452,22 +452,6 @@ impl Browser {
                     for tab in self.tabs_showing(InternalPage::Bookmarks) {
                         self.send_to_page(tab, Capability::Bookmarks, &json!({ "type": "bookmarksChanged" }));
                     }
-                }
-            }
-            Answer::Imported { bookmarks_imported, bookmarks_skipped, history_imported } => {
-                if let Some(QueryTarget::ImportReply { tab, cap, quick_links_added }) = target {
-                    self.send_to_page(
-                        tab,
-                        cap,
-                        &json!({
-                            "type": "importResult",
-                            "ok": true,
-                            "bookmarksImported": bookmarks_imported,
-                            "bookmarksSkipped": bookmarks_skipped,
-                            "historyImported": history_imported,
-                            "quickLinksAdded": quick_links_added,
-                        }),
-                    );
                 }
             }
             Answer::Cleared => match target {
@@ -1155,7 +1139,6 @@ impl Browser {
         };
         let kind = match msg {
             M::ImportFromBrowser { .. }
-            | M::ImportFromBrowserV3 { .. }
             | M::ImportBookmarksHtml { .. }
             | M::ImportPortableConfig { .. }
             | M::ImportCustomization { .. } => return self.import_failed(tab, cap, "privateNotice"),
@@ -1299,6 +1282,14 @@ impl Browser {
         self.send_to_page(tab, cap, &json!({ "type": "browsers", "browsers": list }));
     }
 
+    /// The browser that the person chose, while its profile is still there.
+    fn detected_browser(&mut self, id: &str) -> Option<migration::DetectedBrowser> {
+        if self.detected_browsers.is_empty() {
+            self.detected_browsers = migration::detect_browsers();
+        }
+        self.detected_browsers.iter().find(|b| b.id == id && b.profile_path.is_dir()).cloned()
+    }
+
     pub(super) fn preview_browser(
         &mut self,
         tab: TabId,
@@ -1306,40 +1297,40 @@ impl Browser {
         browser_id: &str,
         history_range: HistoryRange,
     ) {
-        if self.detected_browsers.is_empty() {
-            self.detected_browsers = migration::detect_browsers();
-        }
-        let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
+        let Some(browser) = self.detected_browser(browser_id) else {
+            let preview = BrowserPreview { browser_id: browser_id.to_string(), history_range, ..Default::default() };
+            let warning = i18n::t(&self.config.language, "settings.migration.profileGone");
+            self.send_to_page(tab, cap, &json!({ "type": "browserPreview", "preview": preview, "warning": warning }));
             return;
         };
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
         let existing_links = self.config.quick_links.clone();
+        let lang = self.config.language.clone();
         let _ = std::thread::Builder::new().name("migration-preview".into()).spawn(move || {
-            let preview = migration::preview_browser(&browser, history_range, &existing_links);
+            let preview = migration::preview_browser(&browser, history_range, &existing_links, &lang);
             let _ = proxy.send_event(UserEvent::MigrationPreview { window, tab, cap, preview });
         });
     }
 
     pub(super) fn on_migration_preview(&self, tab: TabId, cap: Capability, preview: BrowserPreview) {
-        self.send_to_page(tab, cap, &json!({ "type": "browserPreview", "preview": preview }));
+        let warning = self.not_read(&preview.unread);
+        self.send_to_page(tab, cap, &json!({ "type": "browserPreview", "preview": preview, "warning": warning }));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn import_from_browser_v3(
-        &mut self,
-        tab: TabId,
-        cap: Capability,
-        browser_id: &str,
-        opts: AdvancedImportOptions,
-    ) {
+    /// What of another browser could not be read, for the person.
+    fn not_read(&self, unread: &[&str]) -> Option<String> {
+        let name = |key: &&str| i18n::t(&self.config.language, &format!("settings.migration.{key}"));
+        let list = unread.iter().map(name).collect::<Vec<_>>().join(", ");
+        let text = || i18n::t(&self.config.language, "settings.migration.notRead").replace("{list}", &list);
+        (!list.is_empty()).then(text)
+    }
+
+    pub(super) fn import_from_browser(&mut self, tab: TabId, cap: Capability, browser_id: &str, opts: ImportOptions) {
         if self.is_private() {
             return self.import_failed(tab, cap, "privateNotice");
         }
-        if self.detected_browsers.is_empty() {
-            self.detected_browsers = migration::detect_browsers();
-        }
-        let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
+        let Some(browser) = self.detected_browser(browser_id) else {
             let error = i18n::t(&self.config.language, "settings.migration.profileGone");
             self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": error }));
             return;
@@ -1347,174 +1338,19 @@ impl Browser {
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
         let existing_links = self.config.quick_links.clone();
-        let _ = std::thread::Builder::new().name("migration-v3".into()).spawn(move || {
+        let lang = self.config.language.clone();
+        let _ = std::thread::Builder::new().name("migration".into()).spawn(move || {
             let source_name = if browser.profile_name.is_empty() || browser.profile_name == browser.name {
                 browser.name.clone()
             } else {
                 format!("{} ({})", browser.name, browser.profile_name)
             };
-            let batch_id = migration::generate_import_batch_id();
-            let send_prog = |stage: &str, percent: u8| {
-                let _ = proxy.send_event(UserEvent::MigrationProgress {
-                    window,
-                    tab,
-                    cap,
-                    stage: stage.to_string(),
-                    percent,
-                });
-            };
-            send_prog("reading", 10);
-            let mut folders = Vec::new();
-            let mut bms = Vec::new();
-            let mut hist = Vec::new();
-            let mut search_engines = Vec::new();
-            let mut errors = Vec::new();
-            match browser.family {
-                BrowserFamily::Chromium => {
-                    if opts.bookmarks || opts.quick_links {
-                        let path = browser.profile_path.join("Bookmarks");
-                        if path.is_file() {
-                            match std::fs::read_to_string(&path)
-                                .map_err(|e| e.to_string())
-                                .and_then(|s| migration::parse_chromium_bookmarks_tree(&s))
-                            {
-                                Ok(tree) => {
-                                    folders = tree.folders;
-                                    bms = tree.bookmarks;
-                                }
-                                Err(e) => errors.push(e),
-                            }
-                        }
-                    }
-                    send_prog("history", 35);
-                    let now = unix_now();
-                    if opts.history || opts.quick_links {
-                        let path = browser.profile_path.join("History");
-                        if path.is_file() {
-                            match migration::read_chromium_history_range(
-                                &path,
-                                opts.history_range,
-                                now,
-                                migration::MAX_IMPORT_HISTORY,
-                            ) {
-                                Ok(v) => hist = v,
-                                Err(e) => errors.push(e),
-                            }
-                        }
-                    }
-                    if opts.search_engines {
-                        send_prog("search", 60);
-                        match migration::read_chromium_search_engines_from_profile(&browser.profile_path) {
-                            Ok(v) => search_engines = v,
-                            Err(e) => errors.push(e),
-                        }
-                    }
-                }
-                BrowserFamily::Gecko => {
-                    let places = browser.profile_path.join("places.sqlite");
-                    if places.is_file() {
-                        if opts.bookmarks || opts.quick_links {
-                            match migration::read_firefox_bookmarks_tree(&places) {
-                                Ok(tree) => {
-                                    folders = tree.folders;
-                                    bms = tree.bookmarks;
-                                }
-                                Err(e) => errors.push(e),
-                            }
-                        }
-                        send_prog("history", 45);
-                        if opts.history || opts.quick_links {
-                            match migration::read_firefox_history_range(
-                                &places,
-                                opts.history_range,
-                                unix_now(),
-                                migration::MAX_IMPORT_HISTORY,
-                            ) {
-                                Ok(v) => hist = v,
-                                Err(e) => errors.push(e),
-                            }
-                        }
-                    }
-                }
-            }
-            send_prog("saving", 75);
-            let quick_links = if opts.quick_links {
-                let remaining = crate::config::MAX_QUICK_LINKS.saturating_sub(existing_links.len());
-                let top_entries = match browser.family {
-                    BrowserFamily::Chromium => migration::read_chromium_top_sites(&browser.profile_path, remaining),
-                    BrowserFamily::Gecko => {
-                        migration::read_firefox_top_sites(&browser.profile_path.join("places.sqlite"), remaining)
-                    }
-                }
-                .unwrap_or_default();
-                let mut candidates = if !top_entries.is_empty() {
-                    let empty_bms = Vec::new();
-                    migration::extract_top_quick_links(&top_entries, &empty_bms, &existing_links, remaining)
-                } else {
-                    Vec::new()
-                };
-                if candidates.is_empty() {
-                    let flat_bms: Vec<migration::ImportedBookmark> = bms
-                        .iter()
-                        .map(|b| migration::ImportedBookmark {
-                            url: b.url.clone(),
-                            title: b.title.clone(),
-                            added_at: b.added_at,
-                        })
-                        .collect();
-                    candidates = migration::extract_top_quick_links(&hist, &flat_bms, &existing_links, remaining);
-                }
-                candidates
-            } else {
-                Vec::new()
-            };
-            let (final_folders, final_bms) = if opts.bookmarks {
-                if opts.preserve_folders {
-                    (folders, bms)
-                } else {
-                    (
-                        Vec::new(),
-                        bms.into_iter()
-                            .map(|mut b| {
-                                b.folder_index = None;
-                                b
-                            })
-                            .collect(),
-                    )
-                }
-            } else {
-                (Vec::new(), Vec::new())
-            };
-            let final_hist: Vec<crate::storage::HistoryEntry> = if opts.history {
-                hist.into_iter()
-                    .map(|h| crate::storage::HistoryEntry {
-                        url: h.url,
-                        title: h.title,
-                        visit_count: h.visit_count,
-                        last_visit: h.last_visit,
-                        favicon: None,
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let _ = proxy.send_event(UserEvent::MigrationLoaded {
-                window,
-                tab,
-                cap,
-                payload: Box::new(MigrationPayload {
-                    batch_id: Some(batch_id),
-                    source_name,
-                    folders: final_folders,
-                    bookmarks_v3: final_bms,
-                    bookmarks: Vec::new(),
-                    history: final_hist,
-                    quick_links,
-                    search_engines,
-                    duplicate_policy: opts.duplicate_policy,
-                    errors,
-                }),
+            let found = migration::read_browser(&browser, &opts, &existing_links, &lang, |stage, percent| {
+                let stage = stage.to_string();
+                let _ = proxy.send_event(UserEvent::MigrationProgress { window, tab, cap, stage, percent });
             });
+            let payload = Box::new(MigrationPayload { source_name, found, duplicate_policy: opts.duplicate_policy });
+            let _ = proxy.send_event(UserEvent::MigrationLoaded { window, tab, cap, payload });
         });
     }
 
@@ -1703,137 +1539,27 @@ impl Browser {
         }
     }
 
-    pub(super) fn import_from_browser(
-        &mut self,
-        tab: TabId,
-        cap: Capability,
-        browser_id: &str,
-        opts: ImportOptions,
-    ) {
-        if self.is_private() {
-            return self.import_failed(tab, cap, "privateNotice");
-        }
-        if self.detected_browsers.is_empty() {
-            self.detected_browsers = migration::detect_browsers();
-        }
-        let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
-            let error = i18n::t(&self.config.language, "settings.migration.profileGone");
+    pub(super) fn on_migration_loaded(&mut self, tab: TabId, cap: Capability, payload: MigrationPayload) {
+        let MigrationPayload { source_name, found, duplicate_policy } = payload;
+        let warning = self.not_read(&found.unread);
+        let nothing = found.bookmarks.is_empty()
+            && found.history.is_empty()
+            && found.quick_links.is_empty()
+            && found.search_engines.is_empty();
+        if let Some(error) = warning.as_ref().filter(|_| nothing) {
             self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": error }));
             return;
-        };
-        let proxy = self.proxy.clone();
-        let window = self.views.window_id();
-        let existing_links = self.config.quick_links.clone();
-        // Run safe temp-copy SQLite / JSON extraction on a single disposable thread.
-        let _ = std::thread::Builder::new().name("migration".into()).spawn(move || {
-            let mut bms = Vec::new();
-            let mut hist = Vec::new();
-            let mut err: Option<String> = None;
-
-            match browser.family {
-                BrowserFamily::Chromium => {
-                    if opts.bookmarks || opts.quick_links {
-                        let path = browser.profile_path.join("Bookmarks");
-                        if path.is_file() {
-                            match std::fs::read_to_string(&path)
-                                .map_err(|e| e.to_string())
-                                .and_then(|s| migration::parse_chromium_bookmarks_json(&s))
-                            {
-                                Ok(v) => bms = v,
-                                Err(e) => err = Some(e),
-                            }
-                        }
-                    }
-                    if opts.history || opts.quick_links {
-                        let path = browser.profile_path.join("History");
-                        if path.is_file() {
-                            match migration::read_chromium_history(&path, migration::MAX_IMPORT_HISTORY) {
-                                Ok(v) => hist = v,
-                                Err(e) => err = Some(e),
-                            }
-                        }
-                    }
-                }
-                BrowserFamily::Gecko => {
-                    let places = browser.profile_path.join("places.sqlite");
-                    if places.is_file() {
-                        if opts.bookmarks || opts.quick_links {
-                            match migration::read_firefox_bookmarks(&places) {
-                                Ok(v) => bms = v,
-                                Err(e) => err = Some(e),
-                            }
-                        }
-                        if opts.history || opts.quick_links {
-                            match migration::read_firefox_history(&places, migration::MAX_IMPORT_HISTORY) {
-                                Ok(v) => hist = v,
-                                Err(e) => err = Some(e),
-                            }
-                        }
-                    }
-                }
-            }
-
-            let new_links = if opts.quick_links {
-                let remaining = crate::config::MAX_QUICK_LINKS.saturating_sub(existing_links.len());
-                migration::extract_top_quick_links(&hist, &bms, &existing_links, remaining)
-            } else {
-                Vec::new()
-            };
-            let bm_rows: Vec<(String, String, i64)> =
-                if opts.bookmarks { bms.into_iter().map(|b| (b.url, b.title, b.added_at)).collect() } else { Vec::new() };
-            let hist_rows: Vec<(String, String, i64, i64)> = if opts.history {
-                hist.into_iter().map(|h| (h.url, h.title, h.visit_count, h.last_visit)).collect()
-            } else {
-                Vec::new()
-            };
-            let _ = proxy.send_event(UserEvent::MigrationLoaded {
-                window,
-                tab,
-                cap,
-                payload: Box::new(MigrationPayload {
-                    batch_id: None,
-                    source_name: browser.name.clone(),
-                    folders: Vec::new(),
-                    bookmarks_v3: Vec::new(),
-                    bookmarks: bm_rows,
-                    history: hist_rows.into_iter().map(|(url, title, visit_count, last_visit)| {
-                        crate::storage::HistoryEntry { url, title, visit_count, last_visit, favicon: None }
-                    }).collect(),
-                    quick_links: new_links,
-                    search_engines: Vec::new(),
-                    duplicate_policy: DuplicatePolicy::Skip,
-                    errors: err.into_iter().collect(),
-                }),
-            });
-        });
-    }
-
-    pub(super) fn on_migration_loaded(&mut self, tab: TabId, cap: Capability, payload: MigrationPayload) {
-        if !payload.errors.is_empty()
-            && payload.bookmarks.is_empty()
-            && payload.bookmarks_v3.is_empty()
-            && payload.history.is_empty()
-            && payload.quick_links.is_empty()
-        {
-            self.send_to_page(
-                tab,
-                cap,
-                &json!({ "type": "importResult", "ok": false, "error": payload.errors.join("; ") }),
-            );
-            return;
         }
-        let added_links = payload.quick_links.len();
+        let added_links = found.quick_links.len();
         let mut search_engines_added = 0;
-        if added_links > 0 || !payload.search_engines.is_empty() {
+        if added_links > 0 || !found.search_engines.is_empty() {
             let mut next = self.config.clone();
-            if added_links > 0 {
-                next.quick_links.extend(payload.quick_links);
-            }
-            search_engines_added = next.search.take_over(payload.search_engines.iter().map(|e| (&e.engine, e.is_default)));
+            next.quick_links.extend(found.quick_links);
+            search_engines_added = next.search.take_over(found.search_engines.iter().map(|e| (&e.engine, e.is_default)));
             self.apply_config(next);
         }
         // Light async favicon pre-warm for up to 32 imported bookmarks.
-        for bm in payload.bookmarks_v3.iter().take(32) {
+        for bm in found.bookmarks.iter().take(32) {
             if let Some(origin) = crate::favicons::origin_of(&bm.url)
                 && !self.favicon_keys.contains_key(&origin)
             {
@@ -1841,39 +1567,24 @@ impl Browser {
                 self.storage.send(Job::CheckFavicon { origin, icon_url });
             }
         }
-        if let Some(batch_id) = payload.batch_id {
-            let source_name = payload.source_name.clone();
-            let tag = self.new_tag(QueryTarget::ImportReplyV3 {
-                tab,
-                cap,
-                source_name: source_name.clone(),
-                quick_links_added: added_links,
-                search_engines_found: search_engines_added,
-                errors: payload.errors,
-            });
-            self.storage.send(Job::ImportBatchV3 {
-                tag,
-                batch_id,
-                source_name,
-                folders: payload.folders,
-                bookmarks: payload.bookmarks_v3,
-                history: payload.history,
-                duplicate_policy: payload.duplicate_policy,
-                quick_links_count: added_links,
-                search_engines_count: search_engines_added,
-            });
-            return;
-        }
-        let tag = self.new_tag(QueryTarget::ImportReply { tab, cap, quick_links_added: added_links });
-        let hist_rows = payload
-            .history
-            .into_iter()
-            .map(|h| (h.url, h.title, h.visit_count, h.last_visit))
-            .collect();
+        let tag = self.new_tag(QueryTarget::ImportReply {
+            tab,
+            cap,
+            source_name: source_name.clone(),
+            quick_links_added: added_links,
+            search_engines_found: search_engines_added,
+            warning,
+        });
         self.storage.send(Job::ImportBatch {
             tag,
-            bookmarks: payload.bookmarks,
-            history: hist_rows,
+            batch_id: migration::generate_import_batch_id(),
+            source_name,
+            folders: found.folders,
+            bookmarks: found.bookmarks,
+            history: found.history,
+            duplicate_policy,
+            quick_links_count: added_links,
+            search_engines_count: search_engines_added,
         });
     }
 
@@ -1909,15 +1620,15 @@ impl Browser {
             return self.import_failed(tab, cap, "importNoBookmarks");
         }
         let batch_id = migration::generate_import_batch_id();
-        let tag = self.new_tag(QueryTarget::ImportReplyV3 {
+        let tag = self.new_tag(QueryTarget::ImportReply {
             tab,
             cap,
             source_name: "Netscape HTML".to_string(),
             quick_links_added: 0,
             search_engines_found: 0,
-            errors: Vec::new(),
+            warning: None,
         });
-        self.storage.send(Job::ImportBatchV3 {
+        self.storage.send(Job::ImportBatch {
             tag,
             batch_id,
             source_name: "Netscape HTML".to_string(),

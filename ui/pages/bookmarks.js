@@ -236,7 +236,10 @@
     if (!text || !counts) countFolders();
     var out = document.createDocumentFragment();
     out.appendChild(folderRow("all", MB.t("bookmarks.allBookmarks"), "bookmark", counts.all));
-    out.appendChild(folderRow("toolbar", MB.t("bookmarks.toolbarFolder"), "folder", counts.toolbar));
+    var bar = MB.t("bookmarks.toolbarFolder");
+    // The bar that came from another browser takes the place of ours: two rows would say the same.
+    var imported = folders.some(function (f) { return f.isToolbar && f.parentId == null && f.name === bar; });
+    if (!imported) out.appendChild(folderRow("toolbar", bar, "folder", counts.toolbar));
     out.appendChild(folderRow("unfiled", MB.t("bookmarks.unfiled"), "inbox", counts.unfiled));
     flattenedFolders().forEach(function (entry) {
       var f = entry.folder;
