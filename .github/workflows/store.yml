@@ -1,0 +1,51 @@
+name: Microsoft Store package
+
+# Its own workflow: the package goes to Partner Center by hand and never to the GitHub release
+# (it is unsigned until the Store signs it), and a failure here doesn't stop a release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-msix:
+    name: Build MSIX (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: store-windows-x64
+
+      - name: Build release binary
+        run: cargo build --release --features store --target x86_64-pc-windows-msvc
+
+      - name: Build MSIX package
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File packaging/windows/make_msix.ps1 `
+            -Binary target/x86_64-pc-windows-msvc/release/gunwale.exe `
+            -OutDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload MSIX package
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-msix-x64
+          path: dist/*.msix
+          if-no-files-found: error

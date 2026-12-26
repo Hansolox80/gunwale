@@ -1037,6 +1037,12 @@ impl Paths {
     }
 
     fn resolve_os() -> Option<Self> {
+        // Windows would keep only the new files of a packaged program apart from `AppData`: next to
+        // the profile of a copy from GitHub, the database and its journal would end in two folders.
+        #[cfg(all(target_os = "windows", feature = "store"))]
+        if let Some(dir) = crate::platform::package::local_state() {
+            return Some(Self::under(&dir));
+        }
         let dirs =
             directories::ProjectDirs::from(branding::QUALIFIER, branding::ORGANIZATION, branding::CONFIG_DIR_NAME)?;
         let config_dir = dirs.config_dir().to_path_buf();

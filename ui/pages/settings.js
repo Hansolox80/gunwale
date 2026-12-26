@@ -2367,7 +2367,7 @@
       });
     });
 
-    onClick("btn-open-uninstall-data", openUninstallDialog);
+    if (!MB.meta.fromStore) onClick("btn-open-uninstall-data", openUninstallDialog);
 
     return {
       render: function () {
@@ -2392,7 +2392,6 @@
   // ------------------------------------------------------------------
 
   SECTIONS.about = function () {
-    var channel = $("update-channel");
     var renderLanguage = bindLanguage($("language"));
 
     $("about-version").textContent = MB.meta.displayVersion || MB.meta.version || "";
@@ -2400,6 +2399,23 @@
     $("about-repo").textContent = (MB.meta.repository || "").replace(/^https?:\/\//, "");
     $("about-repo").href = MB.meta.repository || "#";
 
+    onClick("reset", function () {
+      confirmAction({
+        title: MB.t("modal.dangerTitleReset"),
+        desc: MB.t("modal.dangerDescReset"),
+        word: MB.t("modal.confirmWordReset"),
+        confirmLabel: MB.t("modal.resetSettings"),
+        onConfirm: function () {
+          MB.send({ cmd: "resetConfig" });
+          toast(MB.t("settings.about.resetDone"));
+        },
+      });
+    });
+    // The Store updates and removes its own copy.
+    if (MB.meta.fromStore) return { render: renderLanguage };
+
+    var channel = $("update-channel");
+    onClick("btn-open-uninstall", openUninstallDialog);
     onClick("check-updates", function () { MB.send({ cmd: "checkForUpdates" }); });
     channel.addEventListener("change", function () {
       if (!config) return;
@@ -2414,20 +2430,6 @@
       toast(MB.t("settings.saved"));
     });
     function openRelease() { MB.send({ cmd: "openUpdateRelease" }); }
-
-    onClick("reset", function () {
-      confirmAction({
-        title: MB.t("modal.dangerTitleReset"),
-        desc: MB.t("modal.dangerDescReset"),
-        word: MB.t("modal.confirmWordReset"),
-        confirmLabel: MB.t("modal.resetSettings"),
-        onConfirm: function () {
-          MB.send({ cmd: "resetConfig" });
-          toast(MB.t("settings.about.resetDone"));
-        },
-      });
-    });
-    onClick("btn-open-uninstall", openUninstallDialog);
 
     // What the bar says while an update is being installed.
     var STEPS = { downloading: "updateDownloading", verifying: "updateVerifying", installing: "updateInstalling", restarting: "updateRestarting" };
@@ -2763,10 +2765,12 @@
     if (!document.hidden) MB.send({ cmd: "getState" });
   });
 
-  // What this system doesn't have is neither shown nor found.
+  // What this copy or its system doesn't have is neither shown nor found.
+  var store = MB.meta.fromStore ? "yes" : "no";
   Object.keys(SECTIONS).forEach(function (id) {
-    sectionRoot(id).querySelectorAll("[data-os]").forEach(function (row) {
-      if (row.dataset.os !== MB.meta.platform) row.remove();
+    sectionRoot(id).querySelectorAll("[data-os], [data-store]").forEach(function (row) {
+      var data = row.dataset;
+      if ((data.os && data.os !== MB.meta.platform) || (data.store && data.store !== store)) row.remove();
     });
   });
 

@@ -332,6 +332,7 @@ All global shortcuts work even while a website has focus. On macOS, use <kbd>Cmd
 | Encrypted vault (created only when used) | `vault` table / key | OS DPAPI (Windows), system keyring (Linux), or `0600` key file (macOS, Linux without a keyring) |
 | Web profile (cookies, cache) | engine data folder | `~/.local/share/gunwale/web-data` |
 
+- **Windows, from the Microsoft Store:** `%LOCALAPPDATA%\Packages\AbstraktAgencia.Gunwale_…\LocalState\`, removed with the app
 - **Windows:** `%APPDATA%\Gunwale Project\Gunwale\config\` and `%LOCALAPPDATA%\Gunwale Project\Gunwale\data\`
 - **macOS:** `~/Library/Application Support/dev.gunwale.Gunwale/`
 
@@ -381,7 +382,7 @@ src/
   favicons.rs, downloads.rs, zoom.rs, page_scripts.rs
   platform/            Windows (WebView2/DWM), Linux (WebKitGTK), macOS (WKWebView)
 ui/
-  locales/             en, pt-BR, fr & ru (1,162 keys, exact parity tested)
+  locales/             en, pt-BR, fr & ru (1,165 keys, exact parity tested)
   shared/              tokens.css, motion.css, common.js, shortcuts.js
   chrome/              Frameless top bar, vertical sidebar, Tab Groups, Split View, clean NTP
   overlay/             Shared overlay: popovers, 368px Downloads popover, native context menus, login popups

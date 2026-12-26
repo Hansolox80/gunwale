@@ -115,6 +115,7 @@ pub fn meta_json(lang: &str) -> Value {
         "languageName": language_name(lang),
         "languages": langs,
         "platform": std::env::consts::OS,
+        "fromStore": branding::FROM_STORE,
         // Engine URLs of internal pages, for links between them.
         "pages": {
             "newtab": InternalPage::NewTab.load_url(),

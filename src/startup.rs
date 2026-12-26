@@ -127,7 +127,7 @@ pub fn format_windows_run_command(exe_path: &str) -> String {
 
 /// Whether a Windows `StartupApproved\Run` binary value marks an entry as disabled.
 /// Windows stores an odd first byte (e.g. `0x03`) when disabled and even (e.g. `0x02`) when enabled.
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, not(feature = "store")), test))]
 fn is_startup_approved_disabled_bytes(data: &[u8]) -> bool {
     data.first().is_some_and(|&b| (b & 0x01) != 0)
 }
@@ -148,7 +148,11 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     os::set_autostart(enabled)
 }
 
-#[cfg(target_os = "windows")]
+// Windows ignores the `Run` key of a packaged program.
+#[cfg(all(target_os = "windows", feature = "store"))]
+use crate::platform::package as os;
+
+#[cfg(all(target_os = "windows", not(feature = "store")))]
 mod os {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{

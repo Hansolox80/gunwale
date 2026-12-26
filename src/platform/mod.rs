@@ -62,6 +62,8 @@ mod instance;
 pub use instance::*;
 
 pub mod elevation;
+#[cfg(all(target_os = "windows", feature = "store"))]
+pub mod package;
 pub mod update;
 
 #[cfg(target_os = "linux")]

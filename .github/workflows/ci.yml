@@ -55,6 +55,14 @@ jobs:
       - name: Cargo test
         run: cargo test
 
+      # What store.yml packs for the Microsoft Store.
+      - name: Clippy and test (Microsoft Store build)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo clippy --all-targets --features store -- -D warnings
+          cargo test --features store
+
       # Opens a window with the engine of the system. Its result is for reading: it depends on
       # the desktop and the engine version of the runner, so it does not decide the build.
       - name: Engine checks (scroll bars, theme, clipboard, page menu)

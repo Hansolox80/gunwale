@@ -154,7 +154,9 @@ fn open_request(
 }
 
 fn main() {
-    if let Some(plan) = update_install::helper_plan(std::env::args_os().skip(1)) {
+    if !branding::FROM_STORE
+        && let Some(plan) = update_install::helper_plan(std::env::args_os().skip(1))
+    {
         update_install::run_helper(&plan);
         return;
     }
@@ -174,10 +176,15 @@ fn main() {
         }
     };
 
-    let raised = match platform::elevation::relaunch_as_person() {
-        Ok(true) => return,
-        Ok(false) => None,
-        Err(e) => Some(e),
+    // Started again from its file, a copy from the Store could lose its package, and the profile with it.
+    let raised = if branding::FROM_STORE {
+        None
+    } else {
+        match platform::elevation::relaunch_as_person() {
+            Ok(true) => return,
+            Ok(false) => None,
+            Err(e) => Some(e),
+        }
     };
 
     // Read the hardware acceleration preference before anything else so the
@@ -197,7 +204,8 @@ fn main() {
         }
     };
     let config = config::load_config(&paths.config_file());
-    if !request.private
+    if !branding::FROM_STORE
+        && !request.private
         && let Some(update) = update_install::take_staged(&paths.data_dir, &config.updates, &request.urls)
         && let Ok(helper) = update.start_helper()
     {

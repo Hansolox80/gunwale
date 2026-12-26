@@ -23,6 +23,11 @@
 
   // The button names the next action, the text beside it the last result.
   function renderUpdate() {
+    updateBtn.hidden = !!meta.fromStore;
+    if (meta.fromStore) {
+      $("about-update-status").textContent = MB.t("about.updatesFromStore");
+      return;
+    }
     var found = update.available;
     var results = { checking: "checkingUpdates", upToDate: "upToDate", checkFailed: "updateError" };
     updateBtn.disabled = update.stage === "checking";

@@ -290,6 +290,10 @@ pub fn build_portable_cleanup_script(
 /// browser shutdown immediately after `Ok(...)` is returned so the launched
 /// uninstaller can remove files cleanly.
 pub fn launch_uninstall(delete_data: bool, config_dir: &Path, data_dir: &Path) -> Result<UninstallMode, String> {
+    // The registry may lead to the uninstaller of another copy, installed from GitHub.
+    if branding::FROM_STORE {
+        return Err("Windows removes this copy, in its own settings".to_string());
+    }
     let _ = crate::startup::set_autostart(false);
 
     let exe_path = std::env::current_exe().map_err(|e| format!("could not locate current executable: {e}"))?;
