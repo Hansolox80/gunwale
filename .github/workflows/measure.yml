@@ -57,3 +57,16 @@ jobs:
           lists=""; [ -s standard.txt ] && lists="--lists standard.txt"
           run python3 benchmarks/tabs_bench.py results.jsonl 3 10 b7.1="$PWD/old/b71" b8="$PWD/target/release/gunwale" $lists
           cat results.jsonl
+      - name: Measure with 50 tabs
+        run: |
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1280x900x24" "$@"; else "$@"; fi; }
+          lists=""; [ -s standard.txt ] && lists="--lists standard.txt"
+          run python3 benchmarks/tabs_bench.py results50.jsonl 3 50 b7.1="$PWD/old/b71" b8="$PWD/target/release/gunwale" $lists
+          cat results50.jsonl
+      - name: The AppImage with its fixed tools
+        if: runner.os == 'Linux' && !cancelled()
+        run: |
+          sudo apt-get install -y --no-install-recommends file desktop-file-utils
+          bash packaging/linux/build_appimage.sh --out-dir dist
+          ls -la dist && file dist/*.AppImage
+          chmod +x dist/*.AppImage && ./dist/*.AppImage --appimage-extract-and-run --version
