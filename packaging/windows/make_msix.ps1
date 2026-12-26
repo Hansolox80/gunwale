@@ -42,19 +42,21 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 
 # The Store wants four numbers, the last one 0, and each package higher than the one before:
-# 1.0.0-beta.7 -> 1.0.307.0, 1.0.0-rc.1 -> 1.0.601.0, 1.0.0 -> 1.0.900.0, 1.0.1 -> 1.0.1900.0.
+# 1.0.0-beta.7.1 -> 1.0.371.0, 1.0.0-beta.8 -> 1.0.380.0, 1.0.0-rc.1 -> 1.0.610.0, 1.0.0 -> 1.0.900.0,
+# 1.0.1 -> 1.0.1900.0. (1.0.0-beta.7 itself was 1.0.307.0, before there was room for a fix of a beta.)
 function ConvertTo-PackageVersion([string]$SemVer) {
-    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$') {
+    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+)(?:\.(\d+))?)?$') {
         throw "No package version for '$SemVer'"
     }
     $major, $minor, $patch = [int]$Matches[1], [int]$Matches[2], [int]$Matches[3]
     $step = 900
     if ($Matches.ContainsKey(4)) {
         $number = [int]$Matches[5]
-        if ($number -gt 299) {
+        $fix = if ($Matches.ContainsKey(6)) { [int]$Matches[6] } else { 0 }
+        if ($number -gt 29 -or $fix -gt 9) {
             throw "Pre-release number too high in '$SemVer'"
         }
-        $step = @{ alpha = 0; beta = 300; rc = 600 }[$Matches[4]] + $number
+        $step = @{ alpha = 0; beta = 300; rc = 600 }[$Matches[4]] + $number * 10 + $fix
     }
     $build = $patch * 1000 + $step
     if ($major -lt 1 -or $major -gt 65535 -or $minor -gt 65535 -or $build -gt 65535) {

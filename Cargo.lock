@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "gunwale"
-version = "1.0.0-beta.7"
+version = "1.0.0-beta.7.1"
 dependencies = [
  "adblock",
  "addr",

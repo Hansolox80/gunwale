@@ -105,7 +105,8 @@ impl InternalPage {
 
 #[cfg(target_os = "windows")]
 fn load_url_for(host: &str, path: &str) -> String {
-    format!("https://{PROTOCOL_SCHEME}.{host}{path}")
+    let ending = if known_hosts().any(|known| known == host) { "" } else { UNKNOWN_HOST_ENDING };
+    format!("https://{PROTOCOL_SCHEME}.{host}{ending}{path}")
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -113,12 +114,35 @@ fn load_url_for(host: &str, path: &str) -> String {
     format!("{PROTOCOL_SCHEME}://{host}{path}")
 }
 
+/// Every host that we serve: the pages and the ones that only have files.
+pub fn known_hosts() -> impl Iterator<Item = &'static str> {
+    InternalPage::ALL.into_iter().map(InternalPage::host).chain([FAVICON_HOST, ASSETS_HOST, WALLPAPER_HOST])
+}
+
+/// Ending of the WebView2 form of a host that we don't serve. It is reserved (RFC 2606), so
+/// `<scheme>://app` can never load the website `https://<scheme>.app`.
+const UNKNOWN_HOST_ENDING: &str = ".invalid";
+
+/// The internal host behind `rest`, the part after `https://<scheme>.`. Anything that we did not
+/// make ourselves is a website: `<scheme>.netlify.app`, `<scheme>.com`, another port.
+fn host_of_web_form(rest: &str) -> Option<String> {
+    let host = rest.to_ascii_lowercase();
+    if known_hosts().any(|known| known == host) {
+        return Some(host);
+    }
+    let unknown = host.strip_suffix(UNKNOWN_HOST_ENDING)?;
+    (!unknown.is_empty() && !unknown.contains(['@', ':']) && !known_hosts().any(|known| known == unknown))
+        .then(|| unknown.to_string())
+}
+
 /// Parse either URL form into `(host, path-with-query)`.
-/// Accepts `gunwale://host/path` and the WebView2 form `http(s)://gunwale.host/path`.
+/// Accepts `gunwale://host/path` and the WebView2 form `http(s)://gunwale.host/path`, the second
+/// one only for the hosts that [`load_url_for`] writes.
 fn split_internal(url: &str) -> Option<(String, String)> {
     let lower = url.to_ascii_lowercase();
     let scheme_prefix = format!("{PROTOCOL_SCHEME}://");
-    let rest_start = if lower.starts_with(&scheme_prefix) {
+    let is_web_form = !lower.starts_with(&scheme_prefix);
+    let rest_start = if !is_web_form {
         scheme_prefix.len()
     } else {
         let mut found = None;
@@ -132,7 +156,7 @@ fn split_internal(url: &str) -> Option<(String, String)> {
     };
     let rest = &url[rest_start..];
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let host = rest[..end].to_ascii_lowercase();
+    let host = if is_web_form { host_of_web_form(&rest[..end])? } else { rest[..end].to_ascii_lowercase() };
     if host.is_empty() {
         return None;
     }
@@ -491,6 +515,47 @@ mod tests {
         assert_eq!(page_of("https://example.com/"), None);
         assert_eq!(page_of(&format!("https://evil.com/{PROTOCOL_SCHEME}.settings")), None);
         assert_eq!(page_of(&format!("https://{PROTOCOL_SCHEME}example.com/")), None);
+    }
+
+    #[test]
+    fn websites_that_start_with_our_name_are_websites() {
+        for rest in [
+            ".netlify.app/",
+            ".netlify.app/settings",
+            ".app/",
+            ".dev",
+            ".com/?q=1",
+            ".site/privacy",
+            ".settings.example.com/",
+            ".settings:8443/",
+            ".settings@evil.com/",
+            ".settings.invalid/",
+            ".invalid/",
+            "-app.com/",
+            ".github.io/#settings",
+        ] {
+            for web in ["https", "http"] {
+                let url = format!("{web}://{PROTOCOL_SCHEME}{rest}");
+                assert!(!is_internal(&url), "{url}");
+                assert!(!loads_in_internal_view(&url), "{url}");
+                assert_eq!(page_of(&url), None, "{url}");
+                assert_eq!(to_display_url(&url), url);
+                assert_eq!(to_load_url(&url), url);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_internal_pages_never_load_a_website() {
+        for host in ["app", "site", "netlify.app", "nope"] {
+            let display = s(&format!("://{host}"));
+            assert!(loads_in_internal_view(&display), "{display}");
+            let load = to_load_url(&display);
+            assert!(!load.contains(&format!("{PROTOCOL_SCHEME}.{host}/")), "{load}");
+            assert!(loads_in_internal_view(&load), "{load}");
+            assert_eq!(to_display_url(&load), display);
+            assert_eq!(get(&load).status(), StatusCode::NOT_FOUND);
+        }
     }
 
     #[test]

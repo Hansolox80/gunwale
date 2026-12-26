@@ -540,13 +540,14 @@
   }
 
   // Internal URLs, in display form (scheme://host) or in the form WebView2
-  // loads them (https://scheme.host).
+  // loads them (https://scheme.host). A website can start with the same name.
   function isInternal(url) {
     if (typeof url !== "string" || !META.scheme) return false;
     var lower = url.toLowerCase();
-    return lower.indexOf(META.scheme + "://") === 0 ||
-      lower.indexOf("https://" + META.scheme + ".") === 0 ||
-      lower.indexOf("http://" + META.scheme + ".") === 0;
+    if (lower.indexOf(META.scheme + "://") === 0) return true;
+    var web = /^https?:\/\/([^\/?#]*)/.exec(lower);
+    return !!web && web[1].indexOf(META.scheme + ".") === 0 &&
+      (META.hosts || []).indexOf(web[1].slice(META.scheme.length + 1)) !== -1;
   }
 
   // Read a file that the person chose. Every failure says so: Rust refuses larger ones too.

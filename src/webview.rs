@@ -644,7 +644,10 @@ impl Views {
         let load_proxy = self.proxy.clone();
         let nav_proxy = self.proxy.clone();
 
-        let register = !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
+        // Websites get nothing from it, and WebView2 would answer every address that starts with
+        // `https://<scheme>.` with it, real websites too.
+        let register =
+            kind == ViewKind::Internal && !self.context.is_custom_protocol_registered(PROTOCOL_SCHEME);
         let builder = WebViewBuilder::new_with_web_context(&mut self.context);
         // External websites use the standard white canvas (#FFFFFF) so pages
         // without an explicit body background-color never become unreadable on dark chrome.
@@ -1481,6 +1484,7 @@ mod tests {
         assert_eq!(ViewKind::for_url(&page(InternalPage::Chrome)), ViewKind::Web);
         assert_eq!(ViewKind::for_url(&page(InternalPage::NewTab)), ViewKind::Web);
         assert_eq!(ViewKind::for_url("https://example.com/"), ViewKind::Web);
+        assert_eq!(ViewKind::for_url(&format!("https://{PROTOCOL_SCHEME}.netlify.app/")), ViewKind::Web);
         // Unknown internal pages show the "not found" page in an internal view.
         assert_eq!(ViewKind::for_url(&format!("{PROTOCOL_SCHEME}://nope")), ViewKind::Internal);
     }

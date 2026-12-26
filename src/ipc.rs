@@ -1234,6 +1234,10 @@ mod tests {
             Capability::of(Source::Tab(1), &format!("https://example.com/{PROTOCOL_SCHEME}://settings")),
             Capability::Web
         );
+        for site in ["netlify.app", "settings.example.com", "settings:8443", "settings.invalid"] {
+            let url = format!("https://{PROTOCOL_SCHEME}.{site}/");
+            assert_eq!(Capability::of(Source::Tab(1), &url), Capability::Web, "{url}");
+        }
     }
 
     #[test]

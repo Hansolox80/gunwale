@@ -104,6 +104,8 @@ pub fn meta_json(lang: &str) -> Value {
     serde_json::json!({
         "appName": branding::APP_NAME,
         "scheme": branding::PROTOCOL_SCHEME,
+        // What follows `https://<scheme>.` in our own addresses; anything else is a website.
+        "hosts": crate::protocol::known_hosts().collect::<Vec<_>>(),
         "version": branding::APP_VERSION,
         "displayVersion": branding::display_version(),
         "codename": branding::CODENAME,

@@ -1,12 +1,15 @@
-# Gunwale 1.0-b7 — Keel (Open Sea)
+# Gunwale 1.0-b7.1 — Keel (Open Sea)
 
-**Gunwale 1.0-b7** speaks French and Russian, finds any setting as you type, and on Windows shows page videos in screen recordings, marks downloaded files as coming from the Internet and can check sites with Microsoft SmartScreen.
+**Gunwale 1.0-b7.1** fixes websites whose address starts with “gunwale”, such as `gunwale.netlify.app`, which showed “Page not found” instead of the site. It also has everything new in 1.0-b7: French and Russian, search in Settings, and safer downloads on Windows.
 
-> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.7`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
+> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.7.1`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
 
 ---
 
 ## Highlights
+
+### Fixed in 1.0-b7.1
+- **Websites that start with “gunwale”:** addresses such as `gunwale.netlify.app` open as any other site. The browser took them for its own pages.
 
 ### Languages
 - **French and Russian:** the whole browser, from the first screen to error messages, updates and `--help`. Change it in `Settings → Appearance` or on the welcome screen; nothing restarts. Only the language in use stays in memory.
@@ -37,29 +40,29 @@
 
 | File | Description |
 |------|-------------|
-| `gunwale-v1.0.0-beta.7-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
-| `gunwale-v1.0.0-beta.7-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
-| `gunwale-v1.0.0-beta.7-windows-x64.exe` | Standalone release executable. |
+| `gunwale-v1.0.0-beta.7.1-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
+| `gunwale-v1.0.0-beta.7.1-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
+| `gunwale-v1.0.0-beta.7.1-windows-x64.exe` | Standalone release executable. |
 
 ### Linux (x86_64)
 > **Requirement:** WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libsoup-3.0-0`). For MP4 video, also install `gstreamer1.0-libav`.
 
 | File | Description |
 |------|-------------|
-| `gunwale_1.0.0-beta.7_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.7_amd64.deb`). |
-| `Gunwale-v1.0.0-beta.7-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
-| `gunwale-v1.0.0-beta.7-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
-| `gunwale-v1.0.0-beta.7-linux-x86_64` | Standalone release binary. |
+| `gunwale_1.0.0-beta.7.1_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.7.1_amd64.deb`). |
+| `Gunwale-v1.0.0-beta.7.1-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
+| `gunwale-v1.0.0-beta.7.1-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
+| `gunwale-v1.0.0-beta.7.1-linux-x86_64` | Standalone release binary. |
 
 ### macOS
 > **Requirement:** macOS 11 or newer.
 
 | File | Architecture | Description |
 |------|--------------|-------------|
-| `Gunwale-v1.0.0-beta.7-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
-| `Gunwale-v1.0.0-beta.7-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
-| `Gunwale-v1.0.0-beta.7-macos-x86_64.dmg` | Intel | Disk image installer. |
-| `Gunwale-v1.0.0-beta.7-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.7.1-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
+| `Gunwale-v1.0.0-beta.7.1-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.7.1-macos-x86_64.dmg` | Intel | Disk image installer. |
+| `Gunwale-v1.0.0-beta.7.1-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
 
 ---
 
@@ -70,7 +73,7 @@ Gunwale has **no commercial signature yet** (a Microsoft Store release is planne
 **Where it was built** ([GitHub CLI](https://cli.github.com), signed in):
 
 ```sh
-gh attestation verify gunwale-v1.0.0-beta.7-windows-x64-setup.exe --repo Hansolox80/gunwale
+gh attestation verify gunwale-v1.0.0-beta.7.1-windows-x64-setup.exe --repo Hansolox80/gunwale
 ```
 
 **That it arrived whole**, with `SHA256SUMS.txt` in the same folder:
@@ -84,7 +87,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 ```powershell
 # Windows (PowerShell): compare with the line of the file in SHA256SUMS.txt
-Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7.1-windows-x64-setup.exe
 ```
 
 ### Install Warnings on First Run
@@ -107,8 +110,9 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe
 **License:** MIT · **Repository:** https://github.com/Hansolox80/gunwale
 
 <!-- pt-BR
-**Gunwale 1.0-b7** fala francês e russo, encontra qualquer configuração enquanto você digita e, no Windows, mostra os vídeos das páginas em gravações de tela, marca os arquivos baixados como vindos da internet e pode verificar sites com o Microsoft SmartScreen.
+**Gunwale 1.0-b7.1** corrige sites cujo endereço começa com “gunwale”, como `gunwale.netlify.app`, que mostravam “Página não encontrada” em vez do site. Também traz as novidades da 1.0-b7: francês e russo, busca nas Configurações e downloads mais seguros no Windows.
 
+- **Sites que começam com “gunwale”:** endereços como `gunwale.netlify.app` abrem como qualquer outro site. O navegador os confundia com as próprias páginas.
 - **Francês e russo:** o navegador inteiro, da primeira tela às mensagens de erro. Muda na hora, sem reiniciar.
 - **Busca nas Configurações:** digite no campo do topo, ou use `Ctrl+F` ou `/`. Acentos e maiúsculas não fazem diferença.
 - **Vídeos em gravações de tela:** em alguns computadores, Discord e OBS mostravam um quadro preto no lugar do vídeo. Agora ele é desenhado junto com a página. Filmes protegidos continuam pretos.
@@ -117,8 +121,9 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe
 -->
 
 <!-- fr
-**Gunwale 1.0-b7** parle français et russe, trouve n’importe quel paramètre pendant que vous tapez et, sous Windows, montre les vidéos des pages dans les enregistrements d’écran, marque les fichiers téléchargés comme venant d’Internet et peut vérifier les sites avec Microsoft SmartScreen.
+**Gunwale 1.0-b7.1** corrige les sites dont l’adresse commence par « gunwale », comme `gunwale.netlify.app`, qui affichaient « Page introuvable » à la place du site. Elle apporte aussi les nouveautés de la 1.0-b7 : le français et le russe, la recherche dans les paramètres et des téléchargements plus sûrs sous Windows.
 
+- **Sites qui commencent par « gunwale » :** les adresses comme `gunwale.netlify.app` s’ouvrent comme tout autre site. Le navigateur les prenait pour ses propres pages.
 - **Français et russe :** tout le navigateur, du premier écran aux messages d’erreur. Le changement est immédiat, sans redémarrage.
 - **Recherche dans les paramètres :** tapez dans le champ en haut, ou utilisez `Ctrl+F` ou `/`. Les accents et les majuscules ne comptent pas.
 - **Vidéos dans les enregistrements d’écran :** sur certains ordinateurs, Discord et OBS montraient un cadre noir à la place de la vidéo. Elle est maintenant dessinée avec la page. Les films protégés restent noirs.
@@ -127,8 +132,9 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.7-windows-x64-setup.exe
 -->
 
 <!-- ru
-**Gunwale 1.0-b7** говорит по-французски и по-русски, находит любую настройку по мере ввода, а в Windows показывает видео со страниц в записи экрана, помечает скачанные файлы как полученные из интернета и умеет проверять сайты с помощью Microsoft SmartScreen.
+**Gunwale 1.0-b7.1** исправляет сайты, адрес которых начинается с «gunwale», например `gunwale.netlify.app`: вместо сайта появлялось «Страница не найдена». В ней есть и всё новое из 1.0-b7: французский и русский языки, поиск в настройках и более безопасные загрузки в Windows.
 
+- **Сайты, которые начинаются с «gunwale»:** адреса вроде `gunwale.netlify.app` открываются как любой другой сайт. Браузер принимал их за собственные страницы.
 - **Французский и русский:** весь браузер, от первого экрана до сообщений об ошибках. Язык меняется сразу, без перезапуска.
 - **Поиск в настройках:** введите слово в поле вверху или нажмите `Ctrl+F` или `/`. Регистр и буквы `ё`/`е` не важны.
 - **Видео в записи экрана:** на некоторых компьютерах Discord и OBS показывали вместо видео чёрный прямоугольник. Теперь видео рисуется вместе со страницей. Защищённые фильмы остаются чёрными.

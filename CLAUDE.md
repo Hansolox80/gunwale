@@ -4,7 +4,7 @@ Guidance for anyone (human or AI) working on this repository.
 
 ## What this is
 
-A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b7 — Keel**, `1.0.0-beta.7`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
+A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b7.1 — Keel**, `1.0.0-beta.7.1`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
 
 1. **Low memory use.** Drastically less RAM than Chrome/Edge/Brave. Every change
    must keep memory low: no background preloading, no speculative work, no
@@ -341,10 +341,15 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Pasting a long text.** Measured from `Ctrl+V` until the text shows and the page answers. Nothing of ours is in that path: no page script follows what is written (a test in `webview.rs` keeps it so), the hiding rules are one style sheet put in once, and `Ctrl+V` goes straight to the engine. Real Gemini on Windows with a page of 1 MB of HTML: 1.9 s, 1.8 without our scripts, 2.4 in a bare WebView2, 2.5 in Edge; an article of 2 MB holds the tab for over 60 s in Edge too. What takes the time is the HTML that a copy from a site carries: as plain text the same article took about 0.2 s. On Linux the 292 `:has()` rules of Gemini's own style sheet add to it (300 KB of plain text: 3.6 s in Gunwale and in a bare WebKitGTK window, 0.5 s without those rules). A tab frozen for 12 s took 486 ms instead of 436 (100 KB copied from a page, real Gemini, two runs each, Chromium here; WebView2's `TrySuspend` was not measured, nor a signed-in account or a long chat). Address bar and `Ctrl+K`: 32 to 60 ms up to 1 MB, because the text is cut at 16,384 characters. Google serves two editors, Quill and a newer one that takes 0.33 s, so look at which one a measurement got.
 - **Hiding rules are one CSS rule each.** All selectors were joined in one rule, and an engine drops a whole rule when it can't read one selector: with the Full lists, nothing was hidden on 9 of 15 known sites (YouTube, Google, Reddit, X) in beta.6 too. `format_cosmetic_css` writes a rule per selector, and `is_plain_css` first removes what only a script can apply (`:has-text()`, `:upward()`, `:style()`, `:remove()`) or what is not closed, before the limit of 200 is counted. Don't join them in one `:is()`: the engine would try it on every element. Linux, private memory with the Full lists and one page: 98.3 MB before, 98.1 after (median of 3).
 
+## v1.0.0-beta.7.1 notes
+
+- **Websites whose name starts like ours.** On Windows our pages load as `https://<scheme>.<host>`, so `<scheme>.netlify.app` or `<scheme>.com` was taken for an internal page. `protocol::split_internal` accepts that form only for `known_hosts()`, compared whole (a port or a user name makes it a website). A page that doesn't exist loads as `https://<scheme>.<host>.invalid`, a reserved ending: without it `<scheme>://app` would open a real website. `MB.isInternal` gets the same list in `MB.meta.hosts`.
+- **The scheme is registered only in our own views.** wry asks WebView2 for every request to `https://<scheme>.*` and always answers it, so a correct `split_internal` alone still gave "not found". Don't register it in the views of websites. The navigation handler goes on refusing our known hosts there.
+
 ## Microsoft Store package
 
 - **One feature, `store`.** `branding::FROM_STORE` turns off the updates (check, helper, staged version, card), the in-app uninstaller (the registry could lead it to a copy from GitHub) and the start without administrator rights. The pages read `MB.meta.fromStore`; rows with `data-store="yes|no"` are removed before the search index sees them. Only `make_msix.ps1` and `store.yml` compile with it: a copy without a package would never update.
 - **Profile in `LocalState`.** Windows redirects only *new* files of a packaged program under `AppData` and changes the existing ones in place. Next to the profile of a copy from GitHub, the SQLite file and its journal would end in two folders. So a Store copy starts with its own empty profile, and removing the package deletes it.
 - **Start with Windows** is the `StartupTask` of the manifest (`platform/package.rs`), because the `Run` key of a package is private to it.
-- **Package version.** Four numbers, the last always 0, each higher than the one before: beta.7 is `1.0.307.0`, rc.1 `1.0.601.0`, 1.0.0 `1.0.900.0`, 1.0.1 `1.0.1900.0`.
+- **Package version.** Four numbers, the last always 0, each higher than the one before: beta.N.M is `300 + 10 N + M`: beta.7.1 is `1.0.371.0`, beta.8 `1.0.380.0`, rc.1 `1.0.610.0`, 1.0.0 `1.0.900.0`, 1.0.1 `1.0.1900.0`. beta.7 went out as `1.0.307.0`.
 - **Pictures.** `packaging/windows/Assets`: the tiles are `ship-mark.svg` on the blue of the manifest, `targetsize-*` are the pictures of `gunwale.ico`. `tests/store_package.rs` checks sizes, names and identity.
