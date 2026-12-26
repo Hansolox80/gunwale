@@ -1411,7 +1411,7 @@ fn permission_answer(refuse: Arc<AtomicBool>) -> impl Fn(PermissionKind) -> Perm
     }
 }
 
-/// wry's portable download handlers (Windows, macOS).
+/// wry's portable download handlers (macOS).
 fn with_portable_downloads<'a>(
     builder: WebViewBuilder<'a>,
     hooks: &DownloadHooks,
@@ -1433,7 +1433,7 @@ fn with_portable_downloads<'a>(
             }
         })
         .with_download_completed_handler(move |url, path, success| {
-            if let Some(id) = (done.by_url)(&url) {
+            if let Some(id) = platform::ending_download().or_else(|| (done.by_url)(&url)) {
                 (done.finish)(id, success, path);
             }
         })

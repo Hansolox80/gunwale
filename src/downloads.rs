@@ -261,14 +261,19 @@ pub fn prepare_folder(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// How the names of running downloads are compared: `A.pdf` and `a.pdf` are one file on Windows and macOS.
+fn name_key(path: &Path) -> PathBuf {
+    if cfg!(any(windows, target_os = "macos")) { path.to_string_lossy().to_lowercase().into() } else { path.to_path_buf() }
+}
+
 /// First free path for `file_name` in `dir`: `name.ext`, `name (1).ext`, ...
-/// `taken` covers files on disk; `reserved` covers downloads still running.
+/// `taken` covers files on disk; `reserved` covers downloads still running, by their [`name_key`].
 pub fn unique_path(dir: &Path, file_name: &str, taken: impl Fn(&Path) -> bool, reserved: &HashSet<PathBuf>) -> PathBuf {
     let name = sanitize_file_name(file_name);
     let (base, ext) = split_ext(&name);
     let mut candidate = dir.join(&name);
     let mut n = 1;
-    while taken(&candidate) || reserved.contains(&candidate) {
+    while taken(&candidate) || reserved.contains(&name_key(&candidate)) {
         candidate = dir.join(format!("{base} ({n}){ext}"));
         n += 1;
         if n > 10_000 {
@@ -327,7 +332,7 @@ impl Downloads {
 
     /// Register a new download at an explicit destination path (e.g. chosen via Save As).
     pub fn start_at(&mut self, url: &str, path: PathBuf, total: Option<u64>, accelerated: bool) -> u64 {
-        self.reserved.insert(path.clone());
+        self.reserved.insert(name_key(&path));
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let file_name = path
             .file_name()
@@ -470,7 +475,7 @@ impl Downloads {
         // The button can be pressed just as the file is finished.
         let running = |d: &DownloadItem| matches!(d.state, DownloadState::InProgress | DownloadState::Paused);
         let item = self.items.iter_mut().find(|d| d.id == id && running(d))?;
-        self.reserved.remove(&item.path);
+        self.reserved.remove(&name_key(&item.path));
         item.state = DownloadState::Cancelled;
         item.speed_bps = 0;
         item.eta_secs = None;
@@ -482,7 +487,7 @@ impl Downloads {
     /// Mark a download as done. Returns the finished item.
     pub fn finish(&mut self, id: u64, success: bool, final_path: Option<PathBuf>) -> Option<&DownloadItem> {
         let item = self.items.iter_mut().find(|d| d.id == id)?;
-        self.reserved.remove(&item.path);
+        self.reserved.remove(&name_key(&item.path));
         item.speed_bps = 0;
         item.eta_secs = None;
         let path = final_path.as_ref().unwrap_or(&item.path);

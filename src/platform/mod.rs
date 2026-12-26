@@ -106,7 +106,7 @@ mod macos_menu;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "macos")]
-pub use macos_loads::{AddressWatch, name_download, watch_address};
+pub use macos_loads::{AddressWatch, ending_download, name_download, watch_address};
 #[cfg(target_os = "macos")]
 pub use macos_menu::{on_menu, set_menu_bar};
 
@@ -160,6 +160,11 @@ pub struct AddressWatch;
 /// The portable handlers don't give the engine's download: only macOS uses them.
 #[cfg(not(target_os = "macos"))]
 pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ending_download() -> Option<u64> {
+    None
+}
 
 /// Only Windows loads files of other programs into this one.
 #[cfg(not(target_os = "windows"))]

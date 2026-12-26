@@ -5,7 +5,7 @@
 //! are added to its class, as "Copy image address" is to the class of the views. The one that
 //! decides what loads only passes the address on: ours looks at the click first.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -51,6 +51,7 @@ thread_local! {
     static TABS: RefCell<Vec<TabLoads>> = const { RefCell::new(Vec::new()) };
     static LINKS: RefCell<Vec<TabLinks>> = const { RefCell::new(Vec::new()) };
     static DOWNLOADS: RefCell<Vec<Running>> = const { RefCell::new(Vec::new()) };
+    static ENDING: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// A click is a moment ago at most when its page asks for the address.
@@ -71,10 +72,15 @@ type Decide = unsafe extern "C-unwind" fn(
 /// `subject`: the action or the answer that turned into a download.
 type Became = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKWebView, &AnyObject, &WKDownload);
 
+type DownloadDone = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKDownload);
+type DownloadFailed = unsafe extern "C-unwind" fn(&AnyObject, Sel, &WKDownload, *mut AnyObject, *mut AnyObject);
+
 /// wry's own methods, behind ours.
 static WRY_DECIDES: OnceLock<Decide> = OnceLock::new();
 static WRY_TAKES_ACTION: OnceLock<Became> = OnceLock::new();
 static WRY_TAKES_ANSWER: OnceLock<Became> = OnceLock::new();
+static WRY_DOWNLOAD_DONE: OnceLock<DownloadDone> = OnceLock::new();
+static WRY_DOWNLOAD_FAILED: OnceLock<DownloadFailed> = OnceLock::new();
 
 /// Add the methods. WebKit asks a delegate which ones it has only when a view gets it, so this
 /// comes before the views of the tabs. The delegate of the top bar is of the same class.
@@ -224,6 +230,7 @@ unsafe extern "C-unwind" fn action_became_download(
         // SAFETY: the arguments that WebKit gave us, on the same thread.
         unsafe { wrys(delegate, method, view, action, download) };
     }
+    watch_end(download);
 }
 
 unsafe extern "C-unwind" fn answer_became_download(
@@ -238,6 +245,66 @@ unsafe extern "C-unwind" fn answer_became_download(
         // SAFETY: the arguments that WebKit gave us, on the same thread.
         unsafe { wrys(delegate, method, view, answer, download) };
     }
+    watch_end(download);
+}
+
+/// wry gives only the address of a download that ends, and two of them can have the same one. All
+/// its downloads have a delegate of one class.
+fn watch_end(download: &WKDownload) {
+    static WATCHING: Once = Once::new();
+    // SAFETY: a property of a live object, on the main thread.
+    let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![download, delegate] };
+    let Some(delegate) = delegate else { return };
+    // SAFETY: the functions have the signatures that WebKit's protocol gives the methods, which are
+    // only called on this thread. The error and the data can be null: they are only passed on.
+    WATCHING.call_once(|| unsafe {
+        put_in_front(
+            delegate.class(),
+            sel!(downloadDidFinish:),
+            std::mem::transmute::<DownloadDone, Imp>(download_done),
+            |wrys| WRY_DOWNLOAD_DONE.set(std::mem::transmute::<Imp, DownloadDone>(wrys)).is_ok(),
+        );
+        put_in_front(
+            delegate.class(),
+            sel!(download:didFailWithError:resumeData:),
+            std::mem::transmute::<DownloadFailed, Imp>(download_failed),
+            |wrys| WRY_DOWNLOAD_FAILED.set(std::mem::transmute::<Imp, DownloadFailed>(wrys)).is_ok(),
+        );
+    });
+}
+
+unsafe extern "C-unwind" fn download_done(delegate: &AnyObject, method: Sel, download: &WKDownload) {
+    ENDING.set(id_of(download));
+    if let Some(wrys) = WRY_DOWNLOAD_DONE.get() {
+        // SAFETY: the arguments that WebKit gave us, on the same thread.
+        unsafe { wrys(delegate, method, download) };
+    }
+    ENDING.set(None);
+}
+
+unsafe extern "C-unwind" fn download_failed(
+    delegate: &AnyObject,
+    method: Sel,
+    download: &WKDownload,
+    error: *mut AnyObject,
+    data: *mut AnyObject,
+) {
+    ENDING.set(id_of(download));
+    if let Some(wrys) = WRY_DOWNLOAD_FAILED.get() {
+        // SAFETY: the arguments that WebKit gave us, on the same thread.
+        unsafe { wrys(delegate, method, download, error, data) };
+    }
+    ENDING.set(None);
+}
+
+fn id_of(download: &WKDownload) -> Option<u64> {
+    let is_it = |of: &Weak<WKDownload>| of.load().is_some_and(|of| std::ptr::eq(&*of, download));
+    DOWNLOADS.with_borrow(|list| list.iter().find(|d| is_it(&d.download))?.named.as_ref().map(|(id, _)| *id))
+}
+
+/// The download whose end wry is telling about right now.
+pub fn ending_download() -> Option<u64> {
+    ENDING.get()
 }
 
 fn remember_download(download: &WKDownload) {

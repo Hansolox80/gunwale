@@ -653,6 +653,8 @@ impl Browser {
         let dl_req = DownloadRequest {
             id,
             url: req.url,
+            // A name that the browser chose is free: only the dialog offers one that isn't, and asks.
+            replaces: downloads::is_taken(&dest_path),
             dest_path,
             user_agent: req.user_agent,
             referer: req.referer,

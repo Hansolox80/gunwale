@@ -17,6 +17,7 @@
 //!   removal, retry with backoff for transient chunk errors, and throttled
 //!   (~120 ms) progress notifications with smoothed speed & ETA.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::config::DownloadAccelConnections;
+use crate::downloads::{is_taken, unique_path};
 use crate::i18n;
 
 /// Default minimum file size before enabling parallel multi-part segments (2 MiB).
@@ -61,6 +63,8 @@ pub struct DownloadRequest {
     pub id: u64,
     pub url: String,
     pub dest_path: PathBuf,
+    /// The person chose a file that is already there. Without this none is ever replaced.
+    pub replaces: bool,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub cookies: Option<String>,
@@ -82,6 +86,7 @@ impl DownloadRequest {
             id,
             url,
             dest_path,
+            replaces: false,
             user_agent: None,
             referer: None,
             cookies: None,
@@ -676,10 +681,15 @@ fn run_download(
     on_event: Arc<dyn Fn(DownloaderEvent) + Send + Sync>,
 ) {
     let mut total = None;
-    let dest = &request.dest_path;
+    let mut dest = request.dest_path.clone();
     let saved = transfer(&request, &control, &on_event, &mut total).and_then(|()| {
         let part = control.part().take().ok_or("cancelled")?;
-        finalize_part_file(&part, dest).map_err(|e| {
+        if !request.replaces && is_taken(&dest) {
+            // Another program wrote a file of this name meanwhile.
+            let (dir, name) = (dest.parent().unwrap_or(Path::new("")), dest.file_name().unwrap_or_default());
+            dest = unique_path(dir, &name.to_string_lossy(), is_taken, &HashSet::new());
+        }
+        finalize_part_file(&part, &dest).map_err(|e| {
             let _ = fs::remove_file(&part);
             format!("could not save file: {e}")
         })
@@ -689,14 +699,14 @@ fn run_download(
     let cancelled = control.is_cancelled();
     if cancelled && saved.is_ok() {
         // While the file got its name.
-        let _ = fs::remove_file(dest);
+        let _ = fs::remove_file(&dest);
     }
     let success = saved.is_ok() && !cancelled;
     let error = saved.err().filter(|_| !cancelled);
     if let Some(error) = &error {
         tracing::warn!("download {} failed: {error}", request.id);
     }
-    let final_path = success.then(|| dest.clone());
+    let final_path = success.then_some(dest);
     on_event(DownloaderEvent::Finished { id: request.id, success, cancelled, final_path, total, error });
 }
 
@@ -1104,6 +1114,8 @@ fn run_single_stream(
     let mut tracker = SpeedTracker::new();
     let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
     let mut attempt = 0usize;
+    // Paused with the connection open, because the server can't go on from the middle. It may close it.
+    let mut rested = false;
 
     loop {
         if !control.wait_if_paused() {
@@ -1213,6 +1225,7 @@ fn run_single_stream(
                 if !control.wait_if_paused() {
                     return cancelled();
                 }
+                rested = true;
             }
 
             match reader.read(&mut buf) {
@@ -1245,6 +1258,14 @@ fn run_single_stream(
         }
 
         if paused_reconnect {
+            continue;
+        }
+        // Without a length, the end of the connection looks like the end of the file.
+        let has_end = total.is_some() || res.headers().contains_key("transfer-encoding");
+        if std::mem::take(&mut rested) && (stream_err.is_some() || !has_end || total.is_some_and(|t| received < t)) {
+            tracing::debug!("download {}: the server did not wait, from the start again", request.id);
+            received = 0;
+            file.set_len(0).map_err(|e| format!("truncate part file: {e}"))?;
             continue;
         }
         if let Some(err) = stream_err {
@@ -1351,6 +1372,95 @@ mod tests {
         });
 
         TestServer { addr, stop, requests }
+    }
+
+    /// A server that can't send parts, and that hangs up in the middle of the first answer.
+    fn impatient_server(payload: Vec<u8>, with_length: bool) -> (SocketAddr, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (addr, answers) = (listener.local_addr().unwrap(), Arc::new(AtomicUsize::new(0)));
+        let count = Arc::clone(&answers);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                while lines.next().is_some_and(|line| line.is_ok_and(|line| !line.is_empty())) {}
+                let length = if with_length { format!("Content-Length: {}\r\n", payload.len()) } else { String::new() };
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n").as_bytes());
+                let _ = stream.write_all(if first { &payload[..payload.len() / 2] } else { &payload });
+                if first {
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+            }
+        });
+        (addr, answers)
+    }
+
+    #[test]
+    fn a_pause_that_the_server_does_not_wait_for_costs_a_new_start() {
+        for with_length in [true, false] {
+            let payload = deterministic_payload(300_000);
+            let (addr, answers) = impatient_server(payload.clone(), with_length);
+            let dir = tempfile::tempdir().unwrap();
+            let request = DownloadRequest::new(
+                1,
+                format!("http://{addr}/file"),
+                dir.path().join("file.bin"),
+                true,
+                DownloadAccelConnections::Auto,
+            );
+            let (tx, rx) = std::sync::mpsc::channel();
+            let control = spawn(request, move |event| drop(tx.send(event)));
+            let mut paused = false;
+            let ended = loop {
+                match rx.recv_timeout(Duration::from_secs(20)).expect("the download ends") {
+                    DownloaderEvent::Progress { received, .. } if received > 0 && !paused => {
+                        paused = true;
+                        control.pause();
+                        let control = control.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(1200));
+                            control.resume();
+                        });
+                    }
+                    DownloaderEvent::Progress { .. } => {}
+                    DownloaderEvent::Finished { success, final_path, error, .. } => break (success, final_path, error),
+                }
+            };
+            assert!(paused, "it went on after a pause");
+            assert_eq!(ended, (true, Some(dir.path().join("file.bin")), None));
+            assert!(fs::read(dir.path().join("file.bin")).unwrap() == payload, "the whole file, once");
+            assert_eq!(answers.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[test]
+    fn a_file_that_appeared_meanwhile_is_not_replaced() {
+        let payload = Arc::new(deterministic_payload(200_000));
+        let server = start_test_server(Arc::clone(&payload), false, Some(400_000));
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = dir.path().join("report.pdf");
+        for (replaces, name, expected) in [(false, "report (1).pdf", "theirs"), (true, "report.pdf", "")] {
+            let _ = fs::remove_file(&theirs);
+            let mut request = DownloadRequest::new(
+                1,
+                format!("http://{}/file", server.addr),
+                theirs.clone(),
+                false,
+                DownloadAccelConnections::Auto,
+            );
+            request.replaces = replaces;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _control = spawn(request, move |event| drop(tx.send(event)));
+            fs::write(&theirs, "theirs").unwrap();
+            let path = loop {
+                if let DownloaderEvent::Finished { final_path, .. } = rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                    break final_path.expect("it worked");
+                }
+            };
+            assert_eq!(path, dir.path().join(name));
+            assert!(fs::read(&path).unwrap() == *payload);
+            assert!(replaces || fs::read_to_string(&theirs).unwrap() == expected);
+        }
     }
 
     fn handle_test_conn(mut stream: TcpStream, payload: &[u8], support_range: bool, rate_bps: Option<u64>, log: &Mutex<Vec<String>>) {
