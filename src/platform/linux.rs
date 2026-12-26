@@ -594,28 +594,42 @@ pub fn open_path(path: &Path) -> bool {
     spawn_detached("xdg-open", &[path.as_os_str()])
 }
 
-/// Show a downloaded file in the file manager (its folder, at least).
+/// Show a downloaded file in the file manager: selected there, where the file manager can do it.
 pub fn reveal_path(path: &Path) -> bool {
-    // org.freedesktop.FileManager1 selects the file where supported.
-    let uri = format!("file://{}", path.display());
-    let ok = as_launched(&mut std::process::Command::new("dbus-send"))
-        .args([
-            "--session",
-            "--dest=org.freedesktop.FileManager1",
-            "--type=method_call",
-            "/org/freedesktop/FileManager1",
-            "org.freedesktop.FileManager1.ShowItems",
-            &format!("array:string:{uri}"),
-            "string:",
-        ])
-        .status()
-        .is_ok_and(|s| s.success());
-    ok || path.parent().is_some_and(|dir| spawn_detached("xdg-open", &[dir.as_os_str()]))
+    const FILES: &str = "org.freedesktop.FileManager1";
+    let (question, folder) = (files_to_show(path), path.parent().map(Path::to_path_buf));
+    let open_folder = move || {
+        if let Some(folder) = &folder {
+            open_path(folder);
+        }
+    };
+    gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, move |bus| {
+        let Ok(bus) = bus else { return open_folder() };
+        let (place, wait) = ("/org/freedesktop/FileManager1", 5_000);
+        let none = gio::Cancellable::NONE;
+        let flags = gio::DBusCallFlags::NONE;
+        bus.call(Some(FILES), place, FILES, "ShowItems", Some(&question), None, flags, wait, none, move |answer| {
+            if let Err(e) = answer {
+                tracing::debug!("no file manager can select a file: {e}");
+                open_folder();
+            }
+        });
+    });
+    true
+}
+
+/// The addresses of the files and the token of the launch, which the browser doesn't have.
+fn files_to_show(path: &Path) -> glib::Variant {
+    (vec![gio::File::for_path(path).uri().to_string()], "").to_variant()
 }
 
 fn spawn_detached(program: &str, args: &[&std::ffi::OsStr]) -> bool {
     match as_launched(&mut std::process::Command::new(program)).args(args).spawn() {
-        Ok(_) => true,
+        Ok(child) => {
+            // Once it ends, somebody has to ask how. Until then the system keeps it in its list.
+            glib::child_watch_add_local(glib::Pid(child.id().cast_signed()), |_, _| {});
+            true
+        }
         Err(e) => {
             tracing::warn!("could not run {program}: {e}");
             false
@@ -1414,12 +1428,12 @@ impl Engine {
         };
         let tls_failed = failed.clone();
         let signal = Rc::clone(&hooks.signal);
-        wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, _| {
+        wv.connect_load_failed_with_tls_errors(move |_, failing_uri, _, problems| {
             if failing_uri.starts_with("https://") {
                 if let Some((_, load)) = tls_failed(LoadEnd::Failed) {
                     signal(TabSignal::NavigationFailed {
                         url: failing_uri.to_string(),
-                        code: "ERR_CERT_AUTHORITY_INVALID".to_string(),
+                        code: certificate_error_code(problems).to_string(),
                         load,
                     });
                 }
@@ -1880,6 +1894,23 @@ fn route_downloads(wv: &webkit2gtk::WebView) {
     });
 }
 
+/// What is wrong with a certificate, in the words of the other engines. Of several problems the
+/// gravest one, in the order of Chromium.
+fn certificate_error_code(problems: gio::TlsCertificateFlags) -> &'static str {
+    use gio::TlsCertificateFlags as Problem;
+    [
+        (Problem::REVOKED, "ERR_CERT_REVOKED"),
+        (Problem::UNKNOWN_CA, "ERR_CERT_AUTHORITY_INVALID"),
+        (Problem::BAD_IDENTITY, "ERR_CERT_COMMON_NAME_INVALID"),
+        (Problem::INSECURE, "ERR_CERT_WEAK_SIGNATURE_ALGORITHM"),
+        (Problem::EXPIRED, "ERR_CERT_DATE_INVALID"),
+        (Problem::NOT_ACTIVATED, "ERR_CERT_DATE_INVALID"),
+    ]
+    .into_iter()
+    .find(|(problem, _)| problems.contains(*problem))
+    .map_or("ERR_CERT_INVALID", |(_, code)| code)
+}
+
 /// Map a failed load to the error codes shared with the other engines. The error type comes
 /// first: messages are translated to the language of the system.
 fn load_error_code(err: &glib::Error) -> &'static str {
@@ -1889,8 +1920,13 @@ fn load_error_code(err: &glib::Error) -> &'static str {
     if err.kind::<gio::ResolverError>().is_some() {
         return "ERR_NAME_NOT_RESOLVED";
     }
-    if err.kind::<gio::TlsError>().is_some() {
-        return "ERR_CERT_AUTHORITY_INVALID";
+    match err.kind::<gio::TlsError>() {
+        Some(gio::TlsError::BadCertificate) => return "ERR_CERT_AUTHORITY_INVALID",
+        Some(gio::TlsError::CertificateRequired) => return "ERR_BAD_SSL_CLIENT_AUTH_CERT",
+        Some(gio::TlsError::Eof) => return "ERR_CONNECTION_CLOSED",
+        // Also what a server without TLS answers.
+        Some(_) => return "ERR_SSL_PROTOCOL_ERROR",
+        None => {}
     }
     match err.kind::<gio::IOErrorEnum>() {
         // A load that was stopped has WebKit's own error: this one got no answer.
@@ -1911,8 +1947,10 @@ fn load_error_code(err: &glib::Error) -> &'static str {
         "ERR_CONNECTION_REFUSED"
     } else if msg.contains("network") || msg.contains("unreachable") {
         "ERR_INTERNET_DISCONNECTED"
-    } else if msg.contains("tls") || msg.contains("ssl") || msg.contains("cert") {
+    } else if msg.contains("cert") {
         "ERR_CERT_AUTHORITY_INVALID"
+    } else if msg.contains("tls") || msg.contains("ssl") {
+        "ERR_SSL_PROTOCOL_ERROR"
     } else {
         "ERR_FAILED"
     }
@@ -2325,12 +2363,30 @@ mod tests {
     }
 
     #[test]
+    fn a_certificate_error_says_what_is_wrong() {
+        use gio::TlsCertificateFlags as Problem;
+        assert_eq!(certificate_error_code(Problem::EXPIRED), "ERR_CERT_DATE_INVALID");
+        assert_eq!(certificate_error_code(Problem::BAD_IDENTITY | Problem::EXPIRED), "ERR_CERT_COMMON_NAME_INVALID");
+        assert_eq!(certificate_error_code(Problem::VALIDATE_ALL), "ERR_CERT_REVOKED");
+        assert_eq!(certificate_error_code(Problem::GENERIC_ERROR), "ERR_CERT_INVALID");
+    }
+
+    #[test]
+    fn a_file_is_shown_whatever_its_name_has() {
+        let question = files_to_show(Path::new("/home/a/100% #1, é.pdf"));
+        assert_eq!(question.type_().as_str(), "(ass)", "what the file managers expect");
+        let address = question.child_value(0).child_value(0);
+        assert_eq!(address.str(), Some("file:///home/a/100%25%20%231,%20%C3%A9.pdf"));
+    }
+
+    #[test]
     fn load_errors_are_named_by_type_not_by_translated_text() {
         let code = |e: glib::Error| load_error_code(&e);
         assert_eq!(code(glib::Error::new(gio::ResolverError::NotFound, "Erro ao resolver")), "ERR_NAME_NOT_RESOLVED");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::ConnectionRefused, "recusada")), "ERR_CONNECTION_REFUSED");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::TimedOut, "tempo")), "ERR_CONNECTION_TIMED_OUT");
         assert_eq!(code(glib::Error::new(gio::TlsError::BadCertificate, "x")), "ERR_CERT_AUTHORITY_INVALID");
+        assert_eq!(code(glib::Error::new(gio::TlsError::NotTls, "certificado")), "ERR_SSL_PROTOCOL_ERROR");
         let reset = "Error receiving data: Connection reset by peer";
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::BrokenPipe, reset)), "ERR_CONNECTION_RESET");
         let closed = "Connection terminated unexpectedly";

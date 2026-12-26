@@ -171,8 +171,10 @@ pub fn wkwebview_error_code(domain: &str, code: isize) -> Option<&'static str> {
         ("NSURLErrorDomain", -1005) => "ERR_CONNECTION_RESET",
         ("NSURLErrorDomain", -1007) => "ERR_TOO_MANY_REDIRECTS",
         ("NSURLErrorDomain", -1009) => "ERR_INTERNET_DISCONNECTED",
+        ("NSURLErrorDomain", -1200) => "ERR_SSL_PROTOCOL_ERROR",
         ("NSURLErrorDomain", -1201 | -1204) => "ERR_CERT_DATE_INVALID",
-        ("NSURLErrorDomain", -1206..=-1200) => "ERR_CERT_AUTHORITY_INVALID",
+        ("NSURLErrorDomain", -1202 | -1203) => "ERR_CERT_AUTHORITY_INVALID",
+        ("NSURLErrorDomain", -1205 | -1206) => "ERR_BAD_SSL_CLIENT_AUTH_CERT",
         ("WebKitErrorDomain", 103) => "ERR_ADDRESS_INVALID",
         _ => "ERR_FAILED",
     })
@@ -352,9 +354,9 @@ mod tests {
         assert_eq!(url(-1007), Some("ERR_TOO_MANY_REDIRECTS"));
         assert_eq!(url(-1009), Some("ERR_INTERNET_DISCONNECTED"));
         assert_eq!(url(-1201), Some("ERR_CERT_DATE_INVALID"));
-        for code in [-1200, -1202, -1203, -1205, -1206] {
-            assert_eq!(url(code), Some("ERR_CERT_AUTHORITY_INVALID"), "{code}");
-        }
+        assert_eq!(url(-1200), Some("ERR_SSL_PROTOCOL_ERROR"), "also a server without TLS");
+        assert_eq!([-1202, -1203].map(url), [Some("ERR_CERT_AUTHORITY_INVALID"); 2]);
+        assert_eq!([-1205, -1206].map(url), [Some("ERR_BAD_SSL_CLIENT_AUTH_CERT"); 2]);
         assert_eq!(url(-1), Some("ERR_FAILED"));
         let webkit = |code| wkwebview_error_code("WebKitErrorDomain", code);
         assert_eq!(webkit(103), Some("ERR_ADDRESS_INVALID"), "a port or an address that WebKit refuses");

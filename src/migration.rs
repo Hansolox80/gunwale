@@ -22,6 +22,7 @@ use url::Url;
 use crate::config::{Config, KeywordEngine, MAX_QUICK_LINKS, QuickLink};
 use crate::favicons;
 use crate::navigation;
+use crate::owner_only;
 pub use crate::storage::DuplicatePolicy;
 use crate::storage::{
     Bookmark, BookmarkFolder, HistoryEntry, ImportBookmark, ImportFolder, unix_now,
@@ -237,6 +238,26 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// The folder for temporary files can be everybody's, and the original can be open to others.
+fn copy_for_us(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::io::copy(&mut fs::File::open(from)?, &mut owner_only::create_new_file(to)?).map(drop)
+}
+
+/// How the copies are named. One stays behind when the browser is ended in the middle of an import.
+const COPY_PREFIX: &str = "gunwale-import-";
+
+fn remove_old_copies(folder: &Path) {
+    // Another window may be importing right now.
+    let Some(hour_ago) = SystemTime::now().checked_sub(std::time::Duration::from_secs(3600)) else { return };
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_name().to_str().is_some_and(|name| name.starts_with(COPY_PREFIX))
+            && entry.metadata().and_then(|data| data.modified()).is_ok_and(|at| at < hour_ago)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// RAII guard that removes the temporary SQLite copy and its WAL/SHM sidecars
 /// when dropped (including on error or panic).
 struct TempSqliteGuard {
@@ -253,23 +274,26 @@ impl TempSqliteGuard {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let pid = std::process::id();
-        let base = std::env::temp_dir().join(format!("gunwale-import-{pid}-{seq}-{nanos}.sqlite"));
+        let folder = std::env::temp_dir();
+        static TIDY: std::sync::Once = std::sync::Once::new();
+        TIDY.call_once(|| remove_old_copies(&folder));
+        let base = folder.join(format!("{COPY_PREFIX}{pid}-{seq}-{nanos}.sqlite"));
         let guard =
             Self { wal_path: append_suffix(&base, "-wal"), shm_path: append_suffix(&base, "-shm"), db_path: base };
 
-        fs::copy(source, &guard.db_path).map_err(|e| format!("could not copy {}: {e}", source.display()))?;
+        copy_for_us(source, &guard.db_path).map_err(|e| format!("could not copy {}: {e}", source.display()))?;
 
         // Copy WAL and SHM sidecars when present so uncommitted WAL pages are
         // visible without ever touching the source browser's files.
         let src_wal = append_suffix(source, "-wal");
         if src_wal.is_file()
-            && let Err(e) = fs::copy(&src_wal, &guard.wal_path)
+            && let Err(e) = copy_for_us(&src_wal, &guard.wal_path)
         {
             tracing::debug!("could not copy WAL sidecar {}: {e}", src_wal.display());
         }
         let src_shm = append_suffix(source, "-shm");
         if src_shm.is_file()
-            && let Err(e) = fs::copy(&src_shm, &guard.shm_path)
+            && let Err(e) = copy_for_us(&src_shm, &guard.shm_path)
         {
             tracing::debug!("could not copy SHM sidecar {}: {e}", src_shm.display());
         }
@@ -2601,13 +2625,30 @@ mod tests {
         // Verify with_temp_sqlite_copy never opens the source DB in-place and
         // always deletes the temp DB + -wal/-shm sidecars on return and on panic.
         let opened_path: PathBuf = with_temp_sqlite_copy(&places_path, |c| {
-            c.query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2)).map(PathBuf::from)
+            let copy = c.query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2)).map(PathBuf::from)?;
+            #[cfg(unix)]
+            for file in [copy.clone(), append_suffix(&copy, "-wal")] {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "others on this computer can't read {}", file.display());
+            }
+            Ok(copy)
         })
         .unwrap();
         assert_ne!(opened_path, places_path, "source DB must never be opened directly");
         assert!(!opened_path.exists(), "temp sqlite copy must be removed after return");
         assert!(!append_suffix(&opened_path, "-wal").exists(), "temp -wal must be removed");
         assert!(!append_suffix(&opened_path, "-shm").exists(), "temp -shm must be removed");
+
+        // What an import left that was ended in the middle.
+        let names = ["1-1-1.sqlite", "2-1-1.sqlite"].map(|end| format!("{COPY_PREFIX}{end}"));
+        let [old, new, other] = [&*names[0], &*names[1], "other.sqlite"].map(|name| dir.path().join(name));
+        let long_ago = SystemTime::now() - std::time::Duration::from_secs(7200);
+        for (file, at) in [(&old, long_ago), (&new, SystemTime::now()), (&other, long_ago)] {
+            fs::File::create(file).unwrap().set_modified(at).unwrap();
+        }
+        remove_old_copies(dir.path());
+        assert_eq!([&old, &new, &other].map(|file| file.exists()), [false, true, true]);
 
         let panic_path = std::sync::Mutex::new(None::<PathBuf>);
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -24,6 +24,15 @@ pub fn create_file(path: &Path) -> io::Result<File> {
     open(path, true)
 }
 
+/// Create a file that is not there yet, not even as a link.
+pub fn create_new_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
 /// Make sure that a file exists before a library opens it: SQLite would create it readable by the
 /// group, and gives its `-wal` and `-shm` files the access of the database.
 pub fn prepare_file(path: &Path) -> io::Result<()> {
@@ -50,8 +59,9 @@ pub fn protect_profile(paths: &Paths) {
         if let Err(e) = create_dir(dir) {
             tracing::warn!("could not create {}: {e}", dir.display());
         }
-        close_to_others(dir);
     }
+    // The folder that somebody chose for a profile can hold other things: it stays as it is.
+    folders.into_iter().for_each(close_to_others);
     for name in crate::platform::ENGINE_DATABASES {
         let _ = prepare_file(&paths.web_data_dir.join(name));
     }
@@ -120,6 +130,7 @@ mod tests {
     #[test]
     fn an_older_profile_is_repaired_and_links_are_left_alone() {
         let dir = tempfile::tempdir().unwrap();
+        open_to_all(dir.path(), 0o755);
         let paths = Paths::under(dir.path());
         let stored = paths.web_data_dir.join("localstorage");
         fs::create_dir_all(&stored).unwrap();
@@ -149,6 +160,6 @@ mod tests {
             assert_eq!(fs::read_to_string(file).unwrap(), "x");
         }
         assert_eq!([mode(&paths.config_dir), mode(&paths.data_dir), mode(&stored)], [0o700; 3]);
-        assert_eq!(mode(&outside), 0o644);
+        assert_eq!([mode(&outside), mode(dir.path())], [0o644, 0o755], "what is not of the profile");
     }
 }

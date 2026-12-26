@@ -5818,6 +5818,7 @@ mod tests {
             ("ERR_CONNECTION_TIMED_OUT", "timeout"),
             ("ERR_INTERNET_DISCONNECTED", "offline"),
             ("ERR_CERT_AUTHORITY_INVALID", "cert"),
+            ("ERR_SSL_PROTOCOL_ERROR", "conn"),
             ("ERR_UNSAFE_PORT", "blocked"),
             ("ERR_ADDRESS_INVALID", "blocked"),
             ("ERR_BLOCKED_BY_RESPONSE", "refused"),
