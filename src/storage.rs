@@ -27,7 +27,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::autocomplete::{Candidates, Typed};
@@ -245,6 +245,31 @@ impl Store {
         let _ = crate::owner_only::prepare_file(path);
         let conn = Connection::open(path)?;
         Self::init(conn)
+    }
+
+    /// [`Self::open`], and when the file is no database any more, a new one. The damaged file stays
+    /// beside it: without this, history and bookmarks would be empty and refuse new ones for good.
+    fn open_or_start_again(path: &Path) -> rusqlite::Result<Self> {
+        let error = match Self::open(path) {
+            Err(e) if matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => e,
+            other => return other,
+        };
+        let beside = |ending: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(ending);
+            PathBuf::from(name)
+        };
+        let aside = beside(".corrupt");
+        tracing::error!("{} is damaged ({error}); it is now {}", path.display(), aside.display());
+        if let Err(e) = std::fs::rename(path, &aside) {
+            tracing::error!("could not move it: {e}");
+            return Err(error);
+        }
+        // They belong to the file that is gone.
+        for ending in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(beside(ending));
+        }
+        Self::open(path)
     }
 
     pub fn open_in_memory() -> rusqlite::Result<Self> {
@@ -2108,7 +2133,7 @@ pub fn spawn(
     let join = std::thread::Builder::new()
         .name("storage".into())
         .spawn(move || {
-            let store = match Store::open(&path) {
+            let store = match Store::open_or_start_again(&path) {
                 Ok(s) => Some(s),
                 Err(e) => {
                     tracing::error!("could not open {}: {e}; history and bookmarks are disabled", path.display());
@@ -2383,6 +2408,26 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn a_damaged_file_makes_room_for_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("storage.sqlite3");
+        let damaged = [b'?'; 4096];
+        std::fs::write(&path, damaged).unwrap();
+        std::fs::write(dir.path().join("storage.sqlite3-wal"), b"old").unwrap();
+        assert!(Store::open(&path).is_err());
+
+        let store = Store::open_or_start_again(&path).unwrap();
+        store.add_bookmark("https://a.test/", "A", 1).unwrap();
+        drop(store);
+        assert_eq!(std::fs::read(dir.path().join("storage.sqlite3.corrupt")).unwrap(), damaged, "nothing is thrown away");
+        let again = Store::open_or_start_again(&path).unwrap();
+        assert!(again.is_bookmarked("https://a.test/").unwrap(), "a good file is left alone");
+        // A folder in its place is no damaged file.
+        assert!(Store::open_or_start_again(dir.path()).is_err());
+        assert!(dir.path().is_dir());
     }
 
     #[test]

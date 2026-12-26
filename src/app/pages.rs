@@ -98,6 +98,9 @@ fn extract_warning_target(tab_url: &str) -> String {
     String::new()
 }
 
+/// Letters kept of the notes on the New Tab page.
+const NOTES_LIMIT: usize = 16_384;
+
 impl Browser {
     // ------------------------------------------------------------------
     // Page state, replies, and live locale broadcast
@@ -1583,14 +1586,9 @@ impl Browser {
         if self.is_private() {
             return;
         }
-        let mut trimmed: String = text.chars().take(16_384).collect();
-        if trimmed.len() > 16_384 {
-            while !trimmed.is_char_boundary(trimmed.len()) {
-                trimmed.pop();
-            }
-        }
-        self.notes_text = trimmed.clone();
-        self.storage.send(Job::SaveFile { path: self.paths.notes_file(), bytes: trimmed.into_bytes() });
+        self.notes_text = text.chars().take(NOTES_LIMIT).collect();
+        let bytes = self.notes_text.clone().into_bytes();
+        self.storage.send(Job::SaveFile { path: self.paths.notes_file(), bytes });
     }
 
     pub(super) fn start_adblock_list_update(&mut self, reply: Option<(TabId, Capability)>) {
