@@ -64,18 +64,7 @@
     "groupDefaultName": "Группа",
     "renameGroup": "Название группы"
   },
-  "tabMenu": {
-    "duplicateTab": "Дублировать вкладку",
-    "pinTab": "Закрепить вкладку",
-    "unpinTab": "Открепить вкладку",
-    "sleepTab": "Усыпить вкладку",
-    "closeTab": "Закрыть вкладку",
-    "closeOtherTabs": "Закрыть другие вкладки",
-    "muteTab": "Отключить звук вкладки",
-    "unmuteTab": "Включить звук вкладки"
-  },
   "newtab": {
-    "title": "Новая вкладка",
     "searchPlaceholder": "Введите запрос или адрес сайта",
     "quickLinks": "Быстрые ссылки",
     "addLink": "Добавить ссылку",
@@ -83,7 +72,6 @@
     "edit": "Изменить",
     "done": "Готово",
     "linkTitle": "Название",
-    "linkUrl": "Адрес",
     "linkUrlPlaceholder": "example.com",
     "save": "Сохранить",
     "cancel": "Отмена",

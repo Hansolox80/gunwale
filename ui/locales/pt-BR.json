@@ -64,18 +64,7 @@
     "groupDefaultName": "Grupo",
     "renameGroup": "Nome do grupo"
   },
-  "tabMenu": {
-    "duplicateTab": "Duplicar aba",
-    "pinTab": "Fixar aba",
-    "unpinTab": "Desafixar aba",
-    "sleepTab": "Suspender aba",
-    "closeTab": "Fechar aba",
-    "closeOtherTabs": "Fechar outras abas",
-    "muteTab": "Silenciar aba",
-    "unmuteTab": "Ativar som da aba"
-  },
   "newtab": {
-    "title": "Nova aba",
     "searchPlaceholder": "Pesquise na web ou digite um endereço",
     "quickLinks": "Atalhos",
     "addLink": "Adicionar atalho",
@@ -83,7 +72,6 @@
     "edit": "Editar",
     "done": "Concluir",
     "linkTitle": "Nome",
-    "linkUrl": "Endereço",
     "linkUrlPlaceholder": "exemplo.com",
     "save": "Salvar",
     "cancel": "Cancelar",

@@ -94,6 +94,7 @@ Object.assign(Element.prototype, {
     return c;
   },
   replaceChildren: function () { this.children = []; this.append.apply(this, arguments); },
+  insertAdjacentElement: function (where, el) { ids[el.id] = el; return el; },
   remove: function () {
     var p = this.parentNode;
     if (p) p.children = p.children.filter(function (c) { return c !== this; }, this);

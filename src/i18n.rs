@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn english_locale_parses_and_resolves_keys() {
         assert!(locale("en").is_object());
-        assert_eq!(t("en", "tabMenu.closeTab"), "Close Tab");
+        assert_eq!(t("en", "contextMenu.closeTab"), "Close tab");
         assert_eq!(t("en", "missing.key"), "missing.key");
         assert_eq!(t("ru", "missing.key"), "missing.key");
         assert_eq!(t("ru", "settings"), "settings", "a group is not a text");
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn unknown_language_falls_back_to_english() {
-        assert_eq!(t("xx", "tabMenu.closeTab"), "Close Tab");
+        assert_eq!(t("xx", "contextMenu.closeTab"), "Close tab");
     }
 
     #[test]

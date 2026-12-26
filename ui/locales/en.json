@@ -64,18 +64,7 @@
     "groupDefaultName": "Group",
     "renameGroup": "Group name"
   },
-  "tabMenu": {
-    "duplicateTab": "Duplicate Tab",
-    "pinTab": "Pin Tab",
-    "unpinTab": "Unpin Tab",
-    "sleepTab": "Put Tab to Sleep",
-    "closeTab": "Close Tab",
-    "closeOtherTabs": "Close Other Tabs",
-    "muteTab": "Mute Tab",
-    "unmuteTab": "Unmute Tab"
-  },
   "newtab": {
-    "title": "New Tab",
     "searchPlaceholder": "Search the web or enter address",
     "quickLinks": "Quick links",
     "addLink": "Add shortcut",
@@ -83,7 +72,6 @@
     "edit": "Edit",
     "done": "Done",
     "linkTitle": "Name",
-    "linkUrl": "Address",
     "linkUrlPlaceholder": "example.com",
     "save": "Save",
     "cancel": "Cancel",

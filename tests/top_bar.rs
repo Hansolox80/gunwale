@@ -743,6 +743,55 @@ fn a_quick_link_keeps_its_colour_when_the_links_are_saved() {
 }
 
 #[test]
+fn the_form_of_a_quick_link_stays_with_its_link() {
+    let prefs = new_tab_prefs(|_| {});
+    run(&format!(
+        r##"
+        function given(list) {{ show(1, "", {{ newTab: {{ quickLinks: list, prefs: {prefs}, notes: "", engines: [] }} }}); }}
+        function link(title) {{ return {{ title: title, url: "https://" + title.toLowerCase() + ".example/" }}; }}
+        function titles(message) {{ return message.links.map(function (l) {{ return l.title; }}).join(); }}
+        var links = document.getElementById("links");
+        given([link("Mail"), link("Maps")]);
+        fire(document.getElementById("edit-links"), "click");
+        fire(links.children[1], "click");
+        var form = document.getElementById("link-form"), title = form.querySelector("#link-title");
+        same([form.hidden, title.value], [false, "Maps"], "the form of the second link");
+
+        given([link("News"), link("Mail"), link("Maps")]);
+        title.value = "Atlas";
+        fire(form, "submit");
+        same(titles(messages("saveQuickLinks")[0]), "News,Mail,Atlas", "another window put one in front");
+
+        fire(links.children[0], "click"); fire(links.children[0], "dragstart"); fire(links.children[2], "drop");
+        title.value = "Today";
+        fire(form, "submit");
+        same(titles(messages("saveQuickLinks")[2]), "Mail,Atlas,Today", "it was dragged to the end");
+
+        fire(links.children[0], "click");
+        given([link("Atlas")]);
+        same(form.hidden, true, "its link is gone");
+        "##
+    ));
+}
+
+#[test]
+fn a_double_click_removes_one_quick_link() {
+    let prefs = new_tab_prefs(|_| {});
+    run(&format!(
+        r##"
+        var list = ["a", "b", "c"].map(function (name) {{ return {{ title: name, url: "https://" + name + ".example/" }}; }});
+        show(1, "", {{ newTab: {{ quickLinks: list, prefs: {prefs}, notes: "", engines: [] }} }});
+        fire(document.getElementById("edit-links"), "click");
+        function remove() {{ return document.getElementById("links").children[0].children[2]; }}
+        fire(remove(), "click", {{ detail: 1 }}); fire(remove(), "click", {{ detail: 2 }});
+        same(messages("saveQuickLinks").length, 1, "the second click came to the next link");
+        fire(remove(), "click", {{ detail: 0 }});
+        same(messages("saveQuickLinks")[1].links.length, 1, "the keyboard has no clicks to count");
+        "##
+    ));
+}
+
+#[test]
 fn numbers_follow_the_forms_of_each_language() {
     run(r#"
         function texts(language) {

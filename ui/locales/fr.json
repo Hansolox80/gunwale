@@ -64,18 +64,7 @@
     "groupDefaultName": "Groupe",
     "renameGroup": "Nom du groupe"
   },
-  "tabMenu": {
-    "duplicateTab": "Dupliquer l’onglet",
-    "pinTab": "Épingler l’onglet",
-    "unpinTab": "Désépingler l’onglet",
-    "sleepTab": "Mettre l’onglet en veille",
-    "closeTab": "Fermer l’onglet",
-    "closeOtherTabs": "Fermer les autres onglets",
-    "muteTab": "Couper le son de l’onglet",
-    "unmuteTab": "Rétablir le son de l’onglet"
-  },
   "newtab": {
-    "title": "Nouvel onglet",
     "searchPlaceholder": "Rechercher sur le Web ou saisir une adresse",
     "quickLinks": "Raccourcis",
     "addLink": "Ajouter",
@@ -83,7 +72,6 @@
     "edit": "Modifier",
     "done": "Terminé",
     "linkTitle": "Nom",
-    "linkUrl": "Adresse",
     "linkUrlPlaceholder": "exemple.com",
     "save": "Enregistrer",
     "cancel": "Annuler",
