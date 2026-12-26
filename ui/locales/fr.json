@@ -1170,7 +1170,8 @@
     "downloads": "Téléchargements",
     "settings": "Paramètres",
     "passwords": "Mots de passe",
-    "stats": "Statistiques"
+    "stats": "Statistiques",
+    "readFailed": "Impossible de lire ces données. Rouvrez la page dans un instant."
   },
   "passwords": {
     "keyringLocked": "Déverrouillez le trousseau du système pour ouvrir le coffre.",
@@ -1193,7 +1194,7 @@
     "clearAcknowledge": "Je comprends que cette action est irréversible",
     "clearFinalButton": "Effacer les données",
     "dangerTitleReset": "Réinitialiser tous les paramètres ?",
-    "dangerDescReset": "L’apparence, les performances, la confidentialité et tous les autres paramètres reviennent à leurs valeurs par défaut. Les favoris et l’historique sont conservés.",
+    "dangerDescReset": "L’apparence, les performances, la confidentialité et tous les autres paramètres reviennent à leurs valeurs par défaut. La langue, les favoris et l’historique sont conservés.",
     "dangerTitleBookmarks": "Supprimer tous les favoris ?",
     "dangerDescBookmarks": "Tous les favoris et dossiers seront supprimés. Cette action est irréversible.",
     "dangerTitleFactory": "Effacer ce profil ?",

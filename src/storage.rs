@@ -1864,6 +1864,8 @@ pub enum Query {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
+    /// The database could not be read.
+    Failed,
     History {
         text: String,
         offset: usize,
@@ -2168,14 +2170,26 @@ fn run(
             respond(found);
             continue;
         }
+        let asked = match &job {
+            Job::Query { tag, .. } => Some(*tag),
+            Job::QueryStats { .. } => Some(0),
+            _ => None,
+        };
         let Some(store) = store.as_mut() else {
             if let Job::Clear { tag, .. } = job {
                 sink(StorageEvent { tag, answer: Answer::Cleared(false) });
+            }
+            if let Some(tag) = asked {
+                sink(StorageEvent { tag, answer: Answer::Failed });
             }
             continue;
         };
         if let Err(e) = handle(store, job, cache, sink, fetch) {
             tracing::warn!("storage error: {e}");
+            // Whoever asked waits for an answer.
+            if let Some(tag) = asked {
+                sink(StorageEvent { tag, answer: Answer::Failed });
+            }
         }
     }
     if let Some(store) = store.as_ref() {
@@ -2877,6 +2891,37 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"{}", "pending writes are flushed on shutdown");
         assert_eq!(read.try_iter().map(Option::unwrap).collect::<Vec<_>>(), [b"one", b"two"]);
         assert!(!note.exists());
+    }
+
+    #[test]
+    fn a_question_that_fails_is_answered_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite3");
+        let (tx, rx) = mpsc::channel();
+        let mut worker = spawn(path.clone(), favicons::shared_cache(), move |e| drop(tx.send(e)), |_, _| {});
+        let history = || Query::History { text: String::new(), limit: 5, offset: 0 };
+        let answer = || rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        worker.handle.send(Job::Query { tag: 1, query: history() });
+        assert!(matches!(answer(), StorageEvent { tag: 1, answer: Answer::History { .. } }));
+
+        Connection::open(&path).unwrap().execute_batch("DROP TABLE history; DROP TABLE stats_daily;").unwrap();
+        worker.handle.send(Job::Query { tag: 2, query: history() });
+        worker.handle.send(Job::QueryStats { range: crate::stats::StatsRange::Today });
+        worker.handle.send(Job::Query { tag: 3, query: Query::Bookmarks { text: String::new() } });
+        assert!(matches!(answer(), StorageEvent { tag: 2, answer: Answer::Failed }));
+        assert!(matches!(answer(), StorageEvent { tag: 0, answer: Answer::Failed }));
+        assert!(matches!(answer(), StorageEvent { tag: 3, answer: Answer::Bookmarks(_) }), "the others go on");
+        worker.shutdown();
+
+        // A folder where the file should be: nothing can be opened.
+        let folder = dir.path().join("folder.sqlite3");
+        std::fs::create_dir(&folder).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut worker = spawn(folder, favicons::shared_cache(), move |e| drop(tx.send(e)), |_, _| {});
+        worker.handle.send(Job::Query { tag: 4, query: history() });
+        let event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert!(matches!(event, StorageEvent { tag: 4, answer: Answer::Failed }));
+        worker.shutdown();
     }
 
     #[test]

@@ -151,7 +151,8 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     os::set_autostart(enabled)
 }
 
-/// This copy is being removed. An entry that opens another copy stays.
+/// This copy is being removed, or its settings go back to how they came. An entry that opens another
+/// copy stays.
 #[cfg(not(feature = "store"))]
 pub fn forget_autostart() -> Result<(), String> {
     let Some(entry) = os::entry() else { return Ok(()) };
@@ -159,10 +160,10 @@ pub fn forget_autostart() -> Result<(), String> {
     if opens(&entry, &program.to_string_lossy()) { os::set_autostart(false) } else { Ok(()) }
 }
 
-/// The package goes with its entry.
+/// The entry belongs to the package.
 #[cfg(feature = "store")]
 pub fn forget_autostart() -> Result<(), String> {
-    Ok(())
+    os::set_autostart(false)
 }
 
 /// Whether the entry of the system, as this system writes it, opens `program`.

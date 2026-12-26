@@ -140,6 +140,8 @@
   var hoverTabId = null;
   var lastLoading = { id: null, loading: false };
   var lastActiveId = null;
+  var newTabShown = null; // the tab whose New Tab page is on screen
+  var newTabLeaves = null; // timer: it is on its way out
   var lastActivePanel = null;
   var lastChromeH = null;
   var lastFullscreen = null;
@@ -949,16 +951,34 @@
     }
     scheduleTitlebarMetrics();
     if (window.mbNtp) {
-      window.mbNtp.render(state.newTab || null, state.activeId, state.searchDraft);
-      // Back where the person was writing.
-      if (tabChanged && state.newTab && state.searchDraft && draft === null) window.mbNtp.focusSearch();
+      if (state.newTab) {
+        window.mbNtp.render(state.newTab, state.activeId, state.searchDraft);
+        // Back where the person was writing.
+        if (tabChanged && state.searchDraft && draft === null) window.mbNtp.focusSearch();
+      } else if (newTabShown !== null) {
+        // It covers the next page until that is drawn. This view gets small then.
+        clearTimeout(newTabLeaves);
+        newTabLeaves = setTimeout(leaveNewTab, 300);
+      }
     }
     if (tabChanged) {
       void els.top.offsetHeight; // applies the new colours before the transitions return
       delete root.dataset.switching;
-      if (state.newTab) reportNewTab(state.activeId);
     }
+    var shown = state.newTab ? state.activeId : null;
+    if (shown !== null && shown !== newTabShown) reportNewTab(shown);
+    newTabShown = shown;
   }
+
+  function leaveNewTab() {
+    clearTimeout(newTabLeaves);
+    newTabLeaves = null;
+    if (!state.newTab) window.mbNtp.render(null, state.activeId);
+  }
+
+  window.addEventListener("resize", function () {
+    if (newTabLeaves !== null) leaveNewTab();
+  });
 
   // The previous page stays on screen until this one covers the window and is drawn.
   function reportNewTab(id) {

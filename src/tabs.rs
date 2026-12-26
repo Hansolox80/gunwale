@@ -407,6 +407,13 @@ impl TabManager {
         self.tabs.iter().filter(|t| t.pinned).count()
     }
 
+    /// An id that no tab has or gets.
+    pub fn spare_id(&mut self) -> TabId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
     /// Insert a new tab. If `activate` is false the tab starts in the
     /// `Background` state (it gets a live web view but stays hidden), unless
     /// `sleeping` is true, in which case no web view is expected at all.
@@ -419,8 +426,7 @@ impl TabManager {
         sleeping: bool,
         now: Instant,
     ) -> TabId {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.spare_id();
         let tab = Tab {
             id,
             url: url.to_string(),

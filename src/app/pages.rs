@@ -463,6 +463,19 @@ impl Browser {
             },
             Answer::StatsLoaded(snap) => self.on_stats_loaded(*snap),
             Answer::StatsReset => self.on_stats_reset(),
+            Answer::Failed => {
+                let failed = json!({ "type": "readFailed" });
+                match target {
+                    Some(QueryTarget::Page(tab, cap)) => self.send_to_page(tab, cap, &failed),
+                    // The numbers of the statistics come without a tag.
+                    None if event.tag == 0 => {
+                        for tab in self.tabs_showing(InternalPage::Stats) {
+                            self.send_to_page(tab, Capability::Stats, &failed);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -1251,6 +1264,7 @@ impl Browser {
         if let Some(v) = &self.vault {
             let _ = v.wipe_all();
         }
+        self.stay_out_of_startup();
         self.apply_config(Config::default());
         self.forget_visits();
         for file in [self.paths.session_file(), self.paths.config_file()] {
@@ -1801,6 +1815,15 @@ impl Browser {
         );
     }
 
+    /// Settings that go back to how they came don't open the browser with the system.
+    pub(super) fn stay_out_of_startup(&mut self) {
+        if self.config.start_with_os
+            && let Err(e) = startup::forget_autostart()
+        {
+            tracing::warn!("the browser still starts with the system: {e}");
+        }
+    }
+
     pub(super) fn set_autostart(&mut self, tab: TabId, cap: Capability, enabled: bool) {
         match startup::set_autostart(enabled) {
             Ok(()) => {
@@ -2201,7 +2224,7 @@ impl Browser {
         let window = self.views.window_id();
         let _ = std::thread::Builder::new().name("gw-net-diag".into()).spawn(move || {
             let payload = run_network_diagnostics(&url, &host);
-            let _ = proxy.send_event(UserEvent::DiagnosticsReady { window, tab, payload });
+            let _ = proxy.send_event(UserEvent::DiagnosticsReady { window, tab, url, payload });
         });
     }
 

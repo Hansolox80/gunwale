@@ -1170,7 +1170,8 @@
     "downloads": "Downloads",
     "settings": "Configurações",
     "passwords": "Senhas",
-    "stats": "Estatísticas"
+    "stats": "Estatísticas",
+    "readFailed": "Não foi possível ler estes dados. Abra a página de novo daqui a pouco."
   },
   "passwords": {
     "keyringLocked": "Desbloqueie o chaveiro do sistema para abrir o cofre.",
@@ -1193,7 +1194,7 @@
     "clearAcknowledge": "Entendo que não é possível desfazer",
     "clearFinalButton": "Limpar dados",
     "dangerTitleReset": "Redefinir todas as configurações?",
-    "dangerDescReset": "Aparência, desempenho, privacidade e todas as outras configurações voltam ao padrão. Favoritos e histórico são mantidos.",
+    "dangerDescReset": "Aparência, desempenho, privacidade e todas as outras configurações voltam ao padrão. O idioma, os favoritos e o histórico são mantidos.",
     "dangerTitleBookmarks": "Excluir todos os favoritos?",
     "dangerDescBookmarks": "Todos os favoritos e pastas serão excluídos. Não é possível desfazer.",
     "dangerTitleFactory": "Apagar este perfil?",

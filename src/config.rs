@@ -1353,6 +1353,12 @@ impl Config {
         }
     }
 
+    /// Every setting as it came. The language stays, and the welcome wizard, which asks for it, doesn't
+    /// come again.
+    pub fn as_it_came(&self) -> Self {
+        Self { language: self.language.clone(), onboarding_completed: self.onboarding_completed, ..Self::default() }
+    }
+
     /// What "Appearance" and "Layout & toolbar" show, as it came, and with it how the tabs look. The
     /// themes that the person made stay on their list.
     pub fn reset_appearance(&mut self) {
@@ -1814,6 +1820,16 @@ fn keep_what_is_known(base: &Config, json: &Value) -> Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_that_were_reset_keep_the_language_and_need_no_wizard() {
+        let mut config =
+            Config { language: "pt-BR".into(), onboarding_completed: true, start_with_os: true, ..Config::default() };
+        config.home_page = "https://example.com/".into();
+        config.performance.restore_tabs = !config.performance.restore_tabs;
+        let expected = Config { language: "pt-BR".into(), onboarding_completed: true, ..Config::default() };
+        assert_eq!(config.as_it_came(), expected);
+    }
+
     #[test]
     fn the_sidebar_shortcut_always_does_something_and_can_be_undone() {
         let mut c = Config::default();

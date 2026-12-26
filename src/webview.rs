@@ -97,6 +97,8 @@ pub struct Layout {
     pub fullscreen: bool,
     /// The top bar fills the window (New Tab page).
     pub expanded: bool,
+    /// It still does, over the page that replaces the New Tab page.
+    pub covered: bool,
 }
 
 impl Layout {
@@ -155,7 +157,12 @@ pub struct TabPrivacyOptions {
     pub webrtc_ip_protection: bool,
 }
 
+/// The tab of a page. It can lose its page while that is still on the screen (`Views::hand_over`).
+pub type Owner = Rc<Cell<TabId>>;
+
 struct TabView {
+    /// The tab that the page belongs to, for everything that it tells.
+    owner: Owner,
     /// Before the view: it ends first.
     _address: platform::AddressWatch,
     view: WebView,
@@ -248,6 +255,8 @@ pub struct Views {
     tidy_at: Option<Instant>,
     chrome_bounds: Cell<Rect>,
     chrome_shown: bool,
+    /// Whether the top bar covers the window with the New Tab page.
+    shows_new_tab: bool,
     /// The engine was told to draw nothing, because the window is minimized.
     resting: Resting,
     /// Size and scale of the window when the views were placed.
@@ -341,11 +350,11 @@ fn unix_millis() -> u64 {
 fn new_tab_handler(
     proxy: EventLoopProxy<UserEvent>,
     window: tao::window::WindowId,
-    opener: TabId,
+    opener: Owner,
 ) -> impl Fn(String, wry::NewWindowFeatures) -> NewWindowResponse + 'static {
     move |url, _| {
         let click = platform::link_click_now();
-        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener, url, click });
+        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener: opener.get(), url, click });
         NewWindowResponse::Deny
     }
 }
@@ -535,6 +544,7 @@ impl Views {
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
             chrome_bounds: Cell::default(),
             chrome_shown: true,
+            shows_new_tab: layout.expanded,
             resting: Resting::No,
             placed_in: None,
         };
@@ -687,7 +697,7 @@ impl Views {
     #[allow(clippy::too_many_arguments)]
     pub fn create_tab_view(
         &mut self,
-        id: TabId,
+        owner: Owner,
         display_url: &str,
         visible: bool,
         layout: Layout,
@@ -713,10 +723,10 @@ impl Views {
         let load_url = protocol::to_load_url(display_url);
         let window_id = self.window_id;
 
-        let ipc_proxy = self.proxy.clone();
-        let title_proxy = self.proxy.clone();
-        let load_proxy = self.proxy.clone();
-        let nav_proxy = self.proxy.clone();
+        let (ipc_proxy, ipc_owner) = (self.proxy.clone(), Rc::clone(&owner));
+        let (title_proxy, title_owner) = (self.proxy.clone(), Rc::clone(&owner));
+        let (load_proxy, load_owner) = (self.proxy.clone(), Rc::clone(&owner));
+        let (nav_proxy, nav_owner) = (self.proxy.clone(), Rc::clone(&owner));
 
         // Websites get nothing from it, and WebView2 would answer every address that starts with
         // `https://<scheme>.` with it, real websites too.
@@ -743,17 +753,19 @@ impl Views {
             .with_ipc_handler(move |req| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
                     window: window_id,
-                    source: Source::Tab(id),
+                    source: Source::Tab(ipc_owner.get()),
                     url: req.uri().to_string(),
                     body: req.into_body(),
                 });
             })
             .with_document_title_changed_handler(move |title| {
-                let _ = title_proxy.send_event(UserEvent::TitleChanged { window: window_id, tab: id, title });
+                let tab = title_owner.get();
+                let _ = title_proxy.send_event(UserEvent::TitleChanged { window: window_id, tab, title });
             })
             .with_on_page_load_handler(move |event, url| {
                 let finished = matches!(event, PageLoadEvent::Finished);
-                let _ = load_proxy.send_event(UserEvent::PageLoad { window: window_id, tab: id, finished, url });
+                let tab = load_owner.get();
+                let _ = load_proxy.send_event(UserEvent::PageLoad { window: window_id, tab, finished, url });
             });
 
         builder = match kind {
@@ -761,7 +773,7 @@ impl Views {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
                     .with_initialization_script_for_main_only(shortcuts, true)
-                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), window_id, id));
+                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner)));
                 platform::relate_to_chrome(builder, &self.chrome)
             }
             ViewKind::Web => {
@@ -779,7 +791,7 @@ impl Views {
                 }
                 if !platform::NATIVE_POPUPS {
                     let signal = Rc::clone(&hooks.signal);
-                    let new_tab = new_tab_handler(self.proxy.clone(), window_id, id);
+                    let new_tab = new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner));
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         // A sized window.open() (sign-in popups) keeps a real
                         // popup with window.opener; everything else is a tab.
@@ -807,7 +819,7 @@ impl Views {
                     return true;
                 }
                 let url = url.to_string();
-                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: id, url });
+                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: nav_owner.get(), url });
                 false
             }),
             // Websites can never navigate to our internal pages.
@@ -830,8 +842,9 @@ impl Views {
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
         self.tabs.insert(
-            id,
+            owner.get(),
             TabView {
+                owner,
                 _address: address,
                 view,
                 token,
@@ -868,6 +881,14 @@ impl Views {
             self.tabs.shrink_to_fit();
         }
         removed
+    }
+
+    /// The page of a tab goes to another id, with all that it still tells: the tab gets another view.
+    pub fn hand_over(&mut self, id: TabId, to: TabId) -> bool {
+        let Some(view) = self.tabs.remove(&id) else { return false };
+        view.owner.set(to);
+        self.tabs.insert(to, view);
+        true
     }
 
     /// The browser is about to load something else: failures reported until then are old news.
@@ -949,11 +970,20 @@ impl Views {
         }
     }
 
-    /// Show a tab under the `leaving` ones. Its place has to be right before it shows: raising the
-    /// others afterwards lets it flash.
-    pub fn show_tab_under(&self, id: TabId, leaving: &[TabId]) {
+    /// Whether the New Tab page is on the screen.
+    pub fn shows_new_tab(&self) -> bool {
+        self.shows_new_tab && self.chrome_shown
+    }
+
+    /// Show a tab under the `leaving` ones, or under the New Tab page. Its place has to be right before
+    /// it shows: raising the others afterwards lets it flash.
+    pub fn show_tab_under(&self, id: TabId, leaving: &[TabId], under_new_tab: bool) {
         let Some(t) = self.tabs.get(&id) else { return };
-        self.stack(leaving, Some(&t.view));
+        if under_new_tab {
+            platform::place_under(&t.view, &self.chrome);
+        } else {
+            self.stack(leaving, Some(&t.view));
+        }
         self.wake(id, t);
         platform::focus_view(&t.view);
     }
@@ -1072,6 +1102,7 @@ impl Views {
             }
         }
         place(&self.chrome, &self.chrome_bounds, chrome_rect(&self.window, layout));
+        self.shows_new_tab = layout.expanded || layout.covered;
         let show_chrome = layout.expanded || !layout.fullscreen;
         if self.chrome_shown != show_chrome && self.chrome.set_visible(show_chrome).is_ok() {
             self.chrome_shown = show_chrome;
@@ -1457,7 +1488,7 @@ fn physical_layout(window: &Window, layout: Layout) -> (u32, u32, u32, u32) {
 
 fn chrome_rect(window: &Window, layout: Layout) -> Rect {
     let (w, h, top, side) = physical_layout(window, layout);
-    let height = if layout.expanded || side > 0 { h } else { top.max(1) };
+    let height = if layout.expanded || layout.covered || side > 0 { h } else { top.max(1) };
     Rect { position: PhysicalPosition::new(0, 0).into(), size: PhysicalSize::new(w, height).into() }
 }
 
@@ -1557,6 +1588,7 @@ mod tests {
             sidebar_peek: 176,
             fullscreen: false,
             expanded: false,
+            covered: false,
         };
         assert_eq!(layout(SidebarSide::Left).content_x(48, 176), 224);
         assert_eq!(layout(SidebarSide::Left).content_x(48, 0), 48);
@@ -1615,12 +1647,12 @@ mod tests {
     #[test]
     fn fullscreen_layout_hides_chrome() {
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: true, expanded: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: true, expanded: false, covered: false }
                 .content_top(),
             0
         );
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: false, expanded: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: false, expanded: false, covered: false }
                 .content_top(),
             82
         );

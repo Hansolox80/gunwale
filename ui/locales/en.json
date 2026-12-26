@@ -1170,7 +1170,8 @@
     "downloads": "Downloads",
     "settings": "Settings",
     "passwords": "Passwords",
-    "stats": "Statistics"
+    "stats": "Statistics",
+    "readFailed": "This data could not be read. Open the page again in a moment."
   },
   "passwords": {
     "keyringLocked": "Unlock the system keyring to open the vault.",
@@ -1193,7 +1194,7 @@
     "clearAcknowledge": "I understand this can't be undone",
     "clearFinalButton": "Clear data",
     "dangerTitleReset": "Reset all settings?",
-    "dangerDescReset": "Appearance, performance, privacy and all other settings return to their defaults. Bookmarks and history stay.",
+    "dangerDescReset": "Appearance, performance, privacy and all other settings return to their defaults. The language, bookmarks and history stay.",
     "dangerTitleBookmarks": "Delete all bookmarks?",
     "dangerDescBookmarks": "Every bookmark and folder will be deleted. This can't be undone.",
     "dangerTitleFactory": "Erase this profile?",

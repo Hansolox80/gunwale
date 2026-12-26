@@ -21,7 +21,7 @@ mod pages;
 mod render;
 mod updates;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
@@ -77,7 +77,7 @@ use crate::update_install;
 use crate::updater::{self, UpdateOutcome};
 use crate::userscripts::UserScriptStore;
 use crate::vault::{PasswordEntry, Vault};
-use crate::webview::{Layout, SidebarSide, TabPrivacyOptions, ViewError, ViewKind, Views};
+use crate::webview::{Layout, Owner, SidebarSide, TabPrivacyOptions, ViewError, ViewKind, Views};
 use crate::zoom;
 
 use overlay::{FindState, OverlayState};
@@ -133,6 +133,8 @@ struct Leaving {
     /// Still on screen, oldest (the one the person sees) first, until the active one is drawn.
     /// Without this the empty window would flash in between.
     tabs: Vec<TabId>,
+    /// Or the New Tab page is, which the top bar draws: it goes on covering the window.
+    new_tab: bool,
     until: Option<Instant>,
     /// Under the active one and still drawn, newest last, with the time to hide them.
     warm: Vec<(TabId, Instant)>,
@@ -146,11 +148,20 @@ impl Leaving {
         self.warm.retain(|&(t, _)| t != to);
         self.tabs.extend(from);
         self.tabs.retain(|&t| t != to);
-        if drawn || !wait || self.tabs.is_empty() {
+        if drawn || !wait || self.new_tab || self.tabs.is_empty() {
             return self.take();
         }
         self.until.get_or_insert(now + LEAVING_LIMIT);
         Vec::new()
+    }
+
+    /// The New Tab page is replaced, and stays until the next one is drawn. Nobody saw the tabs that it
+    /// covers.
+    fn switch_from_new_tab(&mut self, from: impl IntoIterator<Item = TabId>, now: Instant) -> Vec<TabId> {
+        self.new_tab = true;
+        self.until.get_or_insert(now + LEAVING_LIMIT);
+        self.tabs.extend(from);
+        std::mem::take(&mut self.tabs)
     }
 
     fn hurry(&mut self, until: Instant) {
@@ -158,7 +169,7 @@ impl Leaving {
     }
 
     fn take(&mut self) -> Vec<TabId> {
-        self.until = None;
+        (self.until, self.new_tab) = (None, false);
         std::mem::take(&mut self.tabs)
     }
 
@@ -387,6 +398,8 @@ pub enum UserEvent {
     DiagnosticsReady {
         window: WindowId,
         tab: TabId,
+        /// The address that failed.
+        url: String,
         payload: serde_json::Value,
     },
     /// Deferred `ERR_CONNECTION_ABORTED` grace timer expired; show error unless a download took over.
@@ -813,6 +826,7 @@ impl Browser {
             sidebar_peek: 0,
             fullscreen: false,
             expanded: is_new_tab(&first_url),
+            covered: false,
         };
         let web_data_dir = private_profile
             .as_ref()
@@ -1290,6 +1304,7 @@ impl Browser {
             sidebar_peek: if self.sidebar_open { self.config.appearance.sidebar_peek_px() } else { 0 },
             fullscreen: self.fullscreen,
             expanded,
+            covered: self.leaving.new_tab,
         }
     }
 
@@ -1508,9 +1523,10 @@ impl Browser {
     }
 
     /// Native hooks for a website tab: engine signals become events.
-    fn tab_hooks(&self, id: TabId) -> TabHooks {
+    fn tab_hooks(&self, owner: &Owner) -> TabHooks {
         let proxy = self.proxy.clone();
         let window = self.views.window_id();
+        let owner = Rc::clone(owner);
         let blocker = Rc::clone(&self.adblock);
         let filter = Rc::clone(&self.adblock);
         let rules = Rc::clone(&self.adblock);
@@ -1518,7 +1534,7 @@ impl Browser {
         TabHooks {
             loads: LoadSeq::default(),
             signal: Rc::new(move |signal| {
-                let _ = proxy.send_event(UserEvent::Tab { window, tab: id, signal });
+                let _ = proxy.send_event(UserEvent::Tab { window, tab: owner.get(), signal });
             }),
             block: Rc::new(move |url, page, kind| blocker.check_now(url, page, kind)),
             when_rules_ready: Rc::new(move |answer| rules.when_loaded(answer)),
@@ -1546,7 +1562,8 @@ impl Browser {
             // Ready by the time the page asks for its first files.
             self.adblock.load();
         }
-        let hooks = self.tab_hooks(id);
+        let owner = Owner::new(Cell::new(id));
+        let hooks = self.tab_hooks(&owner);
         let layout = self.layout();
         let host = navigation::host_of(url);
         let privacy_opts = TabPrivacyOptions {
@@ -1562,7 +1579,7 @@ impl Browser {
         let inject_login_detector =
             !self.is_private() && (self.config.autofill.passwords_enabled || self.config.autofill.offer_save_passwords);
         if let Err(e) = self.views.create_tab_view(
-            id,
+            owner,
             &self.address_to_load(id, url),
             visible,
             layout,
@@ -1618,18 +1635,10 @@ impl Browser {
                 // Making a view takes a moment: the tab strip answers first.
                 self.flush();
             }
-            self.create_view(act.current, &url, previous.is_empty());
+            // Not over what is on screen before there is something to see.
+            self.create_view(act.current, &url, previous.is_empty() && !self.views.shows_new_tab());
         }
-        // The next tab shows before the previous one goes, or the window behind them would flash.
-        let has_view = self.views.has_view(act.current);
-        let wait = if has_view { platform::SHOWS_BEFORE_DRAWING && !stay_in_split } else { new_tab };
-        let gone = self.leaving.switch(previous, act.current, wait, Instant::now());
-        if has_view {
-            self.views.show_tab_under(act.current, &self.leaving.tabs);
-        } else if new_tab {
-            self.views.show_new_tab_under(&self.leaving.tabs);
-        }
-        self.retire(gone);
+        self.show_over(previous, act.current, new_tab);
         if stay_in_split {
             self.sync_split_views();
         } else {
@@ -1640,6 +1649,32 @@ impl Browser {
             self.focus_address_bar();
         }
         self.mark_changed();
+    }
+
+    /// Show the active tab. It shows before the `previous` pages go, or the window behind them would
+    /// flash.
+    fn show_over(&mut self, previous: impl IntoIterator<Item = TabId>, id: TabId, new_tab: bool) {
+        let has_view = self.views.has_view(id);
+        let wait = if has_view { platform::SHOWS_BEFORE_DRAWING && !self.tabs.is_in_split(id) } else { new_tab };
+        let gone = if has_view && wait && self.leaving.tabs.is_empty() && self.views.shows_new_tab() {
+            self.leaving.switch_from_new_tab(previous, Instant::now())
+        } else {
+            self.leaving.switch(previous, id, wait, Instant::now())
+        };
+        if has_view {
+            self.views.show_tab_under(id, &self.leaving.tabs, self.leaving.new_tab);
+        } else if new_tab {
+            self.views.show_new_tab_under(&self.leaving.tabs);
+        }
+        self.retire(gone);
+    }
+
+    /// The active tab gets a page of another kind, or one with other rules: another view. The page it
+    /// has stays on the screen until [`show_over`](Self::show_over) has the next one, as that of a
+    /// closed tab does. Returns its new id.
+    pub(super) fn leave_page(&mut self, id: TabId) -> Option<TabId> {
+        let left = self.tabs.spare_id();
+        self.views.hand_over(id, left).then_some(left)
     }
 
     pub(super) fn shows_card_pictures(&self) -> bool {
@@ -1735,8 +1770,9 @@ impl Browser {
 
     /// The active tab is on screen: the ones it replaced can go.
     fn finish_leaving(&mut self) {
+        let covered = self.leaving.new_tab;
         let gone = self.leaving.take();
-        if let Some(id) = self.tabs.active_id().filter(|_| !gone.is_empty()) {
+        if let Some(id) = self.tabs.active_id().filter(|_| covered || !gone.is_empty()) {
             // Until now they covered it, and some of them stay drawn.
             self.views.bring_to_front(id);
         }
@@ -2023,11 +2059,13 @@ impl Browser {
             return;
         }
         let Some(tab) = self.tabs.get_mut(id) else { return };
+        // A page that is busy gives no answer in time: what was typed in it may still be there.
+        let has_something = probe.map_or(tab.typed, |p| p.playing_media || p.unsaved);
+        if has_something && !pending.force {
+            tab.stays_awake_until = Some(Instant::now() + ASK_AGAIN_AFTER);
+            return;
+        }
         if let Some(p) = probe {
-            if (p.playing_media || p.unsaved) && !pending.force {
-                tab.stays_awake_until = Some(Instant::now() + ASK_AGAIN_AFTER);
-                return;
-            }
             tab.scroll = (p.scroll.0 > 0.0 || p.scroll.1 > 0.0).then_some(p.scroll);
         }
         if self.tabs.set_sleeping(id) {
@@ -2171,7 +2209,12 @@ impl Browser {
             if self.tabs.is_in_split(id) {
                 self.exit_split_view();
             }
-            self.views.destroy_tab_view(id);
+            if is_active {
+                let left = self.leave_page(id);
+                self.show_over(left, id, true);
+            } else {
+                self.views.destroy_tab_view(id);
+            }
             self.tabs.set_loading(id, false);
             self.tabs.set_history(id, false, false);
         } else if current_kind == Some(target_kind)
@@ -2191,13 +2234,14 @@ impl Browser {
             }
         } else {
             // New view: different kind, per-site exception change, or no view yet (New Tab / asleep).
-            self.views.destroy_tab_view(id);
             self.tabs.set_history(id, false, false);
             if is_active {
                 // Not over the page on screen before there is something to see.
+                let left = self.leave_page(id);
                 self.create_view(id, display_url, false);
-                self.views.show_tab_under(id, &[]);
+                self.show_over(left, id, false);
             } else {
+                self.views.destroy_tab_view(id);
                 self.activate_tab(id);
             }
         }
@@ -2638,8 +2682,11 @@ impl Browser {
             UserEvent::AdblockUpdated { reply, result, .. } => {
                 self.on_adblock_updated(reply, result);
             }
-            UserEvent::DiagnosticsReady { tab, payload, .. } => {
-                self.send_to_page(tab, Capability::ErrorPage, &payload);
+            UserEvent::DiagnosticsReady { tab, url, payload, .. } => {
+                // The tab may show the error of another address by now.
+                if self.tab_errors.get(&tab).is_some_and(|e| e.url == url) {
+                    self.send_to_page(tab, Capability::ErrorPage, &payload);
+                }
             }
             UserEvent::DeferredNavigationAbort { tab, url, code, load, .. } => {
                 self.on_deferred_navigation_abort(tab, url, code, &load);
@@ -3201,6 +3248,12 @@ impl Browser {
             }
         }
         if hidden.classes.is_empty() && hidden.ids.is_empty() {
+            return;
+        }
+        if self.adblock.wants_names() && !self.adblock.is_ready() {
+            // The page is asked again once they are there: the window doesn't wait for them.
+            self.unhidden.insert(tab);
+            self.adblock.load();
             return;
         }
         let css = self
@@ -3858,7 +3911,8 @@ impl Browser {
                 }
             }
             IpcMessage::ResetConfig => {
-                self.apply_config(Config::default());
+                self.stay_out_of_startup();
+                self.apply_config(self.config.as_it_came());
                 if let Some(id) = source_tab {
                     self.send_page_state(id, cap);
                 }
@@ -5892,6 +5946,14 @@ mod tests {
         // Both halves of a split view stay until the next tab is drawn.
         assert!(l.switch([4, 5], 6, true, now).is_empty());
         assert_eq!(l.take(), [4, 5]);
+
+        // The New Tab page covers what is loaded under it.
+        assert!(l.switch_from_new_tab([], now).is_empty());
+        assert_eq!((l.new_tab, l.until), (true, Some(now + LEAVING_LIMIT)));
+        assert_eq!(l.switch_from_new_tab([2], later), [2], "nobody saw it");
+        assert_eq!(l.until, Some(now + LEAVING_LIMIT), "the time goes on");
+        assert_eq!(l.switch([3], 4, true, later), [3], "back at the New Tab page, which is there already");
+        assert_eq!((l.new_tab, l.until), (false, None));
     }
 
     #[test]

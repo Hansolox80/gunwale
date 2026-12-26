@@ -170,7 +170,9 @@
     return (MB.meta && MB.meta.language) || "en";
   }
 
+  // The New Tab page has a name and no address, as in the bar.
   function displayUrl(url) {
+    if (url === MB.meta.scheme + "://newtab") return "";
     return String(url || "").replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
   }
 

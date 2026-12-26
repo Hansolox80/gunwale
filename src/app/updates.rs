@@ -250,6 +250,10 @@ impl Browser {
         }
         if self.updates.stage.is_busy() || self.updates.stage.is_waiting() {
             self.push_update_status();
+            if !manual {
+                // The one that is under way may fail: the daily check goes on.
+                self.schedule_update_check(updater::RETRY_SECS);
+            }
             return;
         }
         if manual {
@@ -314,8 +318,12 @@ impl Browser {
         }
     }
 
-    /// Automatic updates are on and there is a new version: get it now.
+    /// Automatic updates are on and there is a new version: get it now. Not over the message that the
+    /// last one failed: that is there until the next start.
     fn update_without_asking(&mut self) {
+        if self.failure_is_told() {
+            return;
+        }
         let Some(info) = self.visible_update() else { return };
         if updater::may_install_itself(&self.config.updates, branding::APP_VERSION, &info.version)
             && *self.updates.can_install.get_or_init(update_install::supported)

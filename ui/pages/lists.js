@@ -255,6 +255,12 @@
         return;
       }
       if (msg.appearance) MB.applyAppearance(msg.appearance);
+      if (msg.type === "readFailed") {
+        var note = document.getElementById("empty") || document.getElementById("stats-none");
+        note.textContent = MB.t("pages.readFailed");
+        note.hidden = false;
+        return;
+      }
       onMessage(msg);
     };
   }

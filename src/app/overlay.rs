@@ -902,8 +902,10 @@ impl Browser {
         self.apply_config(next);
         if need_recreate {
             // Recreate the tab view so initialization scripts & WebGL settings reflect the new exception.
-            self.views.destroy_tab_view(id);
-            self.create_view(id, &url, true);
+            let left = self.leave_page(id);
+            self.create_view(id, &url, false);
+            self.show_over(left, id, false);
+            self.relayout();
         } else {
             self.reload();
         }
