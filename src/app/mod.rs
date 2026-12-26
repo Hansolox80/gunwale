@@ -3113,8 +3113,14 @@ impl Browser {
         match msg {
             IpcMessage::Ready => match source {
                 Source::Chrome => {
-                    self.chrome_ready = true;
+                    let first = !std::mem::replace(&mut self.chrome_ready, true);
                     self.chrome_dirty = true;
+                    // The first New Tab asked for the address bar before there was one. Not when the
+                    // person has gone to another window or program by now.
+                    let on_new_tab = self.tabs.active_id().is_some_and(|id| !self.views.has_view(id));
+                    if first && on_new_tab && platform::is_active(&self.views.window) {
+                        self.focus_address_bar();
+                    }
                 }
                 Source::Tab(id) if cap == Capability::ErrorPage => {
                     self.send_page_state(id, cap);

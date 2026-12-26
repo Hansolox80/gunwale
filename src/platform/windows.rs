@@ -77,9 +77,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-    PBT_POWERSETTINGCHANGE, WM_ACTIVATE, WM_POWERBROADCAST,
+    PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_SIZE, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
     WINDOWPLACEMENT, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
@@ -513,6 +513,10 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
     };
 
     match msg {
+        // Alt or F10 alone: Windows would wait for a letter of the menu bar, which this window does
+        // not have, and the next letter that the person types would be lost. With Alt+Space the
+        // letter is there already.
+        WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_KEYMENU && lparam.0 == 0 => LRESULT(0),
         WM_NCCALCSIZE => {
             if wparam.0 != 0 && lparam.0 != 0 {
                 // SAFETY: when `wparam != 0`, Windows passes a valid `NCCALCSIZE_PARAMS*`.
