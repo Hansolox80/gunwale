@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/Hansolox80/gunwale/security/policy
+    about: Never in a public issue. The security policy says how to send a private report.
+  - name: Website and downloads
+    url: https://gunwale.site
+    about: What Gunwale is, how to install it, and its privacy policy.

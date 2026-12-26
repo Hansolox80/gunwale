@@ -1,0 +1,66 @@
+name: Feature request
+description: Something that Gunwale should do, or do better
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gunwale stays light on purpose. An idea has the best chance when it costs no memory while nobody uses it, needs no account or server, and fits a calm interface.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard to do today
+      description: The situation, not the solution.
+      placeholder: When I have two pages side by side, I can't …
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How it would look and work. Another browser that does it well is a good example.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Tabs, groups and Split View
+        - Address bar and search
+        - New Tab page
+        - Themes and appearance
+        - Keyboard shortcuts
+        - Privacy and ad blocker
+        - Passwords and autofill
+        - Downloads
+        - Memory and speed
+        - Languages
+        - Installation and updates
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: systems
+    attributes:
+      label: Where you would use it
+      multiple: true
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do instead for now
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for the same idea in the open issues.
+          required: true
+        - label: I would like to work on it.
+          required: false

@@ -1,0 +1,41 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      # One set of web view crates: raised one by one, the browser gets two copies of the bindings
+      # and their types no longer match.
+      web-view:
+        patterns:
+          - wry
+          - tao
+          - muda
+          - windows*
+          - webview2-com*
+          - gtk
+          - webkit2gtk
+          - javascriptcore-rs
+          - objc2*
+          - block2
+          - dispatch2
+      # Each pull request is a full build on three systems, so small updates come together.
+      patches:
+        update-types: [patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

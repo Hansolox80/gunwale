@@ -1,0 +1,116 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A security problem?** Please don't write it here: see the [security policy](https://github.com/Hansolox80/gunwale/security/policy).
+
+        A look at the newest version first can save you the work: Settings, About, *Check for updates*.
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu or Debian
+        - Fedora
+        - Another Linux
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: Version of the system
+      description: On Linux, also the desktop and whether it is Wayland or X11.
+      placeholder: Windows 11 25H2 / Ubuntu 24.04, GNOME, Wayland / macOS 15.2
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Gunwale version
+      description: Settings, About.
+      placeholder: 1.0-b7.1
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Channel
+      description: Settings, About, *Update channel*.
+      options:
+        - Open Sea (beta)
+        - Harbor (stable)
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it was installed
+      options:
+        - Windows installer (setup.exe)
+        - Windows portable (zip)
+        - Microsoft Store
+        - Linux .deb
+        - Linux AppImage
+        - Linux tarball
+        - macOS .dmg or .zip
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it
+      description: From a new tab, if you can. Say which site, if it only happens on one.
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: A picture or a short video helps. Hide what is private first.
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: |
+        Does it go away in a private window, with the ad blocker off for that site, or without hardware acceleration? Did it work in an older version?
+        For a problem with memory: how many tabs, and which program showed the number.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for the same problem in the open issues.
+          required: true
+        - label: This is not a security problem.
+          required: true
