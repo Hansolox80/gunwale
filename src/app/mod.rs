@@ -5121,7 +5121,8 @@ impl Browser {
             next.shortcuts = self.config.shortcuts.clone();
         }
         next.sanitize();
-        if next.appearance.follows_system() {
+        // While it follows the system it is told about every change.
+        if next.appearance.follows_system() && !self.config.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
         }
         let relayout = next.appearance.chrome_height() != self.config.appearance.chrome_height()
@@ -5417,7 +5418,10 @@ impl Browser {
             return;
         }
         self.shut_down = true;
-        self.pending_clipboard_clear = None;
+        // Nobody would do it later.
+        if let Some((_, secret)) = self.pending_clipboard_clear.take() {
+            platform::clear_copied_text(&self.views.window, &secret);
+        }
         for ctrl in self.active_downloads.values() {
             ctrl.cancel();
         }

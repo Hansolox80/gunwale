@@ -365,9 +365,44 @@ fn clipboard(window: &Window, view: &WebView, check: &mut dyn FnMut(&str, &str, 
     check("copied text reaches other programs", &pasted(), "https://a.example/?a=1&b=2");
     platform::clear_copied_text(window, "a password");
     check("something copied later stays", &pasted(), "https://a.example/?a=1&b=2");
-    platform::clear_copied_text(window, "https://a.example/?a=1&b=2");
-    check("a password does not", &pasted(), "");
+    assert!(platform::copy_secret(window, "a password"));
+    check("a password can be pasted", &pasted(), "a password");
+    check("and asks not to be kept", secret_marks(), "marked");
+    platform::clear_copied_text(window, "a password");
+    check("until it is cleared", &pasted(), "");
+    assert!(platform::copy_text(window, "text"));
+    check("other text has no mark", secret_marks(), "");
+    platform::clear_copied_text(window, "text");
     page_menu(window, view, check);
+}
+
+/// Whether the clipboard tells the programs that keep a history of it to leave this out.
+#[cfg(windows)]
+fn secret_marks() -> &'static str {
+    use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    use windows::core::w;
+
+    let names = [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+    ];
+    // SAFETY: plain calls with names that end in zero.
+    let marked = names.map(|name| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)) }.is_ok());
+    if marked == [true; 3] { "marked" } else if marked == [false; 3] { "" } else { "only some" }
+}
+
+#[cfg(target_os = "linux")]
+fn secret_marks() -> &'static str {
+    let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+    let mark = clipboard.wait_for_contents(&gtk::gdk::Atom::intern("x-kde-passwordManagerHint"));
+    if mark.is_some_and(|mark| mark.data() == b"secret") { "marked" } else { "" }
+}
+
+#[cfg(target_os = "macos")]
+fn secret_marks() -> &'static str {
+    let types = std::process::Command::new("osascript").args(["-e", "clipboard info"]).output().expect("the clipboard");
+    if String::from_utf8_lossy(&types.stdout).contains("org.nspasteboard.ConcealedType") { "marked" } else { "" }
 }
 
 #[cfg(target_os = "linux")]

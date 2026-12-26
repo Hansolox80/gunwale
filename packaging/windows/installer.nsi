@@ -414,6 +414,7 @@ Function un.onInit
     ${If} ${Errors}
       MessageBox MB_OK|MB_ICONEXCLAMATION "$(UninstNeedsAdmin)"
     ${ElseIfNot} ${FileExists} "$INSTDIR\${APP_EXE}"
+      Call un.ForgetStart
       Call un.RemoveData
     ${EndIf}
     Quit
@@ -657,6 +658,18 @@ Function un.RemoveProgram
   ${Loop}
 FunctionEnd
 
+; "Start with Windows" of this copy and this person, not of another one.
+Function un.ForgetStart
+  ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
+  StrCpy $1 '"$INSTDIR\${APP_EXE}"'
+  StrLen $2 $1
+  StrCpy $0 $0 $2
+  ${If} $0 == $1
+    DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
+    DeleteRegValue HKCU "${RUN_APPROVED_KEY}" "${APP_NAME}"
+  ${EndIf}
+FunctionEnd
+
 ; /REMOVE_DATA=1 or 0 from the browser, where it was answered already. Without it this asks, and with
 ; /S the data stays.
 Function un.RemoveData
@@ -731,16 +744,7 @@ Section "Uninstall"
   ; Remove Add/Remove Programs entry
   DeleteRegKey SHCTX "${UNINST_KEY}"
 
-  ; "Start with Windows" of this copy, not of another one
-  ReadRegStr $0 HKCU "${RUN_KEY}" "${APP_NAME}"
-  StrCpy $1 '"$INSTDIR\${APP_EXE}"'
-  StrLen $2 $1
-  StrCpy $0 $0 $2
-  ${If} $0 == $1
-    DeleteRegValue HKCU "${RUN_KEY}" "${APP_NAME}"
-    DeleteRegValue HKCU "${RUN_APPROVED_KEY}" "${APP_NAME}"
-  ${EndIf}
-
+  Call un.ForgetStart
   Call un.RemoveData
 
   ; Notify Windows Shell of association changes (SHCNE_ASSOCCHANGED)

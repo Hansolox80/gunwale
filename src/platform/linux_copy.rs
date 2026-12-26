@@ -33,6 +33,24 @@ pub fn copy_text(_window: &tao::window::Window, text: &str) -> bool {
     true
 }
 
+/// As [`copy_text`], but a clipboard manager that knows the mark of the password managers (Klipper,
+/// CopyQ) doesn't keep it.
+pub fn copy_secret(_window: &tao::window::Window, text: &str) -> bool {
+    const MARK: &str = "x-kde-passwordManagerHint";
+    let texts = ["UTF8_STRING", "text/plain;charset=utf-8", "TEXT", "STRING", "text/plain"];
+    let same = gtk::TargetFlags::empty();
+    let targets: Vec<_> = texts.into_iter().map(|name| gtk::TargetEntry::new(name, same, 0)).collect();
+    let targets = [targets, vec![gtk::TargetEntry::new(MARK, same, 1)]].concat();
+    let text = text.to_string();
+    clipboard().set_with_data(&targets, move |_, wanted, which| {
+        if which == 1 {
+            wanted.set(&gdk::Atom::intern(MARK), 8, b"secret");
+        } else {
+            wanted.set_text(&text);
+        }
+    })
+}
+
 /// Empty the clipboard if it still holds `text`.
 pub fn clear_copied_text(_window: &tao::window::Window, text: &str) {
     let text = text.to_string();

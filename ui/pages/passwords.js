@@ -404,7 +404,7 @@
     }
 
     if (msg.type === "secretCopied") {
-      toast(MB.t("settings.autofill.copied"));
+      toast(MB.t(msg.ok ? "settings.autofill.copied" : "settings.autofill.actionFailed"));
     }
   });
 

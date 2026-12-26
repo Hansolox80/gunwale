@@ -2407,7 +2407,9 @@
         ? MB.t("settings.autofill.csvExported", { path: msg.path || "" })
         : MB.t("settings.migration.exportFailed", { error: msg.error || "" }));
     };
-    handlers.secretCopied = function () { toast(MB.t("settings.autofill.copied")); };
+    handlers.secretCopied = function (msg) {
+      toast(MB.t(msg.ok ? "settings.autofill.copied" : "settings.autofill.actionFailed"));
+    };
 
     return {
       render: render,

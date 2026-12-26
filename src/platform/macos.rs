@@ -347,6 +347,13 @@ pub fn copy_text(_window: &Window, text: &str) -> bool {
     write_text(text)
 }
 
+/// As [`copy_text`], with the mark that password managers use (nspasteboard.org): the clipboard
+/// history of the system and of other programs leaves it out.
+pub fn copy_secret(_window: &Window, text: &str) -> bool {
+    let mark = NSString::from_str("org.nspasteboard.ConcealedType");
+    write_text(text) && NSPasteboard::generalPasteboard().setString_forType(&NSString::new(), &mark)
+}
+
 /// Empty the clipboard if it still holds `text`.
 pub fn clear_copied_text(_window: &Window, text: &str) {
     let pasteboard = NSPasteboard::generalPasteboard();

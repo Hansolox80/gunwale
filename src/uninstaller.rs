@@ -65,7 +65,8 @@ pub fn launch_uninstall(delete_data: bool, paths: &Paths) -> Result<(), Uninstal
         Install::WindowsSetup { all_users } => {
             // The installer erases only the usual folders, and a profile somewhere else is not in them.
             let erase = delete_data && std::env::var_os(Paths::PROFILE_DIR_ENV).is_none();
-            open_setup_uninstaller(&program.with_file_name("uninstall.exe"), all_users, erase)?;
+            // It can still end without having removed anything, so "Start with Windows" is left to it.
+            return open_setup_uninstaller(&program.with_file_name("uninstall.exe"), all_users, erase);
         }
         Install::Program | Install::AppImage | Install::MacApp => {
             start_cleanup(Cleanup::new(Some(&program), paths, delete_data)?)?;

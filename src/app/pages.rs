@@ -2175,7 +2175,11 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        self.copy_text_to_clipboard(&text);
+        if !platform::copy_secret(&self.views.window, &text) {
+            tracing::warn!("could not write to the clipboard");
+            let failed = json!({ "type": "secretCopied", "ok": false });
+            return self.send_to_page(tab, cap, &failed);
+        }
         let clear_secs = self.config.autofill.clipboard_clear_secs;
         if clear_secs > 0 {
             let clear_at = Instant::now() + Duration::from_secs(u64::from(clear_secs));

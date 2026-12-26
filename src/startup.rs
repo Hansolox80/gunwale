@@ -115,14 +115,17 @@ pub fn format_macos_launch_agent_plist(exe_path: &str) -> String {
 
 /// Format a Windows `HKCU\...\Run` command line for `exe_path`.
 ///
-/// Strips any leading `\\?\` extended-length UNC prefix, removes embedded
-/// quotes/control characters, quotes the path so spaces always work, and
+/// Strips any leading `\\?\` extended-length prefix (`\\?\UNC\` stands for the `\\` of a network
+/// path), removes embedded quotes/control characters, quotes the path so spaces always work, and
 /// appends `--autostart`.
 pub fn format_windows_run_command(exe_path: &str) -> String {
     let stripped: String = exe_path.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\0')).collect();
     let trimmed = stripped.trim();
-    let clean = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed).trim();
-    format!("\"{clean}\" --autostart")
+    let (start, path) = match trimmed.strip_prefix(r"\\?\UNC\") {
+        Some(share) => (r"\\", share),
+        None => ("", trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed)),
+    };
+    format!("\"{start}{}\" --autostart", path.trim())
 }
 
 /// Whether a Windows `StartupApproved\Run` binary value marks an entry as disabled.
@@ -543,6 +546,14 @@ mod tests {
         assert_eq!(
             format_windows_run_command("  \"\\\\?\\D:\\My Apps\\gunwale.exe\"\r\n\0 "),
             r#""D:\My Apps\gunwale.exe" --autostart"#
+        );
+        assert_eq!(
+            format_windows_run_command(r"\\?\UNC\server\Apps & more\gunwale.exe"),
+            r#""\\server\Apps & more\gunwale.exe" --autostart"#
+        );
+        assert_eq!(
+            format_windows_run_command(r"\\server\apps\gunwale.exe"),
+            r#""\\server\apps\gunwale.exe" --autostart"#
         );
     }
 

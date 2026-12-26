@@ -50,7 +50,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
@@ -976,26 +976,52 @@ fn open_clipboard(window: &Window) -> bool {
 }
 
 pub fn copy_text(window: &Window, text: &str) -> bool {
-    let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    if !open_clipboard(window) {
-        return false;
-    }
-    // SAFETY: the clipboard is open. The memory is filled while it is locked and belongs to the
-    // system once `SetClipboardData` takes it.
-    unsafe {
-        let copied = EmptyClipboard().is_ok()
-            && GlobalAlloc(GMEM_MOVEABLE, text.len() * 2).is_ok_and(|memory| {
+    fill_clipboard(window, text, &[])
+}
+
+/// As [`copy_text`], but Windows leaves the text out of the clipboard history (Win+V) and of the
+/// person's other devices. Both would keep it after [`clear_copied_text`].
+pub fn copy_secret(window: &Window, text: &str) -> bool {
+    let asked_by = [
+        w!("ExcludeClipboardContentFromMonitorProcessing"),
+        w!("CanIncludeInClipboardHistory"),
+        w!("CanUploadToCloudClipboard"),
+    ];
+    // SAFETY: names that end in zero.
+    fill_clipboard(window, text, &asked_by.map(|name| unsafe { RegisterClipboardFormatW(name) }))
+}
+
+/// Put a text in the clipboard, and the number 0 in each of the formats `marks`.
+fn fill_clipboard(window: &Window, text: &str, marks: &[u32]) -> bool {
+    /// The clipboard is open.
+    fn put(format: u32, data: &[u16]) -> bool {
+        // SAFETY: the memory is filled while it is locked and belongs to the system once
+        // `SetClipboardData` takes it.
+        unsafe {
+            GlobalAlloc(GMEM_MOVEABLE, data.len() * 2).is_ok_and(|memory| {
                 let target = GlobalLock(memory).cast::<u16>();
                 if !target.is_null() {
-                    std::ptr::copy_nonoverlapping(text.as_ptr(), target, text.len());
+                    std::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
                     let _ = GlobalUnlock(memory);
-                    if SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(memory.0))).is_ok() {
+                    if SetClipboardData(format, Some(HANDLE(memory.0))).is_ok() {
                         return true;
                     }
                 }
                 let _ = GlobalFree(Some(memory));
                 false
-            });
+            })
+        }
+    }
+    let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    if !open_clipboard(window) {
+        return false;
+    }
+    // SAFETY: the clipboard is open, and closed in every case.
+    unsafe {
+        // The marks first: without them a secret is not copied at all.
+        let copied = EmptyClipboard().is_ok()
+            && marks.iter().all(|mark| put(*mark, &[0, 0]))
+            && put(CF_UNICODETEXT.0.into(), &text);
         let _ = CloseClipboard();
         copied
     }

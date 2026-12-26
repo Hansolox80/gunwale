@@ -88,7 +88,7 @@ pub use linux::*;
 #[cfg(target_os = "linux")]
 pub use linux_chooser::attach_file_inputs;
 #[cfg(target_os = "linux")]
-pub use linux_copy::{clear_copied_text, close_page_menu, copy_image, copy_text};
+pub use linux_copy::{clear_copied_text, close_page_menu, copy_image, copy_secret, copy_text};
 #[cfg(target_os = "linux")]
 pub use linux_engine_end::engine_ended;
 
