@@ -53,11 +53,15 @@ Useful switches of `bench.py`: `--hwaccel on|off`, `--adblock on|off`,
 `MB_CACHE_MODEL=viewer|browser|document` selects the WebKitGTK cache model
 (see CLAUDE.md, "Memory").
 
+`tabs_bench.py OUT.jsonl ROUNDS TABS LABEL=BINARY [LABEL=BINARY...]` (Linux, macOS) compares two or
+more builds in alternating rounds: idle, with tabs awake and with them asleep.
+
 Windows: `benchmarks/run_bench.ps1` (see the header of the script for what it
 measures and how it differs).
 
 Each run uses a throw-away profile directory (`HOME`/`XDG_*` point to a temp
-folder), so results never depend on cached data from earlier runs.
+folder), so results never depend on cached data from earlier runs. The Windows
+scripts set `MB_PROFILE_DIR`: they never touch the profile of whoever runs them.
 
 ## Reading the results honestly
 

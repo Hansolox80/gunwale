@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b7.1 — Keel**), `ui/shared/tokens.css` (tokens & 10 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json` + `ui/locales/pt-BR.json` (all text, 1,154 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b8 — Keel**), `ui/shared/tokens.css` (tokens & 18 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json`, `pt-BR.json`, `fr.json` and `ru.json` (all text, 1,402 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -15,7 +15,7 @@ Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames
 
 ## 2. Design tokens (`ui/shared/tokens.css`)
 
-All tokens live on `:root` (`default-dark` default) and are overridden per theme on `:root[data-theme="..."]` (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`, `catppuccin-mocha`, `tokyo-night`, `rose-pine`, `warm-charcoal`, `custom`) with zero extra memory cost. Private Browsing windows add `data-private="true"` and use `--private-chrome`, `--private-tint`, `--private-bg`, and `--private-border`. Modals use `--scrim` (solid alpha scrim, never `backdrop-filter`).
+All tokens live on `:root` (`default-dark` default) and are overridden per theme on `:root[data-theme="..."]` (`default-dark`, `oled-black`, `graphite`, `midnight`, `nord-dark`, `clean-light`, `catppuccin-mocha`, `tokyo-night`, `rose-pine`, `warm-charcoal`, `gruvbox-dark`, `everforest-dark`, `dracula`, `high-contrast-dark`, `catppuccin-latte`, `rose-pine-dawn`, `solarized-light`, `high-contrast-light`, `custom`) with zero extra memory cost. Private Browsing windows add `data-private="true"` and use `--private-chrome`, `--private-tint`, `--private-bg`, and `--private-border`. Modals use `--scrim` (solid alpha scrim, never `backdrop-filter`).
 
 ### Color
 
@@ -43,6 +43,8 @@ All tokens live on `:root` (`default-dark` default) and are overridden per theme
 | `--warning` / `--danger` / `--success`, `--danger-fill` | amber / red / green | Status only, never decoration. `--danger-fill` is the armed destructive button |
 | `--sleep-opacity`, `--sleep-dot` | `.5`, secondary text | Sleeping tabs |
 
+The high contrast mode of Windows replaces them all: the block `@media (forced-colors: active)` maps every color token to a color of the system. A new color token goes there too (a test checks it).
+
 Rules:
 - Keep internal UI brand marks using the pure vector SVG ship mark `/assets/ship-mark.svg` (~1.6 KB, rendered via CSS `mask` on `.ship-mark` with `background-color: currentColor`) served immutably via `protocol.rs` for infinite HiDPI sharpness and automatic light/dark theme contrast (zero blue square box inside the UI; OS executable/taskbar/installers retain `gunwale.ico` / `gunwale-*.png`).
 - The top bar and its New Tab page draw the ship and the icons of the default links with `<svg><use href="#ship-mark"/></svg>` (symbols that `build.rs` puts in the page): an SVG file loaded by an `<img>` or a CSS mask costs about 0.5 MB there while it is shown.
@@ -57,14 +59,14 @@ Rules:
 
 Radii are tokens that change with *Corner style* (`data-corners` on `<html>`):
 
-| Token | Sharp | Balanced (default) | Rounded |
-|-------|-------|--------------------|---------|
-| `--radius-xs` | 1px | 3px | 5px |
-| `--radius-sm` | 2px | 5px | 8px |
-| `--radius` | 3px | 7px | 11px |
-| `--radius-lg` | 4px | 10px | 14px |
-| `--radius-xl` | 5px | 14px | 20px |
-| `--radius-pill` | 4px | 999px | 999px |
+| Token | Sharp | Subtle | Balanced (default) | Rounded |
+|-------|-------|--------|--------------------|---------|
+| `--radius-xs` | 0 | 2px | 3px | 5px |
+| `--radius-sm` | 0 | 3px | 6px | 9px |
+| `--radius` | 0 | 4px | 8px | 12px |
+| `--radius-lg` | 0 | 6px | 11px | 15px |
+| `--radius-xl` | 0 | 8px | 14px | 20px |
+| `--radius-pill` | 0 | 999px | 999px | 999px |
 
 Usage: tabs, buttons, inputs and the address bar use `--radius`. Cards use `--radius-lg`. The Welcome surface and dialogs use `--radius-xl`. Small badges use `--radius-xs`. The overlay view is an opaque rectangle, so its panels have square corners. Never hard-code `border-radius`, or Sharp and Rounded will look broken on that element.
 
@@ -80,7 +82,7 @@ Usage: tabs, buttons, inputs and the address bar use `--radius`. Cards use `--ra
 - Compositor-only motion: animate **exclusively `transform` and `opacity`** (plus lightweight color/border transitions). **Never** animate `width`, `height`, `top`, `left`, `margin`, `padding`, `box-shadow`, or `backdrop-filter`.
 - Zero idle cost: never set permanent `will-change` and never run infinite idle animations (`0%` GPU idle).
 - Curves: `--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1)` (entrances for drawers, modals, popovers, section switches), `--ease-standard: cubic-bezier(0.2, 0, 0, 1)` (switches, tabs, pills), `--ease-exit: cubic-bezier(0.4, 0, 1, 1)` (fast exits).
-- Durations scale with `data-motion`: **Smooth** (`140ms` / `190ms` / `110ms`), **Snappy** (`75ms` / `105ms` / `65ms`), **Reduced** (`0ms`). Both `prefers-reduced-motion: reduce` and active **Energy Saver** (`data-energy-saver="true"`) disable transitions/animations globally.
+- Durations scale with `data-motion`: **Smooth** (`140ms` / `190ms` / `110ms`), **Snappy** (`75ms` / `105ms` / `65ms`), **Reduced** (colors fade, nothing moves), **Off** (`0ms`). Both `prefers-reduced-motion: reduce` and active **Energy Saver** (`data-energy-saver="true"`) disable transitions/animations globally.
 - Changing tabs is not animated: the bar and the page change together, in one frame (`data-switching`).
 - Reusable classes: `.mb-pop-enter`, `.mb-modal-enter`, `.mb-fade-enter`, `.mb-section-enter`, `.mb-tab-enter`, plus tactile `scale(0.97)` on `:active` buttons. Never start entrances from `scale(0)`.
 
@@ -100,19 +102,20 @@ Settings change the UI by **setting CSS variables and data attributes on `<html>
 
 | Setting (config) | Applied as | Effect |
 |------------------|------------|--------|
-| `theme` | `data-theme="default-dark\|...\|warm-charcoal\|custom"` | Full color palette (10 curated presets + Custom Theme Studio) + native OS title bar (DWM/GTK/NSAppearance) |
+| `theme` | `data-theme="default-dark\|...\|high-contrast-light\|custom"` | Full color palette (18 curated presets, one for dark and one for light (`lightTheme`) + Custom Theme Studio) + native OS title bar (DWM/GTK/NSAppearance) |
 | `customTheme` | inline `--bg-chrome`, `--bg-page`, `--bg-surface`, `--accent`, etc. | User-chosen base, surface, and accent colors with live contrast check + JSON import/export |
-| `borderIntensity` | `data-borders="none\|subtle\|crisp"` | Adjusts border token contrast globally |
+| `borderIntensity` | `data-borders="none\|subtle\|crisp\|strong"` | Adjusts border token contrast globally |
 | `accentColor` | `--accent`, `--accent-rgb`, `--accent-contrast` | Highlights everywhere |
-| `cornerStyle` | `data-corners="sharp\|balanced\|rounded"` | Radius tokens |
-| `density` | `data-density="comfortable\|compact"` | Top bar sizes |
+| `cornerStyle` | `data-corners="sharp\|subtle\|balanced\|rounded"` | Radius tokens |
+| `density` | `data-density="comfortable\|compact\|spacious"` (Standard, Compact and Comfortable in Settings) | Top bar sizes |
 | `layout` | `data-layout="standard\|compact\|sidebar-left\|sidebar-right"` | Two-row bar, single-row bar, or collapsible/resizable vertical tab rail (`Ctrl+B`) |
 | `tabStyle`, `tabWidth`, `closeButtonMode` | `data-tab-style`, `data-tab-width`, `data-close-mode` | Floating Pills / Classic / Minimal Underline; Dynamic / Compact / Wide; Always / Hover / Active |
 | `omniboxStyle`, `omniboxAlign` | `data-omnibox-style`, `data-omnibox-align` | Full Width / Centered Compact; Left / Centered when unfocused |
-| `uiFont`, `uiScale`, `motion` | `data-font`, `data-ui-scale`, `data-motion` | System/Sans/Geometric/Mono; 90–110%; Smooth (120ms) / Snappy (60ms) / Reduced (0ms) |
-| `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`) with no restart |
+| `uiFont`, `uiScale`, `motion` | `data-font`, `data-ui-scale`, `data-motion` | System/Sans/Geometric/Mono; 90–120%; Smooth / Snappy / Reduced / Off |
+| `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`, `fr`, `ru`) with no restart |
 | `toolbarButtons`, `bookmarksBarMode`, `showMemoryIndicator` | Rust pushes state; JS toggles `hidden` | Modular toolbar buttons & bookmarks bar (`always` / `newTab` / `never`) |
-| `newTab` (`NewTabPrefs`) | CSS vars + drawer toggles | Solid, 4 CSS gradients, local wallpaper + dim, clock 12/24h, greeting, search, links 4/6/8 & shape, notes |
+| `newTab` (`NewTabPrefs`) | CSS vars + drawer toggles | Solid, 4 CSS gradients, 4 patterns, local wallpaper + dim, blur and position, clock 12/24h, seconds and date, greeting, search, summary, links 4/5/6/8 with shape, size and color, notes; or a blank page or any address |
+| `shortcuts`, `search` | `MB.meta.keys`, `data-keys` | Keyboard shortcuts in every tooltip and menu, search engines with a keyword |
 
 Rules for new UI:
 - Style with tokens so every setting applies automatically.
@@ -129,10 +132,12 @@ The bar is its own web view at the top of the window. **Its height is decided in
 |--------|---------|--------|------|
 | Standard | Comfortable | 82px | tabs + `− □ ×` 40 + address 42 (includes 1px border) |
 | Standard | Compact | 70px | 34 + 36 |
+| Standard | Spacious | 94px | 46 + 48 |
+| Compact / Sidebar | Spacious | 50px | one row (plus optional left/right vertical tab rail) |
 | Compact / Sidebar | Comfortable | 44px | one row (plus optional left/right vertical tab rail) |
 | Compact / Sidebar | Compact | 38px | one row (plus optional left/right vertical tab rail) |
 
-When the **bookmarks bar** is on, the bar grows by 30px (Comfortable) or 26px (Compact), from `Appearance::bookmarks_bar_height()`; the CSS variable `--bm-row-h` must match. If you change any number, change both `src/config.rs` and `ui/chrome/styles.css` (`--tab-row-h`, `--tool-row-h`, `--single-row-h`), and run the `chrome_heights_are_ordered` test. A mismatch causes a gap or clipped bar.
+When the **bookmarks bar** is on, the bar grows by 34px (Spacious), 30px (Comfortable) or 26px (Compact), from `Appearance::bookmarks_bar_height()`; the CSS variable `--bm-row-h` must match. If you change any number, change both `src/config.rs` and `ui/chrome/styles.css` (`--tab-row-h`, `--tool-row-h`, `--single-row-h`), and run the `chrome_heights_are_ordered` test. A mismatch causes a gap or clipped bar.
 
 Controls: icon buttons are 30px (26px in compact density), with `--radius`, transparent until hover. Tabs are 200px wide and shrink to 96px (compact width: 140 to 72, wide: 260 to 120); the active tab never goes below 144px so its title stays readable. Pinned tabs are an icon only. In windows too narrow for everything, secondary toolbar buttons hide first and the address bar keeps its space.
 
@@ -141,7 +146,7 @@ Tab states, in order of visual weight:
 2. **Inactive:** transparent, secondary text; hover uses `--bg-hover`.
 3. **Playing sound:** a small speaker button (`.tab-audio`) appears; click to mute (`.muted`). Tabs that play sound never go to sleep.
 4. **Dragging:** the dragged tab (`.dragging`) follows the pointer while the others stay put (`#tabs.reordering`). Only `transform` and `opacity` may animate.
-5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. Never hide a sleeping tab or change its width.
+5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
 6. **Loading:** icon becomes a 12px accent spinner.
 
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
@@ -154,13 +159,13 @@ Address bar: `--bg-input` field with a security icon on the left. On the right, 
 
 ### Internal pages (`ui/pages/`)
 
-- **New Tab:** one centered column (600px; 696/880px with 6 or 8 links per row) on flat `--bg-page`. Ship mark + the product name in 22px sentence case + the version as quiet 11px text (no pill), a `46px` pill search bar with the `Ctrl+K`/`⌘K` hint and a clear button, then Quick links (4/6/8 per row, rounded/square/circle). "Add shortcut" is a tile like the others with a `+`. Backgrounds are opt-in: solid (default), 4 gradients, or the user's image with a dim and a vignette; over an image the tokens switch to light text on dark surfaces in every theme. The default keeps the corners clean (`hideCustomizeTrigger: true`); customization lives in `Settings → New Tab page` or the right-click menu. Hidden subtrees (drawer, notes, shortcut form, private info) are mounted on first use in `ui/chrome/ntp.js`.
+- **New Tab:** one centered column (600px; 696/880px with 6 or 8 links per row) on flat `--bg-page`. Ship mark + the product name in 22px sentence case + the version as quiet 11px text (no pill), a `46px` pill search bar with the `Ctrl+K`/`⌘K` hint and a clear button, then Quick links (4/5/6/8 per row, three sizes, rounded/square/circle). "Add shortcut" is a tile like the others with a `+`. Backgrounds are opt-in: solid (default), 4 gradients, 4 patterns drawn by CSS, or the user's image with a dim, a blur (made once, in a small copy) and a vignette; over an image the tokens switch to light text on dark surfaces in every theme. The default keeps the corners clean (`hideCustomizeTrigger: true`); customization lives in `Settings → New Tab page` or the right-click menu. Hidden subtrees (drawer, notes, shortcut form, private info) are mounted on first use in `ui/chrome/ntp.js`.
 - **Welcome (`gunwale://welcome`):** one `680px` surface with a fixed height, so the buttons never move between steps; only the middle scrolls when space is short. Thin step bars (24px targets) and `Skip setup` on top, `Back` / `Next` at the bottom. Choices are plain selectable rows; the selected one has an accent border and a check.
-- **Settings:** `236px` sidebar on `--bg-sidebar` and a `760px` column. Each section is a 22px title, then groups: a 15px heading (optional one-line note) and one `.card` of rows. Exclusive choices with explanations are radio rows (`.choice`) inside the card, never a grid of cards. From 1400px the heading moves to the left of its card. The theme picker is a 4-column grid of pure-CSS browser previews for the 10 themes + `Custom`, with the name below each.
+- **Settings:** `236px` sidebar on `--bg-sidebar` and a `760px` column. Each section is a 22px title, then groups: a 15px heading (optional one-line note) and one `.card` of rows. Exclusive choices with explanations are radio rows (`.choice`) inside the card, never a grid of cards. From 1400px the heading moves to the left of its card. The theme picker is a 4-column grid of pure-CSS browser previews for the 18 themes + `Custom`, with the name below each.
   - **Search:** one field at the top of the sidebar (the same `.list-search` height and border as the lists, no shadow). While it has text, the section list gives way to at most 30 results: the name of the setting and, under it in secondary text, the section and group. Up and Down move, Enter opens, Esc clears. The setting that opens is scrolled to the middle and carries an accent outline that fades after 2 seconds; without motion it just appears and goes. No result is one quiet sentence.
   - **Rows of one system:** a row with `data-os` exists only on that system. One with `data-store` exists only in a copy from the Microsoft Store (`yes`) or in every other (`no`). A setting that needs a restart says so under its own row (`data-restart`), and only after it changed.
   - **Live New Tab preview (`Settings → New Tab page`):** controls on the left, a sticky framed `16:10` stage on the right that updates live with background, clock, greeting, search bar, links and notes, with `Open New Tab` under it. The stage has no caption and no second frame.
-  - **Updates (`Settings → About`, first group):** the card opens with the available version, only when there is one: its name with the channel in secondary text, one short paragraph, at most five highlights (bold title, one line) and `View full notes on GitHub`. The text is built with `textContent`: release Markdown is never shown. Then one primary button, `Update and restart`, and two quiet ones, `View on GitHub` and `Skip this version`. While it works, a thin progress bar and one line (`Downloading… 39%`, `Checking the file…`, `Restarting…`) replace the buttons. An error is one sentence, and the primary button becomes `Try again`. Under it, two switches: `Check for updates automatically` and, off with it, `Automatically update Gunwale on launch`. Outside this card a new version shows only as the quiet pill in the top bar. When a version is ready to go in, the pill becomes a notice in the same shape: `1.0-b7.1 is ready`, the seconds left if the browser is about to restart, and two text buttons, `Restart now` (accent) and `Apply on close`. No dialog, no motion.
+  - **Updates (`Settings → About`, first group):** the card opens with the available version, only when there is one: its name with the channel in secondary text, one short paragraph, at most five highlights (bold title, one line) and `View full notes on GitHub`. The text is built with `textContent`: release Markdown is never shown. Then one primary button, `Update and restart`, and two quiet ones, `View on GitHub` and `Skip this version`. While it works, a thin progress bar and one line (`Downloading… 39%`, `Checking the file…`, `Restarting…`) replace the buttons. An error is one sentence, and the primary button becomes `Try again`. Under it, two switches: `Check for updates automatically` and, off with it, `Automatically update Gunwale on launch`. Outside this card a new version shows only as the quiet pill in the top bar. When a version is ready to go in, the pill becomes a notice in the same shape: `1.0-b8 is ready`, the seconds left if the browser is about to restart, and two text buttons, `Restart now` (accent) and `Apply on close`. No dialog, no motion.
 - **About (`gunwale://about`):** left-aligned column directly on the page: ship mark, title, one line, then plain label/value rows (`.facts`: version, engine, tabs, blocked, Memory Saver switch), `Check for updates`, text links and the license line. No card.
 - **Error (`gunwale://error`, `ui/pages/error.css`) and the other full-page messages:** `.open-page`, a left-aligned `560px` column on flat `--bg-page`, top padding `min(16vh, 136px)`, no card. In order: a 40px line icon in secondary text (`--warning` only for certificates), a 22px title, one sentence with the host in bold, a short "You can try" list (the proxy item expands in place), then the actions side by side: the primary one first (`Try again`), the secondary next to it (`Check the connection`). An address that browsers block has no list and no check: `Try again` and `Go back`. For ad redirects the sentence says where the link really leads and the primary action is `Go straight there`. The engine code sits last in 12px tertiary text. Diagnostics (network, DNS, TCP latency) open below as plain rows with a green or red icon.
 - **Statistics (`gunwale://stats`):** a report, not a dashboard: `960px` column on the page, period switch (`Today | 7 days | 30 days | All time`), four main figures in one ruled row, two bar charts with axes (visits in accent, blocked in gray), then ranked lists and label/value rows in two columns. No chart library, no cards, no icons in tiles. Days and hours are local time. A period without data shows one empty message. Private windows are never counted.
@@ -235,7 +240,7 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 - Every icon-only button needs a translated `title` and `aria-label` (`data-i18n-title` sets both).
 - Keep tab semantics: `role="tablist"`, `role="tab"`, `aria-selected`.
 - Keep keyboard parity: anything a click does must have a shortcut or Tab-key path.
-- Text keeps 4.5:1 contrast in all 10 themes and with any accent.
+- Text keeps 4.5:1 contrast in all 18 themes and with any accent.
 - Do not rely on color alone: sleeping tabs also have a dot and a tooltip, and "not secure" has an icon.
 - Respect `prefers-reduced-motion`.
 
@@ -250,7 +255,7 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 ## 9. Checklist for a design change
 
 1. Uses tokens only (no raw colors, radii, sizes, durations).
-2. Looks right in **all** combinations: accent (try the presets and a custom color), corners (Sharp, Balanced, Rounded), layout (Standard, Compact), density (Comfortable, Compact).
+2. Looks right in **all** combinations: accent (try the presets and a custom color), corners (Sharp, Subtle, Balanced, Rounded), layout (Standard, Compact, sidebars), density (Comfortable, Compact, Spacious), and the high contrast mode of Windows.
 3. All text comes from `en.json`; no product name written out.
 4. New states covered: hover, active, focus-visible, disabled, empty, loading, error.
 5. Motion limited to the allowed properties and `120ms ease`.

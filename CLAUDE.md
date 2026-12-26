@@ -4,7 +4,7 @@ Guidance for anyone (human or AI) working on this repository.
 
 ## What this is
 
-A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b7.1 — Keel**, `1.0.0-beta.7.1`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
+A lightweight, open-source (MIT) desktop web browser written in Rust named **Gunwale** (current line: **1.0-b8 — Keel**, `1.0.0-beta.8`, **Open Sea** channel; see `VERSIONING.md`). Goals, in priority order:
 
 1. **Low memory use.** Drastically less RAM than Chrome/Edge/Brave. Every change
    must keep memory low: no background preloading, no speculative work, no
@@ -19,13 +19,14 @@ A lightweight, open-source (MIT) desktop web browser written in Rust named **Gun
   WKWebView (macOS). Never bundle Chromium.
 - UI = vanilla HTML + CSS + JS embedded with `include_str!`. **No** Electron,
   Node.js, React, bundlers, build steps, telemetry or remote code.
-- `muda` for native menus (the tab context menu).
+- `muda` for the menu bar of macOS. Every other menu is ours, in the overlay.
 
 ## Architecture
 
 ```
 src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
+  keys.rs          keyboard shortcuts: 44 commands, their usual keys on each system, the person's changes, what is refused
   launch.rs        command line (addresses, `--private`, `--help`, `--version`) and single instance per profile: lock file + hand-over to the running copy
   lib.rs           module list (everything is testable as a library)
   autofill.rs      autofill preferences, strict origin matching (no HTTPS->HTTP downgrade), smart login/signup form detector
@@ -38,10 +39,12 @@ src/
     pages.rs       internal pages (settings, welcome, passwords, stats, error, history, bookmarks, downloads, about), vault, migration, uninstaller
     updates.rs     the update a person sees: check, card state, automatic updates (when a restart may happen), "Update and restart", restart once every window is closed
     render.rs      state snapshots sent to the top bar (tabs, groups, split, sidebar, NTP/Private NTP, energy/update pills, password key indicator, window controls)
-  config.rs        config.json + session.json (serde, 10 themes + custom, ColorMode, WebFonts, ToolbarButtons.stats, clean NTP default hide_customize_trigger=true, energy/preload/autofill/startup/downloads accel prefs)
+  config.rs        config.json + session.json (serde, 18 themes + custom, settings version 2, one unreadable value costs only itself, ColorMode, WebFonts, ToolbarButtons.stats, clean NTP default hide_customize_trigger=true, energy/preload/autofill/startup/downloads accel prefs)
+  customization.rs the whole customization as one JSON file (`PARTS`), and back: never passwords, history or privacy choices
   dialogs.rs       pure rule for repeated page messages (alert, confirm, prompt): when to offer to stop them
   downloader.rs    multi-part parallel HTTP Range download engine (no probe: the first `GET` with `Range: bytes=0-` is worker 0, work-stealing, manual CDN redirects, same-origin cookie isolation, fixed 64 KB buffers, pause/resume/cancel, transparent fallback)
   energy.rs        Energy Saver policy (what each system says about battery and charger, the four modes, sleep cap, UI motion suppression)
+  pictures.rs      picture of a page: the tab card and "save a picture"
   preload.rs       opt-in privacy-respecting preconnect / single-slot prefetch (off by default, blocked in Private/Energy/AdBlock)
   startup.rs       startup URL sanitization & cross-platform OS autostart (Win32 Run + StartupApproved check, `--autostart`, Linux .desktop, macOS LaunchAgent)
   stats.rs         100% local SQLite v4 statistics engine (local days and hours, debounced recorder, zero Private Mode tracking, live Rust RAM reader)
@@ -54,8 +57,8 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,165 keys), {app} placeholder
-  adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/standard/full: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,402 keys), {app} placeholder
+  adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/balanced/full, `balanced` is written `standard` in the settings: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor, ETag updater)
   privacy.rs       lightweight privacy suite: presets, site exceptions, URL tracking stripper, HTTPS-Only, conditional JS shields
   private_mode.rs  ephemeral Private Browsing profiles, StoragePolicy guard, startup orphan cleanup
   migration.rs     multi-profile Chromium/Gecko detector (incl. Arc), preview counts, folder tree, Top Sites, Web Data, Undo batches, Netscape/JSON
@@ -63,25 +66,27 @@ src/
   release_notes.rs release Markdown -> plain summary + at most 5 highlights
   update_install.rs installs an update: which file for this copy, SHA-256, staged for the next start, helper process, swap with rollback, failure report and `update.log`
   owner_only.rs    profile folders `0700` and files `0600` (new ones, and those of older versions at start)
+  link_preview.rs  the address of the link under the pointer, and how a link was clicked
   loads.rs         load ids per tab: a failure of a load that was replaced or cancelled is dropped
   userscripts.rs   lightweight per-site Custom CSS & isolated JS manager (zero RAM when empty, zero IPC access)
   storage.rs       SQLite WAL (lean PRAGMAs, schema v5 stats_daily/stats_domains/stats_counters + bookmark_folders + import_batches/Undo, time-range clear)
   favicons.rs      async fetch, monogram fallback, LRU + disk TTL (14 days)
   downloads.rs     download model, speed/ETA/segments state, "name (1).ext" naming, Content-Disposition parsing
+  wallpaper.rs     the picture of the New Tab page: turned upright, made small, blurred once
   zoom.rs          per-domain zoom levels
   page_scripts.rs  on-demand scripts (find, scroll, block probe) + reply parsers
-  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service, `update.rs` what an update needs from the system, `elevation.rs` starts again without administrator rights on Windows, `package.rs` profile folder and start with Windows of the Store package, `linux_extension.c` WebKit extension: request headers, selected text, folder inputs, `linux_chooser.rs` file dialogs, `linux_engine_end.rs` waits for the engine at exit, `linux_egl.c`/`linux_egl.rs` loads Mesa only when a page draws with it, `macos_loads.rs` load failures of WKWebView)
+  platform/        ALL OS-specific code (Windows WebView2 native errors/downloads/context menus/F6, Linux WebKitGTK, macOS WKWebView, `instance.rs` Unix socket / named pipe, `keyring.rs` Linux Secret Service, `update.rs` what an update needs from the system, `elevation.rs` starts again without administrator rights on Windows, `package.rs` profile folder and start with Windows of the Store package, `linux_extension.c` WebKit extension: request headers, selected text, folder inputs, `linux_chooser.rs` file dialogs, `linux_engine_end.rs` waits for the engine at exit, `linux_egl.c`/`linux_egl.rs` loads Mesa only when a page draws with it, `linux_copy.rs` / `platform::copy_secret` copied passwords, `macos_menu.rs` menu bar, `macos_loads.rs` load failures and ends of downloads of WKWebView)
 build.rs, build/   compile-time minifier (minify.rs), UI compression, public-suffix table (suffix_hash.rs), Windows icon
 .cargo/config.toml LIBSQLITE3_FLAGS: SQLite without the features the app never uses
 assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick Link SVGs (`quicklinks/`), and OS app icons (`.ico`, `.png`)
-packaging/         Windows NSIS (`/REMOVE_DATA=1|0`) + portable zip + MSIX for the Microsoft Store (`make_msix.ps1`, `STORE.md`), Linux .desktop/.deb/AppImage, macOS .app/.dmg
-.github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds) + store.yml (MSIX for the Microsoft Store)
+packaging/         `check_tag.sh` (a tag must be the version of Cargo.toml), Windows NSIS (runs as the person, `/REMOVE_DATA=1|0`, tested by `test_installer.py`) + portable zip + MSIX for the Microsoft Store (`make_msix.ps1`, `STORE.md`), Linux .desktop/.deb/AppImage, macOS .app/.dmg
+.github/workflows/ ci.yml (cross-OS check/clippy/test/locale parity) + release.yml (tag builds) + store.yml (MSIX for the Microsoft Store) + audit.yml (known vulnerabilities)
 ui/
   locales/         en.json + pt-BR.json + fr.json + ru.json (100% key parity)
-  shared/          tokens.css (10 themes + custom + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, shortcuts.js
+  shared/          tokens.css (18 themes + custom, high contrast + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, newtab.js (what a New Tab shows, shared with the preview), link_preview.js
   chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), redesigned Tab Groups with drag-and-drop, Split View, window controls (`− □ ×`), clean NTP + hover-reveal drawer
   overlay/         shared child view for popovers (368px Downloads popover w/ search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
-  pages/           pages.css (shared) + settings.css / stats.css / welcome.css / error.css (page-only); settings (11 sections + search in `settings_search.js` + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open canvas + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
+  pages/           pages.css (shared) + settings.css / stats.css / welcome.css / error.css (page-only); settings (13 sections + search in `settings_search.js` + sticky 2-col Live NTP Mini-Preview + in-app uninstaller modal) / stats / error (open canvas + diagnostics) / passwords / welcome / about / notfound / https_warning / history / bookmarks / downloads
 ```
 
 ### Window model
@@ -116,8 +121,8 @@ ui/
 - `ipc::Capability::of(source, url)` gives:
   `Chrome` (top bar only), `Settings`, `NewTab`, `About` (our internal pages
   in tabs), or `Web` (every website).
-- `ipc::is_allowed` is the capability table. **Websites can only send
-  keyboard shortcuts**, and only with the tab's secret token. The token lives
+- `ipc::is_allowed` is the capability table. **Websites can only say
+  that Escape was pressed** (and a few signals about themselves), and only with the tab's secret token. Shortcuts are read natively, before a page sees the key. The token lives
   inside the tab's initialization-script closure; that script captures the
   native message function at document start and ignores untrusted
   (synthetic) key events.
@@ -126,7 +131,7 @@ ui/
   (`script-src 'self'`, `frame-ancestors 'none'`): **no inline scripts**.
 - Replies to internal pages re-check the tab still shows that page.
 - When adding a command: add it to `IpcMessage`, add it to the narrowest
-  capability in `is_allowed`, add a test in `ipc.rs`.
+  capability in `is_allowed`, choose a side in `allowed_in_private`, add a test in `ipc.rs`.
 
 ## Conventions
 
@@ -245,7 +250,7 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
   - **Native Downloads popover (`368px`, `src/app/overlay.rs`):** accent mark aligned with its button via `--caret-right`, active toolbar button highlight, vector `.ship-mark.dl-logo` + 4 header icons, inline search/more menu, double-click `"Open when done"` with a check line on the row, IPC commands `ToggleOpenWhenDone`, `RetryDownload`, `OpenDownloadsFolder`, and `PauseAllDownloads` (`Capability::Overlay` and `Capability::Downloads`).
   - **Toolbar right-click hide/restore & `ToolbarButtons.stats`:** `ToolbarContextMenu` is `Capability::Chrome`-only (`button: Option<String>`, `x`, `y`); optional icons including `stats` can be toggled right from the toolbar or Settings.
   - **Clean default New Tab & 2-column Live Mini-Preview:** `NewTabPrefs::default()` sets `hide_customize_trigger: true`; `Settings → New Tab page` hosts the sticky `16:10` live preview (`.ntp-settings-grid` / `.ntp-preview-stage`).
-  - **Keyboard shortcuts (`ui/shared/shortcuts.js`):** Split View is `Ctrl+Alt+S` (`Cmd+Alt+S` on macOS); `F6` and `Ctrl+L` focus the address bar; `Ctrl+K` focuses the New Tab search box.
+  - **Keyboard shortcuts (`src/keys.rs` since beta.8):** Split View is `Ctrl+Alt+S` (`Cmd+Alt+S` on macOS); `F6` and `Ctrl+L` focus the address bar; `Ctrl+K` focuses the New Tab search box.
 - **Finish and size pass (`1.0-b2`).**
   - **UI:** every screen was rewritten to `design.md` (flat surfaces, sentence case, no pills, glows, nested cards or caption labels). A full-window radial gradient costs about 10 MB in WebView2's GPU process, so page backgrounds stay flat; gradients are only the New Tab ones people pick.
   - **Binary:** UI files and locales are minified and deflated at build time (`src/assets.rs`, `i18n::Packed`), the `adblock` crate is built without its embedded resolver (we use `public_suffix.rs`), SQLite is trimmed, and the release profile is `opt-level = "z"` with the matcher crates at `"s"`. Our own code on the ad-block hot path (`http_host_slice`, `same_site_hosts`, `public_suffix.rs`) must therefore be written as single passes over bytes: iterator chains are not inlined at `"z"` and cost 20% per request on Windows. Check with `cargo test --release --test adblock_bench -- --ignored --nocapture`. No packers.
@@ -345,6 +350,31 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 
 - **Websites whose name starts like ours.** On Windows our pages load as `https://<scheme>.<host>`, so `<scheme>.netlify.app` or `<scheme>.com` was taken for an internal page. `protocol::split_internal` accepts that form only for `known_hosts()`, compared whole (a port or a user name makes it a website). A page that doesn't exist loads as `https://<scheme>.<host>.invalid`, a reserved ending: without it `<scheme>://app` would open a real website. `MB.isInternal` gets the same list in `MB.meta.hosts`.
 - **The scheme is registered only in our own views.** wry asks WebView2 for every request to `https://<scheme>.*` and always answers it, so a correct `split_internal` alone still gave "not found". Don't register it in the views of websites. The navigation handler goes on refusing our known hosts there.
+
+## v1.0.0-beta.8 notes
+
+- **Uninstall without administrator rights.** The installer and the uninstaller run as the person (`asInvoker`); only an installation for everyone asks. `MULTIUSER_EXECUTIONLEVEL Highest` made Windows ask every administrator, and `CreateProcess` from the browser failed with 740. Settings > Uninstall removes only the copy that is running. Test with `python packaging/windows/test_installer.py <makensis> <exe>`: it uses an identity of its own.
+- **Private windows.** `IpcMessage::allowed_in_private` is one exhaustive match: a new command has to choose a side. A refused one answers `privateRefused`, and rows that can't work there carry `data-private="no"`.
+- **Links.** `decide_navigation` answers for links with the middle button, `Ctrl` and `Shift` on the 3 systems. A link opens behind the page (`focusNewTab` off); tabs that sites open keep their own setting.
+- **Keys.** The engine shows each key to `keys::command` before the page (`watch_keys`). Keys that edit text, AltGr and keys of the system are refused (`refusal`). Letters go by the physical key when the layout has no Latin ones. Text with a shortcut uses `{ctrl}` or `data-keys`, never a key written by hand. `AcceleratorKeyPressed` doesn't fire for keys sent through DevTools: test with real ones.
+- **Settings.** `Config` reads each value by itself (`read_over`): an unknown one is left out alone. **Beta.7.1 and older lose every setting when they meet a value they don't know**, so an existing choice never changes its name in JSON. A file that can't be read is moved aside (`set_aside`), never overwritten. The page sends `edit` with each save (`MB.saver`), and an answer to an older edit changes nothing.
+- **A page left for another kind of page** stays on the screen until the next is drawn (`leave_page`, `show_over`, `Views::hand_over`, `Layout::covered`). The error page is the exception: it replaces the failed view at once.
+- **What was typed.** The page says once that something was typed, never what. The tab then sleeps only when `unsaved_probe` says that nothing would be lost; no answer in 400 ms counts as unsaved.
+- **Memory.** A window minimized for 30 s: `rest_deeply`. An optional limit of awake tabs and shorter waits under memory pressure (`memory.rs`, asked in the check that ran every 30 s anyway). Our copy of the blocker's rules leaves memory after a minute on WebKit. `--process-per-site` is a choice (`share_sites`). The private bytes don't change with `rest_deeply`: say so when you quote the working set.
+- **Measured and rejected for memory (Windows).** `--disable-direct-composition` (32 MB less, but the processor draws), low-end device mode, simulated memory pressure (1 to 3 MB), views of 1 x 1 for hidden tabs, `HeapCompact`, the features that drop hidden frames: no gain or a cost for the eye.
+- **Hooks of other programs (Windows).** `platform::keep_hooks_out` refuses their DLLs (`ProcessExtensionPointDisablePolicy`), as Chromium does: one of them (Nahimic, from sound software) ended 1 start in 180 with a stack overflow. It has to run before the first window.
+- **The window of the event loop (Windows).** `tao` gets its events through a window that nobody sees. A program that asks *every* window to close destroyed it, and the browser stayed in memory with none: `keep_event_window` refuses that message there.
+- **A cursor that blinks is work.** Two pictures of the bar a second kept the graphics card awake in an idle window: `blinkAgain` stops the blinking after 5 s (`caret-animation: manual`). Look at `gpu_pct` of an idle New Tab after a change to the bar: it is 0.00.
+- **The engine keeps what is typed in our pages (Windows).** WebView2 takes them for websites and writes to `Web Data`, whatever `autocomplete="off"` says. `one-time-code` is what it never stores: `keepToOurselves` puts it on every field. `forget_own_pages` removes the old rows once, before the engine starts.
+- **Clearing data.** `ClearKinds` goes to the engine too. Permission answers aren't browsing data for WebView2: they are reset one by one. `secure_delete` and `VACUUM` on our side. A question that the database can't answer comes back as `Answer::Failed`, never as silence.
+- **Hiding rules by name.** Rules for a class or an id go only to pages that have it (at most 3,000), through a constructed style sheet (`page_scripts::style`): a site's CSP stops a `<style>` element. The names are asked later when the blocker isn't ready: never wait on the window's thread.
+- **Calls.** The WebRTC protection only takes the local addresses out of what a page learns. A relay for everything (`iceTransportPolicy`) stops calls on most services: only with the protection against fingerprinting.
+- **Downloads.** `Part` files are named by `name_key` (case doesn't count on Windows and macOS). A file that appeared under the name meanwhile is never replaced. A pause can come while the download waits for the server: a server that hung up then means a new start, not an error.
+- **Copied passwords.** `platform::copy_secret` marks them so that clipboard histories leave them out. They go when the browser closes, too.
+- **macOS.** Without an Edit menu `Cmd+C` and `Cmd+V` do nothing in a `wry` view: `macos_menu.rs` makes it. Nobody has tried it by hand yet, only the engine test on GitHub.
+- **Double clicks.** A button in a row that acts goes through `MB.single` or `L.removeButton`: the second click landed on the next row.
+- **Releases.** `check_tag.sh` stops a tag that isn't the version. The tools of the AppImage are fixed by version and SHA-256.
+- **Tests.** `any_text.rs` feeds odd text to every parser, `ui_texts.rs` finds texts that are asked for and don't exist, `themes.rs` checks contrast, `link_preview.rs` the address in the corner. `benchmarks/tabs_bench.py` measures tabs on Linux and macOS.
 
 ## Microsoft Store package
 
