@@ -406,14 +406,10 @@ function Measure-AssetSizes() {
     $map
 }
 
-# Backup real Gunwale profile dirs
-$RoamingDir = Join-Path $env:APPDATA "Gunwale Project"
-$LocalDir   = Join-Path $env:LOCALAPPDATA "Gunwale Project"
-$BackupTag  = "gw-deepbench-backup-" + [guid]::NewGuid().ToString("N")
-$BackupRoot = Join-Path $env:TEMP $BackupTag
-$HadRoaming = Test-Path $RoamingDir
-$HadLocal   = Test-Path $LocalDir
-$CfgDir     = Join-Path $RoamingDir "Gunwale\config"
+# A profile of its own: the one of the person who runs this is never touched.
+$ProfileDir = Join-Path $env:TEMP ("gw-bench-" + [guid]::NewGuid().ToString("N"))
+$env:MB_PROFILE_DIR = $ProfileDir
+$CfgDir = Join-Path $ProfileDir "config"
 
 # Width of a tab that is not active: the active one never goes below 144 px.
 function Get-IdleTabWidth([double]$Available, [int]$Count) {
@@ -429,8 +425,7 @@ function Get-NextTabX([int]$Index, [double]$IdleWidth) {
 }
 
 function Reset-CleanProfile([hashtable]$ConfigObj, [hashtable]$SessionObj = $null) {
-    if (Test-Path $RoamingDir) { Remove-Item -Recurse -Force $RoamingDir -ErrorAction SilentlyContinue }
-    if (Test-Path $LocalDir)   { Remove-Item -Recurse -Force $LocalDir -ErrorAction SilentlyContinue }
+    if (Test-Path $ProfileDir) { Remove-Item -Recurse -Force $ProfileDir -ErrorAction SilentlyContinue }
     New-Item -ItemType Directory -Path $CfgDir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $CfgDir "config.json"), ($ConfigObj | ConvertTo-Json -Depth 6), $Utf8NoBom)
     if ($SessionObj) {
@@ -510,10 +505,6 @@ $Port = [int](Get-Content $PortFile -Raw).Trim()
 Write-Host "Local benchmark server: http://127.0.0.1:$Port"
 
 try {
-    New-Item -ItemType Directory -Path $BackupRoot -Force | Out-Null
-    if ($HadRoaming) { Move-Item -Path $RoamingDir -Destination (Join-Path $BackupRoot "roaming") -Force }
-    if ($HadLocal)   { Move-Item -Path $LocalDir   -Destination (Join-Path $BackupRoot "local")   -Force }
-
     $binBytes = (Get-Item $Binary).Length
     $binMb = [math]::Round($binBytes / 1MB, 2)
     $assets = Measure-AssetSizes
@@ -751,13 +742,6 @@ try {
 } finally {
     if ($SrvProc -and -not $SrvProc.HasExited) { Stop-Process -Id $SrvProc.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -Force $HitsFile, $ReportFile, $PortFile, $SrvScript -ErrorAction SilentlyContinue
-    if (Test-Path $RoamingDir) { Remove-Item -Recurse -Force $RoamingDir -ErrorAction SilentlyContinue }
-    if (Test-Path $LocalDir)   { Remove-Item -Recurse -Force $LocalDir -ErrorAction SilentlyContinue }
-    if ($HadRoaming -and (Test-Path (Join-Path $BackupRoot "roaming"))) {
-        Move-Item -Path (Join-Path $BackupRoot "roaming") -Destination $RoamingDir -Force
-    }
-    if ($HadLocal -and (Test-Path (Join-Path $BackupRoot "local"))) {
-        Move-Item -Path (Join-Path $BackupRoot "local") -Destination $LocalDir -Force
-    }
-    Remove-Item -Recurse -Force $BackupRoot -ErrorAction SilentlyContinue
+    if (Test-Path $ProfileDir) { Remove-Item -Recurse -Force $ProfileDir -ErrorAction SilentlyContinue }
+    Remove-Item Env:MB_PROFILE_DIR -ErrorAction SilentlyContinue
 }

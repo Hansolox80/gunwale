@@ -120,6 +120,9 @@ function Start-Browser([string]$SessionJson) {
     }
     ($cfg | ConvertTo-Json -Depth 5) | Set-Content "$home_\config\gunwale\config\config.json"
     if ($SessionJson) { $SessionJson | Set-Content "$home_\config\gunwale\config\session.json" }
+    # Windows asks the system for the folders, not these variables: only the first one keeps the
+    # profile of the person who runs this out of it.
+    $env:MB_PROFILE_DIR = "$home_\config\gunwale"
     $env:APPDATA = "$home_\config"
     $env:LOCALAPPDATA = "$home_\local"
     $t0 = [Diagnostics.Stopwatch]::StartNew()
@@ -328,6 +331,7 @@ for page in ("simple.html", "heavy.html"):
             "activeIndex": 0,
         }))
         env = os.environ.copy()
+        env["MB_PROFILE_DIR"] = str(cfg_dir.parent)
         env["APPDATA"] = str(Path(home) / "config")
         env["LOCALAPPDATA"] = str(Path(home) / "local")
         proc = subprocess.Popen([binary], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
