@@ -24,6 +24,7 @@
   var editingFolderId = null;
   var counts = null; // bookmarks per folder, kept from the last unfiltered list
   var loaded = false;
+  var isPrivate = false;
   var renderedText = "";
 
   function request() {
@@ -404,7 +405,7 @@
     }
     empty.hidden = !loaded || visible.length > 0;
     empty.textContent = MB.t(
-      text ? "bookmarks.noResults" : items.length ? "bookmarks.emptyFolder" : "bookmarks.empty"
+      isPrivate ? "bookmarks.private" : text ? "bookmarks.noResults" : items.length ? "bookmarks.emptyFolder" : "bookmarks.empty"
     );
   }
 
@@ -419,7 +420,12 @@
   }
 
   L.initPage("bookmarks", relabel, function (msg) {
-    if (msg.type === "bookmarkFolders") {
+    if (msg.type === "state") {
+      isPrivate = !!msg.isPrivate;
+      query.disabled = isPrivate;
+      $("folder-rail").hidden = isPrivate;
+      renderList();
+    } else if (msg.type === "bookmarkFolders") {
       var nextFoldersOnly = Array.isArray(msg.folders) ? msg.folders : [];
       if (!sameFolders(folders, nextFoldersOnly)) {
         folders = nextFoldersOnly;

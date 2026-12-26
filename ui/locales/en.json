@@ -749,7 +749,8 @@
       "content": "Content",
       "greetingName": "Your name",
       "cornerButtonHint": "You can still right-click the page to customize it."
-    }
+    },
+    "privateScope": "You're in a private window. What you change here lasts until you close it."
   },
   "about": {
     "title": "About {app}",
@@ -915,6 +916,7 @@
     "today": "Today",
     "yesterday": "Yesterday",
     "empty": "Pages you visit appear here.",
+    "private": "Private windows keep no history. Open a normal window to see the pages you visited.",
     "noResults": "No pages match your search.",
     "remove": "Remove from history",
     "clear": "Clear browsing data…",
@@ -924,6 +926,7 @@
     "title": "Bookmarks",
     "search": "Search bookmarks",
     "empty": "Click the star in the address bar to bookmark a page.",
+    "private": "Bookmarks aren't available in private windows. Open a normal window to see and change them.",
     "noResults": "No bookmarks match your search.",
     "rename": "Rename",
     "remove": "Remove",
@@ -1173,6 +1176,7 @@
   "stats": {
     "title": "Statistics",
     "subtitle": "Counted and kept on this device.",
+    "private": "Private windows aren't counted. Open a normal window to see your statistics or reset them.",
     "rangeToday": "Today",
     "range7d": "7 days",
     "range30d": "30 days",

@@ -173,7 +173,38 @@
   }
 
   function rerender(id) {
-    if (config && activeSection === id && mounted[id]) mounted[id].render();
+    if (!config || activeSection !== id || !mounted[id]) return;
+    mounted[id].render();
+    lockPrivate($(id));
+  }
+
+  // A private window can't change what belongs to the normal profile (`data-private="no"`): Rust
+  // refuses it, and here it is off, with the reason above it. A row keeps its text and says it there,
+  // and a single button in its tooltip.
+  function lockPrivate(section) {
+    if (!state.isPrivate) return;
+    var scope = $("private-scope");
+    scope.hidden = false;
+    section.querySelector("header").after(scope);
+    section.querySelectorAll('[data-private="no"]').forEach(function (node) {
+      var reason = node.dataset.privateNote || "settings.privacy.privateNotice";
+      var row = node.classList.contains("setting");
+      if (node.tagName === "BUTTON") {
+        node.disabled = true;
+        node.dataset.i18nTitle = reason;
+        node.title = MB.t(reason);
+        return;
+      }
+      if (row) node.querySelectorAll("button, input, select").forEach(function (c) { c.disabled = true; });
+      else node.inert = true;
+      node.classList.add(row ? "disabled" : "locked");
+      if ("told" in node.dataset) return; // once, however often the section is drawn
+      node.dataset.told = "";
+      var note = label(row ? "div" : "p", row ? "hint" : "private-note", reason);
+      note.textContent = MB.t(reason);
+      if (row) node.querySelector(".text").appendChild(note);
+      else node.before(note);
+    });
   }
 
   // ------------------------------------------------------------------
@@ -507,7 +538,8 @@
 
   handlers.uninstallResult = function (msg) {
     if (msg.ok || !uninstalling) return;
-    var text = msg.errorKey ? MB.t(msg.errorKey) : MB.t("uninstall.error", { error: msg.error || "" });
+    var key = msg.private ? "settings.privacy.privateNotice" : msg.errorKey;
+    var text = key ? MB.t(key) : MB.t("uninstall.error", { error: msg.error || "" });
     setUninstalling(false, text, true);
   };
 
@@ -1341,14 +1373,12 @@
         }
         if (document.activeElement !== rules) rules.value = config.adblock.customRules || "";
         if (state.stats) setText($("blocked-count"), MB.t("settings.privacy.blockedCount", { count: state.stats.blocked }));
-        $("erase-private-notice").hidden = !state.isPrivate;
         // Windows only. Private windows never use it.
         var smartScreen = $("smart-screen");
         if (smartScreen) {
           smartScreen.classList.toggle("disabled", !!state.isPrivate);
           smartScreen.querySelector("input").disabled = !!state.isPrivate;
         }
-        $("delete-all-bookmarks").disabled = $("factory-reset").disabled = !!state.isPrivate;
         renderUrlHint();
         renderClearHint();
         renderLists();
@@ -1358,8 +1388,11 @@
   };
 
   function clearedToast(doneKey) {
-    return function (msg) { toast(MB.t(msg.ok ? doneKey : "settings.privacy.clearFailed")); };
+    return function (msg) {
+      toast(MB.t(msg.private ? "settings.privacy.privateNotice" : msg.ok ? doneKey : "settings.privacy.clearFailed"));
+    };
   }
+  handlers.privateRefused = clearedToast("");
   // Files and passwords share this answer: the section that is open shows it.
   handlers.importFailed = function (msg) {
     if (activeSection === "migration") handlers.importResult(Object.assign({ ok: false }, msg));
@@ -1367,10 +1400,7 @@
   };
   handlers.cleared = clearedToast("settings.privacy.cleared");
   handlers.bookmarksDeleted = clearedToast("settings.privacy.bookmarksDeleted");
-  handlers.factoryResetDone = function (msg) {
-    if (msg.private) toast(MB.t("settings.privacy.privateNotice"));
-    else clearedToast("settings.privacy.profileErased")(msg);
-  };
+  handlers.factoryResetDone = clearedToast("settings.privacy.profileErased");
 
   // ------------------------------------------------------------------
   // 7. Autofill & vault (asked from Rust only when the section opens)
@@ -2545,6 +2575,7 @@
     if (!config) return;
     renderControls($(id));
     mounted[id].render();
+    lockPrivate($(id));
   }
 
   function mountSection(id) {

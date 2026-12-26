@@ -749,7 +749,8 @@
       "content": "Contenu",
       "greetingName": "Votre nom",
       "cornerButtonHint": "Un clic droit sur la page permet toujours de la personnaliser."
-    }
+    },
+    "privateScope": "Vous êtes dans une fenêtre privée. Vos changements ici durent jusqu’à sa fermeture."
   },
   "about": {
     "title": "À propos de {app}",
@@ -915,6 +916,7 @@
     "today": "Aujourd’hui",
     "yesterday": "Hier",
     "empty": "Les pages que vous visitez apparaissent ici.",
+    "private": "Les fenêtres privées ne gardent pas d’historique. Ouvrez une fenêtre normale pour voir les pages visitées.",
     "noResults": "Aucune page ne correspond à votre recherche.",
     "remove": "Retirer de l’historique",
     "clear": "Effacer les données de navigation…",
@@ -924,6 +926,7 @@
     "title": "Favoris",
     "search": "Rechercher dans les favoris",
     "empty": "Cliquez sur l’étoile de la barre d’adresse pour ajouter une page aux favoris.",
+    "private": "Les favoris ne sont pas disponibles dans les fenêtres privées. Ouvrez une fenêtre normale pour les voir et les modifier.",
     "noResults": "Aucun favori ne correspond à votre recherche.",
     "rename": "Renommer",
     "remove": "Supprimer",
@@ -1173,6 +1176,7 @@
   "stats": {
     "title": "Statistiques",
     "subtitle": "Comptées et conservées sur cet appareil.",
+    "private": "Les fenêtres privées ne sont pas comptées. Ouvrez une fenêtre normale pour voir ou réinitialiser vos statistiques.",
     "rangeToday": "Aujourd’hui",
     "range7d": "7 jours",
     "range30d": "30 jours",

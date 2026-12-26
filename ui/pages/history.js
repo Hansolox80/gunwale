@@ -16,6 +16,7 @@
   var text = "";
   var hasMore = false;
   var loading = false;
+  var isPrivate = false;
   var lastDay = null; // { key, card } of the last group on the page
 
   function request(offset) {
@@ -26,7 +27,7 @@
   function updateFooter() {
     var none = entries.length === 0;
     empty.hidden = !none || loading;
-    empty.textContent = MB.t(text ? "history.noResults" : "history.empty");
+    empty.textContent = MB.t(isPrivate ? "history.private" : text ? "history.noResults" : "history.empty");
     more.hidden = !hasMore || none;
   }
 
@@ -82,6 +83,12 @@
   }
 
   L.initPage("history", render, function (msg) {
+    if (msg.type === "state") {
+      isPrivate = !!msg.isPrivate;
+      query.disabled = isPrivate;
+      updateFooter();
+      return;
+    }
     if (msg.type !== "history" || (msg.query || "") !== text) return; // not an older search
     var items = Array.isArray(msg.entries) ? msg.entries : [];
     hasMore = !!msg.more;

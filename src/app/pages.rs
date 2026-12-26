@@ -16,7 +16,7 @@ use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
 use crate::energy;
 use crate::i18n;
-use crate::ipc::{self, Capability, ClearRange, Source};
+use crate::ipc::{self, Capability, ClearRange, IpcMessage, Source};
 use crate::migration::{self, AdvancedImportOptions, BrowserFamily, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
 use crate::platform::{self, ClearKinds};
 use crate::protocol::{self, InternalPage};
@@ -182,6 +182,7 @@ impl Browser {
             Capability::History | Capability::Bookmarks | Capability::Downloads => json!({
                 "type": "state",
                 "appearance": appearance,
+                "isPrivate": self.is_private(),
             }),
             Capability::Passwords => json!({
                 "type": "state",
@@ -192,6 +193,7 @@ impl Browser {
             Capability::Stats => json!({
                 "type": "state",
                 "appearance": appearance,
+                "isPrivate": self.is_private(),
             }),
             Capability::ErrorPage => self.error_state_payload(tab),
             Capability::Chrome | Capability::Overlay | Capability::Web => json!({ "type": "state" }),
@@ -1098,6 +1100,31 @@ impl Browser {
                 }),
             );
         }
+    }
+
+    /// A private window asked for something of the normal profile ([`IpcMessage::allowed_in_private`]).
+    /// The page that waits for an answer gets one, and shows again what is true.
+    pub(super) fn refuse_in_private(&mut self, source: Source, cap: Capability, msg: &IpcMessage) {
+        use IpcMessage as M;
+        let tab = match source {
+            Source::Tab(id) => id,
+            Source::Overlay => return self.hide_overlay(),
+            Source::Chrome => return,
+        };
+        let kind = match msg {
+            M::ImportFromBrowser { .. }
+            | M::ImportFromBrowserV3 { .. }
+            | M::ImportBookmarksHtml { .. }
+            | M::ImportPortableConfig { .. } => return self.import_failed(tab, cap, "privateNotice"),
+            M::ClearBrowsingData { .. } => "cleared",
+            M::DeleteAllBookmarks { .. } => "bookmarksDeleted",
+            M::FactoryReset { .. } => "factoryResetDone",
+            M::UninstallApp { .. } => "uninstallResult",
+            M::SaveUserscripts { .. } => "userscripts",
+            _ => "privateRefused",
+        };
+        self.send_to_page(tab, cap, &json!({ "type": kind, "ok": false, "private": true }));
+        self.send_page_state(tab, cap);
     }
 
     /// Tell a page that a file was not imported, with a text of `settings.migration`.

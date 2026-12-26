@@ -26,6 +26,7 @@
       data-choice="path=value"   radio row
       data-os="windows"          only exists on that system
       data-store="yes|no"        only exists in a copy from the Microsoft Store, or in any other
+      data-private="no"          off in a private window, with the reason (data-private-note="key")
       data-restart="name"        shown while that change waits for a restart
       data-search="key …"        texts that settings.js adds later, for the search
   -->
@@ -93,6 +94,7 @@
     </aside>
 
     <main class="content" id="content">
+      <p class="private-note" id="private-scope" data-i18n="settings.privateScope" hidden></p>
       <!-- 1. Appearance -->
       <section class="section" id="appearance" hidden><template>
         <header><h2 data-i18n="settings.nav.appearance"></h2></header>
@@ -275,7 +277,7 @@
                 <div class="setting" id="nt-gradient-row" hidden>
                   <div class="gradient-grid" id="nt-gradient-grid" role="radiogroup" data-i18n-title="newtab.bgGradient"></div>
                 </div>
-                <div class="setting" id="nt-image-row" data-label="settings.newtab.picture" data-hint="settings.newtab.pictureHint" hidden>
+                <div class="setting" id="nt-image-row" data-private="no" data-label="settings.newtab.picture" data-hint="settings.newtab.pictureHint" hidden>
                   <div class="btn-row">
                     <button class="btn ghost" id="nt-clear-image" type="button" data-i18n="newtab.remove" hidden></button>
                     <button class="btn" id="nt-upload-image" type="button" data-i18n="newtab.chooseImage"></button>
@@ -346,7 +348,7 @@
               <div class="field-row">
                 <input class="field" id="startup-page-input" type="url" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.startup.addPagePlaceholder">
                 <button class="btn" id="startup-page-add" type="button" data-i18n="settings.startup.addPage"></button>
-                <button class="btn ghost" id="startup-use-open" type="button" data-i18n="settings.startup.useOpenPages"></button>
+                <button class="btn ghost" id="startup-use-open" data-private="no" type="button" data-i18n="settings.startup.useOpenPages"></button>
               </div>
             </div>
           </div>
@@ -354,7 +356,7 @@
 
         <div class="group" data-title="settings.startup.systemGroup">
           <div class="card">
-            <label class="setting" data-label="settings.startup.startWithOs">
+            <label class="setting" data-private="no" data-label="settings.startup.startWithOs">
               <div class="hint warn" id="start-with-os-hint" hidden></div>
               <input type="checkbox" class="switch" id="start-with-os">
             </label>
@@ -458,7 +460,7 @@
               <label class="choice" data-choice="adblock.tier=full" data-label="settings.adblock.tierFull" data-hint="settings.adblock.tierFullDesc"></label>
             </div>
             <label class="setting" data-switch="adblock.autoUpdateLists" data-requires="adblock.enabled" data-label="settings.adblock.autoUpdate" data-hint="settings.adblock.autoUpdateHint"></label>
-            <div class="setting" data-label="settings.adblock.inUse">
+            <div class="setting" data-private="no" data-label="settings.adblock.inUse">
               <div class="hint" id="adblock-in-use"></div>
               <div class="hint" id="adblock-update-status" role="status" hidden></div>
               <button class="btn" id="update-adblock-lists" type="button" data-i18n="settings.adblock.updateNow"></button>
@@ -496,7 +498,7 @@
         </div>
 
         <div class="group" data-title="settings.privacy.data">
-          <div class="card">
+          <div class="card" data-private="no">
             <div class="setting" data-label="settings.privacy.timeRange">
               <select class="field" id="clear-range">
                 <option value="1h" data-i18n="settings.privacy.ranges.1h"></option>
@@ -523,8 +525,7 @@
         </div>
 
         <div class="group" data-title="settings.privacy.eraseGroup" data-note="settings.privacy.eraseNote">
-          <p class="private-note" id="erase-private-notice" data-i18n="settings.privacy.privateNotice" hidden></p>
-          <div class="card">
+          <div class="card" data-private="no">
             <div class="setting" data-label="settings.privacy.deleteAllBookmarks" data-hint="settings.privacy.deleteAllBookmarksHint">
               <button class="btn" id="delete-all-bookmarks" type="button" data-i18n="settings.privacy.deleteAllBookmarksButton"></button>
             </div>
@@ -688,6 +689,7 @@
           </div>
         </div>
 
+        <div data-private="no" data-private-note="settings.migration.privateNotice">
         <div class="tabs" role="tablist" id="migration-tabs">
           <button type="button" class="tab" role="tab" data-tab="browsers" id="mig-tab-browsers" data-i18n="settings.migration.tabBrowsers"></button>
           <button type="button" class="tab" role="tab" data-tab="files" id="mig-tab-files" data-i18n="settings.migration.tabFiles"></button>
@@ -779,9 +781,10 @@
             <p class="footnote" id="files-status" role="status" hidden></p>
           </div>
         </div>
+        </div>
 
         <div class="group" data-store="no" data-title="settings.about.uninstallGroup">
-          <div class="card">
+          <div class="card" data-private="no">
             <div class="setting" data-label="settings.about.uninstallTitle" data-hint="settings.migration.uninstallHint">
               <button class="btn" id="btn-open-uninstall-data" type="button" data-i18n="settings.about.uninstallButton"></button>
             </div>
@@ -843,7 +846,7 @@
         </div>
 
         <div class="group" data-title="settings.about.resetGroup">
-          <div class="card">
+          <div class="card" data-private="no">
             <div class="setting" data-label="settings.about.reset" data-hint="settings.about.resetHint">
               <button class="btn" id="reset" type="button" data-i18n="settings.about.resetButton"></button>
             </div>

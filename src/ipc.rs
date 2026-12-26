@@ -877,6 +877,177 @@ impl IpcMessage {
     }
 }
 
+impl IpcMessage {
+    /// Whether a private window may do this. Its own settings last until it closes, so it can change
+    /// them. What would change, erase or save something of the normal profile, or of the whole
+    /// browser, takes a normal window. No `_` here: a new command has to be put on one side.
+    pub fn allowed_in_private(&self) -> bool {
+        match self {
+            Self::ResetConfig
+            | Self::ClearBrowsingData { .. }
+            | Self::DeleteAllBookmarks { .. }
+            | Self::FactoryReset { .. }
+            | Self::UninstallApp { .. }
+            | Self::ResetStats { .. }
+            | Self::DeleteHistory { .. }
+            | Self::SaveBookmark { .. }
+            | Self::RemoveBookmark { .. }
+            | Self::RenameBookmark { .. }
+            | Self::CreateBookmarkFolder { .. }
+            | Self::RenameBookmarkFolder { .. }
+            | Self::DeleteBookmarkFolder { .. }
+            | Self::MoveBookmarkToFolder { .. }
+            | Self::ExportBookmarksHtml
+            | Self::ImportBookmarksHtml { .. }
+            | Self::ExportPortableConfig
+            | Self::ImportPortableConfig { .. }
+            | Self::ImportFromBrowser { .. }
+            | Self::ImportFromBrowserV3 { .. }
+            | Self::UndoImportBatch { .. }
+            | Self::SaveUserscripts { .. }
+            | Self::SaveQuickLinks { .. }
+            | Self::SaveNotes { .. }
+            | Self::SetNewTabWallpaper { .. }
+            | Self::ClearNewTabWallpaper
+            | Self::UseOpenPagesForStartup
+            | Self::SetAutostart { .. }
+            | Self::UpdateAdblockLists
+            | Self::InstallUpdate
+            | Self::RestartForUpdate
+            | Self::SkipUpdateVersion { .. }
+            | Self::VaultSavePassword { .. }
+            | Self::VaultDeletePassword { .. }
+            | Self::VaultClearPasswords { .. }
+            | Self::VaultExportPasswordsCsv
+            | Self::VaultImportPasswordsCsv { .. }
+            | Self::VaultSavePayment { .. }
+            | Self::VaultDeletePayment { .. }
+            | Self::VaultSaveContact { .. }
+            | Self::VaultDeleteContact { .. }
+            | Self::VaultSaveDocument { .. }
+            | Self::VaultDeleteDocument { .. }
+            | Self::VaultWipeAll { .. }
+            | Self::PasswordPromptAction { .. } => false,
+
+            // The window, its tabs and its panels.
+            Self::Ready
+            | Self::NewTab { .. }
+            | Self::ActivateTab { .. }
+            | Self::CloseTab { .. }
+            | Self::ReopenClosedTab
+            | Self::ReopenClosedAt { .. }
+            | Self::MoveTab { .. }
+            | Self::TabAction { .. }
+            | Self::TabHover { .. }
+            | Self::TabHoverEnd
+            | Self::SearchTabs { .. }
+            | Self::CreateTabGroup { .. }
+            | Self::RenameTabGroup { .. }
+            | Self::SetTabGroupColor { .. }
+            | Self::ToggleTabGroup { .. }
+            | Self::SetTabGroupPinned { .. }
+            | Self::SetTabGroup { .. }
+            | Self::MoveTabToGroup { .. }
+            | Self::NewTabInGroup { .. }
+            | Self::UngroupTabs { .. }
+            | Self::CloseTabGroup { .. }
+            | Self::EnterSplitView { .. }
+            | Self::ExitSplitView
+            | Self::SwapSplitView
+            | Self::SetSplitRatio { .. }
+            | Self::SleepInactiveTabs
+            | Self::TabContextMenu { .. }
+            | Self::TabGroupContextMenu { .. }
+            | Self::NewTabContextMenu { .. }
+            | Self::ToolbarContextMenu { .. }
+            | Self::ContextMenuAction { .. }
+            | Self::NewPrivateWindow
+            | Self::WindowMinimize
+            | Self::WindowToggleMaximize
+            | Self::WindowClose
+            | Self::WindowDrag
+            | Self::SetTitlebarMetrics { .. }
+            | Self::OpenPanel { .. }
+            | Self::PrepareOverlay
+            | Self::OverlayReady
+            | Self::OverlaySize { .. }
+            | Self::CloseOverlay { .. }
+            | Self::Shortcut { .. }
+            | Self::PageDrawn { .. }
+            | Self::PageUsed { .. }
+            | Self::NewTabShown { .. }
+            | Self::FocusPage => true,
+
+            // Going to a page, and what is on it.
+            Self::Back
+            | Self::Forward
+            | Self::Reload
+            | Self::Stop
+            | Self::Home
+            | Self::Navigate { .. }
+            | Self::Suggest { .. }
+            | Self::SuggestSelect { .. }
+            | Self::SaveDraft { .. }
+            | Self::OpenPage { .. }
+            | Self::OpenSettings
+            | Self::Find { .. }
+            | Self::FindClose
+            | Self::ZoomReset
+            | Self::ReloadWithoutProtections
+            | Self::ErrorPageAction { .. }
+            | Self::HttpsWarningAction { .. }
+            | Self::LoginEvent { .. } => true,
+
+            // Settings of this window only.
+            Self::SaveConfig { .. }
+            | Self::SaveNewTabPrefs { .. }
+            | Self::SetMemorySaver { .. }
+            | Self::SetSitePaused { .. }
+            | Self::SetSiteException { .. }
+            | Self::ToggleSidebar
+            | Self::SetSidebarWidth { .. }
+            | Self::PickDownloadFolder
+            | Self::CompleteOnboarding
+            | Self::CheckUpdatesChannel { .. }
+            | Self::UpdateLater
+            | Self::DismissUpdate { .. } => true,
+
+            // Only reads, or opens something of the system. Each answers for a private window.
+            Self::GetState
+            | Self::GetStats { .. }
+            | Self::GetPowerStatus
+            | Self::GetHistory { .. }
+            | Self::GetBookmarks { .. }
+            | Self::GetBookmarkFolders
+            | Self::GetDownloads
+            | Self::GetUserscripts
+            | Self::GetLatestImportBatch
+            | Self::DetectBrowsers
+            | Self::PreviewBrowser { .. }
+            | Self::VaultList
+            | Self::CopySecret { .. }
+            | Self::ExportTheme { .. }
+            | Self::OpenDefaultApps
+            | Self::CheckForUpdates
+            | Self::ShowUpdate
+            | Self::OpenUpdateRelease => true,
+
+            // The downloads of this window.
+            Self::OpenDownload { .. }
+            | Self::ShowDownload { .. }
+            | Self::RemoveDownload { .. }
+            | Self::PauseDownload { .. }
+            | Self::ResumeDownload { .. }
+            | Self::CancelDownload { .. }
+            | Self::ToggleOpenWhenDone { .. }
+            | Self::RetryDownload { .. }
+            | Self::OpenDownloadsFolder
+            | Self::PauseAllDownloads
+            | Self::ClearDownloads => true,
+        }
+    }
+}
+
 /// Why a message was refused (logged, never shown to pages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Denied {
@@ -1317,6 +1488,33 @@ mod tests {
         let mv = r#"{"cmd":"moveTab","id":2,"index":0}"#;
         assert!(authorize(Capability::Chrome, mv, None).is_ok());
         assert_eq!(authorize(Capability::Bookmarks, mv, None), Err(Denied::NotAllowed));
+    }
+
+    /// B71-2: "Reset…" and "Clear data…" of a private window reached for the normal profile.
+    #[test]
+    fn a_private_window_never_touches_the_normal_profile() {
+        for body in [
+            r#"{"cmd":"resetConfig"}"#,
+            r#"{"cmd":"clearBrowsingData"}"#,
+            r#"{"cmd":"clearBrowsingData","cookies":true,"sitePrefs":true}"#,
+            r#"{"cmd":"deleteAllBookmarks","confirm":"DELETE"}"#,
+            r#"{"cmd":"factoryReset","confirm":"RESET"}"#,
+            r#"{"cmd":"vaultWipeAll","confirm":"RESET"}"#,
+            r#"{"cmd":"vaultExportPasswordsCsv"}"#,
+            r#"{"cmd":"importPortableConfig","json":"{}"}"#,
+            r#"{"cmd":"exportPortableConfig"}"#,
+            r#"{"cmd":"setAutostart","enabled":true}"#,
+            r#"{"cmd":"uninstallApp","deleteData":true}"#,
+            r#"{"cmd":"useOpenPagesForStartup"}"#,
+        ] {
+            let msg = authorize(Capability::Settings, body, None).unwrap();
+            assert!(!msg.allowed_in_private(), "{body}");
+        }
+        let reset = authorize(Capability::Stats, r#"{"cmd":"resetStats","confirm":true}"#, None).unwrap();
+        assert!(!reset.allowed_in_private());
+        for body in [r#"{"cmd":"getState"}"#, r#"{"cmd":"saveConfig","config":{}}"#, r#"{"cmd":"checkForUpdates"}"#] {
+            assert!(authorize(Capability::Settings, body, None).unwrap().allowed_in_private(), "{body}");
+        }
     }
 
     #[test]

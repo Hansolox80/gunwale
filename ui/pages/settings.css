@@ -311,6 +311,11 @@
   color: var(--success);
 }
 
+/* Off in a private window; the reason above it stays readable. */
+.locked {
+  opacity: 0.5;
+}
+
 .setting.disabled .text > *,
 .disabled .choice .text > * {
   color: var(--text-tertiary);

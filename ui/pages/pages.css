@@ -947,6 +947,10 @@ a.row-main:hover {
   padding: 4px 0;
 }
 
+.folder-rail[hidden] + div {
+  grid-column: 1 / -1;
+}
+
 .folder-row {
   position: relative;
   display: flex;

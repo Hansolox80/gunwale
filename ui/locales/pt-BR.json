@@ -749,7 +749,8 @@
       "content": "Conteúdo",
       "greetingName": "Seu nome",
       "cornerButtonHint": "Você ainda pode personalizar clicando com o botão direito na página."
-    }
+    },
+    "privateScope": "Você está em uma janela privada. O que você mudar aqui vale até fechá-la."
   },
   "about": {
     "title": "Sobre o {app}",
@@ -915,6 +916,7 @@
     "today": "Hoje",
     "yesterday": "Ontem",
     "empty": "As páginas que você visitar aparecem aqui.",
+    "private": "Janelas privadas não guardam histórico. Abra uma janela normal para ver as páginas que você visitou.",
     "noResults": "Nenhuma página encontrada.",
     "remove": "Remover do histórico",
     "clear": "Limpar dados de navegação…",
@@ -924,6 +926,7 @@
     "title": "Favoritos",
     "search": "Pesquisar favoritos",
     "empty": "Clique na estrela da barra de endereço para salvar uma página.",
+    "private": "Os favoritos não estão disponíveis em janelas privadas. Abra uma janela normal para vê-los e alterá-los.",
     "noResults": "Nenhum favorito encontrado.",
     "rename": "Renomear",
     "remove": "Remover",
@@ -1173,6 +1176,7 @@
   "stats": {
     "title": "Estatísticas",
     "subtitle": "Contadas e guardadas neste dispositivo.",
+    "private": "Janelas privadas não são contadas. Abra uma janela normal para ver ou redefinir suas estatísticas.",
     "rangeToday": "Hoje",
     "range7d": "7 dias",
     "range30d": "30 dias",

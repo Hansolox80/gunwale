@@ -14,6 +14,7 @@
 
   var range = "7d";
   var stats = null;
+  var isPrivate = false;
   var bars = []; // points on screen: { from, to, visits, blocked, searches }
   var tip = null;
 
@@ -310,13 +311,13 @@
 
   function render() {
     renderResetButton();
-    if (!stats) return;
-    var s = stats;
+    if (!stats && !isPrivate) return;
+    var s = stats || {};
     document.querySelectorAll('input[name="stats-range"]').forEach(function (input) {
       input.checked = input.value === range;
     });
 
-    var any = hasActivity(s);
+    var any = !isPrivate && hasActivity(s);
     $("stats-report").hidden = !any;
     $("stats-none").hidden = any;
     if (!any) return;
@@ -425,7 +426,13 @@
   // ---------- Messages ----------
 
   L.initPage("stats", render, function (msg) {
-    if (msg.type === "statsData") {
+    if (msg.type === "state") {
+      isPrivate = !!msg.isPrivate;
+      $("stats-none").dataset.i18n = isPrivate ? "stats.private" : "stats.emptyPeriod";
+      $("stats-none").textContent = MB.t($("stats-none").dataset.i18n);
+      $("stats-range-group").hidden = $("stats-reset-btn").hidden = isPrivate;
+      render();
+    } else if (msg.type === "statsData") {
       stats = msg.stats || {};
       range = stats.range || range;
       render();

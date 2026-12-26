@@ -596,7 +596,7 @@ impl Browser {
                 "channelName": branding::channel_name_for(&info.version),
                 "summary": notes.summary,
                 "highlights": notes.highlights,
-                "canInstall": self.updates.can_install.get_or_init(update_install::supported),
+                "canInstall": !self.is_private() && *self.updates.can_install.get_or_init(update_install::supported),
             });
         }
         status

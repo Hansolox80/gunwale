@@ -2915,7 +2915,11 @@ impl Browser {
                 if msg.is_action() {
                     self.note_action();
                 }
-                self.dispatch(source, cap, msg);
+                if self.is_private() && !msg.allowed_in_private() {
+                    self.refuse_in_private(source, cap, &msg);
+                } else {
+                    self.dispatch(source, cap, msg);
+                }
             }
             Err(reason) => {
                 tracing::warn!("rejected IPC message from {source:?} ({url}): {reason:?}");
