@@ -175,6 +175,8 @@ pub struct EngineOptions {
     pub is_private: bool,
     /// What pages are told about light and dark.
     pub dark_pages: bool,
+    /// The engine keeps what is typed in the forms of websites and suggests it, where it can.
+    pub remember_forms: bool,
     /// Restrict third-party cookies natively where supported.
     pub block_third_party_cookies: bool,
     /// Disable WebGL natively where supported.
@@ -411,11 +413,21 @@ pub struct TitlebarMetrics {
     pub maximized: bool,
 }
 
-/// Which engine-side data "Clear browsing data" removes.
+/// Which engine-side data "Clear browsing data" removes. An engine that keeps nothing of a kind has
+/// nothing to do for it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClearKinds {
     pub cache: bool,
     pub cookies: bool,
+    /// WebView2 has a history of its own, for the colour of visited links.
+    pub history: bool,
+    pub downloads: bool,
+    /// What was typed in the forms of websites.
+    pub forms: bool,
+    /// What the person answered to sites that asked for the camera, the location and so on.
+    pub permissions: bool,
+    /// All that the engine has, also what has no name here.
+    pub everything: bool,
     /// Optional Unix timestamp cutoff (when set, clear only data at or after this time).
     pub since_epoch_secs: Option<i64>,
 }

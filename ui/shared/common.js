@@ -404,9 +404,18 @@
     send({ cmd: "saveDraft", id: tab, field: field, text: text === null ? null : cutText(text, 8192) });
   }
 
+  // WebView2 writes what is typed in a form to its files as plain text, and it takes our own pages for
+  // websites: the address bar, the vault. `autocomplete="off"` doesn't stop it. A code for one use is
+  // what no browser keeps.
+  function keepToOurselves(el) {
+    var isText = el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && ONE_LINE.test(el.type));
+    if (isText && META.platform === "windows") el.setAttribute("autocomplete", "one-time-code");
+  }
+
   document.addEventListener("focusin", function (e) {
     var limit = pasteLimit(e.target);
     if (limit && e.target.maxLength !== limit) e.target.maxLength = limit;
+    keepToOurselves(e.target);
   });
 
   // An address copied from a document or a terminal can come in pieces, one on each line. The field

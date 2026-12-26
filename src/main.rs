@@ -17,7 +17,7 @@ use gunwale::owner_only;
 use gunwale::private_mode::{self, Ending};
 use gunwale::storage::{self, StorageHandle, StorageThread};
 use gunwale::update_install::{self, Helper};
-use gunwale::{branding, keys, platform};
+use gunwale::{autofill, branding, keys, platform};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use gunwale::webview::ViewError;
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -75,8 +75,36 @@ impl Profile {
             .get_or_insert_with(|| spawn_storage(&self.paths, self.favicons.clone(), self.proxy.clone()))
             .handle
             .clone();
+        let only_websites_left = self.forget_own_pages(&config);
         let (proxy, paths) = (self.proxy.clone(), self.paths.clone());
-        Browser::new(target, proxy, paths, config, session, urls, storage, self.favicons.clone())
+        let browser = Browser::new(target, proxy, paths, config, session, urls, storage, self.favicons.clone())?;
+        if !only_websites_left {
+            browser.forget_forms();
+        }
+        Ok(browser)
+    }
+
+    /// At the first start after an update and before the engine starts, see
+    /// [`autofill::forget_own_pages`]. False when some text can be left.
+    fn forget_own_pages(&self, config: &Config) -> bool {
+        let settings = self.paths.config_file();
+        let Some(file) = platform::TYPED_TEXT_FILE.filter(|_| config::is_from_older_version(&settings)) else {
+            return true;
+        };
+        match autofill::forget_own_pages(&self.paths.web_data_dir.join(file)) {
+            Ok(texts) => {
+                tracing::info!("forgot {texts} texts of our own pages that the engine had kept");
+                // Saved by this version, it is not done again.
+                if let Err(e) = config::save_json(&settings, config) {
+                    tracing::warn!("could not save the settings: {e}");
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("the engine forgets the text of all forms: {e}");
+                false
+            }
+        }
     }
 
     fn shutdown(&mut self) {

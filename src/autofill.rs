@@ -11,9 +11,15 @@
 //!   page (preventing protocol-downgrade credential theft).
 
 use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
 
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+use crate::branding::PROTOCOL_SCHEME;
+use crate::protocol::known_hosts;
 
 /// Allowed clipboard auto-clear timeouts in seconds (`0` disables clearing).
 pub const ALLOWED_CLIPBOARD_CLEAR_SECS: [u32; 4] = [0, 15, 30, 60];
@@ -27,11 +33,13 @@ pub const MAX_NEVER_SAVE_ORIGINS: usize = 500;
 pub struct AutofillPrefs {
     pub passwords_enabled: bool,
     pub offer_save_passwords: bool,
-    /// Opt-in: disabled by default.
+    /// Which tabs the vault shows, besides the one of the passwords. What is saved stays.
     pub payments_enabled: bool,
     pub contacts_enabled: bool,
-    /// Opt-in: disabled by default.
     pub documents_enabled: bool,
+    /// The engine keeps what is typed in the forms of websites and suggests it (Windows). It has
+    /// nothing to do with the vault.
+    pub remember_forms: bool,
     /// Require an explicit user click/selection before filling form fields
     /// (protects against invisible tracking/phishing autofill scripts).
     pub fill_only_on_click: bool,
@@ -48,9 +56,10 @@ impl Default for AutofillPrefs {
         Self {
             passwords_enabled: true,
             offer_save_passwords: true,
-            payments_enabled: false,
+            payments_enabled: true,
             contacts_enabled: true,
-            documents_enabled: false,
+            documents_enabled: true,
+            remember_forms: true,
             fill_only_on_click: true,
             clipboard_clear_secs: DEFAULT_CLIPBOARD_CLEAR_SECS,
             never_save_origins: Vec::new(),
@@ -501,18 +510,83 @@ pub fn build_login_detector_script(token: &str) -> String {
     )
 }
 
+/// Versions before 1.0-b8 let the engine of Windows keep what was typed in the pages of the browser
+/// itself, as plain text: addresses, searches, and the names, streets and notes of the vault. This
+/// takes out those fields and leaves the ones of websites. `file` belongs to the engine, which must
+/// not be running. How many texts are gone; an error means that some can still be there.
+pub fn forget_own_pages(file: &Path) -> rusqlite::Result<usize> {
+    if !file.is_file() {
+        return Ok(0);
+    }
+    let mut file = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // The engine of the window that closed for an update can need a moment more.
+    file.busy_timeout(Duration::from_secs(2))?;
+    file.pragma_update(None, "secure_delete", "ON")?;
+    let has_texts = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'autofill_edge_field_values')";
+    if !file.query_row(has_texts, [], |row| row.get::<_, bool>(0))? {
+        return Ok(0);
+    }
+    let hosts: Vec<_> = known_hosts().map(|host| format!("'{PROTOCOL_SCHEME}.{host}'")).collect();
+    let own = format!("FROM autofill_edge_field_client_info WHERE domain_value IN ({})", hosts.join(","));
+    let both = file.transaction()?;
+    let sql = format!("DELETE FROM autofill_edge_field_values WHERE field_id IN (SELECT field_id {own})");
+    let texts = both.execute(&sql, [])?;
+    both.execute(&format!("DELETE {own}"), [])?;
+    both.commit()?;
+    Ok(texts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_fields_of_our_own_pages_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Web Data");
+        assert_eq!(forget_own_pages(&path), Ok(0), "no engine was here");
+        assert!(!path.exists());
+        let file = Connection::open(&path).unwrap();
+        file.execute_batch("CREATE TABLE autofill (name TEXT, value TEXT)").unwrap();
+        assert_eq!(forget_own_pages(&path), Ok(0), "an engine without these fields");
+        // As in WebView2 159, with the columns that count.
+        file.execute_batch(
+            "CREATE TABLE autofill_edge_field_client_info (field_id VARCHAR PRIMARY KEY, domain_value VARCHAR);
+             CREATE TABLE autofill_edge_field_values (field_id VARCHAR, value VARCHAR, PRIMARY KEY (field_id, value));",
+        )
+        .unwrap();
+        let hosts = ["passwords", "settings", "chrome", "netlify.app", "com"];
+        let hosts = hosts.map(|host| format!("{PROTOCOL_SCHEME}.{host}"));
+        for (id, host) in hosts.iter().map(String::as_str).chain(["shop.example"]).enumerate() {
+            let id = id.to_string();
+            file.execute("INSERT INTO autofill_edge_field_client_info VALUES (?1, ?2)", [&*id, host]).unwrap();
+            for text in ["Main Street 1", "a note"] {
+                file.execute("INSERT INTO autofill_edge_field_values VALUES (?1, ?2)", [&*id, text]).unwrap();
+            }
+        }
+        assert_eq!(forget_own_pages(&path), Ok(6));
+        let left = |sql: &str| {
+            let mut rows = file.prepare(sql).unwrap();
+            let found = rows.query_map([], |row| row.get::<_, String>(0)).unwrap();
+            found.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        let websites = [&*hosts[3], &*hosts[4], "shop.example"];
+        assert_eq!(left("SELECT domain_value FROM autofill_edge_field_client_info ORDER BY field_id"), websites);
+        assert_eq!(left("SELECT DISTINCT field_id FROM autofill_edge_field_values ORDER BY field_id"), ["3", "4", "5"]);
+        assert_eq!(forget_own_pages(&path), Ok(0), "once is enough");
+        file.execute_batch("DROP TABLE autofill_edge_field_client_info").unwrap();
+        assert!(forget_own_pages(&path).is_err(), "nobody knows whose they are");
+        std::fs::write(&path, "no database at all, only text that is long enough").unwrap();
+        assert!(forget_own_pages(&path).is_err());
+    }
 
     #[test]
     fn defaults_match_security_posture() {
         let prefs = AutofillPrefs::default();
         assert!(prefs.passwords_enabled);
         assert!(prefs.offer_save_passwords);
-        assert!(!prefs.payments_enabled, "payments must be opt-in");
-        assert!(prefs.contacts_enabled);
-        assert!(!prefs.documents_enabled, "documents must be opt-in");
+        assert!(prefs.payments_enabled && prefs.contacts_enabled && prefs.documents_enabled, "every tab is there");
+        assert!(prefs.remember_forms);
         assert!(prefs.fill_only_on_click, "fill_only_on_click must default to true");
         assert_eq!(prefs.clipboard_clear_secs, 30);
         assert!(prefs.never_save_origins.is_empty());
@@ -526,9 +600,9 @@ mod tests {
         let json = serde_json::to_string(&parsed).expect("serialize");
         assert!(json.contains("\"passwordsEnabled\":true"));
         assert!(json.contains("\"offerSavePasswords\":true"));
-        assert!(json.contains("\"paymentsEnabled\":false"));
+        assert!(json.contains("\"rememberForms\":true"));
         assert!(json.contains("\"contactsEnabled\":true"));
-        assert!(json.contains("\"documentsEnabled\":false"));
+        assert!(json.contains("\"documentsEnabled\":true"));
         assert!(json.contains("\"fillOnlyOnClick\":true"));
         assert!(json.contains("\"clipboardClearSecs\":30"));
         assert!(json.contains("\"neverSaveOrigins\":[]"));

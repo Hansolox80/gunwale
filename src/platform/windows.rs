@@ -28,11 +28,12 @@ use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, CapturePreviewCompletedHandler,
-    ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
-    ContextMenuRequestedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
-    HistoryChangedEventHandler,
+    ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler, ContextMenuRequestedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
+    GetNonDefaultPermissionSettingsCompletedHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    PermissionRequestedEventHandler, SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    PermissionRequestedEventHandler, SetPermissionStateCompletedHandler, SourceChangedEventHandler,
+    StateChangedEventHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
     ZoomFactorChangedEventHandler, take_pwstr,
 };
@@ -938,6 +939,8 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
         // Our shortcut table handles every key (Ctrl+R, Ctrl+F, zoom...).
         // Leaving WebView2's own accelerators on made Ctrl+R/F5 reload twice.
         .with_browser_accelerator_keys(false)
+        // The last view that is made decides for the whole profile.
+        .with_general_autofill_enabled(options.remember_forms)
         // Ctrl+Scroll zoom stays native in tabs; changes are reported back.
         .with_hotkeys_zoom(!options.is_chrome)
         .with_default_context_menus(!options.is_chrome)
@@ -1729,59 +1732,167 @@ impl Engine {
     }
 
     pub fn clear_data(&self, _chrome: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
-        let mut mask = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
-        if kinds.cache {
-            mask.0 |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
-                | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0
-                | COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS.0;
+        if kinds.permissions || kinds.everything {
+            let view = self.chrome.clone();
+            forget_answers(&self.chrome, move |ok| {
+                clear_kinds(&view, kinds, Box::new(move |cleared| done(ok && cleared)));
+            });
+        } else {
+            clear_kinds(&self.chrome, kinds, done);
         }
-        if kinds.cookies {
-            mask.0 |= COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES.0
-                | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE.0
-                | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
-        }
-        if mask.0 == 0 {
-            done(true);
-            return;
-        }
-        let profile = self
-            .chrome
-            .cast::<ICoreWebView2_13>()
-            .and_then(|w| unsafe { w.Profile() })
-            .and_then(|p| p.cast::<ICoreWebView2Profile2>());
-        let profile = match profile {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!("clearing browsing data is not supported by this WebView2 runtime: {e}");
-                done(false);
-                return;
+    }
+}
+
+/// Take back what the person answered to sites that asked for the camera, the location and so on.
+/// WebView2 doesn't count it as browsing data: it stays when all of the profile is cleared.
+fn forget_answers(view: &ICoreWebView2, then: impl FnOnce(bool) + 'static) {
+    let then = Rc::new(Cell::new(Some(then)));
+    // Told once for each answer and once more at the end of the list.
+    let (left, all) = (Rc::new(Cell::new(1)), Rc::new(Cell::new(true)));
+    let one_less = {
+        let left = Rc::clone(&left);
+        move |ok: bool| {
+            all.set(all.get() && ok);
+            left.set(left.get() - 1);
+            if left.get() == 0
+                && let Some(then) = then.take()
+            {
+                then(all.get());
             }
-        };
-        let done = Rc::new(Cell::new(Some(done)));
-        let done_cb = Rc::clone(&done);
-        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-            if let Some(done) = done_cb.take() {
-                done(result.is_ok());
+        }
+    };
+    // SAFETY: valid COM objects owned by the live chrome web view, on its thread.
+    let profile = view
+        .cast::<ICoreWebView2_13>()
+        .and_then(|w| unsafe { w.Profile() })
+        .and_then(|p| p.cast::<ICoreWebView2Profile4>());
+    let told = one_less.clone();
+    let asked = profile.and_then(|profile| {
+        let answers_of = profile.clone();
+        let handler = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, answers| {
+            let mut many = 0;
+            if let Some(answers) = &answers {
+                // SAFETY: the list lives as long as this call.
+                unsafe { answers.Count(&mut many)? };
             }
+            left.set(left.get() + many);
+            for answer in answers.iter().flat_map(|answers| (0..many).map(|i| unsafe { answers.GetValueAtIndex(i) })) {
+                let one_more = told.clone();
+                let gone = SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+                    one_more(result.is_ok());
+                    Ok(())
+                }));
+                let (mut kind, mut site) = (COREWEBVIEW2_PERMISSION_KIND::default(), PWSTR::null());
+                // SAFETY: valid pointers for the two results; `take_pwstr` frees the text.
+                let asked = answer.and_then(|answer| unsafe {
+                    answer.PermissionKind(&mut kind)?;
+                    answer.PermissionOrigin(&mut site)?;
+                    let site = HSTRING::from(take_pwstr(site));
+                    answers_of.SetPermissionState(kind, &site, COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &gone)
+                });
+                if asked.is_err() {
+                    told(false);
+                }
+            }
+            told(result.is_ok());
             Ok(())
         }));
-        let res = match kinds.since_epoch_secs {
-            Some(since) => {
-                let now = crate::storage::unix_now().max(since);
-                // SAFETY: valid COM objects owned by the live chrome web view.
-                unsafe { profile.ClearBrowsingDataInTimeRange(mask, since as f64, now as f64, &handler) }
-            }
-            None => {
-                // SAFETY: valid COM objects owned by the live chrome web view.
-                unsafe { profile.ClearBrowsingData(mask, &handler) }
-            }
-        };
-        if let Err(e) = res {
-            tracing::warn!("clearing browsing data failed: {e}");
-            if let Some(done) = done.take() {
-                done(false);
-            }
+        unsafe { profile.GetNonDefaultPermissionSettings(&handler) }
+    });
+    if let Err(e) = asked {
+        tracing::warn!("the answers given to sites could not be read: {e}");
+        one_less(false);
+    }
+}
+
+fn clear_kinds(view: &ICoreWebView2, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+    let mask = browsing_data(kinds);
+    if mask.0 == 0 {
+        done(true);
+        return;
+    }
+    let profile = view
+        .cast::<ICoreWebView2_13>()
+        .and_then(|w| unsafe { w.Profile() })
+        .and_then(|p| p.cast::<ICoreWebView2Profile2>());
+    let profile = match profile {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("clearing browsing data is not supported by this WebView2 runtime: {e}");
+            done(false);
+            return;
         }
+    };
+    let done = Rc::new(Cell::new(Some(done)));
+    let done_cb = Rc::clone(&done);
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        if let Some(done) = done_cb.take() {
+            done(result.is_ok());
+        }
+        Ok(())
+    }));
+    let res = match kinds.since_epoch_secs {
+        Some(since) => {
+            // Up to the end of this second.
+            let now = crate::storage::unix_now().max(since) + 1;
+            // SAFETY: valid COM objects owned by the live chrome web view.
+            unsafe { profile.ClearBrowsingDataInTimeRange(mask, since as f64, now as f64, &handler) }
+        }
+        None => {
+            // SAFETY: valid COM objects owned by the live chrome web view.
+            unsafe { profile.ClearBrowsingData(mask, &handler) }
+        }
+    };
+    if let Err(e) = res {
+        tracing::warn!("clearing browsing data failed: {e}");
+        if let Some(done) = done.take() {
+            done(false);
+        }
+    }
+}
+
+/// The names that WebView2 has for the kinds of data to clear.
+fn browsing_data(kinds: ClearKinds) -> COREWEBVIEW2_BROWSING_DATA_KINDS {
+    let names: [(bool, &[COREWEBVIEW2_BROWSING_DATA_KINDS]); 6] = [
+        (
+            kinds.cache,
+            &[
+                COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_SERVICE_WORKERS,
+            ],
+        ),
+        (
+            kinds.cookies,
+            &[
+                COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE,
+            ],
+        ),
+        (kinds.history, &[COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY]),
+        (kinds.downloads, &[COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY]),
+        (kinds.forms, &[COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL]),
+        (kinds.everything, &[COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_PROFILE]),
+    ];
+    let wanted = names.iter().filter(|(wanted, _)| *wanted).flat_map(|(_, names)| *names);
+    COREWEBVIEW2_BROWSING_DATA_KINDS(wanted.fold(0, |mask, name| mask | name.0))
+}
+
+/// Where WebView2 keeps the text of forms, in its folder.
+pub const TYPED_TEXT_FILE: Option<&str> = Some("EBWebView/Default/Web Data");
+
+/// Whether the engine keeps what is typed in the forms of websites, for the pages that are open too.
+pub fn remember_forms(view: &WebView, on: bool) {
+    // SAFETY: valid COM objects owned by the live web view.
+    let result = view
+        .webview()
+        .cast::<ICoreWebView2_13>()
+        .and_then(|w| unsafe { w.Profile() })
+        .and_then(|p| p.cast::<ICoreWebView2Profile6>())
+        .and_then(|p| unsafe { p.SetIsGeneralAutofillEnabled(on) });
+    if let Err(e) = result {
+        tracing::debug!("could not tell the engine about the text of forms: {e}");
     }
 }
 

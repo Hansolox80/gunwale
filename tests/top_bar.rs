@@ -93,6 +93,28 @@ fn every_text_field_has_a_limit_except_long_text_areas() {
     "#);
 }
 
+/// WebView2 writes the fields of our pages to its files unless they look like a code for one use.
+#[test]
+fn the_engine_of_windows_never_keeps_what_is_typed_here() {
+    run(r#"
+        MB.meta.platform = "linux";
+        ADDRESS.focus();
+        same(ADDRESS.getAttribute("autocomplete"), null, "the other engines keep nothing");
+        MB.meta.platform = "windows";
+        [QUERY, ADDRESS].forEach(function (field) {
+            field.focus();
+            same(field.getAttribute("autocomplete"), "one-time-code", field.id);
+        });
+        var made = document.createElement("textarea");
+        fire(made, "focusin");
+        same(made.getAttribute("autocomplete"), "one-time-code", "a field made later");
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        fire(box, "focusin");
+        same(box.getAttribute("autocomplete"), null, "no text, nothing to keep");
+    "#);
+}
+
 #[test]
 fn the_login_detector_never_copies_huge_values() {
     let script = gunwale::autofill::build_login_detector_script("secret");

@@ -27,6 +27,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -213,6 +214,35 @@ pub struct ClearSelection {
     pub since: Option<i64>,
 }
 
+/// A file next to the database: its name with something more at the end.
+fn beside(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(ending);
+    PathBuf::from(name)
+}
+
+/// Where a damaged database goes ([`Store::open_or_start_again`]).
+fn set_aside(path: &Path) -> PathBuf {
+    beside(path, ".corrupt")
+}
+
+/// SQL for "one of `columns` holds the text", and the value of its parameter `?1`. SQLite compares
+/// letters without case only from A to Z: any other text goes through [`holds`].
+fn search(text: &str, columns: [&str; 2]) -> (String, String) {
+    let found = |test: &str| columns.map(|column| test.replace("{}", column)).join(" OR ");
+    if text.is_ascii() {
+        (found("{} LIKE ?1 ESCAPE '\\'"), like_pattern(text))
+    } else {
+        (found("holds({}, ?1)"), text.to_lowercase())
+    }
+}
+
+/// Whether a text of the database holds one in small letters.
+fn holds(ctx: &mut Context<'_>) -> rusqlite::Result<bool> {
+    let (text, wanted) = (ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?);
+    Ok(text.to_lowercase().contains(wanted))
+}
+
 /// Escape `%`, `_` and `\` for a `LIKE ... ESCAPE '\'` pattern.
 fn like_pattern(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -254,12 +284,7 @@ impl Store {
             Err(e) if matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => e,
             other => return other,
         };
-        let beside = |ending: &str| {
-            let mut name = path.as_os_str().to_owned();
-            name.push(ending);
-            PathBuf::from(name)
-        };
-        let aside = beside(".corrupt");
+        let aside = set_aside(path);
         tracing::error!("{} is damaged ({error}); it is now {}", path.display(), aside.display());
         if let Err(e) = std::fs::rename(path, &aside) {
             tracing::error!("could not move it: {e}");
@@ -267,7 +292,7 @@ impl Store {
         }
         // They belong to the file that is gone.
         for ending in ["-wal", "-shm"] {
-            let _ = std::fs::remove_file(beside(ending));
+            let _ = std::fs::remove_file(beside(path, ending));
         }
         Self::open(path)
     }
@@ -285,6 +310,14 @@ impl Store {
         conn.pragma_update(None, "temp_store", "FILE")?;
         conn.pragma_update(None, "cache_size", -256)?;
         conn.pragma_update(None, "mmap_size", 0)?;
+        // What is deleted is overwritten: it could be read in the file otherwise.
+        conn.pragma_update(None, "secure_delete", "ON")?;
+        conn.create_scalar_function(
+            "holds",
+            2,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            holds,
+        )?;
         let store = Self { conn };
         store.migrate()?;
         store.sync_local_offset();
@@ -515,6 +548,8 @@ impl Store {
 
     // ---------------------------------------------------------------- history
 
+    /// A page that came with an import belongs to the person once it is visited here: undoing the
+    /// import leaves it.
     pub fn record_visit(&self, url: &str, title: &str, at: i64) -> rusqlite::Result<()> {
         if !is_recordable(url) {
             return Ok(());
@@ -525,6 +560,7 @@ impl Store {
              ON CONFLICT(url) DO UPDATE SET
                  visit_count = visit_count + 1,
                  last_visit = excluded.last_visit,
+                 import_batch_id = NULL,
                  title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE title END",
             params![url, title, at],
         )?;
@@ -555,13 +591,12 @@ impl Store {
 
     /// Most recent first, optionally filtered by text in the title or URL.
     pub fn history(&self, query: &str, limit: usize, offset: usize) -> rusqlite::Result<Vec<HistoryEntry>> {
-        let mut stmt = self.conn.prepare_cached(
+        let (found, text) = search(query.trim(), ["url", "title"]);
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT url, title, visit_count, last_visit FROM history
-             WHERE ?1 = '' OR url LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\'
-             ORDER BY last_visit DESC LIMIT ?3 OFFSET ?4",
-        )?;
-        let q = query.trim();
-        let rows = stmt.query_map(params![q, like_pattern(q), limit as i64, offset as i64], |r| {
+             WHERE {found} ORDER BY last_visit DESC LIMIT ?2 OFFSET ?3"
+        ))?;
+        let rows = stmt.query_map(params![text, limit as i64, offset as i64], |r| {
             Ok(HistoryEntry {
                 url: r.get(0)?,
                 title: r.get(1)?,
@@ -606,25 +641,27 @@ impl Store {
             s.push('%');
             s
         };
-        let mut stmt = self.conn.prepare_cached(
+        let (visited, text) = search(&q, ["h.url", "h.title"]);
+        let (bookmarked, _) = search(&q, ["b.url", "b.title"]);
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT url, title, bm FROM (
                  SELECT h.url AS url, h.title AS title, (b.url IS NOT NULL) AS bm,
                         h.visit_count AS visits, h.last_visit AS recent
                    FROM history h LEFT JOIN bookmarks b ON b.url = h.url
-                  WHERE h.url LIKE ?1 ESCAPE '\\' OR h.title LIKE ?1 ESCAPE '\\'
+                  WHERE {visited}
                  UNION ALL
                  SELECT b.url, b.title, 1, 0, b.added_at
                    FROM bookmarks b
-                  WHERE (b.url LIKE ?1 ESCAPE '\\' OR b.title LIKE ?1 ESCAPE '\\')
+                  WHERE ({bookmarked})
                     AND NOT EXISTS (SELECT 1 FROM history h WHERE h.url = b.url))
              ORDER BY (url LIKE ?2 ESCAPE '\\' OR url LIKE ?3 ESCAPE '\\'
                        OR url LIKE ?4 ESCAPE '\\' OR url LIKE ?5 ESCAPE '\\') DESC,
                       bm DESC, visits DESC, recent DESC
-             LIMIT ?6",
-        )?;
+             LIMIT ?6"
+        ))?;
         let rows = stmt.query_map(
             params![
-                like_pattern(&q),
+                text,
                 host_prefix("https://"),
                 host_prefix("https://www."),
                 host_prefix("http://"),
@@ -713,13 +750,11 @@ impl Store {
 
     /// In the user's order (oldest first), optionally filtered.
     pub fn bookmarks(&self, query: &str) -> rusqlite::Result<Vec<Bookmark>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT url, title, added_at, folder_id FROM bookmarks
-             WHERE ?1 = '' OR url LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\'
-             ORDER BY position ASC",
-        )?;
-        let q = query.trim();
-        let rows = stmt.query_map(params![q, like_pattern(q)], |r| {
+        let (found, text) = search(query.trim(), ["url", "title"]);
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT url, title, added_at, folder_id FROM bookmarks WHERE {found} ORDER BY position ASC"
+        ))?;
+        let rows = stmt.query_map(params![text], |r| {
             Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added_at: r.get(2)?, favicon: None, folder_id: r.get(3)? })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1513,7 +1548,6 @@ impl Store {
         rows.collect()
     }
 
-    /// Aggregate locally stored browsing, privacy, and performance stats for `range`.
     /// Ads and trackers blocked, and the bytes that sleeping tabs gave back, since the first day.
     pub fn totals(&self) -> rusqlite::Result<(u64, u64)> {
         let sum = |row: &rusqlite::Row<'_>, column| row.get::<_, i64>(column).map(|v| v.max(0) as u64);
@@ -1524,6 +1558,7 @@ impl Store {
         )
     }
 
+    /// Aggregate locally stored browsing, privacy, and performance stats for `range`.
     pub fn query_stats(&self, range: crate::stats::StatsRange) -> rusqlite::Result<crate::stats::StatsSnapshot> {
         use crate::stats::{DailyPoint, DomainStat, NamedCount, StatsRange, StatsSnapshot};
 
@@ -1723,8 +1758,19 @@ impl Store {
                 }
                 None => {
                     self.conn.execute("DELETE FROM history", [])?;
+                    if let Some(path) = self.conn.path() {
+                        let _ = std::fs::remove_file(set_aside(Path::new(path)));
+                    }
                 }
             }
+            // The statistics say which sites were visited, by day.
+            let first_day = what.since.map(|cutoff| {
+                crate::stats::day_key_from_unix(crate::stats::local_now_secs() - (unix_now() - cutoff).max(0))
+            });
+            self.conn.execute(
+                "DELETE FROM stats_domains WHERE kind = 'visited' AND (?1 IS NULL OR day >= ?1)",
+                params![first_day],
+            )?;
         }
         if what.downloads {
             match what.since {
@@ -1758,8 +1804,11 @@ impl Store {
         if what.bookmarks && what.history && what.since.is_none() {
             self.conn.execute("DELETE FROM import_batches", [])?;
         }
-        // Give the space back and keep the WAL from growing.
-        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")?;
+        // Writes the file again without the free places, where versions before 1.0-b8 left what they
+        // deleted, and gives the space back. The data is gone already if there is no room for it.
+        if let Err(e) = self.conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;") {
+            tracing::warn!("could not compact the database: {e}");
+        }
         Ok(())
     }
 
@@ -1857,7 +1906,8 @@ pub enum Answer {
         history_skipped: usize,
     },
     ImportUndone(UndoImportResult),
-    Cleared,
+    /// Whether what was chosen is gone.
+    Cleared(bool),
     StatsLoaded(Box<crate::stats::StatsSnapshot>),
     Totals {
         blocked: u64,
@@ -2118,7 +2168,12 @@ fn run(
             respond(found);
             continue;
         }
-        let Some(store) = store.as_mut() else { continue };
+        let Some(store) = store.as_mut() else {
+            if let Job::Clear { tag, .. } = job {
+                sink(StorageEvent { tag, answer: Answer::Cleared(false) });
+            }
+            continue;
+        };
         if let Err(e) = handle(store, job, cache, sink, fetch) {
             tracing::warn!("storage error: {e}");
         }
@@ -2218,7 +2273,10 @@ fn handle(
         }
         Job::RemoveDownload { id } => store.remove_download(id)?,
         Job::Clear { tag, what } => {
-            store.clear(what)?;
+            let cleared = store.clear(what);
+            if let Err(e) = &cleared {
+                tracing::warn!("could not clear the database: {e}");
+            }
             if what.favicons
                 && let Ok(mut c) = cache.lock()
             {
@@ -2227,7 +2285,8 @@ fn handle(
             if what.bookmarks {
                 sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
             }
-            sink(StorageEvent { tag, answer: Answer::Cleared });
+            // Without an answer the page would wait for ever, and nothing could be cleared again.
+            sink(StorageEvent { tag, answer: Answer::Cleared(cleared.is_ok()) });
         }
         Job::CreateBookmarkFolder { tag, name, parent_id, is_toolbar } => {
             let _ = store.create_bookmark_folder(&name, parent_id, is_toolbar);
@@ -2649,6 +2708,123 @@ mod tests {
         assert!(file.exists() && mine.exists(), "and nothing else");
         s.remove_download(id2).unwrap();
         assert_eq!(s.downloads(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn text_is_found_whatever_its_case() {
+        let s = store();
+        for (at, (url, title)) in [
+            ("https://epoca.example/", "ÉPOCA Negócios"),
+            ("https://ya.example/", "Яндекс"),
+            ("https://strasse.example/", "Straße"),
+            ("https://plain.example/%C3%89", "Nothing else"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.record_visit(url, title, at as i64).unwrap();
+            s.add_bookmark(url, title, at as i64).unwrap();
+        }
+        for (typed, wanted) in [
+            ("época", "https://epoca.example/"),
+            ("Época neg", "https://epoca.example/"),
+            ("яндекс", "https://ya.example/"),
+            ("ЯНД", "https://ya.example/"),
+            ("STRAß", "https://strasse.example/"),
+            ("NEG", "https://epoca.example/"),
+        ] {
+            let one = |found: Vec<String>| assert_eq!(found, [wanted], "{typed}");
+            one(s.history(typed, 10, 0).unwrap().into_iter().map(|e| e.url).collect());
+            one(s.bookmarks(typed).unwrap().into_iter().map(|b| b.url).collect());
+            one(s.suggest(typed, 10).unwrap().into_iter().map(|p| p.url).collect());
+        }
+        assert!(s.history("é_oca", 10, 0).unwrap().is_empty(), "no letter stands for another");
+        assert_eq!(s.history(" ", 10, 0).unwrap().len(), 4);
+        assert_eq!(s.bookmarks("").unwrap().len(), 4);
+    }
+
+    /// What was visited must not be readable in the files either.
+    #[test]
+    fn nothing_of_the_history_stays_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("storage.sqlite3");
+        std::fs::write(set_aside(&path), "https://secret.example/ of a damaged file").unwrap();
+        let mut s = Store::open(&path).unwrap();
+        for i in 0..400 {
+            s.record_visit(&format!("https://secret.example/{i}"), "A secret title", 1_000 + i).unwrap();
+        }
+        s.add_bookmark("https://kept.example/", "Kept", 1).unwrap();
+        s.record_stats_delta(&crate::stats::StatsDelta {
+            day_key: "2026-01-05".into(),
+            page_visits: 400,
+            visited_domains: vec![("secret.example".into(), 400)],
+            blocked_domains: vec![("ads.example".into(), 3)],
+            ..Default::default()
+        })
+        .unwrap();
+        let readable = |word: &str| {
+            std::fs::read_dir(dir.path()).unwrap().flatten().any(|file| {
+                let bytes = std::fs::read(file.path()).unwrap_or_default();
+                bytes.windows(word.len()).any(|part| part == word.as_bytes())
+            })
+        };
+        assert!(readable("secret.example"));
+        let before = std::fs::metadata(&path).unwrap().len();
+        s.clear(ClearSelection { history: true, ..Default::default() }).unwrap();
+        assert!(!readable("secret.example") && !readable("A secret title"));
+        assert!(readable("kept.example") && readable("ads.example"));
+        assert!(std::fs::metadata(&path).unwrap().len() < before, "the space goes back");
+        let stats = s.query_stats(crate::stats::StatsRange::All).unwrap();
+        assert_eq!((stats.page_visits, stats.top_visited_domains.len()), (400, 0), "numbers without names");
+        // One page alone.
+        s.record_visit("https://other.example/a", "Other", 5_000).unwrap();
+        s.delete_history_url("https://other.example/a").unwrap();
+        s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        assert!(!readable("other.example"));
+    }
+
+    #[test]
+    fn the_sites_of_the_last_days_go_with_the_history_of_that_time() {
+        let mut s = store();
+        let today = crate::stats::current_day_key();
+        for (day, site) in [("2020-01-01", "old.example"), (today.as_str(), "new.example")] {
+            let visited_domains = vec![(site.to_string(), 1)];
+            s.record_stats_delta(&crate::stats::StatsDelta { day_key: day.into(), visited_domains, ..Default::default() }).unwrap();
+        }
+        let since = Some(unix_now() - 60);
+        s.clear(ClearSelection { history: true, since, ..Default::default() }).unwrap();
+        let left = s.query_stats(crate::stats::StatsRange::All).unwrap().top_visited_domains;
+        assert_eq!(left.iter().map(|d| d.domain.as_str()).collect::<Vec<_>>(), ["old.example"]);
+    }
+
+    #[test]
+    fn a_page_visited_after_an_import_stays_when_the_import_is_undone() {
+        let s = store();
+        let page =
+            |url: &str| HistoryEntry { url: url.into(), title: String::new(), visit_count: 1, last_visit: 5, favicon: None };
+        s.import_history_with_batch(&[page("https://a.example/"), page("https://b.example/")], Some("one"));
+        s.record_visit("https://a.example/", "A", 50).unwrap();
+        s.undo_import_batch("one");
+        let left: Vec<String> = s.history("", 10, 0).unwrap().into_iter().map(|e| e.url).collect();
+        assert_eq!(left, ["https://a.example/"]);
+    }
+
+    #[test]
+    fn clearing_always_gets_an_answer() {
+        let (tx, rx) = mpsc::channel();
+        let sink = move |event| drop(tx.send(event));
+        let ask = |store| {
+            let (jobs, work) = mpsc::channel();
+            jobs.send(Job::Clear { tag: 7, what: ClearSelection { history: true, ..Default::default() } }).unwrap();
+            drop(jobs);
+            run(store, work, &favicons::shared_cache(), &sink, &|_, _| {});
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+        };
+        assert_eq!(ask(None), StorageEvent { tag: 7, answer: Answer::Cleared(false) }, "no database could be opened");
+        let broken = store();
+        broken.conn.execute_batch("DROP TABLE history").unwrap();
+        assert_eq!(ask(Some(broken)), StorageEvent { tag: 7, answer: Answer::Cleared(false) });
+        assert_eq!(ask(Some(store())), StorageEvent { tag: 7, answer: Answer::Cleared(true) });
     }
 
     #[test]

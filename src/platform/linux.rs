@@ -436,6 +436,11 @@ pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
 pub const PAGE_THEME_PER_VIEW: bool = false;
 pub fn set_page_theme(_view: &WebView, _dark: bool) {}
 
+/// WebKit keeps nothing of what is typed in forms.
+pub const TYPED_TEXT_FILE: Option<&str> = None;
+
+pub fn remember_forms(_view: &WebView, _on: bool) {}
+
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
     // Dark/light GTK variant: affects what pages are told, the lists of their drop-down fields and
     // the system's dialogs. The title bar is ours.
@@ -1555,19 +1560,22 @@ impl Engine {
 
     /// Remove engine data. `done(success)` may run on another thread.
     pub fn clear_data(&self, _chrome: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+        if kinds.permissions || kinds.everything {
+            self.permissions.borrow_mut().clear();
+        }
         let Some(manager) = self.context.as_ref().and_then(|c| c.website_data_manager()) else {
             done(false);
             return;
         };
         let mut types = WebsiteDataTypes::empty();
-        if kinds.cache {
+        if kinds.cache || kinds.everything {
             types |= WebsiteDataTypes::MEMORY_CACHE
                 | WebsiteDataTypes::DISK_CACHE
                 | WebsiteDataTypes::OFFLINE_APPLICATION_CACHE
                 | WebsiteDataTypes::DOM_CACHE
                 | WebsiteDataTypes::SERVICE_WORKER_REGISTRATIONS;
         }
-        if kinds.cookies {
+        if kinds.cookies || kinds.everything {
             types |= WebsiteDataTypes::COOKIES
                 | WebsiteDataTypes::LOCAL_STORAGE
                 | WebsiteDataTypes::SESSION_STORAGE

@@ -454,10 +454,10 @@ impl Browser {
                     }
                 }
             }
-            Answer::Cleared => match target {
-                Some(QueryTarget::Clear) => self.clear_step_done(true),
+            Answer::Cleared(ok) => match target {
+                Some(QueryTarget::Clear) => self.clear_step_done(ok),
                 Some(QueryTarget::DeleteBookmarks(tab, cap)) => {
-                    self.send_to_page(tab, cap, &json!({ "type": "bookmarksDeleted", "ok": true }));
+                    self.send_to_page(tab, cap, &json!({ "type": "bookmarksDeleted", "ok": ok }));
                 }
                 _ => {}
             },
@@ -1062,6 +1062,7 @@ impl Browser {
         downloads: bool,
         favicons: bool,
         site_prefs: bool,
+        forms: bool,
         range: ClearRange,
     ) {
         if self.clearing.is_some() {
@@ -1069,7 +1070,17 @@ impl Browser {
         }
         let cutoff = range.cutoff_since(unix_now());
         let clear_favicons = favicons || cache;
-        let engine = cache || cookies;
+        let kinds = ClearKinds {
+            cache,
+            cookies,
+            history,
+            downloads,
+            forms,
+            permissions: site_prefs,
+            everything: false,
+            since_epoch_secs: cutoff,
+        };
+        let engine = kinds != ClearKinds { since_epoch_secs: cutoff, ..Default::default() };
         let db_pending = !self.is_private();
         let pending = u8::from(db_pending) + u8::from(engine);
         if pending == 0 {
@@ -1090,6 +1101,13 @@ impl Browser {
                 since: cutoff,
             };
             self.storage.send(Job::Clear { tag, what });
+        }
+        if history {
+            self.forget_visits();
+            if cutoff.is_none() {
+                // A list of open tabs that could not be read.
+                let _ = std::fs::remove_file(crate::config::set_aside(&self.paths.session_file()));
+            }
         }
         if downloads {
             self.downloads.borrow_mut().clear_finished();
@@ -1117,15 +1135,33 @@ impl Browser {
             }
         }
         if engine {
-            let proxy = self.proxy.clone();
-            let window = self.views.window_id();
-            self.views.clear_data(
-                ClearKinds { cache, cookies, since_epoch_secs: cutoff },
-                Box::new(move |ok| {
-                    let _ = proxy.send_event(UserEvent::DataCleared { window, ok });
-                }),
-            );
+            self.clear_engine(kinds);
         }
+    }
+
+    /// The end is told as [`UserEvent::DataCleared`].
+    fn clear_engine(&self, kinds: ClearKinds) {
+        let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let done = move |ok| drop(proxy.send_event(UserEvent::DataCleared { window, ok }));
+        self.views.clear_data(kinds, Box::new(done));
+    }
+
+    /// The engine forgets what was typed in the forms of every website.
+    pub fn forget_forms(&self) {
+        self.views.clear_data(ClearKinds { forms: true, ..Default::default() }, Box::new(|_| {}));
+    }
+
+    /// What this window remembers of visited sites besides the pages that are open.
+    fn forget_visits(&mut self) {
+        self.tabs.forget_closed();
+        self.stats.forget_sites();
+    }
+
+    /// The engine can't forget one address, so its whole history goes when a person removes a page
+    /// from ours: it only gives visited links their colour.
+    pub(super) fn delete_history(&mut self, url: String) {
+        self.storage.send(Job::DeleteHistory { url });
+        self.views.clear_data(ClearKinds { history: true, ..Default::default() }, Box::new(|_| {}));
     }
 
     /// A private window asked for something of the normal profile ([`IpcMessage::allowed_in_private`]).
@@ -1214,6 +1250,12 @@ impl Browser {
             let _ = v.wipe_all();
         }
         self.apply_config(Config::default());
+        self.forget_visits();
+        for file in [self.paths.session_file(), self.paths.config_file()] {
+            let _ = std::fs::remove_file(crate::config::set_aside(&file));
+        }
+        self.stats.take_delta();
+        self.storage.send(Job::ResetStats);
 
         self.clearing = Some(ClearJob { reply, pending: 2, ok: true, is_factory_reset: true });
         let tag = self.new_tag(QueryTarget::Clear);
@@ -1228,14 +1270,7 @@ impl Browser {
                 since: None,
             },
         });
-        let proxy = self.proxy.clone();
-        let window = self.views.window_id();
-        self.views.clear_data(
-            ClearKinds { cache: true, cookies: true, since_epoch_secs: None },
-            Box::new(move |ok| {
-                let _ = proxy.send_event(UserEvent::DataCleared { window, ok });
-            }),
-        );
+        self.clear_engine(ClearKinds { everything: true, ..Default::default() });
     }
 
     pub(super) fn clear_step_done(&mut self, ok: bool) {

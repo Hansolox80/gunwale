@@ -232,6 +232,8 @@ pub struct Views {
     is_private: bool,
     /// What pages are told about light and dark.
     dark_pages: bool,
+    /// See [`EngineOptions::remember_forms`].
+    remember_forms: bool,
     bg_rgba: (u8, u8, u8, u8),
     language: Arc<RwLock<String>>,
     wallpaper: WallpaperSlot,
@@ -451,6 +453,7 @@ impl Views {
                 is_chrome: true,
                 is_private,
                 dark_pages: theme_colors.dark_pages,
+                remember_forms: true,
                 block_third_party_cookies: false,
                 block_webgl: false,
                 webrtc_ip_protection: false,
@@ -520,6 +523,7 @@ impl Views {
             switches,
             is_private,
             dark_pages: theme_colors.dark_pages,
+            remember_forms: true,
             bg_rgba,
             language,
             wallpaper,
@@ -700,6 +704,7 @@ impl Views {
             is_chrome: false,
             is_private: self.is_private,
             dark_pages: self.dark_pages,
+            remember_forms: self.remember_forms,
             block_third_party_cookies: privacy_opts.block_third_party_cookies,
             block_webgl: privacy_opts.block_webgl,
             webrtc_ip_protection: privacy_opts.webrtc_ip_protection,
@@ -1184,7 +1189,14 @@ impl Views {
         }
     }
 
-    /// Clear engine data (cache and/or cookies). `done` may run on any thread.
+    /// Whether the engine keeps what is typed in the forms of websites.
+    pub fn set_remember_forms(&mut self, on: bool) {
+        if std::mem::replace(&mut self.remember_forms, on) != on {
+            platform::remember_forms(&self.chrome, on);
+        }
+    }
+
+    /// Clear what the engine keeps. `done` may run on any thread.
     pub fn clear_data(&self, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
         self.engine.clear_data(&self.chrome, kinds, done);
     }
@@ -1218,6 +1230,7 @@ impl Views {
             is_chrome: true,
             is_private: self.is_private,
             dark_pages: self.dark_pages,
+            remember_forms: self.remember_forms,
             block_third_party_cookies: false,
             block_webgl: false,
             webrtc_ip_protection: false,

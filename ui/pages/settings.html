@@ -749,6 +749,7 @@
                 <label><input type="checkbox" class="check" value="cache" checked><span data-i18n="settings.privacy.clearCache"></span></label>
                 <label><input type="checkbox" class="check" value="cookies"><span data-i18n="settings.privacy.clearCookies"></span></label>
                 <label><input type="checkbox" class="check" value="downloads"><span data-i18n="settings.privacy.clearDownloads"></span></label>
+                <label data-os="windows"><input type="checkbox" class="check" value="forms"><span data-i18n="settings.privacy.clearForms"></span></label>
                 <label><input type="checkbox" class="check" value="favicons"><span data-i18n="settings.privacy.clearFavicons"></span></label>
                 <label><input type="checkbox" class="check" value="sitePrefs"><span data-i18n="settings.privacy.clearSitePrefs"></span></label>
               </div>
@@ -807,6 +808,11 @@
             <div class="card">
               <label class="setting" data-switch="autofill.passwordsEnabled" data-label="settings.autofill.passwordsEnabled"></label>
               <label class="setting" data-switch="autofill.offerSavePasswords" data-requires="autofill.passwordsEnabled" data-label="settings.autofill.offerSave"></label>
+              <label class="setting" data-os="windows" data-switch="autofill.rememberForms" data-label="settings.autofill.rememberForms" data-hint="settings.autofill.rememberFormsHint"></label>
+            </div>
+          </div>
+          <div class="group" data-title="settings.autofill.shownGroup" data-note="settings.autofill.shownHint">
+            <div class="card">
               <label class="setting" data-switch="autofill.paymentsEnabled" data-label="settings.autofill.paymentsEnabled"></label>
               <label class="setting" data-switch="autofill.contactsEnabled" data-label="settings.autofill.contactsEnabled"></label>
               <label class="setting" data-switch="autofill.documentsEnabled" data-label="settings.autofill.documentsEnabled"></label>

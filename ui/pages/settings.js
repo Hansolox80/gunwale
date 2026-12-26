@@ -576,7 +576,8 @@
     tablist.addEventListener("keydown", function (e) {
       var step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!step) return;
-      var next = tabs[(tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length];
+      var shown = tabs.filter(function (t) { return !t.hidden; });
+      var next = shown[(shown.indexOf(document.activeElement) + step + shown.length) % shown.length];
       next.focus();
       activate(next);
     });
@@ -2260,7 +2261,19 @@
       return { render: renderList, closeForm: closeForm };
     }
 
+    /// The tab of the passwords and the one with these switches are always there.
+    function showTabs() {
+      Array.prototype.forEach.call($("vault-subtabs").children, function (tab) {
+        tab.hidden = config.autofill[tab.dataset.tab + "Enabled"] === false && tab.dataset.tab !== "passwords";
+      });
+    }
+
+    ["payments", "contacts", "documents"].forEach(function (tab) {
+      AFTER_CHANGE["autofill." + tab + "Enabled"] = showTabs;
+    });
+
     function render() {
+      showTabs();
       $("vault-private-notice").hidden = !state.isPrivate;
       ["vp-import-csv", "vp-export-csv", "vp-clear-all", "vault-wipe-all"].forEach(function (id) {
         $(id).disabled = state.isPrivate;

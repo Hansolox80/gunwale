@@ -183,6 +183,7 @@ fn main() {
         is_chrome: false,
         is_private: false,
         dark_pages: true,
+        remember_forms: true,
         block_third_party_cookies: false,
         block_webgl: false,
         webrtc_ip_protection: false,
@@ -264,6 +265,8 @@ fn main() {
                     links(&mut check);
                     #[cfg(windows)]
                     two_windows(target, &mut check);
+                    #[cfg(windows)]
+                    clearing(&engine, &view, &mut check);
                     #[cfg(not(windows))]
                     let _ = target;
                     let loaded = proxy.clone();
@@ -421,6 +424,82 @@ fn two_windows(
         let _ = unsafe { SetActiveWindow(HWND(window.hwnd() as _)) };
         check(name, &active(), expected);
     }
+}
+
+/// What a person answered to a site can only be taken back by clearing it. The choices of the browser
+/// in the same profile stay as they are.
+#[cfg(windows)]
+fn clearing(engine: &Engine, view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    use gunwale::platform::ClearKinds;
+    use std::cell::Cell;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PREFERRED_COLOR_SCHEME,
+        ICoreWebView2_13, ICoreWebView2Profile6,
+    };
+    use webview2_com::{GetNonDefaultPermissionSettingsCompletedHandler, SetPermissionStateCompletedHandler};
+    use windows::core::{Interface, w};
+    use wry::WebViewExtWindows;
+
+    // SAFETY: here and below, the COM objects of a live web view, on its own thread.
+    let profile = unsafe { view.webview().cast::<ICoreWebView2_13>().and_then(|view| view.Profile()) };
+    let profile: ICoreWebView2Profile6 = profile.and_then(|profile| profile.cast()).expect("a profile");
+    let answers = || {
+        let count = Rc::new(Cell::new(None));
+        let told = Rc::clone(&count);
+        let done = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |_, found| {
+            let mut many = 0;
+            if let Some(found) = found {
+                unsafe { found.Count(&mut many)? };
+            }
+            told.set(Some(many));
+            Ok(())
+        }));
+        unsafe { profile.GetNonDefaultPermissionSettings(&done) }.expect("the answers of the profile");
+        wait_for(Duration::from_secs(5), || count.get().is_some());
+        format!("{:?}", count.get())
+    };
+    let clear = |kinds| {
+        let cleared = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let told = std::sync::Arc::clone(&cleared);
+        engine.clear_data(view, kinds, Box::new(move |ok| *told.lock().unwrap() = Some(ok)));
+        wait_for(Duration::from_secs(10), || cleared.lock().unwrap().is_some());
+        assert_eq!(*cleared.lock().unwrap(), Some(true));
+    };
+    let choices = || {
+        let (mut forms, mut passwords) = (Default::default(), Default::default());
+        let mut colours = COREWEBVIEW2_PREFERRED_COLOR_SCHEME::default();
+        unsafe {
+            profile.IsGeneralAutofillEnabled(&mut forms).unwrap();
+            profile.IsPasswordAutosaveEnabled(&mut passwords).unwrap();
+            profile.PreferredColorScheme(&mut colours).unwrap();
+        }
+        format!("{} {} {}", forms.as_bool(), passwords.as_bool(), colours.0)
+    };
+    let allow = || {
+        for site in [w!("https://a.test"), w!("https://b.test:8443")] {
+            let allowed = Rc::new(Cell::new(false));
+            let told = Rc::clone(&allowed);
+            let done = SetPermissionStateCompletedHandler::create(Box::new(move |_| {
+                told.set(true);
+                Ok(())
+            }));
+            let (camera, yes) = (COREWEBVIEW2_PERMISSION_KIND_CAMERA, COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+            unsafe { profile.SetPermissionState(camera, site, yes, &done) }.expect("an answer");
+            wait_for(Duration::from_secs(5), || allowed.get());
+        }
+    };
+    allow();
+    platform::remember_forms(view, false);
+    let before = choices();
+    check("the text of forms is not kept when the person doesn't want it", &before[..5], "false");
+    clear(ClearKinds { cookies: true, history: true, forms: true, ..Default::default() });
+    check("the answers to sites stay when other kinds of data go", &answers(), "Some(2)");
+    clear(ClearKinds { permissions: true, ..Default::default() });
+    check("and go with the exceptions of the sites", &answers(), "Some(0)");
+    allow();
+    clear(ClearKinds { everything: true, ..Default::default() });
+    check("and with the profile", &answers(), "Some(0)");
+    check("clearing the whole profile changes no choice of the browser", &choices(), &before);
 }
 
 /// What a site does to open a window, for example to sign in.

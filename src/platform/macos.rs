@@ -35,8 +35,10 @@ use objc2_app_kit::{
     NSUserInterfaceItemIdentification, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSString, NSURL, NSUserDefaults};
-use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
+use objc2_foundation::{NSArray, NSDate, NSDictionary, NSError, NSSet, NSString, NSURL, NSUserDefaults};
+use objc2_web_kit::{
+    WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView, WKWebsiteDataStore,
+};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
@@ -1035,15 +1037,44 @@ impl Engine {
 
     pub fn set_muted(&self, _view: &WebView, _muted: bool) {}
 
-    /// WKWebView only offers "clear everything" through wry.
+    /// Not through `wry`, which clears everything since the first day and doesn't wait for the end.
     pub fn clear_data(&self, chrome: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
-        if !kinds.cache && !kinds.cookies {
-            done(true);
-            return;
+        let Some(main_thread) = MainThreadMarker::new() else { return done(false) };
+        // SAFETY: the store of a live web view, on the main thread.
+        let (store, all) = unsafe {
+            (chrome.webview().configuration().websiteDataStore(), WKWebsiteDataStore::allWebsiteDataTypes(main_thread))
+        };
+        let wanted: Vec<_> = all.to_vec().into_iter().filter(|kind| clears(&kind.to_string(), kinds)).collect();
+        if wanted.is_empty() {
+            return done(true);
         }
-        done(chrome.clear_all_browsing_data().is_ok());
+        let since = NSDate::dateWithTimeIntervalSince1970(kinds.since_epoch_secs.unwrap_or(0) as f64);
+        let done = Cell::new(Some(done));
+        let gone = RcBlock::new(move || {
+            if let Some(done) = done.take() {
+                done(true);
+            }
+        });
+        // SAFETY: WebKit keeps the block until it has called it.
+        unsafe {
+            let wanted = NSSet::from_retained_slice(&wanted);
+            store.removeDataOfTypes_modifiedSince_completionHandler(&wanted, &since, &gone);
+        }
     }
 }
+
+/// Whether a kind of data, by the name that WebKit gives it, is among what the person wants to clear.
+/// All that is no cache goes with the cookies: a site can know the person again by it.
+fn clears(kind: &str, kinds: ClearKinds) -> bool {
+    let is_cache = kind.ends_with("Cache") || kind.ends_with("ServiceWorkerRegistrations");
+    kinds.everything || if is_cache { kinds.cache } else { kinds.cookies }
+}
+
+/// WebKit keeps nothing of what is typed in forms.
+pub const TYPED_TEXT_FILE: Option<&str> = None;
+
+pub fn remember_forms(_view: &WebView, _on: bool) {}
+
 /// How much memory the computer still has. The system compresses memory long before it runs out and
 /// says itself when it gets tight: 1 is normal, 2 a warning and 4 critical.
 pub fn memory_pressure() -> Pressure {
@@ -1068,6 +1099,19 @@ pub fn memory_pressure() -> Pressure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_chosen_kinds_are_cleared() {
+        let kinds = ["DiskCache", "FetchCache", "ServiceWorkerRegistrations", "Cookies", "LocalStorage", "SomethingNew"]
+            .map(|kind| format!("WKWebsiteDataType{kind}"));
+        let cleared = |chosen| kinds.each_ref().map(|kind| clears(kind, chosen));
+        let cache = ClearKinds { cache: true, ..Default::default() };
+        let cookies = ClearKinds { cookies: true, ..Default::default() };
+        assert_eq!(cleared(cache), [true, true, true, false, false, false], "the person stays signed in");
+        assert_eq!(cleared(cookies), [false, false, false, true, true, true]);
+        assert_eq!(cleared(ClearKinds { history: true, forms: true, ..Default::default() }), [false; 6]);
+        assert_eq!(cleared(ClearKinds { everything: true, ..Default::default() }), [true; 6]);
+    }
 
     #[test]
     fn american_keys_by_number() {

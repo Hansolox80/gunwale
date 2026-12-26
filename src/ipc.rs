@@ -666,6 +666,9 @@ pub enum IpcMessage {
         favicons: bool,
         #[serde(default)]
         site_prefs: bool,
+        /// What was typed in the forms of websites.
+        #[serde(default)]
+        forms: bool,
         #[serde(default)]
         range: ClearRange,
     },
@@ -1621,6 +1624,7 @@ mod tests {
                 downloads: false,
                 favicons: false,
                 site_prefs: false,
+                forms: false,
                 range: ClearRange::All,
             }
         );

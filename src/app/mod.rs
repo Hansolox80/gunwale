@@ -897,7 +897,7 @@ impl Browser {
         let switches = config.engine_switches();
         // A restart for an update shows the window as it was.
         let maximized = session.restart && session.maximized;
-        let views = Views::new(
+        let mut views = Views::new(
             target,
             proxy.clone(),
             &paths,
@@ -925,6 +925,7 @@ impl Browser {
             });
         }
         views.set_privacy_policy(request_policy(&config.privacy));
+        views.set_remember_forms(config.autofill.remember_forms);
 
         let now = Instant::now();
         // Lazy userscripts: 0 allocation if userscripts.json doesn't exist; disabled in private windows.
@@ -3859,7 +3860,7 @@ impl Browser {
                     self.send_page_state(id, cap);
                 }
             }
-            IpcMessage::ClearBrowsingData { history, cache, cookies, downloads, favicons, site_prefs, range } => {
+            IpcMessage::ClearBrowsingData { history, cache, cookies, downloads, favicons, site_prefs, forms, range } => {
                 self.clear_browsing_data(
                     source_tab.map(|t| (t, cap)),
                     history,
@@ -3868,6 +3869,7 @@ impl Browser {
                     downloads,
                     favicons,
                     site_prefs,
+                    forms,
                     range,
                 );
             }
@@ -4110,7 +4112,7 @@ impl Browser {
             }
             IpcMessage::DeleteHistory { url } => {
                 if self.storage_policy.allows_history_write() {
-                    self.storage.send(Job::DeleteHistory { url });
+                    self.delete_history(url);
                 }
             }
             IpcMessage::GetBookmarks { query } => {
@@ -5149,6 +5151,7 @@ impl Browser {
         self.adblock.configure(&next.adblock, &next.privacy.paused_sites);
         *self.shared_privacy.borrow_mut() = next.privacy.clone();
         self.views.set_privacy_policy(request_policy(&next.privacy));
+        self.views.set_remember_forms(next.autofill.remember_forms);
         let restore_changed = next.performance.restore_tabs != self.config.performance.restore_tabs;
         *self.download_folder.borrow_mut() = next.downloads.folder.clone();
         self.ask_before_download.set(next.downloads.ask_before_download);

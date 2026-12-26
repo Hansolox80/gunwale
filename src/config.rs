@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -1642,8 +1643,29 @@ pub fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> 
     }
 }
 
+/// Where a file goes that can't be read, so that a person can still repair it.
+pub fn set_aside(path: &Path) -> PathBuf {
+    path.with_extension("json.corrupt")
+}
+
+/// Files that another program kept from us. What the person had is in them.
+static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The first time that such a file is written, the old one is moved out of the way.
+fn spare_unread(path: &Path) -> io::Result<()> {
+    let mut unread = UNREAD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(at) = unread.iter().position(|file| file == path) {
+        match patiently(|| fs::rename(path, set_aside(path))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => drop(unread.swap_remove(at)),
+        }
+    }
+    Ok(())
+}
+
 /// Write `bytes` to a file of the profile atomically. Only the owner may read it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    spare_unread(path)?;
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
     crate::owner_only::create_dir(dir)?;
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
@@ -1665,14 +1687,17 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     write_atomic(path, &bytes)
 }
 
-/// Load JSON or fall back to defaults. A corrupt file is moved aside (never
-/// silently overwritten) so the user's data can still be recovered by hand.
+/// Load JSON or fall back to defaults. A file that can't be read is moved aside, never overwritten:
+/// see [`set_aside`].
 pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
     let text = match patiently(|| fs::read_to_string(path)) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
         Err(e) => {
             tracing::warn!("could not read {}: {e}", path.display());
+            if fs::rename(path, set_aside(path)).is_err() {
+                UNREAD.lock().unwrap_or_else(PoisonError::into_inner).push(path.to_path_buf());
+            }
             return T::default();
         }
     };
@@ -1680,7 +1705,7 @@ pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
     match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
-            let backup = path.with_extension("json.corrupt");
+            let backup = set_aside(path);
             tracing::warn!("{} is invalid ({e}); moving it to {}", path.display(), backup.display());
             let _ = fs::rename(path, &backup);
             T::default()
@@ -1696,6 +1721,16 @@ pub fn load_config(path: &Path) -> Config {
         return config;
     }
     read_config(json)
+}
+
+/// Whether an older version saved the settings, or left data without any.
+pub fn is_from_older_version(path: &Path) -> bool {
+    let json: Option<Value> = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok());
+    json.is_some_and(|json| version_of(&json) < u64::from(CONFIG_VERSION))
+}
+
+fn version_of(json: &Value) -> u64 {
+    json.get("version").and_then(Value::as_u64).unwrap_or(1)
 }
 
 /// Settings saved by this version or another one, ready to use.
@@ -1717,8 +1752,7 @@ pub fn read_over(base: &Config, mut json: Value) -> Config {
 /// Bring settings of an older version to the form of this one: nothing that a person chose may look
 /// or work in another way after an update.
 pub fn migrate(json: &mut Value) {
-    let version = json.get("version").and_then(Value::as_u64).unwrap_or(1);
-    if version >= 2 {
+    if version_of(json) >= 2 {
         return;
     }
     // One switch was for every new tab until 1.0-b7.1. Now it is for the links that a person opens in
@@ -1734,6 +1768,13 @@ pub fn migrate(json: &mut Value) {
         let accent = look.get("accentColor").and_then(Value::as_str).unwrap_or(DEFAULT_ACCENT);
         let same = accent.eq_ignore_ascii_case(theme.accent());
         look.entry("accentFromTheme").or_insert(Value::Bool(same));
+    }
+    // These switches did nothing and two of them were off. Now they show the tabs of the vault, which
+    // everybody had.
+    if let Some(autofill) = json.get_mut("autofill").and_then(Value::as_object_mut) {
+        for tab in ["paymentsEnabled", "contactsEnabled", "documentsEnabled"] {
+            autofill.remove(tab);
+        }
     }
 }
 
@@ -1901,6 +1942,19 @@ mod tests {
         now.tabs.focus_new_tab = true;
         let again = read_config(serde_json::to_value(&now).unwrap());
         assert!(again.tabs.focus_new_tab && again.tabs.site_tabs_behind && again == now);
+    }
+
+    /// The switches for the tabs of the vault did nothing before: they must not hide any now.
+    #[test]
+    fn an_update_hides_no_tab_of_the_vault() {
+        let tabs = |version: u32| {
+            let saved = serde_json::json!({ "paymentsEnabled": false, "contactsEnabled": false, "documentsEnabled": false, "offerSavePasswords": false });
+            let autofill = read_config(serde_json::json!({ "version": version, "autofill": saved })).autofill;
+            assert!(!autofill.offer_save_passwords, "the others keep their value");
+            [autofill.payments_enabled, autofill.contacts_enabled, autofill.documents_enabled]
+        };
+        assert_eq!(tabs(1), [true; 3]);
+        assert_eq!(tabs(2), [false; 3], "chosen in this version");
     }
 
     /// Themes bring their own accent now. What people saw before stays as it was.
@@ -2238,13 +2292,60 @@ mod tests {
     }
 
     #[test]
+    fn the_first_start_after_an_update_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE);
+        assert!(!is_from_older_version(&path), "a new profile");
+        for (saved, older) in [(r#"{"language":"fr"}"#, true), (r#"{"version":1}"#, true), ("{", false)] {
+            fs::write(&path, saved).unwrap();
+            assert_eq!(is_from_older_version(&path), older, "{saved}");
+        }
+        save_json(&path, &load_config(&path)).unwrap();
+        assert!(!is_from_older_version(&path));
+    }
+
+    #[test]
     fn corrupt_file_is_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CONFIG_FILE);
         fs::write(&path, "{ not json").unwrap();
         assert_eq!(load_config(&path), Config::default());
         assert!(!path.exists());
-        assert!(path.with_extension("json.corrupt").exists());
+        assert!(set_aside(&path).exists());
+    }
+
+    #[test]
+    fn a_file_in_another_encoding_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE);
+        // Saved by hand as "Unicode" in an old editor.
+        let saved: Vec<u8> = "\u{feff}{\"language\":\"fr\"}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        fs::write(&path, &saved).unwrap();
+        assert_eq!(load_config(&path).language, Config::default().language);
+        save_json(&path, &Config::default()).unwrap();
+        assert_eq!(fs::read(set_aside(&path)).unwrap(), saved);
+    }
+
+    /// Another program holds the file for the whole start, and lets go before the first save.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_could_not_be_read_is_not_overwritten() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE);
+        fs::write(&path, r#"{"language":"fr"}"#).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert_eq!(load_config(&path).language, Config::default().language);
+        assert!(save_json(&path, &Config::default()).is_err(), "still held: nothing is written");
+        drop(held);
+        save_json(&path, &Config::default()).unwrap();
+        assert_eq!(fs::read_to_string(set_aside(&path)).unwrap(), r#"{"language":"fr"}"#);
+        assert_eq!(load_config(&path), Config::default());
+        // Once: the next save has nothing to spare.
+        fs::remove_file(set_aside(&path)).unwrap();
+        save_json(&path, &Config::default()).unwrap();
+        assert!(!set_aside(&path).exists());
     }
 
     #[test]

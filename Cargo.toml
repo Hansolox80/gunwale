@@ -25,7 +25,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 url = "2.5"
 percent-encoding = { version = "2", default-features = false, features = ["alloc"] }
 # History, bookmarks, downloads, zoom and favicons (bundled: no system SQLite needed).
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 # Ad & Tracker Blocker engine (Brave's Rust matcher, MPL-2.0).
 adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "content-blocking"] }
 # Favicon downloads on the worker thread, using the OS TLS stack (no bundled crypto).

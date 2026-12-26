@@ -474,6 +474,11 @@ impl StatsRecorder {
         *self.download_categories.entry(category).or_insert(0) += 1;
     }
 
+    /// The sites that were not written yet: the person cleared the history.
+    pub fn forget_sites(&mut self) {
+        self.visited_domains.clear();
+    }
+
     pub fn is_dirty(&self) -> bool {
         !self.private && self.dirty
     }

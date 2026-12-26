@@ -390,6 +390,11 @@ impl TabManager {
         self.closed.len()
     }
 
+    /// The closed tabs are part of the history: they go with it.
+    pub fn forget_closed(&mut self) {
+        self.closed = VecDeque::new();
+    }
+
     pub fn closed_tabs(&self) -> &VecDeque<ClosedTab> {
         &self.closed
     }
