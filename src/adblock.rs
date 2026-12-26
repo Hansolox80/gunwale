@@ -2028,6 +2028,8 @@ pub struct AdBlocker {
     disposable: RefCell<Option<(AdBlockConfig, PathBuf)>>,
     cached_rule_count: Cell<Option<CachedRuleCount>>,
     engine: RefCell<Rules>,
+    /// The last time that somebody asked the rules something.
+    used: Cell<Instant>,
     make: Option<fn() -> Box<dyn ContentFilter>>,
     /// Called on the loading thread when the rules are there, see [`loaded`](Self::loaded).
     wake: RefCell<Option<Wake>>,
@@ -2049,6 +2051,7 @@ impl AdBlocker {
             disposable: RefCell::new(None),
             cached_rule_count: Cell::new(None),
             engine: RefCell::new(Rules::None),
+            used: Cell::new(Instant::now()),
             make: None,
             wake: RefCell::new(None),
             waiting: RefCell::new(Vec::new()),
@@ -2070,6 +2073,7 @@ impl AdBlocker {
             disposable: RefCell::new(None),
             cached_rule_count: Cell::new(None),
             engine: RefCell::new(Rules::None),
+            used: Cell::new(Instant::now()),
             make: Some(make),
             wake: RefCell::new(None),
             waiting: RefCell::new(Vec::new()),
@@ -2302,6 +2306,11 @@ impl AdBlocker {
         *self.engine.borrow_mut() = Rules::None;
     }
 
+    /// Since when nobody has asked the rules anything, when they are in memory.
+    pub fn unused_since(&self) -> Option<Instant> {
+        matches!(*self.engine.borrow(), Rules::Ready(_)).then(|| self.used.get())
+    }
+
     /// Who to tell when the rules are in memory; the answer is a call to [`loaded`](Self::loaded).
     pub fn on_loaded(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self.wake.borrow_mut() = Some(Arc::new(wake));
@@ -2337,6 +2346,7 @@ impl AdBlocker {
     pub fn is_ready(&self) -> bool {
         let mut engine = self.engine.borrow_mut();
         if let Rules::Loading(receiver) = &*engine {
+            self.used.set(Instant::now());
             match receiver.try_recv() {
                 Ok(rules) => *engine = Rules::Ready(FilterBackend::Engine(Box::new(rules))),
                 Err(TryRecvError::Empty) => {}
@@ -2409,6 +2419,7 @@ impl AdBlocker {
 
     fn with_engine<T>(&self, use_it: impl FnOnce(&FilterBackend) -> T) -> Option<T> {
         self.ensure_engine();
+        self.used.set(Instant::now());
         match &*self.engine.borrow() {
             Rules::Ready(rules) => Some(use_it(rules)),
             _ => None,
@@ -2980,10 +2991,18 @@ mod tests {
         assert!(!b.is_initialized(), "AdBlocker::new must stay lazy");
         b.configure(&AdBlockConfig::default(), &["www.paused.example".into()]);
         assert!(!b.is_initialized(), "configure must stay lazy");
+        assert!(b.unused_since().is_none(), "no rules that could go");
 
         let ad = "https://ad.doubleclick.net/ddm/ad.js";
         assert!(b.check(ad, PAGE, ResourceType::Script));
         assert!(b.is_initialized());
+        let used = b.unused_since().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(b.unused_since(), Some(used), "looking doesn't count as use");
+        b.check("https://ads.example/a.js", "https://example.com/", ResourceType::Script);
+        assert!(b.unused_since().unwrap() > used);
+        b.release();
+        assert!(b.unused_since().is_none());
         assert!(!b.check("https://news.example.com/app.js", PAGE, ResourceType::Script));
         assert_eq!(b.blocked_network_count(), 1);
         assert_eq!(b.blocked_cosmetic_count(), 0);

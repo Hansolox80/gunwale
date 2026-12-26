@@ -91,6 +91,9 @@ const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+/// Where the engine has the blocker's rules itself, ours leave memory when they were not used for this
+/// long (8 MB with the Standard lists, 11 MB with the Full ones).
+const RULES_KEPT_FOR: Duration = Duration::from_secs(60);
 /// A page that plays something, or holds text that would be lost, stays awake for this long.
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// See [`Browser::settle_soon`].
@@ -2702,6 +2705,10 @@ impl Browser {
                     self.tabs.set_loading(id, true);
                     self.chrome_dirty = true;
                 }
+                if platform::BLOCK_COUNT_PROBE {
+                    // Ready by the time the page starts.
+                    self.adblock.load();
+                }
             }
             TabSignal::LoadReplaced => {
                 self.replaced_loads.insert(id);
@@ -2984,11 +2991,13 @@ impl Browser {
     /// Before the page draws anything: hide what the rules for its address name. No counting yet.
     fn hide_known_ads(&mut self, tab: TabId, url: &str) {
         self.settling.remove(&tab);
-        if is_web(url)
-            && !self.adblock.is_inactive_on(url)
-            && self.adblock.is_ready()
-            && let Some(css) = self.adblock.cosmetic_css_for(url)
-        {
+        if !is_web(url) || self.adblock.is_inactive_on(url) {
+            return;
+        }
+        if !self.adblock.is_ready() {
+            // They come in a moment, long before the page is complete.
+            self.adblock.load();
+        } else if let Some(css) = self.adblock.cosmetic_css_for(url) {
             self.views.eval_tab(tab, &page_scripts::hide(Some(&css), Hiding::Page, false));
         }
     }
@@ -3036,8 +3045,14 @@ impl Browser {
             if !self.views.has_view(tab) || self.tab_errors.contains_key(&tab) || self.engine_errors.contains(&tab) {
                 continue;
             }
-            if self.adblock.wants_names() && self.adblock.is_ready() && !self.adblock.is_inactive_on(&url) {
-                self.views.eval_tab_with_result(tab, &page_scripts::hide(None, Hiding::Page, true), ScriptKind::Hidden);
+            if self.adblock.wants_names() && !self.adblock.is_inactive_on(&url) {
+                if self.adblock.is_ready() {
+                    let look = page_scripts::hide(None, Hiding::Page, true);
+                    self.views.eval_tab_with_result(tab, &look, ScriptKind::Hidden);
+                } else {
+                    self.unhidden.insert(tab);
+                    self.adblock.load();
+                }
             }
             if visit {
                 self.stats.record_page_visit(&url);
@@ -3059,6 +3074,13 @@ impl Browser {
                 self.hide_ads(tab, &url);
             }
         }
+        // Pages that started while the rules were on their way.
+        let started = |t: &&tabs::Tab| t.loading && !t.load_pending && is_web(&t.url) && self.views.has_view(t.id);
+        let started: Vec<(TabId, String)> =
+            self.tabs.tabs().iter().filter(started).map(|t| (t.id, t.url.clone())).collect();
+        for (tab, url) in started {
+            self.hide_known_ads(tab, &url);
+        }
     }
 
     /// Scan the page for resources the native filter blocked (engines that
@@ -3076,6 +3098,12 @@ impl Browser {
     fn on_block_probe(&mut self, tab: TabId, result: &str) {
         let Some(page) = self.tabs.get(tab).map(|t| t.url.clone()) else { return };
         if self.adblock.is_inactive_on(&page) {
+            return;
+        }
+        if !self.adblock.is_ready() {
+            // The page is asked again once they are there.
+            self.unhidden.insert(tab);
+            self.adblock.load();
             return;
         }
         let seen = self.blocked_urls.entry(tab).or_default();
@@ -5017,6 +5045,17 @@ impl Browser {
         }
         if self.views.idle_without_sites(now) {
             self.adblock.release();
+        }
+        // WebKit blocks with a copy of its own. Ours only counts and hides, when a page loads.
+        if platform::BLOCK_COUNT_PROBE
+            && let Some(at) = self.adblock.unused_since().map(|used| used + RULES_KEPT_FOR)
+        {
+            if now < at {
+                push_deadline(at);
+            } else {
+                self.adblock.release();
+                platform::release_freed_memory();
+            }
         }
         if let Some(next) = self.views.tidy_memory(now) {
             push_deadline(next);
