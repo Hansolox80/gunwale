@@ -3751,10 +3751,12 @@ impl Browser {
                     self.send_page_state(id, cap);
                 }
             }
-            IpcMessage::SaveConfig { config } => {
+            IpcMessage::SaveConfig { config, edit } => {
                 self.apply_config(*config);
                 if let Some(id) = source_tab {
-                    self.send_page_state(id, cap);
+                    let mut state = self.page_state(id, cap);
+                    state["edit"] = edit.into();
+                    self.send_to_page(id, cap, &state);
                 }
             }
             IpcMessage::ResetConfig => {

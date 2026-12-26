@@ -163,6 +163,7 @@
     toastTimer = setTimeout(function () { node.classList.remove("show"); }, 1800);
   }
 
+  var saver = MB.saver();
   var saveTimer = null;
   var saidLater = false; // the texts of the language just picked are still on their way
   function save(delay) {
@@ -170,7 +171,7 @@
     saveTimer = setTimeout(function () {
       saveTimer = null;
       saidLater = config.language !== MB.meta.language;
-      MB.send({ cmd: "saveConfig", config: config });
+      saver.send(config);
       if (!saidLater) toast(MB.t("settings.saved"));
     }, delay || 0);
   }
@@ -2952,8 +2953,9 @@
   };
 
   handlers.state = function (msg) {
-    // An edit waiting to be saved is newer than what Rust knows.
-    if (!config || !saveTimer) config = msg.config;
+    // An edit that Rust doesn't know yet is newer than what it says.
+    var knowsAll = saver.knowsAll(msg);
+    if (!config || (knowsAll && !saveTimer)) config = msg.config;
     Object.keys(state).forEach(function (key) {
       if (msg[key] !== undefined) state[key] = msg[key];
     });

@@ -613,6 +613,9 @@ pub enum IpcMessage {
     GetState,
     SaveConfig {
         config: Box<Config>,
+        /// Counts the changes of the page: the answer repeats it.
+        #[serde(default)]
+        edit: u32,
     },
     ResetConfig,
     ClearBrowsingData {

@@ -89,6 +89,20 @@
     }
   }
 
+  // For a page that saves every change at once. An answer that was already on its way when the
+  // person made another change doesn't know it, and must not take it back.
+  function saver() {
+    var sent = 0;
+    var answered = 0;
+    return {
+      send: function (config) { send({ cmd: "saveConfig", config: config, edit: ++sent }); },
+      knowsAll: function (msg) {
+        if (msg.edit) answered = msg.edit;
+        return answered === sent;
+      },
+    };
+  }
+
   var CUSTOM_THEME_VARS = [
     "color-scheme",
     "--bg-chrome",
@@ -475,6 +489,7 @@
     applyI18n: applyI18n,
     setLocale: setLocale,
     send: send,
+    saver: saver,
     sendDraft: sendDraft,
     applyAppearance: applyAppearance,
     THEMES: THEMES,

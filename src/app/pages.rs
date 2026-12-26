@@ -120,7 +120,7 @@ impl Browser {
         .collect()
     }
 
-    fn page_state(&self, tab: TabId, cap: Capability) -> serde_json::Value {
+    pub(super) fn page_state(&self, tab: TabId, cap: Capability) -> serde_json::Value {
         let stats = json!({
             "tabs": self.tabs.len(),
             "awake": self.views.awake_count(),

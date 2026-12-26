@@ -634,6 +634,20 @@ fn a_panel_is_prepared_when_the_pointer_rests_on_its_button() {
 }
 
 #[test]
+fn an_answer_that_is_late_never_takes_back_a_newer_change() {
+    run(r#"
+        var saver = MB.saver();
+        same(saver.knowsAll({}), true, "nothing was changed yet");
+        saver.send({ a: 1 }); saver.send({ a: 1, b: 1 });
+        same(messages("saveConfig").map(function (m) { return m.edit; }), [1, 2], "each change has its number");
+        same(saver.knowsAll({ edit: 1 }), false, "the answer to the first change");
+        same(saver.knowsAll({}), false, "news from somewhere else, still without the second one");
+        same(saver.knowsAll({ edit: 2 }), true, "the answer to the last one");
+        same(saver.knowsAll({}), true, "from now on every state is newer");
+    "#);
+}
+
+#[test]
 fn numbers_follow_the_forms_of_each_language() {
     run(r#"
         function texts(language) {

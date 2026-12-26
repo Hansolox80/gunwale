@@ -83,9 +83,10 @@
     blockThirdPartyCookies: true,
   };
 
+  var saver = MB.saver();
+
   function saveConfig() {
-    if (!config) return;
-    MB.send({ cmd: "saveConfig", config: config });
+    if (config) saver.send(config);
   }
 
   function ensureConfig(c) {
@@ -735,7 +736,8 @@
 
     if (msg.type !== "state") return;
 
-    config = msg.config;
+    var knowsAll = saver.knowsAll(msg);
+    if (!config || knowsAll) config = msg.config;
     ensureConfig(config);
     if (msg.powerStatus) powerStatus = msg.powerStatus;
     if (Array.isArray(msg.availableEnergyModes)) availableEnergyModes = msg.availableEnergyModes;
