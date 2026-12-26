@@ -112,6 +112,7 @@ impl Browser {
         [
             ("hardwareAcceleration", now.hardware_acceleration != next.hardware_acceleration),
             ("captureVideos", now.capture_videos != next.capture_videos),
+            ("shareSites", now.share_sites != next.share_sites),
             ("smartScreen", now.smart_screen != next.smart_screen),
         ]
         .into_iter()

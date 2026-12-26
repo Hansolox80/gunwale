@@ -138,16 +138,40 @@ pub fn parse_find(json: &str) -> Option<FindResult> {
     serde_json::from_str(json).ok()
 }
 
-/// Run just before a tab sleeps: scroll position and whether any media
-/// element is audibly playing (fallback for engines without audio events).
-pub const SLEEP_PROBE: &str = "(function(){var p=false;try{var m=document.querySelectorAll('video,audio');\
-for(var i=0;i<m.length;i++){var e=m[i];if(!e.paused&&!e.ended&&!e.muted&&e.volume>0&&e.readyState>2){p=true;break;}}}catch(_){}\
-return [window.scrollX||0,window.scrollY||0,p];})()";
+/// Run just before a tab sleeps: scroll position, whether something plays, and whether what the person
+/// wrote would be lost. `typed`: the person wrote something in this page ([`IpcMessage::PageTyped`]).
+///
+/// A call, the camera and a video in its own little window count as playing without any sound.
+/// Sites fill fields by themselves and keep their own copy of what is written, so a field counts when
+/// it is the one in use, or differs from what the page came with. A search can be typed again. What is
+/// written in a frame isn't told: there, only the field in use of a frame of the same site counts.
+///
+/// [`IpcMessage::PageTyped`]: crate::ipc::IpcMessage::PageTyped
+pub fn sleep_probe(typed: bool) -> String {
+    format!("({SLEEP_PROBE_BODY})({typed})")
+}
+
+const SLEEP_PROBE_BODY: &str = r#"function(typed){var d=document,p=false,u=false;
+try{p=!!d.pictureInPictureElement;var m=d.querySelectorAll('video,audio');
+for(var i=0;i<m.length&&!p;i++){var e=m[i];if(!e.paused&&!e.ended)p=!!(e.srcObject&&e.srcObject.active)||(!e.muted&&e.volume>0&&e.readyState>2);}}catch(_){}
+function own(a){while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;
+if(a&&a.tagName==='IFRAME'){var f=null;try{f=a.contentDocument;}catch(_){}return f?own(f.activeElement):null;}return a;}
+function written(e,used){if(!e||e.nodeType!==1)return false;
+if(e.isContentEditable)return !!e.textContent.trim();
+if(!/^(INPUT|TEXTAREA)$/.test(e.tagName)||/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(e.type))return false;
+if(e.type==='search'||/^(searchbox|combobox)$/.test(e.getAttribute('role')||'')||/^(q|query|search.*)$/i.test(e.name||'')||e.closest('search,[role=search]'))return false;
+return !!e.value.trim()&&(used||e.value!==e.defaultValue);}
+try{var a=d.activeElement;if(typed||(a&&a.tagName==='IFRAME'))u=written(own(a),true);
+if(typed){var q=d.querySelectorAll('input,textarea,[contenteditable]');
+for(var j=0;j<q.length&&j<2000&&!u;j++)u=written(q[j],false);}}catch(_){u=typed;}
+return [window.scrollX||0,window.scrollY||0,p,u];}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SleepProbe {
     pub scroll: (f64, f64),
     pub playing_media: bool,
+    /// Text would be lost.
+    pub unsaved: bool,
 }
 
 /// Asks a page, before an automatic update, for what a restart would take from the person: text in a
@@ -274,11 +298,11 @@ pub fn parse_block_probe(json: &str) -> Vec<(String, ResourceType)> {
 }
 
 pub fn parse_sleep_probe(json: &str) -> Option<SleepProbe> {
-    let (x, y, playing): (f64, f64, bool) = serde_json::from_str(json).ok()?;
+    let (x, y, playing_media, unsaved): (f64, f64, bool, bool) = serde_json::from_str(json).ok()?;
     if !(x.is_finite() && y.is_finite()) {
         return None;
     }
-    Some(SleepProbe { scroll: (x.max(0.0), y.max(0.0)), playing_media: playing })
+    Some(SleepProbe { scroll: (x.max(0.0), y.max(0.0)), playing_media, unsaved })
 }
 
 /// Restore a saved scroll position once the page has loaded. Retries for a
@@ -346,9 +370,9 @@ mod tests {
     fn parses_engine_results() {
         assert_eq!(parse_find(r#"{"total":12,"current":3}"#), Some(FindResult { total: 12, current: 3 }));
         assert_eq!(parse_find("null"), None);
-        let p = parse_sleep_probe("[0,1840.5,true]").unwrap();
-        assert_eq!(p.scroll, (0.0, 1840.5));
-        assert!(p.playing_media);
+        let p = parse_sleep_probe("[0,1840.5,true,false]").unwrap();
+        assert_eq!((p.scroll, p.playing_media, p.unsaved), ((0.0, 1840.5), true, false));
+        assert!(parse_sleep_probe("[0,0,false,true]").unwrap().unsaved);
         assert_eq!(parse_sleep_probe("[1,2]"), None);
         assert_eq!(parse_string(r#""https://a.com/i.png""#).as_deref(), Some("https://a.com/i.png"));
     }

@@ -156,6 +156,20 @@ struct TabView {
     bounds: Cell<Rect>,
 }
 
+/// What a minimized window does, where the engine doesn't see it by itself
+/// (`platform::DRAWS_WHEN_MINIMIZED`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resting {
+    No,
+    /// Nothing is drawn since then.
+    Since(Instant),
+    /// It gave its memory back too.
+    Deeply,
+}
+
+/// A window that is minimized for a shorter time comes back with everything at hand.
+const REST_DEEPLY_AFTER: Duration = Duration::from_secs(30);
+
 /// Move a view that is not already there.
 fn place(view: &WebView, last: &Cell<Rect>, bounds: Rect) {
     if last.get() == bounds {
@@ -220,7 +234,7 @@ pub struct Views {
     chrome_bounds: Cell<Rect>,
     chrome_shown: bool,
     /// The engine was told to draw nothing, because the window is minimized.
-    resting: bool,
+    resting: Resting,
     /// Size and scale of the window when the views were placed.
     placed_in: Option<(PhysicalSize<u32>, f64)>,
 }
@@ -327,6 +341,8 @@ fn new_tab_handler(
 /// token, and it ignores synthetic (untrusted) key events. Escape is reported
 /// without being swallowed (pages use it too). Popup windows (which have an
 /// opener) get no shortcuts. `used_until`: see [`used_script`]; nothing is added once it is over.
+/// The first key that writes in a field is told too, once for each page and without the key: the Memory
+/// Saver has to know that there may be something to lose.
 /// Where the engine doesn't say how a link was clicked, the page does ([`LINK_CLICK_SCRIPT`]).
 fn shortcut_script(token: &str, used_until: u64) -> String {
     format!(
@@ -344,12 +360,23 @@ fn shortcut_script(token: &str, used_until: u64) -> String {
     }}
   }} catch (_) {{}}
   if (!send) return;
-  var isMac = /Mac/.test(navigator.platform || "");
+  var isMac = /Mac/.test(navigator.platform || ""), typed = false;
 {SHORTCUTS_JS}
+  function writes(e) {{
+    var t = e.composedPath()[0], key = e.key || "";
+    if (key.length === 1 ? (e.ctrlKey || e.metaKey) && !e.altKey && !/v/i.test(key) : key !== "Process") return false;
+    return t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "INPUT";
+  }}
   window.addEventListener("keydown", function (e) {{
     if (!e.isTrusted) return;
     var action = mbResolveShortcut(e, isMac);
-    if (!action) return;
+    if (!action) {{
+      if (!typed && writes(e)) {{
+        typed = true;
+        send('{{"cmd":"pageTyped","token":"' + TOKEN + '"}}');
+      }}
+      return;
+    }}
     if (action !== "escape") {{
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -499,7 +526,7 @@ impl Views {
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
             chrome_bounds: Cell::default(),
             chrome_shown: true,
-            resting: false,
+            resting: Resting::No,
             placed_in: None,
         };
         // The New Tab page asks for a wallpaper.
@@ -850,20 +877,48 @@ impl Views {
         }
     }
 
+    /// Whether the view of a tab is out of sight already.
+    pub fn is_put_away(&self, id: TabId) -> bool {
+        self.tabs.get(&id).is_some_and(|t| !t.shown.get())
+    }
+
     /// Stop drawing while the window is minimized, and go on when it is back. The views keep their
     /// size: ones that shrink to nothing with the window are drawn from the start again, and the
     /// window stays empty meanwhile. Returns whether the window is minimized.
     pub fn rest_while_minimized(&mut self) -> bool {
         let minimized = platform::DRAWS_WHEN_MINIMIZED && self.window.is_minimized();
-        if self.resting != minimized {
-            self.resting = minimized;
-            let tabs = self.tabs.values().filter(|t| t.shown.get()).map(|t| &t.view);
+        if minimized != (self.resting != Resting::No) {
+            if self.resting == Resting::Deeply {
+                self.shown_views(|_| true).for_each(|view| platform::set_background(view, false, false));
+            }
+            self.resting = if minimized { Resting::Since(Instant::now()) } else { Resting::No };
             let overlay = self.overlay.iter().filter(|o| o.visible).map(|o| &o.view);
-            for view in tabs.chain(self.chrome_shown.then_some(&self.chrome)).chain(overlay) {
+            let chrome = self.chrome_shown.then_some(&self.chrome);
+            let tabs = self.tabs.values().filter(|t| t.shown.get()).map(|t| &t.view);
+            for view in tabs.chain(chrome).chain(overlay) {
                 platform::set_drawn(view, !minimized);
             }
         }
         minimized
+    }
+
+    /// The tabs on screen that `which` accepts, and the top bar.
+    fn shown_views(&self, which: impl Fn(TabId) -> bool) -> impl Iterator<Item = &WebView> {
+        let tabs = self.tabs.iter().filter(move |(id, t)| t.shown.get() && which(**id)).map(|(_, t)| &t.view);
+        tabs.chain([&self.chrome])
+    }
+
+    /// Give memory back once the window has been minimized for a while. Pages go on working, and one
+    /// that is `busy` (it plays or loads) isn't touched. Returns when to ask again.
+    pub fn rest_deeply(&mut self, now: Instant, busy: impl Fn(TabId) -> bool) -> Option<Instant> {
+        let Resting::Since(since) = self.resting else { return None };
+        if now < since + REST_DEEPLY_AFTER {
+            return Some(since + REST_DEEPLY_AFTER);
+        }
+        self.shown_views(|id| !busy(id)).for_each(|view| platform::set_background(view, true, false));
+        self.resting = Resting::Deeply;
+        platform::trim_working_set();
+        None
     }
 
     /// Make the engine draw a tab that was hidden, and maybe suspended.

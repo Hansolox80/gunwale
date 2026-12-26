@@ -150,6 +150,8 @@ pub struct EngineSwitches {
     pub smart_screen: bool,
     /// Windows: videos are drawn with the page, so recordings and shared screens show them.
     pub capture_videos: bool,
+    /// Windows: the tabs of a site share one process.
+    pub share_sites: bool,
 }
 
 /// Options that affect how a web view is created.

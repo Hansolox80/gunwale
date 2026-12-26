@@ -50,7 +50,7 @@ use crate::ipc::{self, Capability, HttpsWarningAction, IpcMessage, Shortcut, Sou
 use crate::launch::LaunchRequest;
 use crate::link_preview;
 use crate::loads::{LoadId, LoadSeq};
-use crate::memory::{self, SleepAfter};
+use crate::memory;
 use crate::migration::{
     AdvancedImportOptions, BrowserPreview, DetectedBrowser, DetectedSearchEngine, DuplicatePolicy, ImportOptions,
 };
@@ -91,6 +91,8 @@ const SESSION_SAVE_DELAY: Duration = Duration::from_secs(3);
 const STATS_FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a tab may take to report its scroll position before sleeping.
 const SLEEP_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+/// A page that plays something, or holds text that would be lost, stays awake for this long.
+const ASK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// See [`Browser::settle_soon`].
 const SETTLES_IN: Duration = Duration::from_millis(1500);
 /// From a click that asks for a tab until the engine, or the page itself, opens it.
@@ -1148,25 +1150,15 @@ impl Browser {
     }
 
     fn effective_sleep_policy(&self) -> memory::SleepPolicy {
-        let base = self.config.performance.sleep_policy();
-        let user_mins = if base.enabled { base.after.duration().map(|d| d.as_secs() / 60) } else { None };
-        let eff_mins = energy::effective_sleep_minutes(user_mins, self.energy_saver_active());
-        match eff_mins {
-            None => memory::SleepPolicy {
-                enabled: false,
-                after: SleepAfter::Never,
-                keep_pinned_awake: base.keep_pinned_awake,
-            },
-            Some(m) => {
-                let after = match m {
-                    0..=5 => SleepAfter::Minutes5,
-                    6..=10 => SleepAfter::Minutes10,
-                    11..=15 => SleepAfter::Minutes15,
-                    16..=30 => SleepAfter::Minutes30,
-                    _ => SleepAfter::Hour1,
-                };
-                memory::SleepPolicy { enabled: true, after, keep_pinned_awake: base.keep_pinned_awake }
-            }
+        let prefs = &self.config.performance;
+        let on = prefs.memory_saver;
+        let chosen = prefs.sleep_after.duration().filter(|_| on).map(|d| d.as_secs() / 60);
+        let minutes = energy::effective_sleep_minutes(chosen, self.energy_saver_active());
+        memory::SleepPolicy {
+            after: minutes.map(|m| Duration::from_secs(m * 60)),
+            keep_pinned_awake: prefs.keep_pinned_awake,
+            sooner_when_low: on && prefs.sleep_when_low,
+            awake_limit: if on { prefs.awake_limit } else { 0 },
         }
     }
 
@@ -1856,7 +1848,7 @@ impl Browser {
             return;
         }
         if self.views.kind(id) == Some(ViewKind::Web)
-            && self.views.eval_tab_with_result(id, page_scripts::SLEEP_PROBE, ScriptKind::SleepProbe)
+            && self.views.eval_tab_with_result(id, &page_scripts::sleep_probe(tab.typed), ScriptKind::SleepProbe)
         {
             let deadline = Instant::now() + SLEEP_PROBE_TIMEOUT;
             self.pending_sleep.insert(id, PendingSleep { deadline, force });
@@ -1874,10 +1866,8 @@ impl Browser {
         }
         let Some(tab) = self.tabs.get_mut(id) else { return };
         if let Some(p) = probe {
-            if p.playing_media && !pending.force {
-                // Media that the engine did not report as audio: keep it awake.
-                tab.playing_audio = true;
-                self.chrome_dirty = true;
+            if (p.playing_media || p.unsaved) && !pending.force {
+                tab.stays_awake_until = Some(Instant::now() + ASK_AGAIN_AFTER);
                 return;
             }
             tab.scroll = (p.scroll.0 > 0.0 || p.scroll.1 > 0.0).then_some(p.scroll);
@@ -2559,6 +2549,8 @@ impl Browser {
         if !finished {
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
+                t.typed = false;
+                t.stays_awake_until = None;
             }
             if self.config.tabs.link_preview {
                 let ours = self.views.kind(tab) == Some(ViewKind::Internal);
@@ -2662,6 +2654,10 @@ impl Browser {
                     t.playing_audio = playing;
                 }
                 self.chrome_dirty = true;
+                if !playing && self.views.is_put_away(id) {
+                    // Its sound was the only reason to let it work on.
+                    self.put_away(id);
+                }
             }
             TabSignal::AddressChanged => {
                 if self.views.has_view(id) && !self.tab_errors.contains_key(&id) {
@@ -3473,6 +3469,14 @@ impl Browser {
             }
             IpcMessage::PageUsed { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    self.note_page_use(id);
+                }
+            }
+            IpcMessage::PageTyped { token } => {
+                if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    if let Some(tab) = self.tabs.get_mut(id) {
+                        tab.typed = true;
+                    }
                     self.note_page_use(id);
                 }
             }
@@ -4928,12 +4932,15 @@ impl Browser {
 
         // Memory Saver only needs a timer when enabled AND there is at least one awake background tab.
         let has_bg_awake = self.tabs.tabs().iter().any(|t| t.state == TabState::Background && !is_new_tab(&t.url));
-        let eff_policy = self.effective_sleep_policy();
-        let memory_active = has_bg_awake && eff_policy.enabled && eff_policy.after != SleepAfter::Never;
-        if memory_active {
+        let policy = self.effective_sleep_policy();
+        if has_bg_awake && policy.needs_timer() {
             if now >= self.next_memory_check {
                 self.next_memory_check = now + memory::CHECK_INTERVAL;
-                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &eff_policy, now);
+                let pressure = if policy.sooner_when_low { platform::memory_pressure() } else { Default::default() };
+                let due = memory::tabs_due_for_sleep(self.tabs.tabs(), &policy, pressure, now);
+                if !due.is_empty() {
+                    tracing::debug!("{} tab(s) to sleep, memory of the computer: {pressure:?}", due.len());
+                }
                 for id in due {
                     if !self.tabs.is_in_split(id) {
                         self.sleep_tab(id, false);
@@ -4942,6 +4949,17 @@ impl Browser {
                 self.flush();
             }
             push_deadline(self.next_memory_check);
+        }
+        if has_bg_awake && policy.awake_limit > 0 {
+            let has_page = |t: &tabs::Tab| !is_new_tab(&t.url);
+            let on_screen = |id| self.tabs.is_in_split(id);
+            let (over, next) = memory::tabs_over_limit(self.tabs.tabs(), &policy, has_page, on_screen, now);
+            for id in over {
+                self.sleep_tab(id, false);
+            }
+            if let Some(next) = next {
+                push_deadline(next);
+            }
         }
 
         if let Some((clear_at, _)) = &self.pending_clipboard_clear {
@@ -4983,6 +5001,11 @@ impl Browser {
         }
         if let Some(next) = self.pending_sleep.values().map(|p| p.deadline).min() {
             push_deadline(next);
+        }
+
+        let tabs = &self.tabs;
+        if let Some(at) = self.views.rest_deeply(now, |id| tabs.get(id).is_some_and(|t| t.playing_audio || t.loading)) {
+            push_deadline(at);
         }
 
         let (dropped, next) = self.views.drop_idle_overlay(now);

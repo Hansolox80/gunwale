@@ -185,6 +185,10 @@ pub struct Tab {
     pub playing_audio: bool,
     /// The user muted this tab.
     pub muted: bool,
+    /// The person wrote something in the page that is open.
+    pub typed: bool,
+    /// The page had a reason not to sleep: it isn't asked again until then.
+    pub stays_awake_until: Option<Instant>,
     /// Scroll position saved when the tab went to sleep, restored on wake.
     pub scroll: Option<(f64, f64)>,
     /// Requests the Ad & Tracker Blocker stopped on the current page.
@@ -435,6 +439,8 @@ impl TabManager {
             omnibox_draft: None,
             search_draft: None,
             load_pending: false,
+            typed: false,
+            stays_awake_until: None,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -635,6 +641,8 @@ impl TabManager {
                 tab.state = TabState::Sleeping;
                 tab.loading = false;
                 tab.playing_audio = false;
+                tab.typed = false;
+                tab.stays_awake_until = None;
                 true
             }
             _ => false,

@@ -50,6 +50,7 @@ use crate::config::Paths;
 use crate::dialogs::{self, Dialog, DialogGuard};
 use crate::energy::PowerStatus;
 use crate::loads::{LoadEnd, LoadTracker};
+use crate::memory::Pressure;
 
 /// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
 pub const NATIVE_POPUPS: bool = true;
@@ -483,6 +484,9 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
 
 /// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
 pub fn set_drawn(_view: &WebView, _drawn: bool) {}
+
+/// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
+pub fn trim_working_set() {}
 
 /// Bring a child web view above its siblings (the overlay).
 pub fn raise(_view: &WebView) {
@@ -2101,9 +2105,37 @@ fn download_size(download: &webkit2gtk::Download) -> Option<u64> {
     Some(response.content_length()).filter(|&length| length > 0 && !packed)
 }
 
+/// How much memory the computer still has. The kernel's own estimate counts what it can take back
+/// from its caches.
+pub fn memory_pressure() -> Pressure {
+    std::fs::read_to_string("/proc/meminfo").map(|text| pressure_in(&text)).unwrap_or_default()
+}
+
+fn pressure_in(meminfo: &str) -> Pressure {
+    let value = |name: &str| {
+        let line = meminfo.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+        line.split_whitespace().next()?.parse::<u64>().ok()?.checked_mul(1024)
+    };
+    match (value("MemAvailable"), value("MemTotal")) {
+        (Some(available), Some(total)) => Pressure::of(available, total),
+        _ => Pressure::default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kernel_tells_how_much_memory_there_is() {
+        const MEMINFO: &str = "MemTotal:       16384000 kB\nMemFree:          100000 kB\nMemAvailable:    1000000 kB\n";
+        assert_eq!(pressure_in(MEMINFO), Pressure::Low);
+        assert_eq!(pressure_in(&MEMINFO.replace("1000000", "9000000")), Pressure::Fine);
+        assert_eq!(pressure_in(&MEMINFO.replace("1000000", "500000")), Pressure::VeryLow);
+        // Older kernels have no estimate, and a container may have no such file.
+        assert_eq!(pressure_in("MemTotal: 16384000 kB\nMemFree: 1 kB\n"), Pressure::Fine);
+        assert_eq!(pressure_in(""), Pressure::Fine);
+    }
 
     #[test]
     fn signals_the_parent_ignores_are_read_from_the_process_status() {

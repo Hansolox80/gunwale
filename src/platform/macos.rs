@@ -49,6 +49,7 @@ use super::{
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
 use crate::energy::PowerStatus;
+use crate::memory::Pressure;
 
 pub const NATIVE_POPUPS: bool = false;
 pub const NATIVE_DOWNLOADS: bool = false;
@@ -401,6 +402,9 @@ pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
 
 /// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
 pub fn set_drawn(_view: &WebView, _drawn: bool) {}
+
+/// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
+pub fn trim_working_set() {}
 
 pub fn raise(_view: &WebView) {}
 
@@ -922,3 +926,24 @@ impl Engine {
         done(chrome.clear_all_browsing_data().is_ok());
     }
 }
+/// How much memory the computer still has. The system compresses memory long before it runs out and
+/// says itself when it gets tight: 1 is normal, 2 a warning and 4 critical.
+pub fn memory_pressure() -> Pressure {
+    let (mut level, mut size) = (0i32, size_of::<i32>());
+    // SAFETY: the name is a C string, and the size says how much fits in `level`.
+    let answer = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    match level {
+        2 if answer == 0 => Pressure::Low,
+        4 if answer == 0 => Pressure::VeryLow,
+        _ => Pressure::Fine,
+    }
+}
+

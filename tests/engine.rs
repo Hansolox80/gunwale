@@ -12,7 +12,7 @@ use gunwale::config::Paths;
 use gunwale::loads::LoadSeq;
 use gunwale::page_scripts::image_address_at;
 use gunwale::platform::{
-    self, DownloadHooks, Engine, EngineOptions, EngineSwitches, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
+    self, DownloadHooks, Engine, EngineOptions, PrivacyRequestPolicy, TabHooks, TabSignal, WebViewHost,
     WindowThemeColors,
 };
 use tao::dpi::LogicalSize;
@@ -143,7 +143,7 @@ fn main() {
     let profile = tempfile::tempdir().expect("a folder for the profile");
     let mut context = WebContext::new(Some(profile.path().to_path_buf()));
     let options = EngineOptions {
-        switches: EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true },
+        switches: gunwale::config::Config::default().engine_switches(),
         is_chrome: false,
         is_private: false,
         dark_theme: true,

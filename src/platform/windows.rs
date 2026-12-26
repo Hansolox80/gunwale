@@ -56,7 +56,9 @@ use windows::Win32::System::Power::{
     GetSystemPowerStatus, HPOWERNOTIFY, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
     UnregisterPowerSettingNotification,
 };
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
@@ -95,6 +97,7 @@ use crate::adblock::ResourceType;
 use crate::config::Paths;
 use crate::energy::PowerStatus;
 use crate::loads::{LoadEnd, LoadTracker};
+use crate::memory::Pressure;
 
 /// Popups use wry's handler (WebView2 opens real popups with `window.opener`).
 pub const NATIVE_POPUPS: bool = false;
@@ -168,7 +171,8 @@ InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{s
 --no-first-run --disable-default-apps --disable-extensions \
 --disable-speech-api --disable-auto-reload";
 
-/// The switches for a profile.
+/// The switches for a profile. The first of them, `--process-per-site`, puts the tabs of a site in one
+/// process: different sites never share one, with it or without it.
 ///
 /// SmartScreen is off unless the person turned it on: it tells Microsoft about the pages that are
 /// opened. Without video overlays the videos are drawn with the page. The screen adds an overlay by
@@ -179,6 +183,9 @@ fn browser_args(switches: EngineSwitches) -> String {
     let mut args = DEFAULT_BROWSER_ARGS.replace("{smart_screen}", smart_screen);
     if !switches.smart_screen {
         args.push_str(" --disable-client-side-phishing-detection");
+    }
+    if switches.share_sites {
+        args.push_str(" --process-per-site");
     }
     if !switches.hardware_acceleration {
         args.push_str(" --disable-gpu");
@@ -1247,6 +1254,15 @@ pub fn set_drawn(view: &WebView, drawn: bool) {
     // SAFETY: live COM object, on the UI thread.
     if let Err(e) = unsafe { view.controller().SetIsVisible(drawn) } {
         tracing::debug!("could not change whether a view is drawn: {e}");
+    }
+}
+
+/// Let the system take back what this process has in memory and doesn't use. What is needed again
+/// comes back by itself, mostly without the disk. Only for a window that nobody looks at.
+pub fn trim_working_set() {
+    // SAFETY: the pseudo handle of this process; both sizes at their largest value mean "all of it".
+    if let Err(e) = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) } {
+        tracing::debug!("could not give memory back: {e}");
     }
 }
 
@@ -2721,13 +2737,29 @@ fn classify_blocked_as_tracker(uri: &str, kind: ResourceType) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
+/// How much memory the computer still has. The commit limit counts too: Windows refuses memory to
+/// programs when it is reached, whatever is free.
+pub fn memory_pressure() -> Pressure {
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a plain structure with its size set, filled by the system.
+    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
+        return Pressure::default();
+    }
+    Pressure::of(status.ullAvailPhys.min(status.ullAvailPageFile), status.ullTotalPhys)
+}
+
 #[cfg(test)]
 mod tests {
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
 
     use super::*;
 
-    const USUAL: EngineSwitches = EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true };
+    const USUAL: EngineSwitches = EngineSwitches {
+        hardware_acceleration: true,
+        smart_screen: false,
+        capture_videos: true,
+        share_sites: false,
+    };
 
     #[test]
     fn smartscreen_is_off_unless_it_was_turned_on() {
@@ -2748,6 +2780,24 @@ mod tests {
         assert!(!browser_args(EngineSwitches { capture_videos: false, ..USUAL }).contains(FLAG));
         let without_card = browser_args(EngineSwitches { hardware_acceleration: false, ..USUAL });
         assert!(without_card.ends_with(" --disable-gpu"), "{without_card}");
+    }
+
+    #[test]
+    fn tabs_of_a_site_share_a_process_only_when_asked() {
+        const FLAG: &str = " --process-per-site";
+        assert!(!browser_args(USUAL).contains(FLAG));
+        assert!(browser_args(EngineSwitches { share_sites: true, ..USUAL }).contains(FLAG));
+    }
+
+    #[test]
+    fn the_system_tells_how_much_memory_there_is() {
+        // Any answer is right here, as long as the call works: a refused one would count as plenty.
+        let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: as in `memory_pressure`.
+        assert!(unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok());
+        assert!(status.ullTotalPhys > 1 << 29 && status.ullAvailPhys < status.ullTotalPhys);
+        memory_pressure();
+        trim_working_set();
     }
 
     #[test]

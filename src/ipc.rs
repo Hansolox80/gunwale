@@ -585,6 +585,11 @@ pub enum IpcMessage {
     PageUsed {
         token: String,
     },
+    /// The person wrote in a field of the page, for the first time since it opened (any tab, with its
+    /// token).
+    PageTyped {
+        token: String,
+    },
     /// The person clicked in the page with the middle button or with Ctrl: the engine asks for the
     /// tab of the link next (any tab, with its token).
     LinkClicked {
@@ -865,6 +870,7 @@ impl IpcMessage {
                 | Self::PageDrawn { .. }
                 // Counts once its token is checked.
                 | Self::PageUsed { .. }
+                | Self::PageTyped { .. }
                 | Self::NewTabShown { .. }
                 | Self::TabHover { .. }
                 | Self::TabHoverEnd
@@ -990,6 +996,7 @@ impl IpcMessage {
             | Self::Shortcut { .. }
             | Self::PageDrawn { .. }
             | Self::PageUsed { .. }
+            | Self::PageTyped { .. }
             | Self::NewTabShown { .. }
             | Self::FocusPage => true,
 
@@ -1109,6 +1116,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             IpcMessage::LoginEvent { token, .. }
             | IpcMessage::PageDrawn { token }
             | IpcMessage::PageUsed { token }
+            | IpcMessage::PageTyped { token }
             | IpcMessage::LinkClicked { token, .. } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
@@ -1123,7 +1131,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
 /// The capability table.
 pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
-    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::LinkClicked { .. }) {
+    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     match cap {

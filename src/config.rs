@@ -16,7 +16,7 @@ use crate::adblock::AdBlockConfig;
 use crate::autofill::AutofillPrefs;
 use crate::branding;
 use crate::energy::EnergySaverConfig;
-use crate::memory::{SleepAfter, SleepPolicy};
+use crate::memory::{MAX_AWAKE_LIMIT, SleepAfter};
 use crate::navigation::{self, SearchEngine};
 use crate::platform::{EngineSwitches, LinkClick};
 use crate::preload::PreloadConfig;
@@ -644,6 +644,12 @@ pub struct Performance {
     pub memory_saver: bool,
     pub sleep_after: SleepAfter,
     pub keep_pinned_awake: bool,
+    /// Sleep sooner while the computer is short of memory.
+    pub sleep_when_low: bool,
+    /// Most tabs awake at the same time. 0: no limit.
+    pub awake_limit: u32,
+    /// The tabs of a site share one process. Read when the engine starts.
+    pub share_sites: bool,
     pub hardware_acceleration: bool,
     /// Windows: keep videos visible in recordings and shared screens.
     pub capture_videos: bool,
@@ -658,18 +664,15 @@ impl Default for Performance {
             memory_saver: true,
             sleep_after: SleepAfter::default(),
             keep_pinned_awake: true,
+            sleep_when_low: true,
+            awake_limit: 0,
+            share_sites: false,
             hardware_acceleration: true,
             capture_videos: true,
             restore_tabs: true,
             energy_saver: EnergySaverConfig::default(),
             preload: PreloadConfig::default(),
         }
-    }
-}
-
-impl Performance {
-    pub fn sleep_policy(&self) -> SleepPolicy {
-        SleepPolicy { enabled: self.memory_saver, after: self.sleep_after, keep_pinned_awake: self.keep_pinned_awake }
     }
 }
 
@@ -866,6 +869,7 @@ impl Config {
             hardware_acceleration: self.performance.hardware_acceleration,
             smart_screen: self.privacy.smart_screen,
             capture_videos: self.performance.capture_videos,
+            share_sites: self.performance.share_sites,
         }
     }
 
@@ -874,6 +878,7 @@ impl Config {
     pub fn sanitize(&mut self) {
         self.version = CONFIG_VERSION;
         self.updates.sanitize(branding::APP_VERSION);
+        self.performance.awake_limit = self.performance.awake_limit.min(MAX_AWAKE_LIMIT);
         if !is_hex_color(&self.appearance.accent_color) {
             self.appearance.accent_color = DEFAULT_ACCENT.to_string();
         }
