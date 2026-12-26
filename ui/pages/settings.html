@@ -21,6 +21,7 @@
       data-title / data-note     heading and intro of a .group
       data-label / data-hint     text of a .setting or .choice row
       data-switch="path"         on/off switch bound to a config path
+      data-requires="path …"     off unless these switches are on (path=a|b: one of these is chosen)
       data-segmented="path"      segmented control; data-select="path" a dropdown,
       data-options="value=key …" with these options
       data-choice="path=value"   radio row
@@ -52,11 +53,15 @@
         </a>
         <a href="#toolbar">
           <svg class="icon" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6.5h12M6 3v3.5"/></svg>
-          <span data-i18n="settings.nav.toolbarTabs"></span>
+          <span data-i18n="settings.nav.layout"></span>
         </a>
         <a href="#newtab">
           <svg class="icon" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3"/></svg>
           <span data-i18n="settings.nav.newTab"></span>
+        </a>
+        <a href="#tabs">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M1.8 12.5h12.4M3 12.5V5.8c0-.9.6-1.5 1.5-1.5h3c.9 0 1.5.6 1.5 1.5v6.7M9 6.8h2.5c.9 0 1.5.6 1.5 1.5v4.2"/></svg>
+          <span data-i18n="settings.nav.tabs"></span>
         </a>
         <a href="#startup">
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v5"/><path d="M4.8 4.4a5.2 5.2 0 1 0 6.4 0"/></svg>
@@ -222,41 +227,27 @@
         </div>
       </template></section>
 
-      <!-- 2. Toolbar & tabs -->
+      <!-- 2. Layout & toolbar -->
       <section class="section" id="toolbar" hidden><template>
-        <header><h2 data-i18n="settings.nav.toolbarTabs"></h2></header>
+        <header><h2 data-i18n="settings.nav.layout"></h2></header>
 
         <div class="group" data-title="settings.appearance.layout">
           <div class="card">
-            <div class="setting stack" data-segmented="appearance.layout" data-label="settings.appearance.layoutMode" data-hint="settings.appearance.layoutHint" data-options="standard=settings.appearance.standard compact=settings.appearance.compact sidebarLeft=settings.appearance.sidebarLeft sidebarRight=settings.appearance.sidebarRight"></div>
-            <label class="setting" data-switch="appearance.hoverExpandSidebar" data-label="settings.appearance.hoverExpandSidebar" data-hint="settings.appearance.hoverExpandSidebarHint"></label>
-            <div class="setting" data-segmented="appearance.density" data-label="settings.appearance.density" data-hint="settings.appearance.densityHint" data-options="comfortable=settings.appearance.comfortable compact=settings.appearance.compact"></div>
+            <div class="setting stack" data-segmented="appearance.layout" data-label="settings.appearance.layoutMode" data-hint="settings.appearance.layoutHint" data-options="standard=settings.appearance.standard compact=settings.appearance.compact sidebarLeft=settings.appearance.sidebarLeft sidebarRight=settings.appearance.sidebarRight" data-search="settings.words.sideTabs"></div>
+            <div class="setting" data-segmented="appearance.density" data-label="settings.appearance.density" data-hint="settings.appearance.densityHint" data-options="compact=settings.appearance.densityCompact comfortable=settings.appearance.densityStandard spacious=settings.appearance.comfortable" data-search="settings.words.density"></div>
           </div>
         </div>
 
-        <div class="group" data-title="settings.appearance.tabsGroup">
+        <div class="group" data-title="settings.appearance.sidebarGroup" data-note="settings.appearance.sidebarNote">
           <div class="card">
-            <div class="setting" data-segmented="appearance.tabStyle" data-label="settings.appearance.tabStyle" data-options="pills=settings.appearance.tabStylePills attached=settings.appearance.tabStyleAttached underline=settings.appearance.tabStyleUnderline"></div>
-            <div class="setting" data-segmented="appearance.tabWidth" data-label="settings.appearance.tabWidth" data-options="dynamic=settings.appearance.tabWidthDynamic compact=settings.appearance.tabWidthCompact wide=settings.appearance.tabWidthWide"></div>
-            <div class="setting" data-segmented="appearance.tabOverflow" data-label="settings.appearance.tabOverflow" data-options="shrink=settings.appearance.tabOverflowShrink scroll=settings.appearance.tabOverflowScroll"></div>
-            <div class="setting" data-segmented="appearance.closeButtonMode" data-label="settings.appearance.closeBtn" data-options="always=settings.appearance.closeBtnAlways hover=settings.appearance.closeBtnHover active=settings.appearance.closeBtnActive"></div>
-            <div class="setting" data-segmented="tabs.placement" data-label="settings.appearance.placement" data-options="next=settings.appearance.placementNext end=settings.appearance.placementEnd"></div>
-            <div class="setting" data-select="tabs.doubleClick" data-label="settings.appearance.doubleClick" data-options="none=settings.appearance.dcNone close=settings.appearance.dcClose pin=settings.appearance.dcPin duplicate=settings.appearance.dcDuplicate sleep=settings.appearance.dcSleep"></div>
-            <label class="setting" data-switch="tabs.focusNewTab" data-label="settings.appearance.focusNewTab" data-hint="settings.appearance.focusNewTabHint"></label>
-            <label class="setting" data-switch="tabs.siteTabsBehind" data-label="settings.appearance.siteTabsBehind" data-hint="settings.appearance.siteTabsBehindHint"></label>
-            <label class="setting" data-switch="tabs.linkPreview" data-label="settings.appearance.linkPreview" data-hint="settings.appearance.linkPreviewHint"></label>
-            <label class="setting" data-switch="tabs.mruCtrlTab" data-label="settings.appearance.mruCtrlTab" data-hint="settings.appearance.mruCtrlTabHint"></label>
-            <label class="setting" data-switch="appearance.allowDragSplit" data-label="settings.appearance.allowDragSplit" data-hint="settings.appearance.allowDragSplitHint"></label>
-            <label class="setting" data-switch="tabs.confirmCloseMultiple" data-label="settings.appearance.confirmCloseMultiple"></label>
-            <label class="setting" data-switch="tabs.closeWindowWithLastTab" data-label="settings.performance.closeWindow" data-hint="settings.performance.closeWindowHint"></label>
-          </div>
-        </div>
-
-        <div class="group" data-title="settings.appearance.hoverCardGroup">
-          <div class="card">
-            <label class="setting" data-switch="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardEnabled"></label>
-            <label class="setting" data-switch="appearance.hoverCard.showMemory" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardMemory"></label>
-            <label class="setting" data-switch="appearance.hoverCard.showPreview" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardPreview" data-hint="settings.appearance.hoverCardPreviewHint"></label>
+            <label class="setting" data-switch="appearance.sidebarCollapsed" data-requires="appearance.layout=sidebarLeft|sidebarRight" data-label="settings.appearance.sidebarCollapsed" data-search="settings.words.sideTabs"></label>
+            <label class="setting" data-switch="appearance.hoverExpandSidebar" data-requires="appearance.layout=sidebarLeft|sidebarRight appearance.sidebarCollapsed" data-label="settings.appearance.hoverExpandSidebar" data-hint="settings.appearance.hoverExpandSidebarHint"></label>
+            <div class="setting" data-requires="appearance.layout=sidebarLeft|sidebarRight" data-label="settings.appearance.sidebarWidth" data-hint="settings.appearance.sidebarWidthHint">
+              <div class="range-row">
+                <input type="range" class="mb-range" id="sidebar-width" min="160" max="360" step="4">
+                <span class="range-value" id="sidebar-width-val"></span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -264,7 +255,20 @@
           <div class="card">
             <div class="setting" data-segmented="appearance.omniboxStyle" data-label="settings.appearance.omniboxStyle" data-options="full=settings.appearance.omniboxFull centered=settings.appearance.omniboxCentered"></div>
             <div class="setting" data-segmented="appearance.omniboxAlign" data-label="settings.appearance.omniboxAlign" data-options="left=settings.appearance.omniboxAlignLeft center=settings.appearance.omniboxAlignCenter"></div>
+            <label class="setting" data-switch="appearance.showEngineIcon" data-label="settings.appearance.showEngineIcon" data-hint="settings.appearance.showEngineIconHint" data-search="settings.words.engineIcon"></label>
+            <label class="setting" data-switch="appearance.inlineCompletion" data-label="settings.appearance.inlineCompletion" data-hint="settings.appearance.inlineCompletionHint" data-search="settings.words.completion"></label>
             <label class="setting" data-switch="appearance.showFullUrl" data-label="settings.appearance.showFullUrl" data-hint="settings.appearance.showFullUrlHint"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.appearance.toolbarButtons" data-note="settings.appearance.toolbarButtonsHint">
+          <div class="card">
+            <div class="setting">
+              <div class="checks" id="toolbar-buttons" data-search="settings.appearance.btnBackForward settings.appearance.btnReload settings.appearance.btnHome settings.appearance.btnPrivate settings.appearance.btnShield settings.appearance.btnStar settings.appearance.btnDownloads settings.appearance.btnSleep settings.appearance.tabSearchBtn settings.appearance.energyIndicatorBtn settings.appearance.btnStats settings.appearance.btnBookmarks settings.appearance.btnSplitView settings.appearance.btnSidebar settings.appearance.btnTabCount settings.appearance.btnZoom settings.appearance.btnCapture settings.words.buttons"></div>
+            </div>
+            <div class="setting" data-requires="appearance.toolbarButtons.home" data-label="settings.appearance.homePage" data-hint="settings.appearance.homePageHint">
+              <input class="field" id="home-page" type="url" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.nav.newTab">
+            </div>
           </div>
         </div>
 
@@ -273,14 +277,6 @@
             <div class="setting" data-segmented="appearance.bookmarksBarMode" data-label="settings.appearance.showBookmarksBar" data-options="always=settings.appearance.bmAlways newTab=settings.appearance.bmNewTab never=settings.appearance.bmNever"></div>
             <label class="setting" data-switch="appearance.showTabGroupsInBookmarks" data-label="settings.appearance.showTabGroupsInBookmarks"></label>
             <label class="setting" data-switch="appearance.autoPinTabGroups" data-label="settings.appearance.autoPinTabGroups"></label>
-          </div>
-        </div>
-
-        <div class="group" data-title="settings.appearance.toolbarButtons" data-note="settings.appearance.toolbarButtonsHint">
-          <div class="card">
-            <div class="setting">
-              <div class="checks" id="toolbar-buttons" data-search="settings.appearance.btnBackForward settings.appearance.btnReload settings.appearance.btnHome settings.appearance.btnPrivate settings.appearance.btnShield settings.appearance.btnStar settings.appearance.btnDownloads settings.appearance.btnSleep settings.appearance.tabSearchBtn settings.appearance.energyIndicatorBtn settings.appearance.btnStats"></div>
-            </div>
           </div>
         </div>
       </template></section>
@@ -362,7 +358,54 @@
         </div>
       </template></section>
 
-      <!-- 4. On startup -->
+      <!-- 4. Tabs & browsing -->
+      <section class="section" id="tabs" hidden><template>
+        <header><h2 data-i18n="settings.nav.tabs"></h2></header>
+
+        <div class="group" data-title="settings.appearance.tabsGroup">
+          <div class="card">
+            <div class="setting" data-segmented="appearance.tabStyle" data-label="settings.appearance.tabStyle" data-options="pills=settings.appearance.tabStylePills attached=settings.appearance.tabStyleAttached underline=settings.appearance.tabStyleUnderline"></div>
+            <div class="setting" data-segmented="appearance.tabWidth" data-label="settings.appearance.tabWidth" data-options="dynamic=settings.appearance.tabWidthDynamic compact=settings.appearance.tabWidthCompact wide=settings.appearance.tabWidthWide"></div>
+            <div class="setting" data-segmented="appearance.tabOverflow" data-label="settings.appearance.tabOverflow" data-options="shrink=settings.appearance.tabOverflowShrink scroll=settings.appearance.tabOverflowScroll"></div>
+            <div class="setting" data-segmented="appearance.closeButtonMode" data-label="settings.appearance.closeBtn" data-options="always=settings.appearance.closeBtnAlways hover=settings.appearance.closeBtnHover active=settings.appearance.closeBtnActive"></div>
+            <div class="setting" data-segmented="appearance.sleepingTabs" data-label="settings.tabs.sleeping" data-options="dimmed=settings.tabs.sleepingSubtle ring=settings.tabs.sleepingRing none=settings.tabs.sleepingNone" data-search="settings.words.sleepingTabs"></div>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.tabs.openGroup">
+          <div class="card">
+            <div class="setting" data-segmented="tabs.placement" data-label="settings.appearance.placement" data-options="next=settings.appearance.placementNext end=settings.appearance.placementEnd"></div>
+            <label class="setting" data-switch="tabs.focusNewTab" data-label="settings.appearance.focusNewTab" data-hint="settings.appearance.focusNewTabHint"></label>
+            <label class="setting" data-switch="tabs.siteTabsBehind" data-label="settings.appearance.siteTabsBehind" data-hint="settings.appearance.siteTabsBehindHint"></label>
+            <label class="setting" data-switch="tabs.linkPreview" data-label="settings.appearance.linkPreview" data-hint="settings.appearance.linkPreviewHint"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.tabs.useGroup">
+          <div class="card">
+            <div class="setting" data-select="tabs.doubleClick" data-label="settings.appearance.doubleClick" data-options="none=settings.appearance.dcNone close=settings.appearance.dcClose pin=settings.appearance.dcPin duplicate=settings.appearance.dcDuplicate sleep=settings.appearance.dcSleep"></div>
+            <label class="setting" data-switch="tabs.mruCtrlTab" data-label="settings.appearance.mruCtrlTab" data-hint="settings.appearance.mruCtrlTabHint"></label>
+            <label class="setting" data-switch="appearance.allowDragSplit" data-label="settings.appearance.allowDragSplit" data-hint="settings.appearance.allowDragSplitHint"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.tabs.closeGroup">
+          <div class="card">
+            <label class="setting" data-switch="tabs.closeWindowWithLastTab" data-label="settings.performance.closeWindow" data-hint="settings.performance.closeWindowHint"></label>
+            <label class="setting" data-switch="tabs.confirmCloseMultiple" data-label="settings.appearance.confirmCloseMultiple"></label>
+          </div>
+        </div>
+
+        <div class="group" data-title="settings.appearance.hoverCardGroup">
+          <div class="card">
+            <label class="setting" data-switch="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardEnabled"></label>
+            <label class="setting" data-switch="appearance.hoverCard.showMemory" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardMemory"></label>
+            <label class="setting" data-switch="appearance.hoverCard.showPreview" data-requires="appearance.hoverCard.enabled" data-label="settings.appearance.hoverCardPreview" data-hint="settings.appearance.hoverCardPreviewHint" data-search="settings.words.tabPicture"></label>
+          </div>
+        </div>
+      </template></section>
+
+      <!-- 5. On startup -->
       <section class="section" id="startup" hidden><template>
         <header><h2 data-i18n="settings.nav.startup"></h2></header>
 
@@ -392,7 +435,7 @@
         </div>
       </template></section>
 
-      <!-- 5. Performance & memory -->
+      <!-- 6. Performance & memory -->
       <section class="section" id="performance" hidden><template>
         <header><h2 data-i18n="settings.nav.performance"></h2></header>
 
@@ -444,7 +487,7 @@
         </div>
       </template></section>
 
-      <!-- 6. Search & privacy -->
+      <!-- 7. Search & privacy -->
       <section class="section" id="privacy" hidden><template>
         <header><h2 data-i18n="settings.nav.privacy"></h2></header>
 
@@ -574,7 +617,7 @@
         </div>
       </template></section>
 
-      <!-- 7. Autofill & vault (forms and lists are built per tab in settings.js) -->
+      <!-- 8. Autofill & vault (forms and lists are built per tab in settings.js) -->
       <section class="section" id="autofill" hidden><template>
         <header class="with-action">
           <div>
@@ -629,7 +672,7 @@
         </div>
       </template></section>
 
-      <!-- 8. Downloads -->
+      <!-- 9. Downloads -->
       <section class="section" id="downloads" hidden><template>
         <header><h2 data-i18n="settings.nav.downloads"></h2></header>
 
@@ -669,7 +712,7 @@
         </div>
       </template></section>
 
-      <!-- 9. Site scripts & styles -->
+      <!-- 10. Site scripts & styles -->
       <section class="section" id="userscripts" hidden><template>
         <header class="with-action">
           <div>
@@ -710,7 +753,7 @@
         <p class="footnote" data-i18n="settings.scripts.securityNotice"></p>
       </template></section>
 
-      <!-- 10. Import & export -->
+      <!-- 11. Import & export -->
       <section class="section" id="migration" hidden><template>
         <header>
           <h2 data-i18n="settings.nav.migration"></h2>
@@ -830,7 +873,7 @@
         </div>
       </template></section>
 
-      <!-- 11. About -->
+      <!-- 12. About -->
       <section class="section" id="about" hidden><template>
         <header><h2 data-i18n="settings.nav.about"></h2></header>
 

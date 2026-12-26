@@ -56,6 +56,7 @@ use crate::migration::{
 };
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
 use crate::page_scripts::{self, Hiding, SleepProbe};
+use crate::pictures;
 use crate::platform::{
     self, DownloadHooks, EngineSwitches, LinkClick, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
     WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
@@ -199,6 +200,11 @@ pub struct PendingDownloadRequest {
 /// Download progress and lifecycle events delivered into the event loop.
 #[derive(Debug, Clone)]
 pub enum DownloadNotice {
+    /// A picture of a page was written, with its size, or why not.
+    Picture {
+        url: String,
+        saved: Result<(PathBuf, u64), String>,
+    },
     Started(u64),
     Progress(u64),
     Finished(u64),
@@ -308,6 +314,13 @@ pub enum UserEvent {
     Download {
         window: WindowId,
         notice: DownloadNotice,
+    },
+    /// The small picture of a page that left the screen, for the card of its tab.
+    CardPicture {
+        window: WindowId,
+        tab: TabId,
+        url: String,
+        picture: Vec<u8>,
     },
     DataCleared {
         window: WindowId,
@@ -525,6 +538,10 @@ pub struct Browser {
     /// Present only while the Energy Saver follows the battery.
     power_watch: Option<platform::PowerWatch>,
     theme_watch: Option<platform::ThemeWatch>,
+    /// The pointer is over the narrow sidebar, which shows the names of the tabs meanwhile.
+    sidebar_open: bool,
+    /// What the pages of tabs in the background look like, while the cards show it.
+    pub(super) cards: pictures::Cards,
     next_power_check: Instant,
     /// OS dark mode preference (queried once at startup and when switching to System mode).
     system_dark: bool,
@@ -789,12 +806,13 @@ impl Browser {
         } else if config.startup_behavior == StartupBehavior::Pages && !config.startup_pages.is_empty() {
             config.startup_pages[0].clone()
         } else {
-            config.home_page.clone()
+            config.new_tab_url()
         };
         let layout = Layout {
             chrome_height: config.appearance.chrome_height_for(is_new_tab(&first_url)),
             sidebar_side: sidebar_side_for(config.appearance.layout),
             sidebar_width: config.appearance.sidebar_width_px(),
+            sidebar_peek: 0,
             fullscreen: false,
             expanded: is_new_tab(&first_url),
         };
@@ -981,6 +999,8 @@ impl Browser {
             power_status,
             power_watch: None,
             theme_watch: None,
+            sidebar_open: false,
+            cards: pictures::Cards::default(),
             next_power_check: now + POWER_CHECK_INTERVAL,
             system_dark,
             vault: None,
@@ -1217,8 +1237,7 @@ impl Browser {
         } else if let Some(id) = restored {
             self.activate_tab(id);
         } else {
-            let home = self.config.home_page.clone();
-            self.open_tab(&home, Placement::End);
+            self.open_tab(&self.config.new_tab_url(), Placement::End);
         }
     }
 
@@ -1274,6 +1293,7 @@ impl Browser {
             chrome_height: self.config.appearance.chrome_height_for(expanded),
             sidebar_side: sidebar_side_for(self.config.appearance.layout),
             sidebar_width: self.config.appearance.sidebar_width_px(),
+            sidebar_peek: if self.sidebar_open { self.config.appearance.sidebar_peek_px() } else { 0 },
             fullscreen: self.fullscreen,
             expanded,
         }
@@ -1558,6 +1578,10 @@ impl Browser {
         previous.extend(act.previous.filter(|&prev| !(stay_in_split && self.tabs.is_in_split(prev))));
         previous.retain(|&t| t != act.current && self.views.has_view(t));
         previous.dedup();
+        if self.shows_card_pictures() {
+            // While it is still drawn.
+            previous.iter().for_each(|&t| self.take_card_picture(t));
+        }
         let url = self.tabs.get(act.current).map(|t| t.url.clone()).unwrap_or_default();
         let new_tab = is_new_tab(&url);
         if !new_tab && !self.views.has_view(act.current) {
@@ -1587,6 +1611,57 @@ impl Browser {
             self.focus_address_bar();
         }
         self.mark_changed();
+    }
+
+    pub(super) fn shows_card_pictures(&self) -> bool {
+        let card = &self.config.appearance.hover_card;
+        card.enabled && card.show_preview
+    }
+
+    fn take_card_picture(&self, id: TabId) {
+        let Some(tab) = self.tabs.get(id).filter(|t| !t.loading) else { return };
+        let Some(view) = self.views.view(id) else { return };
+        let (proxy, window, url) = (self.proxy.clone(), self.views.window_id(), tab.url.clone());
+        platform::take_picture(
+            view,
+            false,
+            Box::new(move |file| {
+                let Some(file) = file else { return };
+                std::thread::spawn(move || {
+                    if let Some(picture) = pictures::for_card(&file) {
+                        let _ = proxy.send_event(UserEvent::CardPicture { window, tab: id, url, picture });
+                    }
+                });
+            }),
+        );
+    }
+
+    /// Save what the page shows as a picture. It joins the downloads, which can open it.
+    fn capture_page(&mut self) {
+        let Some(tab) = self.tabs.active() else { return };
+        let Some(view) = self.views.view(tab.id) else { return };
+        let name = pictures::file_name(&tab.title, &tab.url, crate::stats::local_now_secs());
+        let folder = downloads::download_dir(&self.config.downloads.folder);
+        let (proxy, window, url) = (self.proxy.clone(), self.views.window_id(), tab.url.clone());
+        platform::take_picture(
+            view,
+            true,
+            Box::new(move |file| {
+                std::thread::spawn(move || {
+                    let saved = match file {
+                        Some(file) => downloads::save_new(&folder, &name, &file, false)
+                            .map(|path| (path, file.len() as u64))
+                            .map_err(|e| {
+                                tracing::warn!("the picture could not be saved: {e}");
+                                format!("{}{}", crate::downloader::NO_FOLDER, folder.display())
+                            }),
+                        None => return,
+                    };
+                    let notice = DownloadNotice::Picture { url, saved };
+                    let _ = proxy.send_event(UserEvent::Download { window, notice });
+                });
+            }),
+        );
     }
 
     /// The active tab covers these: they stay drawn under it for a while where that is possible.
@@ -1816,6 +1891,7 @@ impl Browser {
         self.tab_has_saved_passwords.remove(&id);
         self.recent_download_tabs.remove(&id);
         self.pending_aborts.remove(&id);
+        self.cards.forget(id);
         maybe_shrink_map(&mut self.pending_sleep);
         maybe_shrink_map(&mut self.blocked_urls);
         maybe_shrink_map(&mut self.blocked_network_by_tab);
@@ -2262,6 +2338,11 @@ impl Browser {
                 next.appearance.toggle_sidebar();
                 self.apply_config(next);
             }
+            Shortcut::ToggleBookmarksBar => {
+                let mut next = self.config.clone();
+                next.appearance.toggle_bookmarks_bar();
+                self.apply_config(next);
+            }
             Shortcut::TabSearch => self.open_tab_search(),
             Shortcut::ToggleSplit => self.toggle_split_view(),
             Shortcut::OpenSettings => self.open_internal(InternalPage::Settings),
@@ -2416,6 +2497,11 @@ impl Browser {
             UserEvent::Script { tab, kind, result, .. } => self.on_script(tab, kind, &result),
             UserEvent::Storage(event) => self.on_storage(event),
             UserEvent::Download { notice, .. } => self.on_download(notice),
+            UserEvent::CardPicture { tab, url, picture, .. } => {
+                if self.shows_card_pictures() && self.tabs.get(tab).is_some_and(|t| t.url == url) {
+                    self.cards.keep(tab, &url, picture);
+                }
+            }
             UserEvent::DataCleared { ok, .. } => self.clear_step_done(ok),
             UserEvent::KeyringAnswered { unlocked, .. } => self.on_keyring_answered(unlocked),
             UserEvent::Menu(id) => {
@@ -3258,11 +3344,12 @@ impl Browser {
             }
             IpcMessage::WindowClose => self.views.close_window(),
             IpcMessage::WindowDrag => self.views.start_drag(),
-            IpcMessage::ToggleSidebar => {
-                if self.config.appearance.layout.is_sidebar() {
-                    let mut next = self.config.clone();
-                    next.appearance.sidebar_collapsed = !next.appearance.sidebar_collapsed;
-                    self.apply_config(next);
+            IpcMessage::ToggleSidebar => self.shortcut(Shortcut::ToggleSidebar),
+            IpcMessage::CapturePage => self.capture_page(),
+            IpcMessage::OpenSidebar { on } => {
+                if self.sidebar_open != on {
+                    self.sidebar_open = on;
+                    self.relayout();
                 }
             }
             IpcMessage::SetSidebarWidth { width } => {
@@ -4901,6 +4988,9 @@ impl Browser {
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         let link_preview_changed = next.tabs.link_preview != self.config.tabs.link_preview;
         self.config = next;
+        if !self.shows_card_pictures() {
+            self.cards.clear();
+        }
         if auto_check_changed {
             self.schedule_update_check(updater::STARTUP_DELAY_SECS);
             if !self.config.updates.is_automatic() {
@@ -5213,7 +5303,7 @@ fn group_color_hex(color: TabGroupColor) -> &'static str {
     }
 }
 
-const TOOLBAR_MENU_BUTTONS: [(&str, &str); 9] = [
+const TOOLBAR_MENU_BUTTONS: [(&str, &str); 15] = [
     ("downloads", "settings.appearance.btnDownloads"),
     ("privateWindow", "settings.appearance.btnPrivate"),
     ("stats", "settings.appearance.btnStats"),
@@ -5223,21 +5313,16 @@ const TOOLBAR_MENU_BUTTONS: [(&str, &str); 9] = [
     ("star", "settings.appearance.btnStar"),
     ("sleepIndicator", "settings.appearance.btnSleep"),
     ("energyIndicator", "settings.appearance.energyIndicatorBtn"),
+    ("bookmarks", "settings.appearance.btnBookmarks"),
+    ("splitView", "settings.appearance.btnSplitView"),
+    ("sidebar", "settings.appearance.btnSidebar"),
+    ("tabCount", "settings.appearance.btnTabCount"),
+    ("capture", "settings.appearance.btnCapture"),
+    ("zoom", "settings.appearance.btnZoom"),
 ];
 
 fn toolbar_button_get(tb: &ToolbarButtons, key: &str) -> Option<bool> {
-    match key {
-        "downloads" => Some(tb.downloads),
-        "privateWindow" => Some(tb.private_window),
-        "stats" => Some(tb.stats),
-        "home" => Some(tb.home),
-        "tabSearch" => Some(tb.tab_search),
-        "shield" => Some(tb.shield),
-        "star" => Some(tb.star),
-        "sleepIndicator" => Some(tb.sleep_indicator),
-        "energyIndicator" => Some(tb.energy_indicator),
-        _ => None,
-    }
+    toolbar_button_mut(&mut tb.clone(), key).map(|on| *on)
 }
 
 fn toolbar_button_mut<'a>(tb: &'a mut ToolbarButtons, key: &str) -> Option<&'a mut bool> {
@@ -5251,6 +5336,12 @@ fn toolbar_button_mut<'a>(tb: &'a mut ToolbarButtons, key: &str) -> Option<&'a m
         "star" => Some(&mut tb.star),
         "sleepIndicator" => Some(&mut tb.sleep_indicator),
         "energyIndicator" => Some(&mut tb.energy_indicator),
+        "bookmarks" => Some(&mut tb.bookmarks),
+        "splitView" => Some(&mut tb.split_view),
+        "sidebar" => Some(&mut tb.sidebar),
+        "tabCount" => Some(&mut tb.tab_count),
+        "capture" => Some(&mut tb.capture),
+        "zoom" => Some(&mut tb.zoom),
         _ => None,
     }
 }

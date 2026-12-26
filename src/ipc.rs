@@ -137,6 +137,7 @@ pub enum Shortcut {
     OpenBookmarks,
     OpenDownloads,
     ToggleSidebar,
+    ToggleBookmarksBar,
     TabSearch,
     ToggleSplit,
     /// Escape: closes the find bar / popovers.
@@ -387,6 +388,12 @@ pub enum IpcMessage {
     WindowClose,
     WindowDrag,
     ToggleSidebar,
+    /// Save a picture of the page to the downloads folder.
+    CapturePage,
+    /// The pointer rests on the narrow sidebar, or has left it.
+    OpenSidebar {
+        on: bool,
+    },
     SetSidebarWidth {
         width: u32,
     },
@@ -874,6 +881,7 @@ impl IpcMessage {
                 | Self::NewTabShown { .. }
                 | Self::TabHover { .. }
                 | Self::TabHoverEnd
+                | Self::OpenSidebar { .. }
                 | Self::DetectBrowsers
                 | Self::VaultList
                 | Self::SetTitlebarMetrics { .. }
@@ -1027,6 +1035,8 @@ impl IpcMessage {
             | Self::SetSitePaused { .. }
             | Self::SetSiteException { .. }
             | Self::ToggleSidebar
+            | Self::OpenSidebar { .. }
+            | Self::CapturePage
             | Self::SetSidebarWidth { .. }
             | Self::PickDownloadFolder
             | Self::CompleteOnboarding
@@ -1178,6 +1188,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::WindowClose
                 | M::WindowDrag
                 | M::ToggleSidebar
+                | M::OpenSidebar { .. }
+                | M::CapturePage
                 | M::SetSidebarWidth { .. }
                 | M::SetTitlebarMetrics { .. }
                 | M::SaveNewTabPrefs { .. }
@@ -1620,6 +1632,8 @@ mod tests {
             r#"{"cmd":"windowClose"}"#,
             r#"{"cmd":"windowDrag"}"#,
             r#"{"cmd":"toggleSidebar"}"#,
+            r#"{"cmd":"openSidebar","on":true}"#,
+            r#"{"cmd":"capturePage"}"#,
             r#"{"cmd":"setSidebarWidth","width":240}"#,
             r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":140}"#,
             r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,

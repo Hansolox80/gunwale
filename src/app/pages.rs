@@ -703,6 +703,30 @@ impl Browser {
                 self.notify_download_started();
             }
             DownloadNotice::Progress(_) => {}
+            DownloadNotice::Picture { url, saved } => {
+                let id = {
+                    let mut model = self.downloads.borrow_mut();
+                    match saved {
+                        Ok((path, bytes)) => {
+                            let id = model.start_at(&url, path.clone(), Some(bytes), false);
+                            model.progress(id, bytes, Some(bytes));
+                            model.finish(id, true, Some(path));
+                            id
+                        }
+                        Err(error) => {
+                            // No address: there is nothing to download again.
+                            let dir = downloads::download_dir(&self.config.downloads.folder);
+                            let (id, _) = model.start("", &dir, "", |_| false);
+                            model.finish(id, false, None);
+                            model.set_error(id, Some(error));
+                            id
+                        }
+                    }
+                };
+                self.on_download(DownloadNotice::Started(id));
+                self.on_download(DownloadNotice::Finished(id));
+                return;
+            }
             DownloadNotice::NoFolder { request } => {
                 let dir = downloads::download_dir(&self.config.downloads.folder);
                 let error = format!("{}{}", downloader::NO_FOLDER, dir.display());

@@ -908,6 +908,12 @@
 
   function renderHoverCard(content) {
     var url = displayUrl(content.url);
+    if (content.picture) {
+      var picture = el("img", "hc-picture");
+      picture.alt = "";
+      picture.src = content.picture;
+      panel.appendChild(picture);
+    }
     panel.appendChild(el("div", "hc-title", content.title || url || MB.t("chrome.untitled")));
     if (url) panel.appendChild(el("div", "hc-line", url));
 

@@ -25,6 +25,7 @@ pub mod migration;
 pub mod navigation;
 pub mod owner_only;
 pub mod page_scripts;
+pub mod pictures;
 pub mod platform;
 pub mod preload;
 pub mod privacy;

@@ -36,6 +36,7 @@
 //! * [`show_context_menu`] — pops up a native menu at a window position.
 //! * [`allow_tooltip`] — no tooltip over an open popover.
 //! * [`stop_loading`] — end the load of a view, whatever it got so far.
+//! * [`take_picture`] — what a view shows, as an image file.
 //! * [`last_input`] — when the person last clicked, typed or scrolled in one of our windows.
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
@@ -137,15 +138,19 @@ pub struct AddressWatch;
 #[cfg(not(target_os = "macos"))]
 pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf) {}
 
-/// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
 /// Only Windows loads files of other programs into this one.
 #[cfg(not(target_os = "windows"))]
 pub fn keep_hooks_out() {}
 
+/// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
 #[cfg(not(target_os = "windows"))]
 pub fn close_popups(_view: &wry::WebView) -> usize {
     0
 }
+
+/// Gets the image file (PNG or JPEG), or nothing when the engine could not draw it. Another thread
+/// may call it.
+pub type PictureDone = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
 
 /// What the engine reads only when it starts: a change waits for the next start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

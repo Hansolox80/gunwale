@@ -13,6 +13,10 @@
     toolRow: $("tool-row"),
     tabs: $("tabs"),
     newTab: $("new-tab"),
+    tabCount: $("tab-count"),
+    bookmarksBtn: $("bookmarks-btn"),
+    splitBtn: $("split-btn"),
+    capture: $("capture"),
     sidebarToggle: $("sidebar-toggle"),
     sidebar: $("sidebar"),
     sidebarScroll: $("sidebar-scroll"),
@@ -86,6 +90,10 @@
     delete el.dataset.tip;
     el.title = text;
     return true;
+  }
+
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
   }
 
   // The engine reads a tooltip when the pointer moves, so one that is showing would keep its old
@@ -401,7 +409,7 @@
       var tooltip = hasCard ? "" : title;
       if (tooltip && tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
       setTip(el, tooltip);
-      if (el._title.textContent !== title) el._title.textContent = title;
+      setText(el._title, title);
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
       // Keep DOM order in sync without rebuilding.
@@ -445,6 +453,53 @@
     return layout === "sidebarLeft" || layout === "sidebarRight";
   }
 
+  // The narrow sidebar opens while the pointer rests on it. Rust moves the page aside.
+  var sidebarOpen = false;
+  var sidebarTimer = null;
+
+  function opensOnHover() {
+    var a = state && state.appearance;
+    return !!a && isSidebarLayout(a.layout) && !!a.sidebarCollapsed && !!a.hoverExpandSidebar && !state.fullscreen;
+  }
+
+  function openSidebar(on) {
+    clearTimeout(sidebarTimer);
+    if (sidebarOpen === on) return;
+    sidebarOpen = on;
+    MB.send({ cmd: "openSidebar", on: on });
+    paintSidebar();
+  }
+
+  function paintSidebar() {
+    var root = document.documentElement;
+    var a = state.appearance || {};
+    var collapsed = !!a.sidebarCollapsed && !sidebarOpen;
+    if (collapsed !== lastSidebarCollapsed) {
+      lastSidebarCollapsed = collapsed;
+      if (collapsed) root.dataset.sidebarCollapsed = "true";
+      else delete root.dataset.sidebarCollapsed;
+      if (sidebarOpen) root.dataset.sidebarOpen = "";
+      else delete root.dataset.sidebarOpen;
+    }
+    var width = sidebarOpen ? a.sidebarWidth : state.sidebarWidth;
+    if (!sidebarDrag && typeof width === "number" && width !== lastSidebarWidth) {
+      lastSidebarWidth = width;
+      root.style.setProperty("--sidebar-w", width + "px");
+    }
+  }
+
+  els.sidebar.addEventListener("pointerenter", function () {
+    clearTimeout(sidebarTimer);
+    if (!sidebarOpen && opensOnHover()) sidebarTimer = setTimeout(function () { openSidebar(opensOnHover()); }, 140);
+  });
+  els.sidebar.addEventListener("pointerleave", function () {
+    clearTimeout(sidebarTimer);
+    if (sidebarOpen) sidebarTimer = setTimeout(function close() {
+      if (drag) sidebarTimer = setTimeout(close, 200);
+      else openSidebar(false);
+    }, 180);
+  });
+
   function syncLayoutPlacement(layout) {
     var sidebar = isSidebarLayout(layout);
     if (sidebar) {
@@ -452,7 +507,6 @@
       if (els.newTab.parentNode !== els.sidebarFooter) els.sidebarFooter.appendChild(els.newTab);
       if (els.statusPills.parentNode !== els.toolRow) els.toolRow.insertBefore(els.statusPills, els.tabSearch);
       if (els.windowControls.parentNode !== els.toolRow) els.toolRow.appendChild(els.windowControls);
-      els.sidebarToggle.hidden = false;
       els.sidebar.hidden = false;
     } else {
       if (els.tabs.parentNode !== els.tabRow) els.tabRow.insertBefore(els.tabs, els.tabRow.firstChild);
@@ -463,7 +517,6 @@
       } else if (els.windowControls.parentNode !== els.tabRow) {
         els.tabRow.appendChild(els.windowControls);
       }
-      els.sidebarToggle.hidden = true;
       els.sidebar.hidden = true;
     }
   }
@@ -472,12 +525,8 @@
     if (!state) return;
     var a = state.appearance || {};
     var layout = a.layout || "standard";
-    var density = a.density || "comfortable";
-    var dragHeight = 0;
-    if (!state.fullscreen) {
-      if (layout === "standard") dragHeight = density === "compact" ? 34 : 40;
-      else dragHeight = density === "compact" ? 38 : 44;
-    }
+    // The row with the tabs, as `Appearance::drag_height` in config.rs has it.
+    var dragHeight = state.fullscreen ? 0 : (layout === "standard" ? els.tabRow : els.toolRow).offsetHeight;
     var leftReserved = 0;
     var rightReserved = 0;
     if (dragHeight > 0) {
@@ -544,6 +593,7 @@
     var showDlBtn = tb.downloads !== false;
     var showSleepBtn = tb.sleepIndicator !== undefined ? !!tb.sleepIndicator : !!a.showMemoryIndicator;
     var showEnergyBtn = tb.energyIndicator !== false;
+    var tabs = state.tabs.length;
 
     els.back.hidden = !showBackFwd;
     els.forward.hidden = !showBackFwd;
@@ -559,20 +609,27 @@
     els.tabSearch.hidden = !showTabSearch;
     els.newPrivate.hidden = !showPrivate;
     els.statsBtn.hidden = !showStatsBtn;
-
-    var secState = state.newTab ? "none" : state.security;
-    if (els.security.dataset.state !== secState) {
-      els.security.dataset.state = secState;
+    els.sidebarToggle.hidden = !(tb.sidebar || isSidebarLayout(a.layout));
+    els.bookmarksBtn.hidden = !tb.bookmarks;
+    els.capture.hidden = !tb.capture;
+    els.capture.disabled = !!state.newTab;
+    els.splitBtn.hidden = !tb.splitView;
+    els.splitBtn.classList.toggle("on", !!state.split);
+    els.splitBtn.disabled = tabs < 2 && !state.split;
+    els.tabCount.hidden = !tb.tabCount;
+    if (tb.tabCount) {
+      setText(els.tabCount.firstChild, tabs > 99 ? "99+" : String(tabs));
+      var countLabel = MB.plural("chrome.tabCount", tabs);
+      if (setTip(els.tabCount, countLabel)) els.tabCount.setAttribute("aria-label", countLabel);
     }
-    var secKey = { secure: "chrome.secure", insecure: "chrome.insecure", internal: "chrome.internal", none: "chrome.search" }[secState];
-    var secTitle = MB.t(secKey || "chrome.search");
-    setTip(els.security, secTitle);
+
+    renderSecurity();
 
     // Zoom badge.
-    els.zoom.hidden = state.zoom == null;
+    els.zoom.hidden = state.zoom == null || tb.zoom === false;
     if (state.zoom != null) {
       var zoomText = MB.percent(state.zoom);
-      if (els.zoom.textContent !== zoomText) els.zoom.textContent = zoomText;
+      setText(els.zoom, zoomText);
       setTip(els.zoom, MB.t("chrome.zoom", { percent: state.zoom }));
     }
 
@@ -585,7 +642,7 @@
     if (sh && showShieldBtn) {
       els.shield.classList.toggle("paused", !sh.active);
       var shCount = sh.active && sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
-      if (els.shieldCount.textContent !== shCount) els.shieldCount.textContent = shCount;
+      setText(els.shieldCount, shCount);
       var label = sh.active ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
       if (setTip(els.shield, label)) els.shield.setAttribute("aria-label", label);
     }
@@ -620,7 +677,7 @@
     els.sleep.hidden = !showIndicator;
     els.sleep.classList.toggle("empty", state.sleepingCount === 0);
     var sleepText = String(state.sleepingCount);
-    if (els.sleepCount.textContent !== sleepText) els.sleepCount.textContent = sleepText;
+    setText(els.sleepCount, sleepText);
     if (setTip(els.sleep, MB.plural("chrome.sleepingTabs", state.sleepingCount))) refreshSleepTip();
 
     // Private badge, split view controls & energy saver indicator.
@@ -647,6 +704,16 @@
     } else {
       lastUpdateVersion = null;
     }
+  }
+
+  // What the connection is, or that the text is searched for: a lock says nothing about a text that
+  // is still being typed.
+  var SECURITY_TIPS = { secure: "chrome.secure", insecure: "chrome.insecure", internal: "chrome.internal", none: "chrome.search" };
+  function renderSecurity() {
+    var now = state.newTab || draft !== null ? "none" : state.security;
+    if (els.security.dataset.state !== now) els.security.dataset.state = now;
+    els.security.hidden = now === "none" && !!state.appearance && state.appearance.showEngineIcon === false;
+    setTip(els.security, MB.t(SECURITY_TIPS[now] || "chrome.search"));
   }
 
   // An automatic update is ready: the pill offers to restart, and counts down when Rust does.
@@ -835,16 +902,8 @@
       lastLayoutMode = layout;
       syncLayoutPlacement(layout);
     }
-    var collapsed = !!a.sidebarCollapsed;
-    if (collapsed !== lastSidebarCollapsed) {
-      lastSidebarCollapsed = collapsed;
-      if (collapsed) root.dataset.sidebarCollapsed = "true";
-      else delete root.dataset.sidebarCollapsed;
-    }
-    if (!sidebarDrag && typeof state.sidebarWidth === "number" && state.sidebarWidth !== lastSidebarWidth) {
-      lastSidebarWidth = state.sidebarWidth;
-      root.style.setProperty("--sidebar-w", state.sidebarWidth + "px");
-    }
+    if (sidebarOpen && !opensOnHover()) openSidebar(false);
+    paintSidebar();
     var macPad = state.macosTrafficLightsPad || 0;
     if (macPad !== lastMacPad) {
       lastMacPad = macPad;
@@ -1461,6 +1520,10 @@
   els.newPrivate.addEventListener("click", function () { MB.send({ cmd: "newPrivateWindow" }); });
   els.splitSwap.addEventListener("click", function () { MB.send({ cmd: "swapSplitView" }); });
   els.splitClose.addEventListener("click", function () { MB.send({ cmd: "exitSplitView" }); });
+  els.bookmarksBtn.addEventListener("click", function () { MB.send({ cmd: "openPage", page: "bookmarks" }); });
+  els.splitBtn.addEventListener("click", function () { MB.send({ cmd: "shortcut", action: "toggle-split" }); });
+  els.capture.addEventListener("click", function () { MB.send({ cmd: "capturePage" }); });
+  els.tabCount.addEventListener("click", function () { openPanel("tabSearch", els.tabCount); });
   els.statsBtn.addEventListener("click", function () { MB.send({ cmd: "openPage", page: "stats" }); });
   els.settings.addEventListener("click", function () { MB.send({ cmd: "openSettings" }); });
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
@@ -1528,6 +1591,7 @@
     if (text === "" && !addressText(state && state.url, true)) text = null;
     if (text === null && draft === null) return;
     draft = text;
+    if (state) renderSecurity();
     if (addressTab !== null) MB.sendDraft(addressTab, "omnibox", text);
   }
 
@@ -1603,7 +1667,8 @@
   function onAddressInput(e) {
     // Only typing is completed: not what Backspace, Delete, Undo or a paste leaves.
     typing = true;
-    mayComplete = !composing && (!e || /^insert(Text|CompositionText|FromComposition)$/.test(e.inputType));
+    mayComplete = !composing && state.appearance.inlineCompletion !== false &&
+      (!e || /^insert(Text|CompositionText|FromComposition)$/.test(e.inputType));
     ghost = null;
     setDraft(els.address.value);
     // The answer for "gi" also continues "git": no flicker until the next one is here.
@@ -1735,6 +1800,12 @@
     "downloads": "downloads",
     "new-private": "privateWindow",
     "stats-btn": "stats",
+    "bookmarks-btn": "bookmarks",
+    "split-btn": "splitView",
+    "sidebar-toggle": "sidebar",
+    "tab-count": "tabCount",
+    "capture": "capture",
+    "zoom": "zoom",
     "tab-search": "tabSearch",
     "home": "home",
     "shield": "shield",

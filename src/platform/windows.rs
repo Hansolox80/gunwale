@@ -27,7 +27,8 @@ use tao::platform::windows::WindowExtWindows;
 use tao::window::{Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
+    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, CapturePreviewCompletedHandler,
+    ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
     ContextMenuRequestedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
@@ -44,6 +45,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::DataExchange::{
@@ -74,7 +76,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FOS_FORCEFILESYSTEM,
     FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHAppBarMessage, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW,
+    SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
@@ -93,7 +95,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use wry::{MemoryUsageLevel, ScrollBarStyle, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
-    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks,
+    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, EngineSwitches, LinkClick, NativeFilterFn, PictureDone, PrivacyRequestPolicy, TabHooks,
     TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors,
 };
@@ -213,8 +215,6 @@ impl WebViewHost {
 
 pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
 
-/// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
-pub fn is_profile_busy(error: &wry::Error) -> bool {
 /// Programs that hook every window of the computer (on-screen displays of sound and graphics
 /// drivers, for one) have a file of theirs loaded into each process that opens a window. One of
 /// those files ended the browser now and then while it started. Chrome and Edge refuse them the same
@@ -236,6 +236,8 @@ pub fn keep_hooks_out() {
     }
 }
 
+/// WebView2 keeps a profile to itself until its processes have ended, a moment after the window.
+pub fn is_profile_busy(error: &wry::Error) -> bool {
     // ERROR_BUSY, and ERROR_INVALID_STATE when that engine was started with other options.
     const BUSY: [u32; 2] = [0x8007_00AA, 0x8007_139F];
     matches!(error, wry::Error::WebView2Error(webview2_com::Error::WindowsError(e)) if BUSY.contains(&(e.code().0 as u32)))
@@ -495,6 +497,7 @@ fn resolve_win32_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
             v if v == u32::from(b'N') => Some("new-private-window"),
             v if v == u32::from(b'O') => Some("open-bookmarks"),
             v if v == u32::from(b'A') => Some("tab-search"),
+            v if v == u32::from(b'B') => Some("toggle-bookmarks-bar"),
             _ => None,
         };
     }
@@ -1235,6 +1238,38 @@ pub fn stop_loading(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     if let Err(e) = unsafe { view.webview().Stop() } {
         tracing::debug!("could not stop loading: {e}");
+    }
+}
+
+/// `sharp`: every pixel (PNG), else JPEG, which the engine writes sooner.
+pub fn take_picture(view: &WebView, sharp: bool, done: PictureDone) {
+    let format =
+        if sharp { COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG } else { COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG };
+    // SAFETY: a new memory stream that this function and the handler own together.
+    let Some(stream) = (unsafe { SHCreateMemStream(None) }) else { return done(None) };
+    let file = stream.clone();
+    let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+        done(result.ok().and_then(|()| read_stream(&file)));
+        Ok(())
+    }));
+    // SAFETY: the live COM object of the view, on the UI thread. The engine drops the handler, and
+    // `done` with it, when the call fails.
+    if let Err(e) = unsafe { view.webview().CapturePreview(format, &stream, &handler) } {
+        tracing::warn!("no picture of the page: {e}");
+    }
+}
+
+fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
+    let mut stat = STATSTG::default();
+    // SAFETY: a live stream; `Read` gets a buffer of the length it is told.
+    unsafe {
+        stream.Stat(&mut stat, STATFLAG_NONAME).ok()?;
+        stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let mut bytes = vec![0u8; usize::try_from(stat.cbSize).ok()?];
+        let mut read = 0u32;
+        stream.Read(bytes.as_mut_ptr().cast(), u32::try_from(bytes.len()).ok()?, Some(&mut read)).ok().ok()?;
+        bytes.truncate(read as usize);
+        (!bytes.is_empty()).then_some(bytes)
     }
 }
 

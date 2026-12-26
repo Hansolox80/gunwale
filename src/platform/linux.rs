@@ -42,7 +42,7 @@ use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use super::update::as_launched;
 use super::{
-    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, LinkClick, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    AddressWatch, ClearKinds, DownloadHooks, EngineOptions, LinkClick, NativeFilterFn, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
 };
 use crate::adblock::NativeFilter;
@@ -456,6 +456,36 @@ pub fn open_devtools(view: &WebView) {
 /// Stop loading. A script cannot: it waits for the first page of the view.
 pub fn stop_loading(view: &WebView) {
     view.webview().stop_loading();
+}
+
+/// The engine draws it here; another thread makes the file (PNG).
+pub fn take_picture(view: &WebView, _sharp: bool, done: PictureDone) {
+    let options = webkit2gtk::SnapshotOptions::NONE;
+    let region = webkit2gtk::SnapshotRegion::Visible;
+    view.webview().snapshot(region, options, gio::Cancellable::NONE, move |drawn| {
+        let pixels = drawn.map_err(|e| tracing::warn!("no picture of the page: {e}")).ok().and_then(pixels_of);
+        std::thread::spawn(move || done(pixels.as_ref().and_then(png_of)));
+    });
+}
+
+fn pixels_of(surface: gtk::cairo::Surface) -> Option<image::RgbImage> {
+    let mut surface = gtk::cairo::ImageSurface::try_from(surface).ok()?;
+    let (width, height) = (u32::try_from(surface.width()).ok()?, u32::try_from(surface.height()).ok()?);
+    let stride = usize::try_from(surface.stride()).ok()?;
+    let data = surface.data().ok()?;
+    // Four bytes per pixel, blue first on every computer we support. A page is never see-through.
+    let row = |y: usize| data.get(y * stride..)?.get(..width as usize * 4);
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for y in 0..height as usize {
+        rgb.extend(row(y)?.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]));
+    }
+    image::RgbImage::from_raw(width, height, rgb)
+}
+
+fn png_of(pixels: &image::RgbImage) -> Option<Vec<u8>> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut file, image::ImageFormat::Png).ok()?;
+    Some(file.into_inner())
 }
 
 /// Ask for the first page of a view again.

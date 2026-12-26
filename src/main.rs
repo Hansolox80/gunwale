@@ -430,6 +430,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::Tab { window, .. }
         | UserEvent::Script { window, .. }
         | UserEvent::Download { window, .. }
+        | UserEvent::CardPicture { window, .. }
         | UserEvent::DataCleared { window, .. }
         | UserEvent::KeyringAnswered { window, .. }
         | UserEvent::UpdateChecked { window, .. }

@@ -92,6 +92,9 @@ pub struct Layout {
     pub chrome_height: u32,
     pub sidebar_side: SidebarSide,
     pub sidebar_width: u32,
+    /// How far the narrow sidebar opens over the page while the pointer is on it. The page moves
+    /// aside by this much and keeps its size, so nothing in it is laid out again.
+    pub sidebar_peek: u32,
     pub fullscreen: bool,
     /// The top bar fills the window (New Tab page).
     pub expanded: bool,
@@ -108,6 +111,15 @@ impl Layout {
             0
         } else {
             self.sidebar_width
+        }
+    }
+
+    /// Where the page starts, in physical pixels: `side` is the sidebar, `peek` what it shows more.
+    fn content_x(&self, side: u32, peek: u32) -> i32 {
+        match self.sidebar_side {
+            SidebarSide::Left => (side + peek) as i32,
+            SidebarSide::Right if side > 0 => -(peek as i32),
+            SidebarSide::Right | SidebarSide::None => 0,
         }
     }
 }
@@ -1437,11 +1449,16 @@ fn chrome_rect(window: &Window, layout: Layout) -> Rect {
     Rect { position: PhysicalPosition::new(0, 0).into(), size: PhysicalSize::new(w, height).into() }
 }
 
+/// The left edge of the content area in physical pixels.
+fn content_left(window: &Window, layout: Layout, side: u32) -> i32 {
+    let peek = if layout.sidebar_px() > 0 { layout.sidebar_peek } else { 0 };
+    layout.content_x(side, (f64::from(peek) * window.scale_factor()).round() as u32)
+}
+
 fn content_rect(window: &Window, layout: Layout) -> Rect {
     let (w, h, top, side) = physical_layout(window, layout);
-    let x = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
     Rect {
-        position: PhysicalPosition::new(x as i32, top as i32).into(),
+        position: PhysicalPosition::new(content_left(window, layout, side), top as i32).into(),
         size: PhysicalSize::new((w - side).max(1), (h - top).max(1)).into(),
     }
 }
@@ -1462,7 +1479,7 @@ fn split_ratio_at(pos: f64, start: u32, length: u32, gap: u32) -> f32 {
 fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
     let (w, h, top, side) = physical_layout(window, layout);
     let gap = split_gap(window);
-    let x0 = if layout.sidebar_side == SidebarSide::Left { side } else { 0 };
+    let x0 = content_left(window, layout, side);
     let cw = (w - side).max(2);
     let ch = (h - top).max(2);
     let ratio = f64::from(sv.ratio.clamp(0.25, 0.75));
@@ -1472,9 +1489,9 @@ fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
             let w1 = ((f64::from(avail) * ratio).round() as u32).clamp(1, avail.saturating_sub(1).max(1));
             let w2 = avail.saturating_sub(w1).max(1);
             (
-                Rect { position: PhysicalPosition::new(x0 as i32, top as i32).into(), size: PhysicalSize::new(w1, ch).into() },
+                Rect { position: PhysicalPosition::new(x0, top as i32).into(), size: PhysicalSize::new(w1, ch).into() },
                 Rect {
-                    position: PhysicalPosition::new((x0 + w1 + gap) as i32, top as i32).into(),
+                    position: PhysicalPosition::new(x0 + (w1 + gap) as i32, top as i32).into(),
                     size: PhysicalSize::new(w2, ch).into(),
                 },
             )
@@ -1484,9 +1501,9 @@ fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
             let h1 = ((f64::from(avail) * ratio).round() as u32).clamp(1, avail.saturating_sub(1).max(1));
             let h2 = avail.saturating_sub(h1).max(1);
             (
-                Rect { position: PhysicalPosition::new(x0 as i32, top as i32).into(), size: PhysicalSize::new(cw, h1).into() },
+                Rect { position: PhysicalPosition::new(x0, top as i32).into(), size: PhysicalSize::new(cw, h1).into() },
                 Rect {
-                    position: PhysicalPosition::new(x0 as i32, (top + h1 + gap) as i32).into(),
+                    position: PhysicalPosition::new(x0, (top + h1 + gap) as i32).into(),
                     size: PhysicalSize::new(cw, h2).into(),
                 },
             )
@@ -1517,6 +1534,23 @@ mod tests {
         assert!((split_ratio_at(203.0, 200, 1000, 6)).abs() < 0.001);
         assert!((split_ratio_at(1197.0, 200, 1000, 6) - 1.0).abs() < 0.001);
         assert!(split_ratio_at(0.0, 0, 0, 6).is_finite());
+    }
+
+    #[test]
+    fn the_page_moves_aside_for_the_open_sidebar() {
+        let layout = |sidebar_side| Layout {
+            chrome_height: 44,
+            sidebar_side,
+            sidebar_width: 48,
+            sidebar_peek: 176,
+            fullscreen: false,
+            expanded: false,
+        };
+        assert_eq!(layout(SidebarSide::Left).content_x(48, 176), 224);
+        assert_eq!(layout(SidebarSide::Left).content_x(48, 0), 48);
+        assert_eq!(layout(SidebarSide::Right).content_x(48, 176), -176);
+        assert_eq!(layout(SidebarSide::Right).content_x(0, 176), 0, "full screen has no sidebar");
+        assert_eq!(layout(SidebarSide::None).content_x(0, 176), 0);
     }
 
     #[test]
@@ -1570,12 +1604,12 @@ mod tests {
     #[test]
     fn fullscreen_layout_hides_chrome() {
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, fullscreen: true, expanded: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: true, expanded: false }
                 .content_top(),
             0
         );
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, fullscreen: false, expanded: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, sidebar_peek: 0, fullscreen: false, expanded: false }
                 .content_top(),
             82
         );

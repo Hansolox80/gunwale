@@ -54,7 +54,11 @@
     "dismissUpdate": "Dismiss",
     "close": "Close",
     "menuStats": "Statistics",
-    "keyPasswordTitle": "Saved passwords for this site"
+    "keyPasswordTitle": "Saved passwords for this site",
+    "bookmarks": "Bookmarks",
+    "capture": "Save a picture of this page",
+    "tabCountOne": "{count} open tab. Click to search tabs.",
+    "tabCountOther": "{count} open tabs. Click to search tabs."
   },
   "tabs": {
     "groupDefaultName": "Group",
@@ -132,7 +136,7 @@
     "saved": "Saved",
     "nav": {
       "appearance": "Appearance",
-      "toolbarTabs": "Toolbar & tabs",
+      "layout": "Layout & toolbar",
       "performance": "Performance & memory",
       "privacy": "Search & privacy",
       "startup": "On startup",
@@ -141,7 +145,8 @@
       "migration": "Import & export",
       "scripts": "Site scripts & styles",
       "about": "About",
-      "newTab": "New Tab page"
+      "newTab": "New Tab page",
+      "tabs": "Tabs & browsing"
     },
     "search": {
       "placeholder": "Search settings",
@@ -204,6 +209,8 @@
       "compact": "Compact",
       "density": "Density",
       "densityHint": "Space between items in the top bar.",
+      "densityCompact": "Compact",
+      "densityStandard": "Standard",
       "comfortable": "Comfortable",
       "showBookmarksBar": "Show bookmarks bar",
       "themes": {
@@ -231,6 +238,9 @@
       "languageHint": "Changes right away, no restart needed.",
       "sidebarLeft": "Left sidebar",
       "sidebarRight": "Right sidebar",
+      "sidebarCollapsed": "Show only icons",
+      "sidebarWidth": "Width",
+      "sidebarWidthHint": "You can also drag its edge.",
       "tabStyle": "Tab style",
       "tabStylePills": "Pills",
       "tabStyleAttached": "Attached",
@@ -330,9 +340,17 @@
       "webFontDefault": "Browser default",
       "webFontsHint": "These change websites, not {app}'s own interface.",
       "btnStats": "Statistics",
+      "btnBookmarks": "Bookmarks",
+      "btnSplitView": "Split View",
+      "btnSidebar": "Sidebar",
+      "btnTabCount": "Number of open tabs",
+      "btnZoom": "Zoom level",
+      "btnCapture": "Save a picture of the page",
       "interfaceGroup": "Interface",
       "addressBarGroup": "Address bar",
       "toolbarButtonsHint": "You can also right-click the toolbar to show or hide these.",
+      "homePage": "Home page",
+      "homePageHint": "What the Home button opens. Leave it empty for a new tab.",
       "accents": {
         "blue": "Blue",
         "violet": "Violet",
@@ -352,7 +370,13 @@
       "siteColors": "Light or dark websites",
       "siteColorsHint": "For websites that have both versions.",
       "siteColorsTheme": "Same as the browser",
-      "siteColorsSystem": "Same as the system"
+      "siteColorsSystem": "Same as the system",
+      "sidebarGroup": "Sidebar",
+      "sidebarNote": "For the layouts with tabs on the left or on the right.",
+      "showEngineIcon": "Show the search icon",
+      "showEngineIconHint": "At the start of the bar, on a new tab and while you type.",
+      "inlineCompletion": "Complete addresses while you type",
+      "inlineCompletionHint": "With pages from your history and bookmarks."
     },
     "performance": {
       "memorySaver": "Memory Saver",
@@ -810,7 +834,23 @@
       "corners": "radius round square straight",
       "motion": "transitions effects reduced motion",
       "privateWindow": "incognito",
-      "customTheme": "theme studio create own editor json duplicate"
+      "customTheme": "theme studio create own editor json duplicate",
+      "sideTabs": "vertical tabs side panel strip icons mini",
+      "density": "spacing height size tall small",
+      "buttons": "icons screenshot capture customize show hide",
+      "engineIcon": "magnifier search engine omnibox",
+      "completion": "autocomplete inline suggestions omnibox url",
+      "sleepingTabs": "suspended inactive indicator dim icon",
+      "tabPicture": "thumbnail screenshot hover card"
+    },
+    "tabs": {
+      "sleeping": "Sleeping tabs",
+      "sleepingSubtle": "Subtle",
+      "sleepingRing": "Ring",
+      "sleepingNone": "Not marked",
+      "openGroup": "New tabs and links",
+      "useGroup": "Using tabs",
+      "closeGroup": "Closing"
     }
   },
   "about": {

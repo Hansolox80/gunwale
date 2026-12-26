@@ -779,6 +779,16 @@ body::after {
   pointer-events: none;
 }
 
+/* As wide as the card, at the size that `pictures::CARD` in Rust has. */
+.hc-picture {
+  width: calc(100% + 30px);
+  margin: -12px -15px 8px;
+  aspect-ratio: 5 / 3;
+  object-fit: cover;
+  object-position: top;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
 .hc-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;

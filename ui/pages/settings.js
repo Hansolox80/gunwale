@@ -350,10 +350,19 @@
     renderDependencies(section);
   }
 
-  // Rows that only matter while another switch is on.
+  // "path" is a switch that must be on, "path=a|b" a choice that must be one of these. All of them.
+  function meets(requires) {
+    return requires.split(" ").every(function (rule) {
+      var at = rule.indexOf("=");
+      if (at === -1) return !!getPath(config, rule);
+      return rule.slice(at + 1).split("|").indexOf(String(getPath(config, rule.slice(0, at)))) !== -1;
+    });
+  }
+
+  // Rows that only matter while something else is chosen.
   function renderDependencies(section) {
     section.querySelectorAll("[data-requires]").forEach(function (row) {
-      var on = !!getPath(config, row.dataset.requires);
+      var on = meets(row.dataset.requires);
       row.classList.toggle("disabled", !on);
       row.querySelectorAll("input, select").forEach(function (c) { c.disabled = !on; });
     });
@@ -929,19 +938,26 @@
   };
 
   // ------------------------------------------------------------------
-  // 2. Toolbar & tabs
+  // 2. Layout & toolbar
   // ------------------------------------------------------------------
 
+  // In the order they have on the screen.
   var TOOLBAR_BUTTONS = {
     backForward: "btnBackForward",
     reload: "btnReload",
     home: "btnHome",
+    zoom: "btnZoom",
+    shield: "btnShield",
+    star: "btnStar",
+    sidebar: "btnSidebar",
+    tabCount: "btnTabCount",
     tabSearch: "tabSearchBtn",
+    bookmarks: "btnBookmarks",
+    splitView: "btnSplitView",
+    capture: "btnCapture",
     downloads: "btnDownloads",
     privateWindow: "btnPrivate",
     stats: "btnStats",
-    shield: "btnShield",
-    star: "btnStar",
     sleepIndicator: "btnSleep",
     energyIndicator: "energyIndicatorBtn",
   };
@@ -956,7 +972,25 @@
       row.appendChild(label("span", "", "settings.appearance." + TOOLBAR_BUTTONS[name]));
       $("toolbar-buttons").appendChild(row);
     });
-    return { render: function () {} };
+
+    var renderWidth = bindRange("sidebar-width", "appearance.sidebarWidth", function (px) { return px + " px"; });
+    var home = $("home-page");
+    var ownPage = MB.meta.scheme + "://newtab";
+    home.addEventListener("input", function () { setInvalid(home, false); });
+    home.addEventListener("change", function () {
+      if (!config) return;
+      var url = home.value.trim() ? normalizeStartupUrl(home.value) : ownPage;
+      setInvalid(home, !url);
+      if (!url || url === config.homePage) return;
+      config.homePage = url;
+      save();
+    });
+    return {
+      render: function () {
+        renderWidth();
+        if (document.activeElement !== home) home.value = config.homePage === ownPage ? "" : config.homePage;
+      },
+    };
   };
 
   // ------------------------------------------------------------------
@@ -1133,7 +1167,15 @@
   };
 
   // ------------------------------------------------------------------
-  // 4. On startup
+  // 4. Tabs & browsing
+  // ------------------------------------------------------------------
+
+  SECTIONS.tabs = function () {
+    return { render: function () {} };
+  };
+
+  // ------------------------------------------------------------------
+  // 5. On startup
   // ------------------------------------------------------------------
 
   function normalizeStartupUrl(raw) {
@@ -1229,7 +1271,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 5. Performance & memory
+  // 6. Performance & memory
   // ------------------------------------------------------------------
 
   var ENERGY_MODES = {
@@ -1296,7 +1338,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 6. Search & privacy
+  // 7. Search & privacy
   // ------------------------------------------------------------------
 
   // [Standard, Strict] value of every protection the level controls.
@@ -1528,7 +1570,7 @@
   handlers.factoryResetDone = clearedToast("settings.privacy.profileErased");
 
   // ------------------------------------------------------------------
-  // 7. Autofill & vault (asked from Rust only when the section opens)
+  // 8. Autofill & vault (asked from Rust only when the section opens)
   // ------------------------------------------------------------------
 
   function formatExpiry(month, year) {
@@ -2005,7 +2047,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 8. Downloads
+  // 9. Downloads
   // ------------------------------------------------------------------
 
   SECTIONS.downloads = function () {
@@ -2071,7 +2113,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 9. Site scripts & styles
+  // 10. Site scripts & styles
   // ------------------------------------------------------------------
 
   SECTIONS.userscripts = function () {
@@ -2189,7 +2231,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 10. Import & export
+  // 11. Import & export
   // ------------------------------------------------------------------
 
   SECTIONS.migration = function () {
@@ -2546,7 +2588,7 @@
   };
 
   // ------------------------------------------------------------------
-  // 11. About & updates
+  // 12. About & updates
   // ------------------------------------------------------------------
 
   SECTIONS.about = function () {
@@ -2915,6 +2957,7 @@
     Object.keys(state).forEach(function (key) {
       if (msg[key] !== undefined) state[key] = msg[key];
     });
+    if (msg.appearance) state.systemDark = msg.appearance.systemDark !== false;
     state.autostartEnabled = state.autostartEnabled && !state.autostartBlocked;
     if (msg.update) update = msg.update;
 

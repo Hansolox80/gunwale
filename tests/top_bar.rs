@@ -407,6 +407,79 @@ fn a_letter_of_another_case_keeps_the_completed_address() {
 }
 
 #[test]
+fn addresses_are_completed_only_when_the_setting_is_on() {
+    completes(
+        r#"
+        show(1, A, { appearance: { layout: "standard", inlineCompletion: false } });
+        type("g"); same(asks().pop().inline, false, "nothing to complete is asked for"); answer();
+        same(bar(), ["g", ""], "only what was typed");
+        show(1, A, { appearance: { layout: "standard", inlineCompletion: true } });
+        type("i"); same(asks().pop().inline, true, "on again");
+    "#,
+    );
+}
+
+#[test]
+fn the_lock_never_stands_next_to_text_that_is_being_typed() {
+    run(r#"
+        var sign = document.getElementById("security"), look = { layout: "standard" };
+        var shown = function () { return [sign.dataset.state, sign.hidden]; };
+        show(1, "https://a.example/", { security: "secure", appearance: look }); same(shown(), ["secure", false], "a site");
+        ADDRESS.focus(); wait(1); same(shown(), ["secure", false], "its address, selected");
+        type("tea"); same(shown(), ["none", false], "a search");
+        press("Escape"); wait(1); same(shown(), ["secure", false], "the site again");
+        // Without the search sign, the lock stays.
+        look = { layout: "standard", showEngineIcon: false };
+        show(1, "https://a.example/", { security: "secure", appearance: look }); same(shown(), ["secure", false], "the lock is no search sign");
+        ADDRESS.focus(); wait(1); type("tea"); same(shown()[1], true, "no sign while typing");
+        press("Escape"); wait(1); show(2, "", { appearance: look }); same(shown()[1], true, "nor in a new tab");
+    "#);
+}
+
+#[test]
+fn the_narrow_sidebar_opens_while_the_pointer_rests_on_it() {
+    run(r#"
+        var bar = document.getElementById("sidebar"), root = document.documentElement;
+        var asked = function () { return messages("openSidebar").map(function (m) { return m.on; }); };
+        function narrow(more) {
+            show(1, "https://a.example/", { sidebarWidth: 48, appearance: Object.assign({ layout: "sidebarLeft", sidebarCollapsed: true,
+                hoverExpandSidebar: true, sidebarWidth: 224 }, more) });
+        }
+        var width = function () { return root.style.getPropertyValue("--sidebar-w"); };
+        narrow(); same([width(), root.dataset.sidebarCollapsed], ["48px", "true"], "narrow");
+        fire(bar, "pointerenter"); wait(100); fire(bar, "pointerleave"); wait(500); same(asked(), [], "the pointer only passed");
+        fire(bar, "pointerenter"); wait(150); same([asked(), width(), root.dataset.sidebarCollapsed], [[true], "224px", undefined], "open");
+        narrow(); same([asked(), width()], [[true], "224px"], "news of the tabs leave it open");
+        fire(bar, "pointerleave"); wait(100); fire(bar, "pointerenter"); wait(500); same(asked(), [true], "back in time");
+        fire(bar, "pointerleave"); wait(200); same([asked(), width()], [[true, false], "48px"], "closed");
+        fire(bar, "pointerenter"); wait(150); narrow({ layout: "standard" });
+        same(asked(), [true, false, true, false], "the tabs went to the top meanwhile");
+        narrow({ hoverExpandSidebar: false }); fire(bar, "pointerenter"); wait(500); same(asked().length, 4, "turned off");
+    "#);
+}
+
+#[test]
+fn optional_buttons_show_only_when_chosen_and_when_they_can_do_something() {
+    run(r#"
+        var el = function (id) { return document.getElementById(id); };
+        el("tab-count").appendChild(new Element("span"));
+        var optional = ["tab-count", "bookmarks-btn", "split-btn", "capture", "sidebar-toggle"];
+        var hidden = function () { return optional.map(function (id) { return el(id).hidden; }); };
+        function tabs(n) { return Array.from({ length: n }, function (_, i) { return { id: i + 1, title: "T", state: "sleeping" }; }); }
+        show(1, "https://a.example/", { tabs: tabs(1) }); same(hidden(), [true, true, true, true, true], "none at first");
+        var all = { layout: "standard", toolbarButtons: { tabCount: true, bookmarks: true, splitView: true, capture: true, sidebar: true } };
+        show(1, "https://a.example/", { tabs: tabs(1), appearance: all }); same(hidden(), [false, false, false, false, false], "all of them");
+        same([el("split-btn").disabled, el("capture").disabled, el("tab-count").firstChild.textContent], [true, false, "1"], "one page");
+        show(2, "", { tabs: tabs(100), appearance: all });
+        same([el("split-btn").disabled, el("capture").disabled, el("tab-count").firstChild.textContent], [false, true, "99+"], "a new tab, and many");
+        show(1, "https://a.example/", { tabs: tabs(1), appearance: { layout: "sidebarRight" } }); same(el("sidebar-toggle").hidden, false, "side tabs always have theirs");
+        show(1, "https://a.example/", { tabs: tabs(1), zoom: 120 }); same(el("zoom").hidden, false, "another zoom level");
+        show(1, "https://a.example/", { tabs: tabs(1), zoom: 120, appearance: { layout: "standard", toolbarButtons: { zoom: false } } });
+        same(el("zoom").hidden, true, "nobody wants to see it");
+    "#);
+}
+
+#[test]
 fn leaving_the_new_tab_page_shows_the_bar_at_rest_at_once() {
     run(r#"
         show(1, ""); ADDRESS.focus(); wait(1);

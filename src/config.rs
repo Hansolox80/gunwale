@@ -783,6 +783,24 @@ impl Appearance {
     }
 
     /// Logical width reserved by the vertical tab sidebar (0 when using horizontal tabs).
+    /// What the shortcut does: the bar goes from every page, or comes to every page.
+    pub fn toggle_bookmarks_bar(&mut self) {
+        self.bookmarks_bar_mode = match self.bookmarks_bar_mode {
+            BookmarksBarMode::Always => BookmarksBarMode::Never,
+            BookmarksBarMode::NewTab | BookmarksBarMode::Never => BookmarksBarMode::Always,
+        };
+        self.show_bookmarks_bar = self.bookmarks_bar_mode == BookmarksBarMode::Always;
+    }
+
+    /// How much wider the narrow sidebar gets under the pointer.
+    pub fn sidebar_peek_px(&self) -> u32 {
+        if self.layout.is_sidebar() && self.sidebar_collapsed && self.hover_expand_sidebar {
+            self.sidebar_width.clamp(160, 360) - self.sidebar_width_px()
+        } else {
+            0
+        }
+    }
+
     pub fn sidebar_width_px(&self) -> u32 {
         if !self.layout.is_sidebar() {
             0
@@ -933,13 +951,10 @@ impl Default for NewTabPrefs {
 }
 
 impl NewTabPrefs {
-    /// The address that a new tab opens, when it isn't our own page.
+    /// The address that a new tab opens, when it isn't our own page. The blank one is ours too: the
+    /// top bar draws it, so it needs no view.
     pub fn address(&self) -> Option<&str> {
-        match self.page {
-            NewTabPage::Own => None,
-            NewTabPage::Blank => Some("about:blank"),
-            NewTabPage::Address => Some(&self.custom_url),
-        }
+        (self.page == NewTabPage::Address).then_some(self.custom_url.as_str())
     }
 
     fn sanitize(&mut self) {
@@ -1257,6 +1272,11 @@ pub fn is_hex_color(s: &str) -> bool {
 }
 
 impl Config {
+    /// What a new tab opens.
+    pub fn new_tab_url(&self) -> String {
+        self.new_tab.address().map_or_else(|| branding::internal_url("newtab"), str::to_string)
+    }
+
     /// What the engine has to know when it starts. SmartScreen and the videos in recordings exist
     /// only on Windows.
     pub fn engine_switches(&self) -> EngineSwitches {
@@ -1840,6 +1860,36 @@ mod tests {
         assert!(a.follows_system());
     }
 
+    #[test]
+    fn only_the_narrow_sidebar_opens_under_the_pointer() {
+        let mut a = Appearance {
+            layout: LayoutMode::SidebarLeft,
+            sidebar_collapsed: true,
+            hover_expand_sidebar: true,
+            sidebar_width: 240,
+            ..Default::default()
+        };
+        assert_eq!(a.sidebar_width_px() + a.sidebar_peek_px(), 240);
+        a.sidebar_collapsed = false;
+        assert_eq!((a.sidebar_width_px(), a.sidebar_peek_px()), (240, 0));
+        a.sidebar_collapsed = true;
+        a.hover_expand_sidebar = false;
+        assert_eq!(a.sidebar_peek_px(), 0);
+        a = Appearance { hover_expand_sidebar: true, sidebar_collapsed: true, ..Default::default() };
+        assert_eq!(a.sidebar_peek_px(), 0, "tabs on top");
+    }
+
+    #[test]
+    fn the_shortcut_of_the_bookmarks_bar_shows_or_hides_it_everywhere() {
+        let mut a = Appearance { bookmarks_bar_mode: BookmarksBarMode::NewTab, ..Default::default() };
+        a.toggle_bookmarks_bar();
+        assert_eq!((a.bookmarks_bar_mode, a.show_bookmarks_bar), (BookmarksBarMode::Always, true));
+        a.toggle_bookmarks_bar();
+        assert_eq!((a.bookmarks_bar_mode, a.show_bookmarks_bar), (BookmarksBarMode::Never, false));
+        a.toggle_bookmarks_bar();
+        assert_eq!(a.bookmarks_bar_mode, BookmarksBarMode::Always);
+    }
+
     /// Buttons that are newer than the settings file.
     #[test]
     fn new_buttons_take_their_usual_place_among_the_old_ones() {
@@ -1867,7 +1917,11 @@ mod tests {
             nt.sanitize();
             assert_eq!((nt.page, nt.address()), (NewTabPage::Own, None), "{bad}");
         }
-        assert_eq!(NewTabPrefs { page: NewTabPage::Blank, ..Default::default() }.address(), Some("about:blank"));
+        assert_eq!(NewTabPrefs { page: NewTabPage::Blank, ..Default::default() }.address(), None, "ours, without a view");
+        let mut c = Config { home_page: "https://example.com/home".into(), ..Default::default() };
+        assert_eq!(c.new_tab_url(), branding::internal_url("newtab"), "the Home button has its own page");
+        c.new_tab = NewTabPrefs { page: NewTabPage::Address, custom_url: "https://example.org/".into(), ..Default::default() };
+        assert_eq!(c.new_tab_url(), "https://example.org/");
         let mut nt = NewTabPrefs { links_columns: 7, image_blur: 99, image_position: 200, image_dim: 99, ..Default::default() };
         nt.sanitize();
         assert_eq!((nt.links_columns, nt.image_blur, nt.image_position, nt.image_dim), (6, 40, 100, 85));

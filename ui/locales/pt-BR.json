@@ -54,7 +54,11 @@
     "dismissUpdate": "Dispensar",
     "close": "Fechar",
     "menuStats": "Estatísticas",
-    "keyPasswordTitle": "Senhas salvas para este site"
+    "keyPasswordTitle": "Senhas salvas para este site",
+    "bookmarks": "Favoritos",
+    "capture": "Salvar uma imagem desta página",
+    "tabCountOne": "{count} aba aberta. Clique para pesquisar abas.",
+    "tabCountOther": "{count} abas abertas. Clique para pesquisar abas."
   },
   "tabs": {
     "groupDefaultName": "Grupo",
@@ -132,7 +136,7 @@
     "saved": "Salvo",
     "nav": {
       "appearance": "Aparência",
-      "toolbarTabs": "Barra e abas",
+      "layout": "Layout e barras",
       "performance": "Desempenho e memória",
       "privacy": "Pesquisa e privacidade",
       "startup": "Ao iniciar",
@@ -141,7 +145,8 @@
       "migration": "Importar e exportar",
       "scripts": "Scripts e estilos",
       "about": "Sobre",
-      "newTab": "Página Nova aba"
+      "newTab": "Página Nova aba",
+      "tabs": "Abas e navegação"
     },
     "search": {
       "placeholder": "Buscar configurações",
@@ -204,6 +209,8 @@
       "compact": "Compacto",
       "density": "Densidade",
       "densityHint": "Espaço entre os itens da barra superior.",
+      "densityCompact": "Compacta",
+      "densityStandard": "Padrão",
       "comfortable": "Confortável",
       "showBookmarksBar": "Mostrar barra de favoritos",
       "themes": {
@@ -231,6 +238,9 @@
       "languageHint": "Muda na hora, sem reiniciar.",
       "sidebarLeft": "Barra à esquerda",
       "sidebarRight": "Barra à direita",
+      "sidebarCollapsed": "Mostrar só os ícones",
+      "sidebarWidth": "Largura",
+      "sidebarWidthHint": "Você também pode arrastar a borda dela.",
       "tabStyle": "Estilo das abas",
       "tabStylePills": "Pílulas",
       "tabStyleAttached": "Acopladas",
@@ -330,9 +340,17 @@
       "webFontDefault": "Padrão do navegador",
       "webFontsHint": "Mudam os sites, não a interface do {app}.",
       "btnStats": "Estatísticas",
+      "btnBookmarks": "Favoritos",
+      "btnSplitView": "Visualização dividida",
+      "btnSidebar": "Barra lateral",
+      "btnTabCount": "Número de abas abertas",
+      "btnZoom": "Nível de zoom",
+      "btnCapture": "Salvar uma imagem da página",
       "interfaceGroup": "Interface",
       "addressBarGroup": "Barra de endereços",
       "toolbarButtonsHint": "Você também pode clicar com o botão direito na barra para mostrar ou ocultar estes itens.",
+      "homePage": "Página inicial",
+      "homePageHint": "O que o botão Página inicial abre. Deixe em branco para uma nova aba.",
       "accents": {
         "blue": "Azul",
         "violet": "Violeta",
@@ -352,7 +370,13 @@
       "siteColors": "Sites claros ou escuros",
       "siteColorsHint": "Para sites que têm as duas versões.",
       "siteColorsTheme": "Igual ao navegador",
-      "siteColorsSystem": "Igual ao sistema"
+      "siteColorsSystem": "Igual ao sistema",
+      "sidebarGroup": "Barra lateral",
+      "sidebarNote": "Para os layouts com as abas à esquerda ou à direita.",
+      "showEngineIcon": "Mostrar o ícone de pesquisa",
+      "showEngineIconHint": "No início da barra, em uma nova aba e enquanto você digita.",
+      "inlineCompletion": "Completar endereços enquanto você digita",
+      "inlineCompletionHint": "Com páginas do seu histórico e dos seus favoritos."
     },
     "performance": {
       "memorySaver": "Economia de Memória",
@@ -810,7 +834,23 @@
       "corners": "raio arredondado quadrado reto borda",
       "motion": "transições efeitos movimento reduzido",
       "privateWindow": "anônima incógnito",
-      "customTheme": "estúdio de temas criar próprio editor json duplicar"
+      "customTheme": "estúdio de temas criar próprio editor json duplicar",
+      "sideTabs": "abas verticais painel lateral ícones mini",
+      "density": "espaçamento altura tamanho grande pequeno",
+      "buttons": "ícones captura de tela print personalizar mostrar ocultar",
+      "engineIcon": "lupa buscador omnibox",
+      "completion": "autocompletar sugestões omnibox url",
+      "sleepingTabs": "inativas dormindo indicador ícone",
+      "tabPicture": "miniatura captura cartão"
+    },
+    "tabs": {
+      "sleeping": "Abas suspensas",
+      "sleepingSubtle": "Sutil",
+      "sleepingRing": "Anel",
+      "sleepingNone": "Sem marca",
+      "openGroup": "Novas abas e links",
+      "useGroup": "Uso das abas",
+      "closeGroup": "Ao fechar"
     }
   },
   "about": {

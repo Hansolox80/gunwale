@@ -29,13 +29,13 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSMenu,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
+    NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSMenu,
     NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSSavePanel,
     NSUserInterfaceItemIdentification, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
-use objc2_foundation::{NSArray, NSError, NSString, NSURL, NSUserDefaults};
+use objc2_foundation::{NSArray, NSDictionary, NSError, NSString, NSURL, NSUserDefaults};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebView};
 use tao::dpi::LogicalPosition;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
@@ -43,7 +43,7 @@ use tao::window::{Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
 
 use super::{
-    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
+    ClearKinds, DownloadHooks, EngineOptions, NativeFilterFn, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
@@ -280,6 +280,24 @@ pub fn allow_tooltip(_view: &WebView, _allow: bool) {}
 pub fn stop_loading(view: &WebView) {
     // SAFETY: a live view, on the main thread.
     unsafe { view.webview().stopLoading() };
+}
+
+/// What a view shows, as a PNG file.
+pub fn take_picture(view: &WebView, _sharp: bool, done: PictureDone) {
+    let done = Cell::new(Some(done));
+    let block = RcBlock::new(move |picture: *mut NSImage, _error: *mut NSError| {
+        let Some(done) = done.take() else { return };
+        // SAFETY: the engine passes a live picture, or null and an error.
+        let pixels = unsafe { picture.as_ref() }.and_then(NSImage::TIFFRepresentation);
+        let drawn = pixels.and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff));
+        // SAFETY: no properties, so none has a wrong type.
+        let png = drawn.and_then(|rep| unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        });
+        done(png.map(|file| file.to_vec()));
+    });
+    // SAFETY: a live view, on the main thread; the engine copies the block.
+    unsafe { view.webview().takeSnapshotWithConfiguration_completionHandler(None, &block) };
 }
 
 /// The tab closed or went to sleep.

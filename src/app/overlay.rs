@@ -7,6 +7,8 @@
 
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::json;
 
 use super::{Browser, QueryTarget, is_new_tab, is_web};
@@ -723,8 +725,16 @@ impl Browser {
             "favicon": tab.favicon.as_deref().map(protocol::favicon_url),
             "groupName": group.map(|g| g.name.as_str()),
             "groupColor": group.map(|g| g.color),
+            "picture": self.card_picture(id),
         });
         self.show_panel(PanelKind::HoverCard, anchor, content);
+    }
+
+    /// The active tab is on screen: nobody needs a picture of it.
+    fn card_picture(&self, id: TabId) -> Option<String> {
+        let tab = self.tabs.get(id).filter(|_| self.shows_card_pictures() && self.tabs.active_id() != Some(id))?;
+        let picture = self.cards.of(id, &tab.url)?;
+        Some(format!("data:image/jpeg;base64,{}", BASE64.encode(picture)))
     }
 
     pub(super) fn hide_tab_hover(&mut self) {

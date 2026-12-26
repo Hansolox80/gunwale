@@ -1,8 +1,8 @@
 /* Top bar & vertical sidebar. Heights MUST match Appearance::chrome_height_for() in src/config.rs:
-     Standard + Comfortable: 40 + 42 = 82    Standard + Compact: 34 + 36 = 70
-     Compact / SidebarLeft / SidebarRight + Comfortable: 44
-     Compact / SidebarLeft / SidebarRight + Compact: 38
-     Bookmarks bar (optional): +30 comfortable / +26 compact.
+                                     Compact        Comfortable    Spacious
+     Standard                        34 + 36 = 70   40 + 42 = 82   46 + 48 = 94
+     Compact, tabs on a side         38             44             50
+     Bookmarks bar (optional)        + 26           + 30           + 34
    The exact height also arrives in every state update (#top is sized from it).
    While the active tab shows the New Tab page (or sidebar layout is active)
    this web view fills the window and #sidebar / #ntp are drawn beside the content. */
@@ -37,6 +37,18 @@
   --pad-x: 6px;
   --bm-row-h: 26px;
   --chrome-h: 70px;
+}
+
+:root[data-density="spacious"] {
+  --tab-row-h: 46px;
+  --tool-row-h: 48px;
+  --single-row-h: 50px;
+  --ctl-h: 34px;
+  --tab-h: 35px;
+  --gap: 8px;
+  --pad-x: 10px;
+  --bm-row-h: 34px;
+  --chrome-h: 94px;
 }
 
 html,
@@ -236,6 +248,23 @@ body {
 
 .icon-btn:disabled {
   opacity: 0.35;
+}
+
+.icon-btn.on {
+  color: var(--accent);
+}
+
+/* The number of open tabs, in a small frame like a tab. */
+#tab-count span {
+  min-width: 18px;
+  padding: 0 3px;
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  text-align: center;
 }
 
 .nav {
@@ -830,7 +859,26 @@ button.pill:hover {
   opacity: var(--sleep-opacity);
 }
 
-.tab.sleeping .tab-icon::after {
+:root[data-sleeping-tabs="none"] .tab.sleeping:not(:hover) {
+  color: inherit;
+}
+
+:root[data-sleeping-tabs="none"] .tab.sleeping .tab-icon img.ready {
+  opacity: 1;
+}
+
+/* A ring around the icon, which stays as it is. */
+:root[data-sleeping-tabs="ring"] .tab.sleeping .tab-icon {
+  border-radius: 50%;
+  outline: 1.5px solid var(--sleep-dot);
+  outline-offset: 2px;
+}
+
+:root[data-sleeping-tabs="ring"] .tab.sleeping .tab-icon img.ready {
+  opacity: 0.8;
+}
+
+:root[data-sleeping-tabs="dimmed"] .tab.sleeping .tab-icon::after {
   content: "";
   position: absolute;
   top: -3px;
@@ -1170,7 +1218,7 @@ button.pill:hover {
 :root[data-layout="compact"] #energy-indicator { order: 8; }
 :root[data-layout="compact"] #update-pill { order: 9; }
 :root[data-layout="compact"] #sleep-indicator { order: 10; }
-:root[data-layout="compact"] #tab-search { order: 11; }
+:root[data-layout="compact"] :is(#tab-count, #tab-search, #bookmarks-btn, #split-btn, #capture) { order: 11; }
 :root[data-layout="compact"] #downloads { order: 12; }
 :root[data-layout="compact"] #new-private { order: 13; }
 :root[data-layout="compact"] #stats-btn { order: 15; }
@@ -1531,20 +1579,14 @@ button.pill:hover {
   margin-left: 0;
 }
 
-/* Hover-expand visual highlight on collapsed sidebar without shifting content layout */
-:root[data-sidebar-hover="true"][data-sidebar-collapsed="true"] #sidebar {
-  transition: background-color var(--ease), border-color var(--ease);
-}
-
-:root[data-sidebar-hover="true"][data-sidebar-collapsed="true"] #sidebar:hover {
+/* The narrow sidebar while the pointer is on it. What lies beside it stays where it was. */
+:root[data-sidebar-open] #sidebar {
   background: var(--bg-surface);
   border-color: var(--border-strong);
 }
 
-:root[data-sidebar-hover="true"][data-sidebar-collapsed="true"] #sidebar:hover .tab,
-:root[data-sidebar-hover="true"][data-sidebar-collapsed="true"] #sidebar:hover .tab.pinned,
-:root[data-sidebar-hover="true"][data-sidebar-collapsed="true"] #sidebar:hover #new-tab {
-  width: 40px;
+:root[data-sidebar-open] #sidebar-resizer {
+  display: none;
 }
 
 /* ---------- Narrow windows ----------
@@ -1552,7 +1594,7 @@ button.pill:hover {
    gives way is reachable elsewhere: shortcuts, Settings and the New Tab menu. */
 
 @media (max-width: 1160px) {
-  :root[data-layout="compact"] :is(#stats-btn, #new-private, #energy-indicator, #sleep-indicator) {
+  :root[data-layout="compact"] :is(#stats-btn, #new-private, #energy-indicator, #sleep-indicator, #tab-count, #bookmarks-btn, #split-btn, #capture) {
     display: none;
   }
 }
@@ -1569,6 +1611,10 @@ button.pill:hover {
 
 @media (max-width: 800px) {
   :root[data-layout="compact"] :is(#forward, #tab-search, #shield, #split-swap, #downloads:not(.active)),
+  #tab-count,
+  #bookmarks-btn,
+  #split-btn,
+  #capture,
   #energy-indicator,
   #sleep-indicator,
   #update-pill:not(.ready) {

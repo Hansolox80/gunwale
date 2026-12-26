@@ -54,7 +54,11 @@
     "dismissUpdate": "Ignorer",
     "close": "Fermer",
     "menuStats": "Statistiques",
-    "keyPasswordTitle": "Mots de passe enregistrés pour ce site"
+    "keyPasswordTitle": "Mots de passe enregistrés pour ce site",
+    "bookmarks": "Favoris",
+    "capture": "Enregistrer une image de cette page",
+    "tabCountOne": "{count} onglet ouvert. Cliquez pour rechercher un onglet.",
+    "tabCountOther": "{count} onglets ouverts. Cliquez pour rechercher un onglet."
   },
   "tabs": {
     "groupDefaultName": "Groupe",
@@ -132,7 +136,7 @@
     "saved": "Enregistré",
     "nav": {
       "appearance": "Apparence",
-      "toolbarTabs": "Barre d’outils et onglets",
+      "layout": "Disposition et barres",
       "performance": "Performances et mémoire",
       "privacy": "Recherche et confidentialité",
       "startup": "Au démarrage",
@@ -141,7 +145,8 @@
       "migration": "Importer et exporter",
       "scripts": "Scripts et styles de sites",
       "about": "À propos",
-      "newTab": "Page Nouvel onglet"
+      "newTab": "Page Nouvel onglet",
+      "tabs": "Onglets et navigation"
     },
     "search": {
       "placeholder": "Rechercher un paramètre",
@@ -204,6 +209,8 @@
       "compact": "Compact",
       "density": "Densité",
       "densityHint": "Espace entre les éléments de la barre supérieure.",
+      "densityCompact": "Compacte",
+      "densityStandard": "Standard",
       "comfortable": "Confortable",
       "showBookmarksBar": "Afficher la barre de favoris",
       "themes": {
@@ -231,6 +238,9 @@
       "languageHint": "Le changement est immédiat, sans redémarrage.",
       "sidebarLeft": "Barre à gauche",
       "sidebarRight": "Barre à droite",
+      "sidebarCollapsed": "N’afficher que les icônes",
+      "sidebarWidth": "Largeur",
+      "sidebarWidthHint": "Vous pouvez aussi faire glisser son bord.",
       "tabStyle": "Style des onglets",
       "tabStylePills": "Pastilles",
       "tabStyleAttached": "Attachés",
@@ -330,9 +340,17 @@
       "webFontDefault": "Par défaut du navigateur",
       "webFontsHint": "Ces options changent les sites, pas l’interface de {app}.",
       "btnStats": "Statistiques",
+      "btnBookmarks": "Favoris",
+      "btnSplitView": "Écran partagé",
+      "btnSidebar": "Barre latérale",
+      "btnTabCount": "Nombre d’onglets ouverts",
+      "btnZoom": "Niveau de zoom",
+      "btnCapture": "Enregistrer une image de la page",
       "interfaceGroup": "Interface",
       "addressBarGroup": "Barre d’adresse",
       "toolbarButtonsHint": "Vous pouvez aussi faire un clic droit sur la barre d’outils pour afficher ou masquer ces boutons.",
+      "homePage": "Page d’accueil",
+      "homePageHint": "Ce qu’ouvre le bouton Accueil. Laissez vide pour un nouvel onglet.",
       "accents": {
         "blue": "Bleu",
         "violet": "Violet",
@@ -352,7 +370,13 @@
       "siteColors": "Sites clairs ou sombres",
       "siteColorsHint": "Pour les sites qui ont les deux versions.",
       "siteColorsTheme": "Comme le navigateur",
-      "siteColorsSystem": "Comme le système"
+      "siteColorsSystem": "Comme le système",
+      "sidebarGroup": "Barre latérale",
+      "sidebarNote": "Pour les dispositions avec les onglets à gauche ou à droite.",
+      "showEngineIcon": "Afficher l’icône de recherche",
+      "showEngineIconHint": "Au début de la barre, dans un nouvel onglet et pendant la saisie.",
+      "inlineCompletion": "Compléter les adresses pendant la saisie",
+      "inlineCompletionHint": "Avec les pages de votre historique et de vos favoris."
     },
     "performance": {
       "memorySaver": "Économie de mémoire",
@@ -810,7 +834,23 @@
       "corners": "rayon arrondi carré droit",
       "motion": "transitions effets mouvement réduit",
       "privateWindow": "incognito navigation privée",
-      "customTheme": "studio de thèmes créer personnalisé éditeur json dupliquer"
+      "customTheme": "studio de thèmes créer personnalisé éditeur json dupliquer",
+      "sideTabs": "onglets verticaux panneau latéral icônes",
+      "density": "espacement hauteur taille grand petit",
+      "buttons": "icônes capture d’écran personnaliser afficher masquer",
+      "engineIcon": "loupe moteur de recherche",
+      "completion": "saisie semi-automatique suggestions url",
+      "sleepingTabs": "inactifs suspendus indicateur icône",
+      "tabPicture": "miniature capture carte"
+    },
+    "tabs": {
+      "sleeping": "Onglets en veille",
+      "sleepingSubtle": "Discret",
+      "sleepingRing": "Anneau",
+      "sleepingNone": "Sans marque",
+      "openGroup": "Nouveaux onglets et liens",
+      "useGroup": "Utilisation des onglets",
+      "closeGroup": "Fermeture"
     }
   },
   "about": {
