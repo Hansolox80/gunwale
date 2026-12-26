@@ -23,7 +23,7 @@ use aes_gcm::aead::{Aead, OsRng};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -190,8 +190,10 @@ pub enum KeyringError {
 pub enum OpenError {
     /// The system keyring that holds the key is locked, or not answering.
     KeyringLocked,
-    /// The system keyring no longer has the key: what was saved cannot be read.
+    /// The key is gone, or this computer can't open it: what was saved cannot be read.
     KeyMissing,
+    /// The file is no database any more.
+    Damaged,
     Other(String),
 }
 
@@ -240,10 +242,14 @@ impl Vault {
         crate::owner_only::create_dir(data_dir)
             .map_err(|e| format!("failed to create vault directory: {e}"))?;
         let key_path = data_dir.join(VAULT_KEY_FILE);
-        let is_new = !key_path.exists();
-        let key = load_or_create_master_key(&key_path, keyring)?;
         let db_path = data_dir.join(VAULT_DB_FILE);
-        let vault = Self::open_with_key(&db_path, key)?;
+        let is_new = !key_path.exists();
+        if is_new && has_items(&db_path) {
+            // A new key would hide for good that the old one is missing.
+            return Err(OpenError::KeyMissing);
+        }
+        let key = load_or_create_master_key(&key_path, keyring)?;
+        let vault = Self::open_database(&db_path, key)?;
         if let Some(keyring) = keyring
             && keyring_entry(&key_path).is_none()
         {
@@ -281,6 +287,10 @@ impl Vault {
     ///
     /// Useful for isolated tests without touching OS key protection (DPAPI).
     pub fn open_with_key(db_path: &Path, key: [u8; MASTER_KEY_LEN]) -> Result<Self, String> {
+        Self::open_database(db_path, key).map_err(|e| format!("{e:?}"))
+    }
+
+    fn open_database(db_path: &Path, key: [u8; MASTER_KEY_LEN]) -> Result<Self, OpenError> {
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             crate::owner_only::create_dir(parent)
                 .map_err(|e| format!("failed to create vault db parent directory: {e}"))?;
@@ -288,7 +298,13 @@ impl Vault {
         crate::owner_only::prepare_file(db_path).map_err(|e| format!("failed to create vault database: {e}"))?;
         let conn = Connection::open(db_path)
             .map_err(|e| format!("failed to open vault database: {e}"))?;
-        configure_sqlite(&conn)?;
+        configure_sqlite(&conn).map_err(|e| match e.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
+                tracing::warn!("the vault is damaged: {e}");
+                OpenError::Damaged
+            }
+            _ => OpenError::Other(format!("failed to initialize vault schema: {e}")),
+        })?;
         Ok(Self { inner: Some(VaultInner { conn, key }) })
     }
 
@@ -307,60 +323,30 @@ impl Vault {
 
     /// List all saved passwords ordered by most recently updated first.
     pub fn list_passwords(&self) -> Result<Vec<PasswordEntry>, String> {
-        let Some(inner) = self.inner.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = inner
-            .conn
-            .prepare(
-                "SELECT id, origin, payload_enc, created_at, updated_at
-                 FROM vault_items
-                 WHERE kind = ?1
-                 ORDER BY updated_at DESC, id DESC",
-            )
-            .map_err(|e| format!("prepare list_passwords failed: {e}"))?;
-        let rows = stmt
-            .query_map([KIND_PASSWORD], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            })
-            .map_err(|e| format!("query list_passwords failed: {e}"))?;
-
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, col_origin, payload_enc, created_at, updated_at) =
-                row.map_err(|e| format!("read password row failed: {e}"))?;
-            let payload: PasswordPayload = decrypt_json(&inner.key, &payload_enc)?;
-            let origin = if payload.origin.is_empty() { col_origin } else { payload.origin };
-            out.push(PasswordEntry {
-                id,
-                origin,
-                username: payload.username,
-                password: payload.password,
-                note: payload.note,
-                created_at,
-                updated_at,
-            });
-        }
-        Ok(out)
+        self.passwords(None)
     }
 
     /// Return passwords whose stored origin strictly matches `page_url`
     /// (enforcing [`autofill::origin_matches`], including HTTPS→HTTP downgrade refusal).
+    /// The others stay encrypted.
     pub fn passwords_for_origin(&self, page_url: &str) -> Result<Vec<PasswordEntry>, String> {
-        if self.inner.is_none() {
-            return Ok(Vec::new());
-        }
-        if autofill::normalize_origin(page_url).is_none() {
-            return Ok(Vec::new());
-        }
-        let all = self.list_passwords()?;
-        Ok(all.into_iter().filter(|p| autofill::origin_matches(&p.origin, page_url)).collect())
+        let Some(origin) = autofill::normalize_origin(page_url) else { return Ok(Vec::new()) };
+        let mut found = self.passwords(Some(&origin))?;
+        // Someone who can write to the file can change the column, but not what is encrypted.
+        found.retain(|p| autofill::origin_matches(&p.origin, page_url));
+        Ok(found)
+    }
+
+    fn passwords(&self, origin: Option<&str>) -> Result<Vec<PasswordEntry>, String> {
+        self.items(KIND_PASSWORD, origin, |id, saved: PasswordPayload, created_at, updated_at| PasswordEntry {
+            id,
+            origin: saved.origin,
+            username: saved.username,
+            password: saved.password,
+            note: saved.note,
+            created_at,
+            updated_at,
+        })
     }
 
     /// Insert a new password (`id <= 0`) or update an existing one (`id > 0`).
@@ -440,42 +426,17 @@ impl Vault {
 
     /// List all saved payment methods ordered by most recently updated first.
     pub fn list_payments(&self) -> Result<Vec<PaymentMethod>, String> {
-        let Some(inner) = self.inner.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = inner
-            .conn
-            .prepare(
-                "SELECT id, payload_enc, created_at
-                 FROM vault_items
-                 WHERE kind = ?1
-                 ORDER BY updated_at DESC, id DESC",
-            )
-            .map_err(|e| format!("prepare list_payments failed: {e}"))?;
-        let rows = stmt
-            .query_map([KIND_PAYMENT], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-            })
-            .map_err(|e| format!("query list_payments failed: {e}"))?;
-
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, payload_enc, created_at) =
-                row.map_err(|e| format!("read payment row failed: {e}"))?;
-            let payload: PaymentPayload = decrypt_json(&inner.key, &payload_enc)?;
-            out.push(PaymentMethod {
-                id,
-                nickname: payload.nickname,
-                cardholder: payload.cardholder,
-                brand: payload.brand,
-                last4: payload.last4,
-                number: payload.number,
-                exp_month: payload.exp_month,
-                exp_year: payload.exp_year,
-                created_at,
-            });
-        }
-        Ok(out)
+        self.items(KIND_PAYMENT, None, |id, saved: PaymentPayload, created_at, _| PaymentMethod {
+            id,
+            nickname: saved.nickname,
+            cardholder: saved.cardholder,
+            brand: saved.brand,
+            last4: saved.last4,
+            number: saved.number,
+            exp_month: saved.exp_month,
+            exp_year: saved.exp_year,
+            created_at,
+        })
     }
 
     /// Insert (`id <= 0`) or update (`id > 0`) a payment method.
@@ -568,43 +529,18 @@ impl Vault {
 
     /// List all saved contact profiles ordered by most recently updated first.
     pub fn list_contacts(&self) -> Result<Vec<ContactProfile>, String> {
-        let Some(inner) = self.inner.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = inner
-            .conn
-            .prepare(
-                "SELECT id, payload_enc, created_at
-                 FROM vault_items
-                 WHERE kind = ?1
-                 ORDER BY updated_at DESC, id DESC",
-            )
-            .map_err(|e| format!("prepare list_contacts failed: {e}"))?;
-        let rows = stmt
-            .query_map([KIND_CONTACT], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-            })
-            .map_err(|e| format!("query list_contacts failed: {e}"))?;
-
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, payload_enc, created_at) =
-                row.map_err(|e| format!("read contact row failed: {e}"))?;
-            let payload: ContactPayload = decrypt_json(&inner.key, &payload_enc)?;
-            out.push(ContactProfile {
-                id,
-                label: payload.label,
-                full_name: payload.full_name,
-                email: payload.email,
-                phone: payload.phone,
-                street: payload.street,
-                city: payload.city,
-                postal_code: payload.postal_code,
-                country: payload.country,
-                created_at,
-            });
-        }
-        Ok(out)
+        self.items(KIND_CONTACT, None, |id, saved: ContactPayload, created_at, _| ContactProfile {
+            id,
+            label: saved.label,
+            full_name: saved.full_name,
+            email: saved.email,
+            phone: saved.phone,
+            street: saved.street,
+            city: saved.city,
+            postal_code: saved.postal_code,
+            country: saved.country,
+            created_at,
+        })
     }
 
     /// Insert (`id <= 0`) or update (`id > 0`) a contact profile.
@@ -684,42 +620,17 @@ impl Vault {
 
     /// List all saved documents ordered by most recently updated first.
     pub fn list_documents(&self) -> Result<Vec<DocumentEntry>, String> {
-        let Some(inner) = self.inner.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let mut stmt = inner
-            .conn
-            .prepare(
-                "SELECT id, payload_enc, created_at
-                 FROM vault_items
-                 WHERE kind = ?1
-                 ORDER BY updated_at DESC, id DESC",
-            )
-            .map_err(|e| format!("prepare list_documents failed: {e}"))?;
-        let rows = stmt
-            .query_map([KIND_DOCUMENT], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-            })
-            .map_err(|e| format!("query list_documents failed: {e}"))?;
-
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, payload_enc, created_at) =
-                row.map_err(|e| format!("read document row failed: {e}"))?;
-            let payload: DocumentPayload = decrypt_json(&inner.key, &payload_enc)?;
-            out.push(DocumentEntry {
-                id,
-                label: payload.label,
-                doc_type: payload.doc_type,
-                number: payload.number,
-                country: payload.country,
-                issued_at: payload.issued_at,
-                expires_at: payload.expires_at,
-                notes: payload.notes,
-                created_at,
-            });
-        }
-        Ok(out)
+        self.items(KIND_DOCUMENT, None, |id, saved: DocumentPayload, created_at, _| DocumentEntry {
+            id,
+            label: saved.label,
+            doc_type: saved.doc_type,
+            number: saved.number,
+            country: saved.country,
+            issued_at: saved.issued_at,
+            expires_at: saved.expires_at,
+            notes: saved.notes,
+            created_at,
+        })
     }
 
     /// Insert (`id <= 0`) or update (`id > 0`) a document entry.
@@ -869,7 +780,7 @@ impl Vault {
     /// Returns `Ok((imported, skipped_duplicates))`, or `None` for a file whose first line does not
     /// name the columns.
     pub fn import_passwords_csv(&self, csv: &str) -> Result<Option<(usize, usize)>, String> {
-        let _ = self.require_writable()?;
+        let inner = self.require_writable()?;
         let Some(parsed) = parse_passwords_csv(csv) else { return Ok(None) };
         let existing = self.list_passwords()?;
         let mut seen: HashSet<(String, String, String)> = existing
@@ -879,6 +790,8 @@ impl Vault {
 
         let mut imported = 0usize;
         let mut skipped = 0usize;
+        // All of them or none: a file imported by halves can't be told from a whole one.
+        let whole = inner.conn.unchecked_transaction().map_err(|e| format!("begin the import failed: {e}"))?;
         for entry in parsed {
             let key = (
                 canonicalize_origin_for_storage(&entry.origin),
@@ -892,7 +805,53 @@ impl Vault {
             self.save_password(&entry)?;
             imported += 1;
         }
+        whole.commit().map_err(|e| format!("end the import failed: {e}"))?;
         Ok(Some((imported, skipped)))
+    }
+
+    /// The saved items of one kind, the last changed first. A damaged one is left out, so that it
+    /// doesn't take the others with it. When none can be read, the key is not the one of this file.
+    fn items<P: for<'de> Deserialize<'de>, T>(
+        &self,
+        kind: &str,
+        origin: Option<&str>,
+        make: impl Fn(i64, P, i64, i64) -> T,
+    ) -> Result<Vec<T>, String> {
+        let Some(inner) = self.inner.as_ref() else { return Ok(Vec::new()) };
+        let failed = |e: rusqlite::Error| format!("read {kind} items failed: {e}");
+        let mut stmt = inner
+            .conn
+            .prepare(
+                "SELECT id, payload_enc, created_at, updated_at
+                 FROM vault_items
+                 WHERE kind = ?1 AND (?2 IS NULL OR origin = ?2)
+                 ORDER BY updated_at DESC, id DESC",
+            )
+            .map_err(failed)?;
+        let rows = stmt
+            .query_map(params![kind, origin], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
+            })
+            .map_err(failed)?;
+
+        let mut items = Vec::new();
+        let mut damaged = None;
+        for row in rows {
+            let item = row.map_err(failed).and_then(|(id, saved, created_at, updated_at)| {
+                Ok(make(id, decrypt_json(&inner.key, &saved)?, created_at, updated_at))
+            });
+            match item {
+                Ok(item) => items.push(item),
+                Err(e) => {
+                    tracing::warn!("a saved {kind} can't be read: {e}");
+                    damaged = Some(e);
+                }
+            }
+        }
+        match damaged {
+            Some(e) if items.is_empty() => Err(e),
+            _ => Ok(items),
+        }
     }
 
     fn delete_by_kind(&self, id: i64, kind: &str) -> Result<bool, String> {
@@ -1181,7 +1140,15 @@ fn canonicalize_origin_for_storage(raw: &str) -> String {
 // SQLite setup
 // ---------------------------------------------------------------------------
 
-fn configure_sqlite(conn: &Connection) -> Result<(), String> {
+/// Whether a file of an earlier session holds something that a key encrypted.
+fn has_items(db_path: &Path) -> bool {
+    db_path.is_file()
+        && Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .and_then(|conn| conn.query_row("SELECT EXISTS(SELECT 1 FROM vault_items)", [], |row| row.get(0)))
+            .unwrap_or(false)
+}
+
+fn configure_sqlite(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA cache_size = -256;
@@ -1199,7 +1166,6 @@ fn configure_sqlite(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_vault_items_kind ON vault_items(kind);
          CREATE INDEX IF NOT EXISTS idx_vault_items_kind_origin ON vault_items(kind, origin);",
     )
-    .map_err(|e| format!("failed to initialize vault schema: {e}"))
 }
 
 fn fetch_created_at(conn: &Connection, id: i64, kind: &str) -> Result<Option<i64>, String> {
@@ -1341,7 +1307,10 @@ fn load_or_create_master_key(
     if key_path.exists() {
         let protected =
             fs::read(key_path).map_err(|e| format!("failed to read vault key file: {e}"))?;
-        return Ok(unprotect_key_bytes(&protected)?);
+        return unprotect_key_bytes(&protected).map_err(|e| {
+            tracing::warn!("the key of the vault can't be opened: {e}");
+            OpenError::KeyMissing
+        });
     }
 
     let mut key = [0u8; MASTER_KEY_LEN];
@@ -1920,6 +1889,85 @@ Site,https://brave.com/login,user1,pass1,note1\n";
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].username, "bob");
         assert_eq!(list[0].password, "dpapi-protected-secret");
+    }
+
+    #[test]
+    fn one_damaged_item_does_not_hide_the_others() {
+        let dir = tempdir().expect("tempdir");
+        let vault = Vault::open_in(dir.path(), false, None).expect("open");
+        let save = |n: usize| {
+            let origin = format!("https://site{n}.test");
+            vault.save_password(&PasswordEntry { origin, password: format!("p{n}"), ..Default::default() }).expect("save").id
+        };
+        let ids = [save(0), save(1), save(2)];
+        let damage = |id: i64, with: &str| {
+            let conn = &vault.inner.as_ref().expect("open").conn;
+            conn.execute("UPDATE vault_items SET payload_enc = ?1 WHERE id = ?2", params![with, id]).expect("damage");
+        };
+        damage(ids[1], "AAAA");
+        let left: Vec<_> = vault.list_passwords().expect("the others").into_iter().map(|p| p.password).collect();
+        assert_eq!(left, ["p2", "p0"]);
+        assert_eq!(vault.passwords_for_origin("https://site0.test/login").expect("a good one").len(), 1);
+        assert_eq!(vault.counts().passwords, 3, "the page can tell that one is missing");
+        assert!(vault.export_passwords_csv().is_ok());
+
+        // Nothing can be read: that is another key, not three damaged items.
+        damage(ids[0], "not base64 !");
+        damage(ids[2], "");
+        assert!(vault.list_passwords().is_err());
+        assert!(vault.delete_password(ids[0]).expect("a damaged one can be deleted"));
+    }
+
+    #[test]
+    fn a_lost_key_is_told_and_not_replaced() {
+        let dir = tempdir().expect("tempdir");
+        let key_path = dir.path().join(VAULT_KEY_FILE);
+        let open = || Vault::open_in(dir.path(), false, None);
+        drop(open().expect("a new vault"));
+
+        // Nothing was saved yet: another key does no harm.
+        fs::remove_file(&key_path).expect("lose the key");
+        let vault = open().expect("a new key");
+        let entry = PasswordEntry { origin: "https://a.test".into(), password: "p".into(), ..Default::default() };
+        vault.save_password(&entry).expect("save");
+        drop(vault);
+
+        let key = fs::read(&key_path).expect("the key");
+        fs::remove_file(&key_path).expect("lose the key");
+        assert_eq!(open().err(), Some(OpenError::KeyMissing));
+        assert!(!key_path.exists(), "no new key in its place");
+        fs::write(&key_path, b"of another computer").expect("a key that can't be opened");
+        assert_eq!(open().err(), Some(OpenError::KeyMissing));
+        fs::write(&key_path, key).expect("the key is back");
+        assert_eq!(open().expect("open again").list_passwords().expect("list").len(), 1);
+
+        fs::write(dir.path().join(VAULT_DB_FILE), [7u8; 8192]).expect("damage the file");
+        let _ = fs::remove_file(dir.path().join(format!("{VAULT_DB_FILE}-wal")));
+        assert_eq!(open().err(), Some(OpenError::Damaged));
+        Vault::erase(dir.path()).expect("erase");
+        assert_eq!(open().expect("a new vault").counts(), VaultCounts::default());
+    }
+
+    #[test]
+    fn a_changed_file_can_not_send_a_password_to_another_site() {
+        let dir = tempdir().expect("tempdir");
+        let vault = Vault::open_in(dir.path(), false, None).expect("open");
+        let entry = PasswordEntry { origin: "https://bank.test".into(), password: "p".into(), ..Default::default() };
+        vault.save_password(&entry).expect("save");
+        let conn = &vault.inner.as_ref().expect("open").conn;
+        conn.execute("UPDATE vault_items SET origin = 'https://evil.test'", []).expect("change the column");
+        assert!(vault.passwords_for_origin("https://evil.test/").expect("read").is_empty());
+    }
+
+    #[test]
+    fn any_password_comes_back_as_it_was() {
+        let dir = tempdir().expect("tempdir");
+        let vault = Vault::open_in(dir.path(), false, None).expect("open");
+        for password in ["\"'\\ \t\n\r\u{0} \u{202e}</script>${x}%s", "senha çãõ 漢字 👩‍👩‍👧 e\u{301}", " spaces ", &"x".repeat(1_000_000)] {
+            let entry = PasswordEntry { origin: "https://a.test".into(), password: password.into(), ..Default::default() };
+            let id = vault.save_password(&entry).expect("save").id;
+            assert!(vault.list_passwords().expect("list").iter().any(|p| p.id == id && p.password == password));
+        }
     }
 
     #[derive(Default)]

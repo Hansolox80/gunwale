@@ -4570,6 +4570,12 @@ impl Browser {
                 if changed {
                     self.chrome_dirty = true;
                 }
+                if !self.config.autofill.fill_only_on_click
+                    && self.tabs.active_id() == Some(tab_id)
+                    && let [login] = matches.as_slice()
+                {
+                    self.views.eval_tab(tab_id, &build_autofill_script(login, false));
+                }
             }
             "fieldFocused" => {
                 if !self.config.autofill.passwords_enabled || self.tabs.active_id() != Some(tab_id) {
@@ -4680,8 +4686,7 @@ impl Browser {
                         .into_iter()
                         .find(|e| e.id == eid && autofill::origin_matches(&e.origin, &active_url));
                     if let Some(entry) = found {
-                        let js = build_autofill_script(&entry.username, &entry.password);
-                        self.views.eval_tab(active_id, &js);
+                        self.views.eval_tab(active_id, &build_autofill_script(&entry, true));
                     }
                 }
                 self.hide_overlay();
@@ -5180,13 +5185,17 @@ fn truncate_selection_preview(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn build_autofill_script(username: &str, password: &str) -> String {
-    let user_json = serde_json::to_string(username).unwrap_or_else(|_| "\"\"".to_string());
-    let pass_json = serde_json::to_string(password).unwrap_or_else(|_| "\"\"".to_string());
+/// Puts a login into the form of the page. The page may have changed since the tab was asked for its
+/// address, so the script looks at the origin itself: a page can't change what `location` says.
+/// `replace` is for a login that the person picked; otherwise fields with text stay as they are.
+fn build_autofill_script(login: &PasswordEntry, replace: bool) -> String {
+    let [origin, username, password] =
+        [&login.origin, &login.username, &login.password].map(|text| page_scripts::js_string(text));
     format!(
         r#"(function(){{
   "use strict";
-  var U={user_json},P={pass_json};
+  if(location.origin!=={origin})return;
+  var U={username},P={password};
   function vis(el){{
     if(!el||el.disabled||el.readOnly)return false;
     var r=el.getBoundingClientRect();
@@ -5218,6 +5227,7 @@ fn build_autofill_script(username: &str, password: &str) -> String {
     }}
   }}
   if(!userEl)userEl=candidates[0]||null;
+  if(!{replace}&&((userEl&&userEl.value)||(pw&&pw.value)))return;
   if(userEl&&U)setVal(userEl,U);
   if(pw&&P)setVal(pw,P);
 }})();"#

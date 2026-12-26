@@ -504,6 +504,7 @@
       "importButton": "Import",
       "importDone": "Imported {bookmarks} bookmarks, {history} history entries and {links} quick links.",
       "importFailed": "Couldn't import. {error}",
+      "profileGone": "That browser profile is no longer there.",
       "filesGroup": "Files",
       "netscapeTitle": "Bookmarks (HTML)",
       "netscapeHint": "Works with every major browser.",
@@ -962,7 +963,9 @@
   },
   "passwords": {
     "keyringLocked": "Unlock the system keyring to open the vault.",
-    "keyMissing": "The system keyring no longer has the key of this vault. Erase the vault in Settings to start a new one.",
+    "keyMissing": "The key of this vault is missing or can't be opened on this computer, so nothing in it can be read. Erase the vault in Settings to start a new one.",
+    "damaged": "The file of the vault is damaged and can't be opened. Erase the vault in Settings to start a new one.",
+    "someDamaged": "Some saved items are damaged and can't be shown.",
     "title": "Passwords",
     "subtitle": "Encrypted and stored only on this device.",
     "openSettings": "Autofill settings",

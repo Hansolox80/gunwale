@@ -504,6 +504,7 @@
       "importButton": "Importar",
       "importDone": "Importados {bookmarks} favoritos, {history} itens de histórico e {links} atalhos.",
       "importFailed": "Não foi possível importar. {error}",
+      "profileGone": "Esse perfil de navegador não está mais lá.",
       "filesGroup": "Arquivos",
       "netscapeTitle": "Favoritos (HTML)",
       "netscapeHint": "Funciona com todos os principais navegadores.",
@@ -962,7 +963,9 @@
   },
   "passwords": {
     "keyringLocked": "Desbloqueie o chaveiro do sistema para abrir o cofre.",
-    "keyMissing": "O chaveiro do sistema não tem mais a chave deste cofre. Apague o cofre nas Configurações para começar outro.",
+    "keyMissing": "A chave deste cofre sumiu ou não abre neste computador, então nada nele pode ser lido. Apague o cofre nas Configurações para começar outro.",
+    "damaged": "O arquivo do cofre está danificado e não abre. Apague o cofre nas Configurações para começar outro.",
+    "someDamaged": "Alguns itens salvos estão danificados e não podem ser mostrados.",
     "title": "Senhas",
     "subtitle": "Criptografadas e guardadas só neste dispositivo.",
     "openSettings": "Preenchimento automático",

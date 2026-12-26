@@ -337,7 +337,8 @@
       entries = msg.ok && Array.isArray(msg.passwords) ? msg.passwords : [];
       renderPrivateState();
       renderList();
-      if (!msg.ok && msg.error) toast(msg.error);
+      if (!msg.ok) toast(msg.error || MB.t("settings.autofill.actionFailed"));
+      else if (msg.damaged) toast(MB.t("passwords.someDamaged"));
       return;
     }
 
@@ -348,7 +349,7 @@
         renderList();
         toast(MB.t("settings.saved"));
       } else {
-        toast(msg.error || MB.t("settings.privacy.clearFailed"));
+        toast(msg.error || MB.t("settings.autofill.actionFailed"));
       }
       return;
     }
@@ -359,7 +360,7 @@
         renderList();
         toast(MB.t("settings.saved"));
       } else {
-        toast(msg.error || MB.t("settings.privacy.clearFailed"));
+        toast(msg.error || MB.t("settings.autofill.actionFailed"));
       }
       return;
     }
@@ -370,7 +371,7 @@
         renderList();
         toast(MB.t("settings.privacy.cleared"));
       } else {
-        toast(msg.error || MB.t("settings.privacy.clearFailed"));
+        toast(msg.error || MB.t("settings.autofill.actionFailed"));
       }
       return;
     }

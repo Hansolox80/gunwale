@@ -504,6 +504,7 @@
       "importButton": "Importer",
       "importDone": "Importation terminée. Favoris : {bookmarks}, entrées d’historique : {history}, raccourcis : {links}.",
       "importFailed": "Échec de l’importation. {error}",
+      "profileGone": "Ce profil de navigateur n’est plus là.",
       "filesGroup": "Fichiers",
       "netscapeTitle": "Favoris (HTML)",
       "netscapeHint": "Compatible avec tous les principaux navigateurs.",
@@ -962,7 +963,9 @@
   },
   "passwords": {
     "keyringLocked": "Déverrouillez le trousseau du système pour ouvrir le coffre.",
-    "keyMissing": "Le trousseau du système n’a plus la clé de ce coffre. Effacez le coffre dans Paramètres pour en créer un nouveau.",
+    "keyMissing": "La clé de ce coffre a disparu ou ne s’ouvre pas sur cet ordinateur : rien ne peut y être lu. Effacez le coffre dans Paramètres pour en créer un nouveau.",
+    "damaged": "Le fichier du coffre est endommagé et ne s’ouvre pas. Effacez le coffre dans Paramètres pour en créer un nouveau.",
+    "someDamaged": "Certains éléments enregistrés sont endommagés et ne peuvent pas être affichés.",
     "title": "Mots de passe",
     "subtitle": "Chiffrés et conservés uniquement sur cet appareil.",
     "openSettings": "Paramètres de saisie automatique",

@@ -1804,9 +1804,10 @@
       if (msg.ok) {
         setEntries(msg);
         counts = msg.counts || {};
+        if (msg.damaged) toast(MB.t("passwords.someDamaged"));
       } else {
         requested = false;
-        if (msg.error) toast(msg.error);
+        toast(msg.error || MB.t("settings.autofill.actionFailed"));
       }
       render();
     };

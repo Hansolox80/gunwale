@@ -1296,11 +1296,8 @@ impl Browser {
             self.detected_browsers = migration::detect_browsers();
         }
         let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
-            self.send_to_page(
-                tab,
-                cap,
-                &json!({ "type": "importResult", "ok": false, "error": "Selected browser profile not found" }),
-            );
+            let error = i18n::t(&self.config.language, "settings.migration.profileGone");
+            self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": error }));
             return;
         };
         let proxy = self.proxy.clone();
@@ -1662,11 +1659,8 @@ impl Browser {
             self.detected_browsers = migration::detect_browsers();
         }
         let Some(browser) = self.detected_browsers.iter().find(|b| b.id == browser_id).cloned() else {
-            self.send_to_page(
-                tab,
-                cap,
-                &json!({ "type": "importResult", "ok": false, "error": "Selected browser profile not found" }),
-            );
+            let error = i18n::t(&self.config.language, "settings.migration.profileGone");
+            self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": error }));
             return;
         };
         let proxy = self.proxy.clone();
@@ -2040,11 +2034,24 @@ impl Browser {
                     i18n::t(&self.config.language, "passwords.keyringLocked")
                 }
                 OpenError::KeyMissing => i18n::t(&self.config.language, "passwords.keyMissing"),
-                OpenError::Other(e) => e,
+                OpenError::Damaged => i18n::t(&self.config.language, "passwords.damaged"),
+                OpenError::Other(e) => {
+                    tracing::warn!("the vault can't be opened: {e}");
+                    String::new()
+                }
             })?;
             self.vault = Some(opened);
         }
-        self.vault.as_ref().ok_or_else(|| "vault unavailable".to_string())
+        self.vault.as_ref().ok_or_else(String::new)
+    }
+
+    /// Does something with the vault. A failure comes back as a text for the person, or empty: then
+    /// the page has its own, and the log has the reason.
+    fn with_vault<T>(&mut self, act: impl FnOnce(&Vault) -> Result<T, String>) -> Result<T, String> {
+        act(self.ensure_vault()?).map_err(|e| {
+            tracing::warn!("the vault: {e}");
+            String::new()
+        })
     }
 
     /// Have the system ask for the keyring's password, without holding the
@@ -2109,33 +2116,28 @@ impl Browser {
             return;
         }
         let is_private = self.is_private();
-        let payload = match self.ensure_vault() {
-            Ok(v) => {
-                let passwords = v.list_passwords();
-                let (payments, contacts, documents) = if cap == Capability::Settings {
-                    (v.list_payments(), v.list_contacts(), v.list_documents())
-                } else {
-                    (Ok(Vec::new()), Ok(Vec::new()), Ok(Vec::new()))
-                };
-                let counts = v.counts();
-                match (passwords, payments, contacts, documents) {
-                    (Ok(passwords), Ok(payments), Ok(contacts), Ok(documents)) => json!({
-                        "type": "vaultData",
-                        "ok": true,
-                        "isPrivate": is_private,
-                        "passwords": passwords,
-                        "payments": payments,
-                        "contacts": contacts,
-                        "documents": documents,
-                        "counts": counts,
-                    }),
-                    (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
-                        json!({ "type": "vaultData", "ok": false, "isPrivate": is_private, "error": e })
-                    }
-                }
-            }
-            Err(e) => json!({ "type": "vaultData", "ok": false, "isPrivate": is_private, "error": e }),
-        };
+        let all = cap == Capability::Settings;
+        let listed = self.with_vault(|v| {
+            let passwords = v.list_passwords()?;
+            let (payments, contacts, documents) =
+                if all { (v.list_payments()?, v.list_contacts()?, v.list_documents()?) } else { Default::default() };
+            let counts = v.counts();
+            let saved = counts.passwords + if all { counts.payments + counts.contacts + counts.documents } else { 0 };
+            let read = passwords.len() + payments.len() + contacts.len() + documents.len();
+            Ok(json!({
+                "type": "vaultData",
+                "ok": true,
+                "isPrivate": is_private,
+                "passwords": passwords,
+                "payments": payments,
+                "contacts": contacts,
+                "documents": documents,
+                "counts": counts,
+                "damaged": saved > read,
+            }))
+        });
+        let payload = listed
+            .unwrap_or_else(|e| json!({ "type": "vaultData", "ok": false, "isPrivate": is_private, "error": e }));
         self.send_to_page(tab, cap, &payload);
     }
 
@@ -2143,7 +2145,7 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_password(&entry)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.save_password(&entry)?, v.counts()))) {
             Ok((saved, counts)) => {
                 json!({ "type": "vaultSaved", "kind": "password", "ok": true, "entry": saved, "counts": counts })
             }
@@ -2156,7 +2158,7 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_password(id)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.delete_password(id)?, v.counts()))) {
             Ok((deleted, counts)) => {
                 json!({ "type": "vaultDeleted", "kind": "password", "ok": true, "id": id, "deleted": deleted, "counts": counts })
             }
@@ -2178,7 +2180,7 @@ impl Browser {
             );
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.clear_passwords()?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.clear_passwords()?, v.counts()))) {
             Ok((removed, counts)) => {
                 json!({ "type": "vaultCleared", "kind": "passwords", "ok": true, "removed": removed, "counts": counts })
             }
@@ -2191,7 +2193,7 @@ impl Browser {
         if !matches!(cap, Capability::Settings | Capability::Passwords) {
             return;
         }
-        let csv = self.ensure_vault().and_then(Vault::export_passwords_csv);
+        let csv = self.with_vault(Vault::export_passwords_csv);
         let saved = csv
             .map_err(std::io::Error::other)
             .and_then(|csv| self.save_export("passwords.csv", csv.as_bytes(), true));
@@ -2205,7 +2207,7 @@ impl Browser {
         if csv.len() > ipc::IMPORT_LIMIT {
             return self.import_failed(tab, cap, "importTooLarge");
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.import_passwords_csv(csv)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.import_passwords_csv(csv)?, v.counts()))) {
             Ok((None, _)) => return self.import_failed(tab, cap, "importNoColumns"),
             Ok((Some((imported, skipped)), counts)) => json!({
                 "type": "vaultImportResult",
@@ -2223,7 +2225,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_payment(&entry)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.save_payment(&entry)?, v.counts()))) {
             Ok((saved, counts)) => {
                 json!({ "type": "vaultSaved", "kind": "payment", "ok": true, "entry": saved, "counts": counts })
             }
@@ -2236,7 +2238,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_payment(id)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.delete_payment(id)?, v.counts()))) {
             Ok((deleted, counts)) => {
                 json!({ "type": "vaultDeleted", "kind": "payment", "ok": true, "id": id, "deleted": deleted, "counts": counts })
             }
@@ -2249,7 +2251,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_contact(&entry)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.save_contact(&entry)?, v.counts()))) {
             Ok((saved, counts)) => {
                 json!({ "type": "vaultSaved", "kind": "contact", "ok": true, "entry": saved, "counts": counts })
             }
@@ -2262,7 +2264,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_contact(id)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.delete_contact(id)?, v.counts()))) {
             Ok((deleted, counts)) => {
                 json!({ "type": "vaultDeleted", "kind": "contact", "ok": true, "id": id, "deleted": deleted, "counts": counts })
             }
@@ -2275,7 +2277,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.save_document(&entry)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.save_document(&entry)?, v.counts()))) {
             Ok((saved, counts)) => {
                 json!({ "type": "vaultSaved", "kind": "document", "ok": true, "entry": saved, "counts": counts })
             }
@@ -2288,7 +2290,7 @@ impl Browser {
         if cap != Capability::Settings {
             return;
         }
-        let payload = match self.ensure_vault().and_then(|v| Ok((v.delete_document(id)?, v.counts()))) {
+        let payload = match self.with_vault(|v| Ok((v.delete_document(id)?, v.counts()))) {
             Ok((deleted, counts)) => {
                 json!({ "type": "vaultDeleted", "kind": "document", "ok": true, "id": id, "deleted": deleted, "counts": counts })
             }
@@ -2314,7 +2316,7 @@ impl Browser {
             // Not open, maybe because its key is gone: the files go as they are.
             Vault::erase(&self.paths.data_dir).map(|()| (0, VaultCounts::default()))
         } else {
-            self.ensure_vault().and_then(|v| Ok((v.wipe_all()?, v.counts())))
+            self.with_vault(|v| Ok((v.wipe_all()?, v.counts())))
         };
         let payload = match wiped {
             Ok((removed, counts)) => {
