@@ -1455,18 +1455,18 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     }
 }
 
-/// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
-/// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
+/// Lean per-tab settings: no hyperlink auditing pings, no legacy offline appcache,
+/// on-demand hardware compositing, and native WebGL/WebRTC/IndexedDB privacy toggles.
 fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
     apply_hw_accel_policy(wv);
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
-        settings.set_enable_html5_database(false);
         settings.set_enable_offline_web_application_cache(false);
         settings.set_enable_smooth_scrolling(true);
         if let Some(opts) = options {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);
+            settings.set_enable_html5_database(opts.allow_indexed_db);
         }
     }
 }

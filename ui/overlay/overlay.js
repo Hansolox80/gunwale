@@ -371,32 +371,78 @@
   // ------------------------------------------------------------------
 
   function renderBookmark(content) {
-    var input = textField(content.title);
+    var mode = content.mode || "edit";
+    var isFolder = mode === "addFolder";
+    var isAdd = mode === "add";
+    var input = textField(isFolder ? "" : content.title);
+    var urlInput = isFolder ? null : textField(content.url);
+
     function done() {
-      MB.send({ cmd: "saveBookmark", title: input.value });
+      if (isFolder) {
+        var name = input.value.trim();
+        if (name) {
+          MB.send({ cmd: "createBookmarkFolder", name: name, parentId: null, isToolbar: true });
+        }
+        close();
+        return;
+      }
+      var nextUrl = urlInput.value.trim();
+      if (!nextUrl) {
+        urlInput.focus();
+        return;
+      }
+      MB.send({
+        cmd: "saveBookmark",
+        title: input.value,
+        originalUrl: isAdd ? null : content.url,
+        newUrl: nextUrl,
+      });
       close();
     }
     onEnter(input, done);
-
-    var label = el("label", "field-label", MB.t("overlay.bookmarkName"));
-    label.appendChild(input);
-
-    var actions = el("div", "actions");
-    actions.append(
-      button("btn ghost push", MB.t("overlay.remove"), function () {
-        MB.send({ cmd: "removeBookmark", url: content.url });
-        close();
-      }),
-      button("btn primary", MB.t("overlay.done"), done)
-    );
+    if (urlInput) onEnter(urlInput, done);
 
     var body = el("div", "body");
-    body.append(label, actions);
-    panel.append(head(icon("star"), MB.t(content.isNew ? "overlay.bookmarkAdded" : "overlay.bookmarkEdit")), body);
+    var label = el("label", "field-label", MB.t(isFolder ? "overlay.folderName" : "overlay.bookmarkName"));
+    label.appendChild(input);
+    body.appendChild(label);
+
+    if (urlInput) {
+      var urlLabel = el("label", "field-label", MB.t("overlay.bookmarkUrl"));
+      urlLabel.appendChild(urlInput);
+      body.appendChild(urlLabel);
+    }
+
+    var actions = el("div", "actions");
+    if (!isFolder && !isAdd) {
+      actions.appendChild(button("btn ghost push", MB.t("overlay.remove"), function () {
+        MB.send({ cmd: "removeBookmark", url: content.url });
+        close();
+      }));
+    }
+    actions.appendChild(button("btn primary", MB.t("overlay.done"), done));
+    body.appendChild(actions);
+
+    var heading = isFolder
+      ? "overlay.bookmarkAddFolder"
+      : isAdd
+        ? "overlay.bookmarkAdd"
+        : content.isNew
+          ? "overlay.bookmarkAdded"
+          : "overlay.bookmarkEdit";
+    panel.append(head(icon(isFolder ? "folder" : "star"), MB.t(heading)), body);
     refs = {
       input: input,
-      selectAll: true,
-      snapshot: function () { return { title: input.value }; },
+      urlInput: urlInput,
+      mode: mode,
+      selectAll: !isFolder,
+      snapshot: function () {
+        return {
+          title: input.value,
+          url: urlInput ? urlInput.value : content.url,
+          mode: mode,
+        };
+      },
     };
   }
 
@@ -952,7 +998,12 @@
     groupRename: "edit",
     groupColor: "palette",
     openLinkNewTab: "plus",
+    openBookmarkNewWindow: "plus",
     openLinkPrivate: "private",
+    editBookmark: "edit",
+    deleteBookmark: "trash",
+    addNewBookmark: "star",
+    addBookmarkFolder: "folder",
     openImageNewTab: "image",
     saveImageAs: "save",
     savePageAs: "save",
@@ -1337,7 +1388,14 @@
     // Ignore transient WebView2 focus-handoff blur events right after opening.
     if (Date.now() - openedAt < 300) return;
     if (refs && refs.acted) return; // Rust closes the menu after running the action
-    if (current.panel === "bookmark" && refs) MB.send({ cmd: "saveBookmark", title: refs.input.value });
+    if (current.panel === "bookmark" && refs && refs.mode === "edit" && refs.urlInput) {
+      MB.send({
+        cmd: "saveBookmark",
+        title: refs.input.value,
+        originalUrl: current.url,
+        newUrl: refs.urlInput.value,
+      });
+    }
     MB.send({ cmd: "closeOverlay", focus: false }); // Rust answers with ov.hide()
   });
 

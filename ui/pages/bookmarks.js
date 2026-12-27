@@ -321,12 +321,20 @@
   function editRow(bookmark) {
     var item = el("form", "list-row editing");
     item.appendChild(L.siteIcon(bookmark.url, bookmark.title, bookmark.favicon));
-    var input = el("input", "field");
-    input.type = "text";
-    input.spellcheck = false;
-    input.value = bookmark.title || "";
-    input.setAttribute("aria-label", MB.t("bookmarks.rename"));
-    item.appendChild(input);
+    var titleInput = el("input", "field");
+    titleInput.type = "text";
+    titleInput.spellcheck = false;
+    titleInput.value = bookmark.title || "";
+    titleInput.setAttribute("aria-label", MB.t("overlay.bookmarkName"));
+    titleInput.placeholder = MB.t("overlay.bookmarkName");
+    var urlInput = el("input", "field");
+    urlInput.type = "text";
+    urlInput.spellcheck = false;
+    urlInput.value = bookmark.url || "";
+    urlInput.setAttribute("aria-label", MB.t("overlay.bookmarkUrl"));
+    urlInput.placeholder = MB.t("overlay.bookmarkUrl");
+    item.appendChild(titleInput);
+    item.appendChild(urlInput);
 
     var cancel = L.button("btn ghost", MB.t("bookmarks.cancel"), function () {
       editing = null;
@@ -339,25 +347,34 @@
 
     item.addEventListener("submit", function (e) {
       e.preventDefault();
-      var title = input.value.trim();
+      var title = titleInput.value.trim();
+      var nextUrl = urlInput.value.trim();
+      if (!nextUrl) {
+        urlInput.focus();
+        return;
+      }
+      if (!/^https?:\/\//i.test(nextUrl)) nextUrl = "https://" + nextUrl;
       if (title) {
-        MB.send({ cmd: "renameBookmark", url: bookmark.url, title: title });
+        MB.send({ cmd: "updateBookmark", oldUrl: bookmark.url, newUrl: nextUrl, title: title });
         bookmark.title = title;
+        bookmark.url = nextUrl;
       }
       editing = null;
       renderList();
     });
-    input.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        editing = null;
-        renderList();
-      }
+    [titleInput, urlInput].forEach(function (inp) {
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          editing = null;
+          renderList();
+        }
+      });
     });
     setTimeout(function () {
-      input.focus();
-      input.select();
+      titleInput.focus();
+      titleInput.select();
     }, 0);
     return item;
   }

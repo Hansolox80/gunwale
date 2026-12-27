@@ -678,6 +678,20 @@ impl Store {
         Ok(self.conn.execute("UPDATE bookmarks SET title = ?2 WHERE url = ?1", params![url, title])? > 0)
     }
 
+    pub fn update_bookmark(&self, old_url: &str, new_url: &str, title: &str) -> rusqlite::Result<bool> {
+        if old_url == new_url {
+            return self.rename_bookmark(old_url, title);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM bookmarks WHERE url = ?1", params![new_url])?;
+        let changed = tx.execute(
+            "UPDATE bookmarks SET url = ?2, title = ?3 WHERE url = ?1",
+            params![old_url, new_url, title],
+        )?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
     pub fn remove_bookmark(&self, url: &str) -> rusqlite::Result<bool> {
         Ok(self.conn.execute("DELETE FROM bookmarks WHERE url = ?1", params![url])? > 0)
     }
@@ -1949,6 +1963,11 @@ pub enum Job {
         url: String,
         title: String,
     },
+    UpdateBookmark {
+        old_url: String,
+        new_url: String,
+        title: String,
+    },
     RemoveBookmark {
         url: String,
     },
@@ -2218,6 +2237,10 @@ fn handle(
         }
         Job::RenameBookmark { url, title } => {
             store.rename_bookmark(&url, &title)?;
+            sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+        }
+        Job::UpdateBookmark { old_url, new_url, title } => {
+            store.update_bookmark(&old_url, &new_url, &title)?;
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
         }
         Job::RemoveBookmark { url } => {

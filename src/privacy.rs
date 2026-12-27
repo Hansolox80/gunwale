@@ -60,6 +60,8 @@ pub struct PrivacySettings {
     pub block_webgl: bool,
     pub block_webgpu: bool,
     pub webrtc_ip_protection: bool,
+    /// Allow websites to store local data in IndexedDB (required by apps like WhatsApp Web).
+    pub allow_indexed_db: bool,
     pub block_hardware_sensors: bool,
     pub block_beacon_ping: bool,
     pub clipboard_permissions_guard: bool,
@@ -95,6 +97,7 @@ impl PrivacySettings {
             block_webgl: false,
             block_webgpu: false,
             webrtc_ip_protection: true,
+            allow_indexed_db: true,
             block_hardware_sensors: false,
             block_beacon_ping: true,
             clipboard_permissions_guard: false,
@@ -119,6 +122,7 @@ impl PrivacySettings {
             block_webgl: true,
             block_webgpu: true,
             webrtc_ip_protection: true,
+            allow_indexed_db: true,
             block_hardware_sensors: true,
             block_beacon_ping: true,
             clipboard_permissions_guard: true,
@@ -146,6 +150,7 @@ impl PrivacySettings {
             block_webgl: false,
             block_webgpu: false,
             webrtc_ip_protection: true,
+            allow_indexed_db: true,
             block_hardware_sensors: true,
             block_beacon_ping: true,
             clipboard_permissions_guard: true,
@@ -197,6 +202,7 @@ impl PrivacySettings {
             && self.block_webgl == other.block_webgl
             && self.block_webgpu == other.block_webgpu
             && self.webrtc_ip_protection == other.webrtc_ip_protection
+            && self.allow_indexed_db == other.allow_indexed_db
             && self.block_hardware_sensors == other.block_hardware_sensors
             && self.block_beacon_ping == other.block_beacon_ping
             && self.clipboard_permissions_guard == other.clipboard_permissions_guard
@@ -676,6 +682,7 @@ mod tests {
             block_webgl: false,
             block_webgpu: false,
             webrtc_ip_protection: false,
+            allow_indexed_db: true,
             block_hardware_sensors: false,
             block_beacon_ping: false,
             clipboard_permissions_guard: false,

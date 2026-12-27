@@ -257,6 +257,14 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
     },
+    BookmarkContextMenu {
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        x: f64,
+        y: f64,
+    },
     ContextMenuAction {
         action: String,
         #[serde(default)]
@@ -545,9 +553,13 @@ pub enum IpcMessage {
         forward: bool,
     },
     FindClose,
-    /// Bookmark popover: save (add or rename) the active tab's bookmark.
+    /// Bookmark popover: save (add or edit name + URL) a bookmark.
     SaveBookmark {
         title: String,
+        #[serde(default)]
+        original_url: Option<String>,
+        #[serde(default)]
+        new_url: Option<String>,
     },
     /// Blocker popover: pause or resume the blocker on the active site.
     SetSitePaused {
@@ -734,6 +746,11 @@ pub enum IpcMessage {
     },
     RenameBookmark {
         url: String,
+        title: String,
+    },
+    UpdateBookmark {
+        old_url: String,
+        new_url: String,
         title: String,
     },
     /// Also used by the bookmark popover.
@@ -962,6 +979,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::TabGroupContextMenu { .. }
                 | M::NewTabContextMenu { .. }
                 | M::ToolbarContextMenu { .. }
+                | M::BookmarkContextMenu { .. }
                 | M::TabAction { .. }
                 | M::Back
                 | M::Forward
@@ -1022,6 +1040,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::FindClose
                 | M::SaveBookmark { .. }
                 | M::RemoveBookmark { .. }
+                | M::UpdateBookmark { .. }
+                | M::CreateBookmarkFolder { .. }
                 | M::SetSitePaused { .. }
                 | M::SetSiteException { .. }
                 | M::ReloadWithoutProtections
@@ -1117,6 +1137,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::DeleteBookmarkFolder { .. }
                 | M::MoveBookmarkToFolder { .. }
                 | M::RenameBookmark { .. }
+                | M::UpdateBookmark { .. }
                 | M::RemoveBookmark { .. }
                 | M::OpenPage { .. }
                 | M::Shortcut { .. }
@@ -1271,6 +1292,8 @@ mod tests {
             r#"{"cmd":"deleteHistory","url":"https://a.com/"}"#,
             r#"{"cmd":"getBookmarks"}"#,
             r#"{"cmd":"renameBookmark","url":"https://a.com/","title":"x"}"#,
+            r#"{"cmd":"updateBookmark","oldUrl":"https://a.com/","newUrl":"https://b.com/","title":"x"}"#,
+            r#"{"cmd":"bookmarkContextMenu","x":10,"y":20}"#,
             r#"{"cmd":"removeBookmark","url":"https://a.com/"}"#,
             r#"{"cmd":"saveBookmark","title":"x"}"#,
             r#"{"cmd":"getDownloads"}"#,

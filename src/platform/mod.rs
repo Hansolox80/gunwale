@@ -158,6 +158,8 @@ pub struct EngineOptions {
     pub block_webgl: bool,
     /// Restrict WebRTC IP leaks natively where supported.
     pub webrtc_ip_protection: bool,
+    /// Allow sites to store data in IndexedDB (and legacy HTML5 database setting on WebKitGTK).
+    pub allow_indexed_db: bool,
 }
 
 /// Native window chrome colors for title bar / DWM / GTK / NSAppearance.

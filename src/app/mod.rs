@@ -309,6 +309,10 @@ pub enum UserEvent {
     Menu(String),
     /// The system asked the program to end: close every window as if the person had.
     Quit,
+    /// Open a new normal browser window showing `urls` (without duplicating the saved session).
+    OpenWindow {
+        urls: Vec<String>,
+    },
     /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
     OpenPrivateWindow {
         urls: Vec<String>,
@@ -1385,6 +1389,7 @@ impl Browser {
             block_third_party_cookies: self.config.privacy.block_third_party_cookies,
             block_webgl: self.config.privacy.is_webgl_blocked(host.as_deref()),
             webrtc_ip_protection: self.config.privacy.webrtc_ip_protection,
+            allow_indexed_db: self.config.privacy.allow_indexed_db,
         };
         let privacy_script = if ViewKind::for_url(url) == ViewKind::Web {
             privacy::build_protection_script(&self.config.privacy, host.as_deref(), self.session_seed)
@@ -2325,7 +2330,7 @@ impl Browser {
                 WindowEventSignal::Activated => self.on_window_focused(),
                 WindowEventSignal::PowerChanged => self.refresh_power_status(),
             },
-            UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } | UserEvent::Quit => {}
+            UserEvent::OpenWindow { .. } | UserEvent::OpenPrivateWindow { .. } | UserEvent::Launch { .. } | UserEvent::Quit => {}
         }
     }
 
@@ -3209,6 +3214,9 @@ impl Browser {
             IpcMessage::TabGroupContextMenu { group_id, x, y } => self.show_tab_group_menu(group_id, x, y),
             IpcMessage::NewTabContextMenu { x, y } => self.show_new_tab_menu(x, y),
             IpcMessage::ToolbarContextMenu { button, x, y } => self.show_toolbar_menu(button.as_deref(), x, y),
+            IpcMessage::BookmarkContextMenu { url, title, x, y } => {
+                self.show_bookmark_context_menu(url.as_deref(), title.as_deref(), x, y);
+            }
             IpcMessage::ContextMenuAction { action, tab_id, group_id, value, url } => {
                 self.handle_context_menu_action(&action, tab_id, group_id, value, url);
             }
@@ -3317,7 +3325,9 @@ impl Browser {
                     self.views.focus_tab(id);
                 }
             }
-            IpcMessage::SaveBookmark { title } => self.save_bookmark(&title),
+            IpcMessage::SaveBookmark { title, original_url, new_url } => {
+                self.save_bookmark(&title, original_url.as_deref(), new_url.as_deref());
+            }
             IpcMessage::RemoveBookmark { url } => {
                 self.remove_bookmark(&url);
                 if source == Source::Overlay {
@@ -3618,6 +3628,7 @@ impl Browser {
             IpcMessage::DeleteBookmarkFolder { id } => self.delete_bookmark_folder(id),
             IpcMessage::MoveBookmarkToFolder { url, folder_id } => self.move_bookmark_to_folder(&url, folder_id),
             IpcMessage::RenameBookmark { url, title } => self.rename_bookmark(&url, &title),
+            IpcMessage::UpdateBookmark { old_url, new_url, title } => self.update_bookmark(&old_url, &new_url, &title),
             IpcMessage::GetDownloads => {
                 if let Some(id) = source_tab {
                     if self.is_private() {
@@ -4063,6 +4074,74 @@ impl Browser {
         self.show_context_menu(x, y, serde_json::Value::Array(items));
     }
 
+    fn show_bookmark_context_menu(&mut self, url: Option<&str>, title: Option<&str>, x: f64, y: f64) {
+        if self.is_private() {
+            return;
+        }
+        let lang = self.config.language.as_str();
+        let mut items: Vec<serde_json::Value> = Vec::new();
+        if let Some(target) = url.filter(|u| !u.is_empty()) {
+            let link_web = is_web(target);
+            let bm_title = title
+                .filter(|t| !t.is_empty())
+                .or_else(|| self.bookmarks.iter().find(|b| b.url == target).map(|b| b.title.as_str()))
+                .unwrap_or("");
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.openInNewTab"),
+                "action": "openLinkNewTab",
+                "url": target,
+                "disabled": !link_web,
+            }));
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.openInNewWindow"),
+                "action": "openBookmarkNewWindow",
+                "url": target,
+                "disabled": !link_web,
+            }));
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.openInPrivateWindow"),
+                "action": "openLinkPrivate",
+                "url": target,
+                "disabled": !link_web,
+            }));
+            items.push(serde_json::json!({ "type": "separator" }));
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.copyLink"),
+                "action": "copyLink",
+                "url": target,
+            }));
+            items.push(serde_json::json!({ "type": "separator" }));
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.editBookmark"),
+                "action": "editBookmark",
+                "url": target,
+                "value": bm_title,
+            }));
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.deleteBookmark"),
+                "action": "deleteBookmark",
+                "url": target,
+                "danger": true,
+            }));
+            items.push(serde_json::json!({ "type": "separator" }));
+        }
+        items.push(serde_json::json!({
+            "label": i18n::t(lang, "contextMenu.addNewBookmark"),
+            "action": "addNewBookmark",
+        }));
+        items.push(serde_json::json!({
+            "label": i18n::t(lang, "contextMenu.addFolder"),
+            "action": "addBookmarkFolder",
+        }));
+        items.push(serde_json::json!({ "type": "separator" }));
+        items.push(serde_json::json!({
+            "label": i18n::t(lang, "contextMenu.settings"),
+            "action": "openSettings",
+            "shortcut": "Ctrl+,",
+        }));
+        self.show_context_menu(x, y, serde_json::Value::Array(items));
+    }
+
     pub(super) fn copy_text_to_clipboard(&self, text: &str) {
         if !platform::copy_text(&self.views.window, text) {
             tracing::warn!("could not write to the clipboard");
@@ -4085,6 +4164,7 @@ impl Browser {
         {
             platform::copy_image(view, image, &tab.url);
         }
+        let menu_anchor = self.bookmark_anchor();
         let pasted = action == "paste"
             && self.tabs.active_id().and_then(|id| self.views.view(id)).is_some_and(platform::paste_from_menu);
         self.hide_overlay();
@@ -4240,6 +4320,39 @@ impl Browser {
                 if let Some(target) = url.filter(|u| is_web(u)) {
                     let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: vec![target] });
                 }
+            }
+            "openBookmarkNewWindow" => {
+                if let Some(target) = url.filter(|u| is_web(u)) {
+                    let _ = self.proxy.send_event(UserEvent::OpenWindow { urls: vec![target] });
+                }
+            }
+            "editBookmark" => {
+                if let Some(target) = url.filter(|u| !u.is_empty()) {
+                    let title = value.unwrap_or_else(|| {
+                        self.bookmarks.iter().find(|b| b.url == target).map(|b| b.title.clone()).unwrap_or_default()
+                    });
+                    let (x, y) = menu_anchor.unwrap_or((16.0, f64::from(self.layout().content_top()) + 8.0));
+                    self.open_bookmark_editor("edit", &target, &title, x, y);
+                }
+            }
+            "deleteBookmark" => {
+                if let Some(target) = url.filter(|u| !u.is_empty()) {
+                    self.remove_bookmark(&target);
+                }
+            }
+            "addNewBookmark" => {
+                let (default_url, default_title) = self
+                    .tabs
+                    .active()
+                    .filter(|t| is_web(&t.url))
+                    .map(|t| (t.url.clone(), t.title.clone()))
+                    .unwrap_or_default();
+                let (x, y) = menu_anchor.unwrap_or((16.0, f64::from(self.layout().content_top()) + 8.0));
+                self.open_bookmark_editor("add", &default_url, &default_title, x, y);
+            }
+            "addBookmarkFolder" => {
+                let (x, y) = menu_anchor.unwrap_or((16.0, f64::from(self.layout().content_top()) + 8.0));
+                self.open_bookmark_editor("addFolder", "", "", x, y);
             }
             "openLinkSplit" => {
                 if let Some(target) = url.filter(|u| is_web(u)) {

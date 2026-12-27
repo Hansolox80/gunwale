@@ -331,6 +331,36 @@ fn main() {
                 _ => {}
             },
             Event::UserEvent(user_event) => match user_event {
+                UserEvent::OpenWindow { urls } => {
+                    let config = config::load_config(&profile.paths.config_file());
+                    let storage = profile
+                        .storage
+                        .get_or_insert_with(|| {
+                            spawn_storage(&profile.paths, profile.favicons.clone(), profile.proxy.clone())
+                        })
+                        .handle
+                        .clone();
+                    match Browser::new(
+                        target,
+                        profile.proxy.clone(),
+                        profile.paths.clone(),
+                        config,
+                        Session::default(),
+                        &urls,
+                        storage,
+                        profile.favicons.clone(),
+                    ) {
+                        Ok(b) => {
+                            let id = b.window_id();
+                            focused_window = id;
+                            if primary_window_id.is_none() {
+                                primary_window_id = Some(id);
+                            }
+                            windows.insert(id, b);
+                        }
+                        Err(e) => tracing::error!("could not open a window: {e}"),
+                    }
+                }
                 UserEvent::OpenPrivateWindow { urls } => {
                     let request = LaunchRequest { urls, private: true, activation: None };
                     open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
@@ -443,6 +473,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::WindowSignal { window, .. } => Some(*window),
         UserEvent::Storage(_)
         | UserEvent::Menu(_)
+        | UserEvent::OpenWindow { .. }
         | UserEvent::OpenPrivateWindow { .. }
         | UserEvent::Quit
         | UserEvent::Launch { .. } => None,

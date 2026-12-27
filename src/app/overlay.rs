@@ -53,6 +53,22 @@ pub(super) enum PanelKind {
     PasswordAutofill,
 }
 
+/// Normalize a bookmark URL entered by the user; rejects empty or non-web addresses.
+fn normalize_bookmark_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        return matches!(parsed.scheme(), "http" | "https").then(|| parsed.to_string());
+    }
+    let with_scheme = format!("https://{trimmed}");
+    url::Url::parse(&with_scheme)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| h.contains('.')))
+        .map(|u| u.to_string())
+}
+
 #[derive(Debug, Default)]
 pub(super) struct OverlayState {
     /// The overlay page has loaded.
@@ -769,6 +785,40 @@ impl Browser {
     // Bookmarks (star)
     // ------------------------------------------------------------------
 
+    pub(super) fn bookmark_anchor(&self) -> Option<(f64, f64)> {
+        self.overlay.anchor.map(|a| (a.x, a.y))
+    }
+
+    pub(super) fn open_bookmark_editor(
+        &mut self,
+        mode: &str,
+        url: &str,
+        title: &str,
+        x: f64,
+        y: f64,
+    ) {
+        if self.is_private() {
+            return;
+        }
+        let (w, h) = self.views.window_size();
+        let width = panel_width(Panel::Bookmark).min((w - 2.0 * MARGIN).max(200.0));
+        let anchor = LogicalRect {
+            x: x.clamp(MARGIN, (w - width - MARGIN).max(MARGIN)),
+            y: y.clamp(MARGIN, (h - 48.0).max(MARGIN)),
+            width,
+            height: 0.0,
+        };
+        let content = json!({
+            "panel": "bookmark",
+            "mode": mode,
+            "url": url,
+            "title": title,
+            "bookmarked": mode == "edit",
+            "isNew": false,
+        });
+        self.show_panel(PanelKind::Bookmark, anchor, content);
+    }
+
     pub(super) fn add_bookmark(&mut self, url: &str, title: &str) {
         if self.is_private() {
             return;
@@ -784,30 +834,88 @@ impl Browser {
         self.chrome_dirty = true;
     }
 
-    pub(super) fn save_bookmark(&mut self, title: &str) {
+    pub(super) fn save_bookmark(
+        &mut self,
+        title: &str,
+        original_url: Option<&str>,
+        new_url: Option<&str>,
+    ) {
         if self.is_private() {
             return;
         }
-        let Some(url) = self.tabs.active().filter(|t| is_web(&t.url)).map(|t| t.url.clone()) else { return };
         let title = title.trim();
-        if self.bookmark_urls.contains(&url) {
-            self.rename_bookmark(&url, title);
+        let fallback_url = original_url
+            .filter(|u| !u.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.tabs.active().filter(|t| is_web(&t.url)).map(|t| t.url.clone()));
+        let Some(orig) = fallback_url else {
+            if let Some(target) = new_url.and_then(normalize_bookmark_url) {
+                self.add_bookmark(&target, if title.is_empty() { &target } else { title });
+            }
+            return;
+        };
+        let target_url = match new_url {
+            Some(raw) if !raw.trim().is_empty() => match normalize_bookmark_url(raw) {
+                Some(norm) => norm,
+                None => return,
+            },
+            _ => orig.clone(),
+        };
+        let final_title = if title.is_empty() { target_url.as_str() } else { title };
+        if self.bookmark_urls.contains(&orig) {
+            self.update_bookmark(&orig, &target_url, final_title);
         } else {
-            self.add_bookmark(&url, if title.is_empty() { &url } else { title });
+            self.add_bookmark(&target_url, final_title);
         }
     }
 
     pub(super) fn rename_bookmark(&mut self, url: &str, title: &str) {
+        self.update_bookmark(url, url, title);
+    }
+
+    pub(super) fn update_bookmark(&mut self, old_url: &str, new_url: &str, title: &str) {
         if self.is_private() {
             return;
         }
+        let Some(new_url) = normalize_bookmark_url(new_url) else {
+            return;
+        };
         let title = title.trim();
         if title.is_empty() {
             return;
         }
-        self.storage.send(Job::RenameBookmark { url: url.to_string(), title: title.to_string() });
-        if let Some(b) = self.bookmarks.iter_mut().find(|b| b.url == url) {
-            b.title = title.to_string();
+        if old_url == new_url {
+            self.storage.send(Job::RenameBookmark { url: old_url.to_string(), title: title.to_string() });
+            if let Some(b) = self.bookmarks.iter_mut().find(|b| b.url == old_url) {
+                b.title = title.to_string();
+            }
+        } else {
+            self.storage.send(Job::UpdateBookmark {
+                old_url: old_url.to_string(),
+                new_url: new_url.clone(),
+                title: title.to_string(),
+            });
+            self.bookmark_urls.remove(old_url);
+            self.bookmark_urls.insert(new_url.clone());
+            // Keep one entry for the destination URL.
+            self.bookmarks.retain(|b| b.url != new_url);
+            if let Some(b) = self.bookmarks.iter_mut().find(|b| b.url == old_url) {
+                b.url = new_url.clone();
+                b.title = title.to_string();
+                b.favicon = crate::favicons::origin_of(&new_url).and_then(|o| self.favicon_keys.get(&o).cloned());
+            } else {
+                let favicon = crate::favicons::origin_of(&new_url).and_then(|o| self.favicon_keys.get(&o).cloned());
+                self.bookmarks.insert(
+                    0,
+                    Bookmark {
+                        url: new_url,
+                        title: title.to_string(),
+                        added_at: unix_now(),
+                        favicon,
+                        folder_id: None,
+                    },
+                );
+            }
         }
         self.chrome_dirty = true;
     }

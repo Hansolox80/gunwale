@@ -131,6 +131,7 @@ fn main() {
         block_third_party_cookies: false,
         block_webgl: false,
         webrtc_ip_protection: false,
+        allow_indexed_db: true,
     };
     let loaded = proxy.clone();
     let builder = platform::configure_builder(WebViewBuilder::new_with_web_context(&mut context), options)

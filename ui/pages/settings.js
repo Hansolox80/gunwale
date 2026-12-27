@@ -1148,6 +1148,7 @@
     blockWebgl: [false, true],
     blockWebgpu: [false, true],
     webrtcIpProtection: [true, true],
+    allowIndexedDb: [true, true],
     blockHardwareSensors: [false, true],
     blockBeaconPing: [true, true],
     clipboardPermissionsGuard: [false, true],

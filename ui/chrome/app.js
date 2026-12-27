@@ -736,6 +736,7 @@
       btn.type = "button";
       btn.title = b.title + "\n" + b.url;
       btn.dataset.url = b.url;
+      btn.dataset.title = b.title || "";
       var icon = document.createElement("span");
       icon.className = "tab-icon";
       renderIcon(icon, b, false);
@@ -786,6 +787,19 @@
       e.preventDefault();
       MB.send({ cmd: "newTab", url: b.dataset.url });
     }
+  });
+  els.bookmarksBar.addEventListener("contextmenu", function (e) {
+    if (!state || state.isPrivate) return;
+    if (e.target.closest(".bm-group-pill")) return;
+    e.preventDefault();
+    var b = e.target.closest(".bm");
+    MB.send({
+      cmd: "bookmarkContextMenu",
+      url: b ? b.dataset.url : null,
+      title: b ? (b.dataset.title || "") : null,
+      x: e.clientX,
+      y: e.clientY,
+    });
   });
 
   function renderProgress() {
