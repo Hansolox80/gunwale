@@ -26,7 +26,7 @@ percent-encoding = { version = "2", default-features = false, features = ["alloc
 # History, bookmarks, downloads, zoom and favicons (bundled: no system SQLite needed).
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 # Ad & Tracker Blocker engine (Brave's Rust matcher, MPL-2.0).
-adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "content-blocking"] }
+adblock = { version = "0.14", default-features = false, features = ["full-regex-handling", "content-blocking"] }
 # Favicon downloads on the worker thread, using the OS TLS stack (no bundled crypto).
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
