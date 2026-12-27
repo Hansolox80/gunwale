@@ -119,10 +119,17 @@ pub fn raise_window(window: &Window, _activation: Option<&str>) {
     window.set_focus();
 }
 
-/// Configure an integrated transparent titlebar with native traffic lights.
-pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
-    wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
+/// Configure an integrated transparent titlebar with native traffic lights, or standard OS chrome.
+pub fn configure_window_builder(wb: WindowBuilder, use_system_border: bool) -> WindowBuilder {
+    if use_system_border {
+        wb
+    } else {
+        wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
+    }
 }
+
+/// Native titlebar transparency is configured at window creation on macOS.
+pub fn set_system_border(_window: &Window, _use_system_border: bool) {}
 
 /// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
 /// can't. The others go through the page (`ui/shared/shortcuts.js`).
@@ -275,6 +282,13 @@ pub fn let_go(view: WebView) {
 /// Ask for the first page of a view again.
 pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     view.load_url(url)
+}
+
+/// Reload the page bypassing the browser cache (`Cmd+Shift+R`).
+pub fn reload_bypass_cache(view: &WebView) -> wry::Result<()> {
+    // SAFETY: a live `WKWebView`, on the main thread.
+    let _ = unsafe { view.webview().reloadFromOrigin() };
+    Ok(())
 }
 
 pub fn open_devtools(_view: &WebView) {}

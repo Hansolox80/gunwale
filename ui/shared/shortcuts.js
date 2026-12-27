@@ -50,6 +50,7 @@ function mbResolveShortcut(e, isMac) {
   var letter = key.length === 1 ? key.toLowerCase() : "";
   if (!letter && /^Key[A-Z]$/.test(code)) letter = code.charAt(3).toLowerCase();
   if (e.shiftKey) {
+    if (letter === "r") return "hard-reload";
     if (letter === "t") return "reopen-closed-tab";
     if (letter === "n") return "new-private-window";
     if (letter === "o") return "open-bookmarks";

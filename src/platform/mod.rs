@@ -214,6 +214,8 @@ pub enum TabSignal {
     },
     /// User right-clicked inside a website tab (rendered in the Gunwale overlay).
     ContextMenu(WebContextMenuInfo),
+    /// User pressed a left or middle mouse button inside a tab web view.
+    PointerPressed,
     /// Ctrl+Scroll: +1 zoom in, -1 zoom out.
     ZoomStep(i8),
     /// A link asked for a new window but should open as a tab.

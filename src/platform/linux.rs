@@ -282,9 +282,14 @@ pub fn raise_window(window: &Window, activation: Option<&str>) {
     gtk_window.present();
 }
 
-/// Configure the window builder for a frameless window with custom controls.
-pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
-    wb.with_decorations(false)
+/// Configure the window builder for a frameless window (or native system border when requested).
+pub fn configure_window_builder(wb: WindowBuilder, use_system_border: bool) -> WindowBuilder {
+    wb.with_decorations(use_system_border)
+}
+
+/// Toggle native OS window decorations (titlebar and borders) live.
+pub fn set_system_border(window: &Window, use_system_border: bool) {
+    window.set_decorations(use_system_border);
 }
 
 /// Shortcuts to leave a page, answered before the page sees the key: one that is stuck in a script
@@ -454,6 +459,12 @@ pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     view.load_url(url)
 }
 
+/// Reload the page bypassing the browser cache (`Ctrl+Shift+R`).
+pub fn reload_bypass_cache(view: &WebView) -> wry::Result<()> {
+    view.webview().reload_bypass_cache();
+    Ok(())
+}
+
 /// Run an editing command where the page has the keyboard. Scripts may not use the clipboard here.
 pub fn edit(view: &WebView, command: &str) -> bool {
     view.webview().execute_editing_command(command);
@@ -502,7 +513,11 @@ pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
 pub fn focus_view(view: &WebView) {
     let wv = view.webview();
     wv.grab_focus();
-    glib::idle_add_local_once(move || wv.grab_focus());
+    glib::idle_add_local_once(move || {
+        if wv.is_visible() && wv.is_mapped() {
+            wv.grab_focus();
+        }
+    });
 }
 
 /// GTK doesn't activate a window because a view in it asks for the keyboard.
@@ -1126,10 +1141,12 @@ impl Engine {
     /// Show the browser's own menu in a page instead of WebKit's, which ignores
     /// the theme and the language of the browser.
     pub fn attach_menu(&self, view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
-        view.webview().connect_context_menu(move |_, menu, event, hit| {
+        let wv = view.webview();
+        let menu_signal = Rc::clone(&signal);
+        wv.connect_context_menu(move |_, menu, event, hit| {
             // Opened with the keyboard there is no pointer to follow.
             let (x, y) = event.coords().unwrap_or((8.0, 8.0));
-            signal(TabSignal::ContextMenu(WebContextMenuInfo {
+            menu_signal(TabSignal::ContextMenu(WebContextMenuInfo {
                 x,
                 y,
                 link_url: hit.link_uri().map(String::from),
@@ -1143,6 +1160,15 @@ impl Engine {
                 is_editable: hit.context_is_editable(),
             }));
             true
+        });
+        // The window doesn't get clicks that a page takes, and sibling WebViews
+        // do not reliably blur the overlay on left-click: close popovers directly.
+        wv.connect_button_press_event(move |_, event| {
+            super::note_input();
+            if matches!(event.button(), 1 | 2) {
+                signal(TabSignal::PointerPressed);
+            }
+            glib::Propagation::Proceed
         });
     }
 
@@ -1293,11 +1319,8 @@ impl Engine {
             false
         });
 
-        // The window doesn't get the clicks and the scrolling that a page takes.
-        wv.connect_button_press_event(|_, _| {
-            super::note_input();
-            glib::Propagation::Proceed
-        });
+        // The window doesn't get the scrolling and touch input that a page takes
+        // (button presses are recorded in `attach_menu`).
         wv.connect_scroll_event(|_, _| {
             super::note_input();
             glib::Propagation::Proceed

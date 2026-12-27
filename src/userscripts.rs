@@ -17,11 +17,188 @@ use url::Url;
 /// File name under the browser's config directory.
 pub const USERSCRIPTS_FILE: &str = "userscripts.json";
 
+/// Portable plugin file format identifier, schema version and extension.
+pub const PLUGIN_FORMAT: &str = "gunwale-plugin";
+pub const PLUGIN_VERSION: u32 = 1;
+pub const PLUGIN_EXT: &str = "gunwale";
+
 /// Maximum number of userscript rules kept in the store.
 pub const MAX_RULES: usize = 200;
 
 /// Maximum byte length of `css` or `js` per rule (64 KB).
 pub const MAX_CODE_LEN: usize = 64 * 1024;
+
+/// A single plugin entry inside a `.gunwale` file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GunwalePlugin {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    pub name: String,
+    pub sites: Vec<String>,
+    /// Legacy alias accepted on import when `sites` is omitted.
+    #[serde(skip_serializing)]
+    pub pattern: String,
+    pub enabled: bool,
+    pub css: String,
+    pub js: String,
+}
+
+impl Default for GunwalePlugin {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            sites: Vec::new(),
+            pattern: String::new(),
+            enabled: true,
+            css: String::new(),
+            js: String::new(),
+        }
+    }
+}
+
+impl GunwalePlugin {
+    pub fn from_rule(rule: &UserScriptRule) -> Self {
+        Self {
+            id: rule.id.clone(),
+            name: rule.name.clone(),
+            sites: sites_from_pattern(&rule.pattern),
+            pattern: String::new(),
+            enabled: rule.enabled,
+            css: rule.css.clone(),
+            js: rule.js.clone(),
+        }
+    }
+
+    pub fn into_rule(self) -> UserScriptRule {
+        let pattern = if !self.sites.is_empty() {
+            self.sites
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            self.pattern.trim().to_string()
+        };
+        UserScriptRule {
+            id: self.id,
+            name: self.name,
+            pattern,
+            enabled: self.enabled,
+            css: self.css,
+            js: self.js,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SinglePluginFile {
+    format: String,
+    version: u32,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    id: String,
+    name: String,
+    sites: Vec<String>,
+    enabled: bool,
+    css: String,
+    js: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MultiPluginFile {
+    format: String,
+    version: u32,
+    plugins: Vec<GunwalePlugin>,
+}
+
+/// Split a comma-separated site pattern into clean, non-empty site entries.
+pub fn sites_from_pattern(pattern: &str) -> Vec<String> {
+    pattern
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Convert a plugin name into a safe `<stem>.gunwale` filename.
+pub fn safe_plugin_filename(name: &str) -> String {
+    let mut stem = String::with_capacity(name.len().min(48));
+    let mut last_dash = false;
+    for ch in name.chars() {
+        if stem.len() >= 48 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            stem.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !stem.is_empty() && matches!(ch, ' ' | '-' | '_' | '.') {
+            stem.push('-');
+            last_dash = true;
+        }
+    }
+    let stem = stem.trim_matches('-');
+    let stem = if stem.is_empty() { "plugin" } else { stem };
+    format!("{stem}.{PLUGIN_EXT}")
+}
+
+/// Serialize one rule as a `.gunwale` JSON file.
+pub fn export_plugin_json(rule: &UserScriptRule) -> Result<Vec<u8>, String> {
+    let payload = SinglePluginFile {
+        format: PLUGIN_FORMAT.to_string(),
+        version: PLUGIN_VERSION,
+        id: rule.id.clone(),
+        name: rule.name.clone(),
+        sites: sites_from_pattern(&rule.pattern),
+        enabled: rule.enabled,
+        css: rule.css.clone(),
+        js: rule.js.clone(),
+    };
+    serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())
+}
+
+/// Serialize multiple rules as a `.gunwale` bundle JSON file.
+pub fn export_plugins_json(rules: &[UserScriptRule]) -> Result<Vec<u8>, String> {
+    let payload = MultiPluginFile {
+        format: PLUGIN_FORMAT.to_string(),
+        version: PLUGIN_VERSION,
+        plugins: rules.iter().map(GunwalePlugin::from_rule).collect(),
+    };
+    serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())
+}
+
+/// Parse a `.gunwale` file (single plugin, `{ plugins: [...] }`, `{ rules: [...] }`,
+/// or a raw array of plugin/rule objects).
+pub fn parse_plugin_file(raw: &str) -> Result<Vec<UserScriptRule>, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let items: Vec<serde_json::Value> = if let Some(arr) = value.as_array() {
+        arr.clone()
+    } else if let Some(arr) = value.get("plugins").and_then(|v| v.as_array()) {
+        arr.clone()
+    } else if let Some(arr) = value.get("rules").and_then(|v| v.as_array()) {
+        arr.clone()
+    } else if value.is_object() {
+        vec![value]
+    } else {
+        return Err("invalid plugin file".to_string());
+    };
+    let mut rules = Vec::with_capacity(items.len());
+    for item in items {
+        let plugin: GunwalePlugin = serde_json::from_value(item).map_err(|e| e.to_string())?;
+        let rule = plugin.into_rule();
+        if !rule.pattern.is_empty() {
+            rules.push(rule);
+        }
+    }
+    if rules.is_empty() {
+        return Err("no valid plugin rules found".to_string());
+    }
+    Ok(rules)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -481,5 +658,37 @@ mod tests {
         assert_ne!(store.rules[1].id, "dup");
         assert!(!store.rules[1].id.is_empty());
         assert!(store.has_active_rules());
+    }
+
+    #[test]
+    fn gunwale_plugin_single_and_bundle_roundtrip() {
+        let r1 = UserScriptRule {
+            id: "p1".into(),
+            name: "Clean YouTube".into(),
+            pattern: "*.youtube.com, youtu.be".into(),
+            enabled: true,
+            css: "ytd-reel-shelf-renderer{display:none}".into(),
+            js: "console.log('clean')".into(),
+        };
+        let single_bytes = export_plugin_json(&r1).unwrap();
+        let single_str = std::str::from_utf8(&single_bytes).unwrap();
+        assert!(single_str.contains("\"format\": \"gunwale-plugin\""));
+        assert!(single_str.contains("\"sites\""));
+        let parsed = parse_plugin_file(single_str).unwrap();
+        assert_eq!(parsed, vec![r1.clone()]);
+
+        let r2 = rule("github.com", false, "", "document.title = 'GH'");
+        let bundle_bytes = export_plugins_json(&[r1.clone(), r2.clone()]).unwrap();
+        let bundle_str = std::str::from_utf8(&bundle_bytes).unwrap();
+        assert!(bundle_str.contains("\"plugins\""));
+        let parsed_bundle = parse_plugin_file(bundle_str).unwrap();
+        assert_eq!(parsed_bundle, vec![r1, r2]);
+
+        // Also accepts legacy `pattern` field and safe filenames.
+        let legacy = r#"{"name":"Old","pattern":"example.com","js":"1"}"#;
+        let parsed_legacy = parse_plugin_file(legacy).unwrap();
+        assert_eq!(parsed_legacy[0].pattern, "example.com");
+        assert_eq!(safe_plugin_filename("Clean YouTube!"), "clean-youtube.gunwale");
+        assert_eq!(safe_plugin_filename("   "), "plugin.gunwale");
     }
 }

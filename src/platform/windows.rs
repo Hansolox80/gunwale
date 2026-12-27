@@ -247,7 +247,7 @@ pub fn raise_window(window: &Window, _activation: Option<&str>) {
 /// Prepare the window builder for a native frameless frame while keeping
 /// `WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU`
 /// so Aero Snap, Snap Layouts, Win+Left/Right, shadows, and animations work.
-pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
+pub fn configure_window_builder(wb: WindowBuilder, _use_system_border: bool) -> WindowBuilder {
     wb.with_decorations(true)
 }
 
@@ -259,6 +259,7 @@ struct WindowHookState {
     on_signal: Option<WindowSignalCb>,
     metrics: TitlebarMetrics,
     last_maximized: bool,
+    use_system_border: bool,
 }
 
 thread_local! {
@@ -451,6 +452,7 @@ fn resolve_win32_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
 
     if shift {
         return match vk {
+            v if v == u32::from(b'R') => Some("hard-reload"),
             v if v == u32::from(b'T') => Some("reopen-closed-tab"),
             v if v == u32::from(b'N') => Some("new-private-window"),
             v if v == u32::from(b'O') => Some("open-bookmarks"),
@@ -497,15 +499,20 @@ fn call_orig(orig: WNDPROC, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
 unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let key = hwnd.0 as isize;
     let snapshot = WINDOW_STATES.with(|m| {
-        m.borrow().get(&key).map(|s| (s.orig_proc, s.on_signal.clone(), s.metrics, s.last_maximized))
+        m.borrow()
+            .get(&key)
+            .map(|s| (s.orig_proc, s.on_signal.clone(), s.metrics, s.last_maximized, s.use_system_border))
     });
-    let Some((orig_proc, on_signal, metrics, last_maximized)) = snapshot else {
+    let Some((orig_proc, on_signal, metrics, last_maximized, use_system_border)) = snapshot else {
         // SAFETY: no state registered for this HWND; delegate to the default proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
     match msg {
         WM_NCCALCSIZE => {
+            if use_system_border {
+                return call_orig(orig_proc, hwnd, msg, wparam, lparam);
+            }
             if wparam.0 != 0 && lparam.0 != 0 {
                 // SAFETY: when `wparam != 0`, Windows passes a valid `NCCALCSIZE_PARAMS*`.
                 let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
@@ -561,6 +568,9 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
         WM_NCHITTEST => {
             // SAFETY: `DefWindowProcW` handles invisible thickframe outer edges.
             let hit = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            if use_system_border {
+                return hit;
+            }
             let hit_code = hit.0 as u32;
             if metrics.fullscreen {
                 return LRESULT(HTCLIENT as isize);
@@ -786,6 +796,41 @@ pub fn set_titlebar_metrics(window: &Window, metrics: TitlebarMetrics) {
     WINDOW_STATES.with(|m| {
         m.borrow_mut().entry(key).or_default().metrics = metrics;
     });
+}
+
+/// Toggle between the native OS window border/titlebar and Gunwale's frameless chrome.
+pub fn set_system_border(window: &Window, use_system_border: bool) {
+    let key = window.hwnd();
+    let changed = WINDOW_STATES.with(|m| {
+        let mut map = m.borrow_mut();
+        let entry = map.entry(key).or_default();
+        let diff = entry.use_system_border != use_system_border;
+        entry.use_system_border = use_system_border;
+        diff
+    });
+    if !changed {
+        return;
+    }
+    let hwnd = HWND(key as _);
+    // SAFETY: `hwnd` is owned by tao and accessed strictly on its UI thread.
+    unsafe {
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: i32::from(!use_system_border),
+            cyBottomHeight: 0,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+        );
+    }
 }
 
 pub fn minimize_window(window: &Window) {
@@ -1192,6 +1237,21 @@ pub fn let_go(view: WebView) {
 pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     stop_loading(view);
     view.load_url(url)
+}
+
+/// Reload the page bypassing the browser cache (`Ctrl+Shift+R`).
+pub fn reload_bypass_cache(view: &WebView) -> wry::Result<()> {
+    // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
+    let res = unsafe {
+        view.webview().CallDevToolsProtocolMethod(w!("Page.reload"), w!("{\"ignoreCache\":true}"), None)
+    };
+    match res {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::debug!("hard reload via DevTools failed, falling back to normal reload: {e}");
+            view.reload()
+        }
+    }
 }
 
 pub fn open_devtools(view: &WebView) {

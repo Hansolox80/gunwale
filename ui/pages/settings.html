@@ -148,6 +148,7 @@
             <div class="setting" data-select="appearance.uiFont" data-label="settings.appearance.uiFont" data-options="system=settings.appearance.fontSystem sans=settings.appearance.fontSans geometric=settings.appearance.fontGeometric mono=settings.appearance.fontMono"></div>
             <div class="setting" data-select="appearance.uiScale" data-number data-label="settings.appearance.uiScale" data-options="90=90% 95=95% 100=100% 105=105% 110=110%"></div>
             <div class="setting" data-segmented="appearance.motion" data-label="settings.appearance.motion" data-options="smooth=settings.appearance.motionSmooth snappy=settings.appearance.motionSnappy reduced=settings.appearance.motionReduced"></div>
+            <div class="setting" data-switch="appearance.useSystemBorder" data-label="settings.appearance.systemBorder" data-hint="settings.appearance.systemBorderHint"></div>
           </div>
         </div>
 
@@ -637,7 +638,12 @@
             <h2 data-i18n="settings.nav.scripts"></h2>
             <p data-i18n="settings.scripts.description"></p>
           </div>
-          <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
+          <div class="btn-row">
+            <button class="btn" id="import-script" type="button" data-i18n="settings.scripts.importButton"></button>
+            <input type="file" id="import-script-file" accept=".gunwale,.js,.mjs,.user.js,.css,.json" multiple hidden>
+            <button class="btn" id="export-script" type="button" data-i18n="settings.scripts.exportButton"></button>
+            <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
+          </div>
         </header>
 
         <p class="private-note" id="scripts-private-notice" data-i18n="settings.scripts.privateNotice" hidden></p>
@@ -658,7 +664,11 @@
             <textarea class="field code-field" id="rule-css" spellcheck="false"></textarea>
           </div>
           <div class="field-group">
-            <label for="rule-js" data-i18n="settings.scripts.jsLabel"></label>
+            <div class="field-head">
+              <label for="rule-js" data-i18n="settings.scripts.jsLabel"></label>
+              <button class="btn" id="rule-js-import" type="button" data-i18n="settings.scripts.importJs"></button>
+              <input type="file" id="rule-js-file" accept=".js,.mjs,.user.js" hidden>
+            </div>
             <textarea class="field code-field" id="rule-js" spellcheck="false"></textarea>
           </div>
           <div class="form-actions">
@@ -667,7 +677,20 @@
           </div>
         </div>
 
+        <div class="card form" id="plugin-import-picker" hidden>
+          <div class="field-head">
+            <span class="label" data-i18n="settings.scripts.pickerTitle"></span>
+            <button class="btn ghost" id="plugin-picker-all" type="button" data-i18n="settings.scripts.selectAll"></button>
+          </div>
+          <div id="plugin-picker-list"></div>
+          <div class="form-actions">
+            <button class="btn ghost" id="plugin-picker-cancel" type="button" data-i18n="settings.scripts.cancel"></button>
+            <button class="btn primary" id="plugin-picker-import" type="button" data-i18n="settings.scripts.importSelected"></button>
+          </div>
+        </div>
+
         <div class="card" id="script-list"></div>
+        <p class="footnote" id="scripts-export-status" role="status" hidden></p>
         <p class="footnote" data-i18n="settings.scripts.securityNotice"></p>
       </template></section>
 

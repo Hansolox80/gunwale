@@ -387,6 +387,8 @@ pub struct Appearance {
     pub accent_color: String,
     pub corner_style: CornerStyle,
     pub border_intensity: BorderIntensity,
+    /// Use the OS window border, titlebar and window controls instead of Gunwale's frameless chrome.
+    pub use_system_border: bool,
     pub layout: LayoutMode,
     /// The layout to go back to when the shortcut that showed the sidebar hides it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -429,6 +431,7 @@ impl Default for Appearance {
             accent_color: DEFAULT_ACCENT.to_string(),
             corner_style: CornerStyle::default(),
             border_intensity: BorderIntensity::default(),
+            use_system_border: false,
             layout: LayoutMode::default(),
             density: Density::default(),
             sidebar_width: 224,

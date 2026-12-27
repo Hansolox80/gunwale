@@ -69,6 +69,7 @@
     edit: ["m10.6 3.2 2.2 2.2-7 7H3.6v-2.2Z"],
     remove: ["M3 4.5h10M6 4.5V3.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3"],
     search: ["M7 2.75a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5Z", "m10.2 10.2 3.3 3.3"],
+    export: ["M8 2.5v8M5 7.5 8 10.5l3-3M2.5 11.5V13a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"],
   };
 
   function icon(name) {
@@ -1917,13 +1918,60 @@
   // ------------------------------------------------------------------
 
   SECTIONS.userscripts = function () {
+    var MAX_CODE_BYTES = 64 * 1024;
     var rules = [];
     var editing = null; // the rule being edited; null for a new one
+    var pendingPlugins = []; // candidates when choosing individual plugins from a bundle
     var editor = $("script-editor");
+    var picker = $("plugin-import-picker");
+    var pickerList = $("plugin-picker-list");
+    var pickerImportBtn = $("plugin-picker-import");
     var nameInput = $("rule-name");
     var patternInput = $("rule-pattern");
 
-    function openEditor(rule) {
+    function stripScriptExt(fileName) {
+      return String(fileName || "").replace(/\.(gunwale|user\.js|mjs|js|css|json)$/i, "").trim();
+    }
+
+    function utf8ByteLen(text) {
+      if (typeof TextEncoder === "function") return new TextEncoder().encode(text).length;
+      return unescape(encodeURIComponent(text)).length;
+    }
+
+    function parseUserscriptMeta(text) {
+      var match = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/i.exec(text);
+      var meta = { name: "", patterns: [] };
+      if (!match) return meta;
+      match[1].split(/\r?\n/).forEach(function (line) {
+        var m = /^\s*\/\/\s*@(\w+)\s+(.+?)\s*$/.exec(line);
+        if (!m) return;
+        var key = m[1].toLowerCase();
+        var value = m[2].trim();
+        if (key === "name" && !meta.name) meta.name = value;
+        else if ((key === "match" || key === "include") && value) meta.patterns.push(value);
+      });
+      return meta;
+    }
+
+    function normalizeImportedRule(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      var pattern = "";
+      if (Array.isArray(raw.sites)) {
+        pattern = raw.sites.map(function (s) { return typeof s === "string" ? s.trim() : ""; }).filter(Boolean).join(", ");
+      }
+      if (!pattern && typeof raw.pattern === "string") pattern = raw.pattern.trim();
+      if (!pattern) return null;
+      return {
+        id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : "rule-" + Date.now() + "-" + Math.floor(Math.random() * 10000),
+        name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : pattern,
+        pattern: pattern,
+        enabled: raw.enabled === undefined ? true : !!raw.enabled,
+        css: typeof raw.css === "string" ? raw.css : "",
+        js: typeof raw.js === "string" ? raw.js : "",
+      };
+    }
+
+    function openEditor(rule, focusField) {
       editing = rule;
       nameInput.value = rule ? rule.name || "" : "";
       patternInput.value = rule ? rule.pattern || "" : "";
@@ -1931,7 +1979,211 @@
       $("rule-js").value = rule ? rule.js || "" : "";
       setInvalid(patternInput, false);
       editor.hidden = false;
-      nameInput.focus();
+      (focusField || nameInput).focus();
+    }
+
+    function openEditorWithDraft(draft, fileName, codeText) {
+      var target = draft.pattern ? nameInput : patternInput;
+      openEditor(draft, target);
+      // Treat as a new rule when saving (not overwriting an existing rule).
+      editing = null;
+      toast(MB.t(
+        utf8ByteLen(codeText) > MAX_CODE_BYTES ? "settings.scripts.tooLong" : "settings.scripts.imported",
+        { name: fileName }
+      ));
+    }
+
+    function closePicker() {
+      pendingPlugins = [];
+      pickerList.textContent = "";
+      picker.hidden = true;
+    }
+
+    function openPluginPicker(candidates) {
+      pendingPlugins = candidates.map(function (rule) {
+        return { rule: rule, checked: true };
+      });
+      pickerList.textContent = "";
+      pendingPlugins.forEach(function (item) {
+        var row = el("label", "choice");
+        var box = el("input");
+        box.type = "checkbox";
+        box.checked = true;
+        box.addEventListener("change", function () {
+          item.checked = box.checked;
+          pickerImportBtn.disabled = !pendingPlugins.some(function (p) { return p.checked; });
+        });
+        var text = el("span", "text");
+        text.appendChild(el("span", "label", item.rule.name || item.rule.pattern));
+        text.appendChild(el("span", "hint code", item.rule.pattern));
+        row.appendChild(box);
+        row.appendChild(text);
+        pickerList.appendChild(row);
+      });
+      pickerImportBtn.disabled = !pendingPlugins.length;
+      picker.hidden = false;
+    }
+
+    function parsePluginText(text) {
+      var parsed;
+      try { parsed = JSON.parse(text); } catch (_) { return { error: true, items: [], parsed: null }; }
+      var list = Array.isArray(parsed)
+        ? parsed
+        : (parsed && Array.isArray(parsed.plugins)
+          ? parsed.plugins
+          : (parsed && Array.isArray(parsed.rules) ? parsed.rules : [parsed]));
+      return {
+        error: false,
+        items: list.map(normalizeImportedRule).filter(Boolean),
+        parsed: parsed,
+      };
+    }
+
+    function importScriptFiles(fileList) {
+      if (state.isPrivate || !fileList || !fileList.length) return;
+      var files = Array.prototype.slice.call(fileList);
+      if (files.length === 1) {
+        importSingleFile(files[0]);
+        return;
+      }
+      var remaining = files.length;
+      var imported = [];
+      var hadError = false;
+      function doneOne() {
+        remaining -= 1;
+        if (remaining > 0) return;
+        if (imported.length) {
+          rules = rules.concat(imported);
+          render();
+          saveRules();
+          toast(MB.t(
+            imported.length === 1 ? "settings.scripts.importedSingle" : "settings.scripts.importedRules",
+            imported.length === 1 ? { name: imported[0].name || imported[0].pattern } : { count: imported.length }
+          ));
+        } else if (hadError) {
+          toast(MB.t("settings.scripts.invalidJson"));
+        }
+      }
+      files.forEach(function (file) {
+        var fileName = String(file.name || "");
+        var isPlugin = /\.gunwale$/i.test(fileName);
+        var isJson = /\.json$/i.test(fileName);
+        var isJs = /\.(user\.js|mjs|js)$/i.test(fileName);
+        if (!isPlugin && !isJson && !isJs) {
+          hadError = true;
+          doneOne();
+          return;
+        }
+        MB.readFile(file, function (text) {
+          if (isPlugin || isJson) {
+            var res = parsePluginText(text);
+            if (!res.error && res.items.length) imported = imported.concat(res.items);
+            else hadError = true;
+          } else {
+            var meta = parseUserscriptMeta(text);
+            if (meta.patterns.length) {
+              imported.push({
+                id: "rule-" + Date.now() + "-" + Math.floor(Math.random() * 10000),
+                name: meta.name || stripScriptExt(fileName),
+                pattern: meta.patterns.join(", "),
+                enabled: true,
+                css: "",
+                js: text,
+              });
+            } else {
+              hadError = true;
+            }
+          }
+          doneOne();
+        }, function () {
+          hadError = true;
+          doneOne();
+        });
+      });
+    }
+
+    function importSingleFile(file) {
+      if (state.isPrivate) return;
+      var fileName = String(file.name || "");
+      var isPlugin = /\.gunwale$/i.test(fileName);
+      var isJson = /\.json$/i.test(fileName);
+      var isJs = /\.(user\.js|mjs|js)$/i.test(fileName);
+      var isCss = /\.css$/i.test(fileName);
+      if (!isPlugin && !isJson && !isJs && !isCss) {
+        toast(MB.t("settings.scripts.wrongFile"));
+        return;
+      }
+      MB.readFile(file, function (text) {
+        if (isPlugin || isJson) {
+          var res = parsePluginText(text);
+          if (res.error) {
+            toast(MB.t("settings.scripts.invalidJson"));
+            return;
+          }
+          if (!res.items.length) {
+            // If a single .gunwale file omitted sites, open it in the editor so the user can fill them in.
+            var parsed = res.parsed;
+            if (isPlugin && parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed.css || parsed.js)) {
+              openEditorWithDraft({
+                name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : stripScriptExt(fileName),
+                pattern: "",
+                css: typeof parsed.css === "string" ? parsed.css : "",
+                js: typeof parsed.js === "string" ? parsed.js : "",
+              }, fileName, String(parsed.css || "") + String(parsed.js || ""));
+              return;
+            }
+            toast(MB.t("settings.scripts.invalidJson"));
+            return;
+          }
+          if (res.items.length > 1) {
+            openPluginPicker(res.items);
+            return;
+          }
+          rules = rules.concat(res.items);
+          render();
+          saveRules();
+          toast(MB.t("settings.scripts.importedSingle", { name: res.items[0].name || res.items[0].pattern }));
+          return;
+        }
+        if (isJs) {
+          var meta = parseUserscriptMeta(text);
+          openEditorWithDraft({
+            name: meta.name || stripScriptExt(fileName),
+            pattern: meta.patterns.join(", "),
+            css: "",
+            js: text,
+          }, fileName, text);
+          return;
+        }
+        openEditorWithDraft({
+          name: stripScriptExt(fileName),
+          pattern: "",
+          css: text,
+          js: "",
+        }, fileName, text);
+      }, function (err) { toast(err); });
+    }
+
+    function importJsIntoEditor(file) {
+      if (state.isPrivate) return;
+      var fileName = String(file.name || "");
+      if (!/\.(user\.js|mjs|js)$/i.test(fileName)) {
+        toast(MB.t("settings.scripts.wrongFile"));
+        return;
+      }
+      MB.readFile(file, function (text) {
+        var meta = parseUserscriptMeta(text);
+        $("rule-js").value = text;
+        if (!nameInput.value.trim()) nameInput.value = meta.name || stripScriptExt(fileName);
+        if (!patternInput.value.trim() && meta.patterns.length) {
+          patternInput.value = meta.patterns.join(", ");
+          setInvalid(patternInput, false);
+        }
+        toast(MB.t(
+          utf8ByteLen(text) > MAX_CODE_BYTES ? "settings.scripts.tooLong" : "settings.scripts.imported",
+          { name: fileName }
+        ));
+      }, function (err) { toast(err); });
     }
 
     function closeEditor() {
@@ -1951,6 +2203,11 @@
       text.appendChild(el("div", "label", name));
       text.appendChild(el("div", "hint code", rule.pattern));
       var tools = el("div", "row-tools");
+      var exportBtn = button("btn", MB.t("settings.scripts.exportRow"), function () {
+        MB.send({ cmd: "exportUserscripts", ruleId: rule.id });
+      });
+      exportBtn.title = MB.t("settings.scripts.exportPlugin");
+      tools.appendChild(exportBtn);
       tools.appendChild(iconButton("edit", "settings.scripts.edit", function () { openEditor(rule); }));
       tools.appendChild(iconButton("remove", "settings.scripts.delete", function () {
         confirmAction({
@@ -1986,9 +2243,13 @@
       list.textContent = "";
       $("scripts-private-notice").hidden = !state.isPrivate;
       $("add-script").disabled = !!state.isPrivate;
+      $("import-script").disabled = !!state.isPrivate;
+      $("export-script").disabled = !!state.isPrivate || !rules.length;
+      $("rule-js-import").disabled = !!state.isPrivate;
       list.hidden = !!state.isPrivate;
       if (state.isPrivate) {
         closeEditor();
+        closePicker();
         return;
       }
       rules.forEach(function (rule) { list.appendChild(buildRow(rule)); });
@@ -1996,6 +2257,37 @@
     }
 
     onClick("add-script", function () { openEditor(null); });
+    onClick("export-script", function () { MB.send({ cmd: "exportUserscripts", ruleId: null }); });
+    var importFileInput = $("import-script-file");
+    onClick("import-script", function () { importFileInput.click(); });
+    importFileInput.addEventListener("change", function () {
+      var files = importFileInput.files ? Array.prototype.slice.call(importFileInput.files) : [];
+      importFileInput.value = "";
+      if (files.length) importScriptFiles(files);
+    });
+    onClick("plugin-picker-all", function () {
+      var allChecked = pendingPlugins.every(function (p) { return p.checked; });
+      var next = !allChecked;
+      pickerList.querySelectorAll('input[type="checkbox"]').forEach(function (box, idx) {
+        box.checked = next;
+        if (pendingPlugins[idx]) pendingPlugins[idx].checked = next;
+      });
+      pickerImportBtn.disabled = !next;
+    });
+    onClick("plugin-picker-cancel", closePicker);
+    onClick("plugin-picker-import", function () {
+      var chosen = pendingPlugins.filter(function (p) { return p.checked; }).map(function (p) { return p.rule; });
+      closePicker();
+      if (!chosen.length) return;
+      rules = rules.concat(chosen);
+      render();
+      saveRules();
+      toast(MB.t(
+        chosen.length === 1 ? "settings.scripts.importedSingle" : "settings.scripts.importedRules",
+        chosen.length === 1 ? { name: chosen[0].name || chosen[0].pattern } : { count: chosen.length }
+      ));
+    });
+    pickFile("rule-js-import", "rule-js-file", importJsIntoEditor);
     onClick("rule-cancel", closeEditor);
     patternInput.addEventListener("input", function () { setInvalid(patternInput, false); });
     onClick("rule-save", function () {
@@ -2025,6 +2317,19 @@
       rules = Array.isArray(msg.rules) ? msg.rules : [];
       if (msg.private) toast(MB.t("settings.scripts.privateNotice"));
       render();
+    };
+    handlers.userscriptsExported = function (msg) {
+      var status = $("scripts-export-status");
+      if (msg.ok) {
+        var count = Number(msg.count) || 1;
+        var text = count > 1
+          ? MB.t("settings.scripts.exportedCount", { count: count, path: msg.path || "" })
+          : MB.t("settings.scripts.exported", { path: msg.path || "" });
+        setStatus(status, text, "ok");
+        toast(text);
+      } else {
+        setStatus(status, MB.t("settings.scripts.exportFailed", { error: msg.error || "" }), "error");
+      }
     };
 
     return { render: render, show: function () { MB.send({ cmd: "getUserscripts" }); } };

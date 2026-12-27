@@ -986,6 +986,29 @@ a.kv {
   gap: 8px;
 }
 
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-head .btn {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+#script-list .row-tools .btn {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+#plugin-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .vault-toolbar .list-search {
   height: 32px;
 }

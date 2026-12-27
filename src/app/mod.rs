@@ -858,6 +858,7 @@ impl Browser {
             switches,
             is_private,
             maximized,
+            config.appearance.use_system_border,
             theme_colors,
             &title,
             &config.language,
@@ -1205,7 +1206,8 @@ impl Browser {
             (_, crate::config::Density::Comfortable) => 44,
             (_, crate::config::Density::Compact) => 38,
         };
-        let right_reserved = if platform::CUSTOM_WINDOW_CONTROLS { 138 } else { 44 };
+        let right_reserved =
+            if platform::CUSTOM_WINDOW_CONTROLS && !self.config.appearance.use_system_border { 138 } else { 44 };
         let left_reserved = platform::MACOS_TRAFFIC_LIGHTS_PAD + 200;
         self.views.set_titlebar_metrics(TitlebarMetrics {
             drag_height,
@@ -2025,6 +2027,10 @@ impl Browser {
     }
 
     fn reload(&mut self) {
+        self.reload_mode(false);
+    }
+
+    fn reload_mode(&mut self, ignore_cache: bool) {
         if let Some(id) = self.tabs.active_id()
             && let Some(err_url) = self.tab_errors.get(&id).map(|e| e.url.clone())
         {
@@ -2032,19 +2038,24 @@ impl Browser {
             return;
         }
         if let Some(id) = self.tabs.active_id() {
-            self.reload_view(id);
+            self.reload_view_mode(id, ignore_cache);
         }
     }
 
     /// Engines ignore a reload until the view has shown a page: ask for the address again then, or
     /// the end of the load that is under way would count as replaced.
     fn reload_view(&self, id: TabId) {
+        self.reload_view_mode(id, false);
+    }
+
+    fn reload_view_mode(&self, id: TabId, ignore_cache: bool) {
         let Some(view) = self.views.view(id) else { return };
         self.views.new_load(id);
         let blank = self.blank_views.contains(&id) && !self.tab_errors.contains_key(&id);
         let asked = self.tabs.get(id).filter(|_| blank);
         let result = match asked {
             Some(tab) => platform::load_again(view, &protocol::to_load_url(&self.address_to_load(id, &tab.url))),
+            None if ignore_cache => platform::reload_bypass_cache(view),
             None => view.reload(),
         };
         if let Err(e) = result {
@@ -2094,6 +2105,7 @@ impl Browser {
             Shortcut::ReopenClosedTab => self.reopen_closed(),
             Shortcut::FocusAddressBar => self.focus_address_bar(),
             Shortcut::Reload => self.reload(),
+            Shortcut::HardReload => self.reload_mode(true),
             Shortcut::NextTab => self.select_tab(self.tabs.next_id_for_ctrl_tab(true, self.config.tabs.mru_ctrl_tab)),
             Shortcut::PreviousTab => {
                 self.select_tab(self.tabs.next_id_for_ctrl_tab(false, self.config.tabs.mru_ctrl_tab))
@@ -2532,6 +2544,20 @@ impl Browser {
             }
             TabSignal::ContextMenu(info) => {
                 self.show_web_context_menu(id, info);
+            }
+            TabSignal::PointerPressed => {
+                if matches!(
+                    self.overlay.panel,
+                    Some(
+                        overlay::PanelKind::ContextMenu
+                            | overlay::PanelKind::Shield
+                            | overlay::PanelKind::Downloads
+                            | overlay::PanelKind::TabSearch
+                            | overlay::PanelKind::PasswordAutofill
+                    )
+                ) {
+                    self.hide_overlay();
+                }
             }
             TabSignal::ZoomStep(step) => {
                 let current = self.tabs.get(id).map_or(1.0, |t| t.zoom);
@@ -3441,6 +3467,11 @@ impl Browser {
             IpcMessage::SaveUserscripts { rules } => {
                 if let Some(id) = source_tab {
                     self.save_userscripts(id, cap, rules);
+                }
+            }
+            IpcMessage::ExportUserscripts { rule_id } => {
+                if let Some(id) = source_tab {
+                    self.export_userscripts(id, cap, rule_id.as_deref());
                 }
             }
             IpcMessage::CheckForUpdates => self.start_update_check(true),
@@ -4578,6 +4609,7 @@ impl Browser {
             || next.appearance.layout != self.config.appearance.layout
             || next.appearance.sidebar_width_px() != self.config.appearance.sidebar_width_px()
             || next.appearance.bookmarks_bar_mode != self.config.appearance.bookmarks_bar_mode;
+        let border_changed = next.appearance.use_system_border != self.config.appearance.use_system_border;
         let theme_changed = next.appearance.theme != self.config.appearance.theme
             || next.appearance.color_mode != self.config.appearance.color_mode
             || next.appearance.custom_theme != self.config.appearance.custom_theme
@@ -4651,6 +4683,11 @@ impl Browser {
         }
         if filters_changed {
             self.views.engine().refresh_filters();
+        }
+        if border_changed {
+            self.views.set_system_border(self.config.appearance.use_system_border);
+            self.sync_titlebar_metrics();
+            self.relayout();
         }
         if relayout {
             self.hide_overlay();

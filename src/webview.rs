@@ -347,6 +347,7 @@ impl Views {
         switches: EngineSwitches,
         is_private: bool,
         maximized: bool,
+        use_system_border: bool,
         theme_colors: WindowThemeColors,
         title: &str,
         language: &str,
@@ -362,7 +363,7 @@ impl Views {
             .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
-        wb = platform::configure_window_builder(wb);
+        wb = platform::configure_window_builder(wb, use_system_border);
         if let Some(icon) = window_icon() {
             wb = wb.with_window_icon(Some(icon));
         }
@@ -378,6 +379,7 @@ impl Views {
                 }),
             );
         }
+        platform::set_system_border(&window, use_system_border);
         // After the hooks, which follow the state of the window, and before anything is drawn.
         if maximized {
             window.set_maximized(true);
@@ -517,6 +519,10 @@ impl Views {
 
     pub fn set_titlebar_metrics(&self, metrics: platform::TitlebarMetrics) {
         platform::set_titlebar_metrics(&self.window, metrics);
+    }
+
+    pub fn set_system_border(&self, enabled: bool) {
+        platform::set_system_border(&self.window, enabled);
     }
 
     pub fn minimize(&self) {

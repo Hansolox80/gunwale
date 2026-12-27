@@ -174,9 +174,23 @@ impl Browser {
         self.overlay.opened_at = Some(Instant::now());
         // The find bar stays for as long as the person reads: the top bar keeps its tooltips.
         self.quiet_tooltips(kind != PanelKind::Find);
-        if matches!(prev_kind, Some(PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark))
-            || matches!(kind, PanelKind::Downloads | PanelKind::Shield | PanelKind::TabSearch | PanelKind::Bookmark)
-        {
+        if matches!(
+            prev_kind,
+            Some(
+                PanelKind::Downloads
+                    | PanelKind::Shield
+                    | PanelKind::TabSearch
+                    | PanelKind::Bookmark
+                    | PanelKind::ContextMenu
+            )
+        ) || matches!(
+            kind,
+            PanelKind::Downloads
+                | PanelKind::Shield
+                | PanelKind::TabSearch
+                | PanelKind::Bookmark
+                | PanelKind::ContextMenu
+        ) {
             self.chrome_dirty = true;
         }
         // The page lays the panel out at this width before the view is
@@ -379,7 +393,10 @@ impl Browser {
             PanelKind::Downloads | PanelKind::Shield | PanelKind::Bookmark => {
                 self.chrome_dirty = true;
             }
-            PanelKind::ContextMenu => platform::close_page_menu(),
+            PanelKind::ContextMenu => {
+                platform::close_page_menu();
+                self.chrome_dirty = true;
+            }
             _ => {}
         }
     }

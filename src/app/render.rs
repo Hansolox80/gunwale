@@ -269,7 +269,8 @@ impl Browser {
             memory_saver: self.config.performance.memory_saver,
             fullscreen: self.fullscreen,
             maximized: self.maximized,
-            custom_window_controls: crate::platform::CUSTOM_WINDOW_CONTROLS,
+            custom_window_controls: crate::platform::CUSTOM_WINDOW_CONTROLS
+                && !self.config.appearance.use_system_border,
             macos_traffic_lights_pad: crate::platform::MACOS_TRAFFIC_LIGHTS_PAD,
             is_private,
             chrome_height: self.config.appearance.chrome_height_for(on_new_tab),

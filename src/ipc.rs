@@ -104,6 +104,7 @@ pub enum Shortcut {
     ReopenClosedTab,
     FocusAddressBar,
     Reload,
+    HardReload,
     NextTab,
     PreviousTab,
     #[serde(rename = "tab-1")]
@@ -673,6 +674,11 @@ pub enum IpcMessage {
     SaveUserscripts {
         rules: Vec<UserScriptRule>,
     },
+    /// Export one or all userscript rules as a `.gunwale` plugin file.
+    ExportUserscripts {
+        #[serde(default)]
+        rule_id: Option<String>,
+    },
     /// Trigger an on-demand lightweight GitHub Releases update check.
     CheckForUpdates,
     /// Toggle Memory Saver directly from the About page.
@@ -1064,6 +1070,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ImportPortableConfig { .. }
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
+                | M::ExportUserscripts { .. }
                 | M::UpdateAdblockLists
                 | M::OpenDefaultApps
                 | M::CheckForUpdates
@@ -1357,6 +1364,7 @@ mod tests {
             r#"{"cmd":"importPortableConfig","json":"{}"}"#,
             r#"{"cmd":"getUserscripts"}"#,
             r#"{"cmd":"saveUserscripts","rules":[]}"#,
+            r#"{"cmd":"exportUserscripts"}"#,
             r#"{"cmd":"checkForUpdates"}"#,
             r#"{"cmd":"skipUpdateVersion","version":"1.0.0"}"#,
             r#"{"cmd":"httpsWarningAction","action":"allowSite","url":"http://example.com/"}"#,

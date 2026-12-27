@@ -1470,6 +1470,13 @@
     }
   });
 
+  // Clicking anywhere on the top bar or New Tab closes an open page context menu.
+  document.addEventListener("mousedown", function (e) {
+    if ((e.button === 0 || e.button === 1) && lastActivePanel === "contextMenu") {
+      MB.send({ cmd: "closeOverlay", focus: false });
+    }
+  }, true);
+
   // Popovers open under their button (right edge, bottom).
 
   function openPanel(name, el) {

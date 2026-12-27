@@ -1900,6 +1900,73 @@ impl Browser {
         self.send_userscripts(tab, cap);
     }
 
+    /// Export one plugin or each plugin individually as `<name>.gunwale` files in the downloads folder.
+    pub(super) fn export_userscripts(&self, tab: TabId, cap: Capability, rule_id: Option<&str>) {
+        if self.is_private() {
+            self.send_to_page(tab, cap, &json!({ "type": "userscriptsExported", "ok": false, "error": "private" }));
+            return;
+        }
+        match rule_id {
+            Some(id) => {
+                let saved = match self.userscripts.rules.iter().find(|r| r.id == id) {
+                    Some(rule) => {
+                        let filename = crate::userscripts::safe_plugin_filename(&rule.name);
+                        crate::userscripts::export_plugin_json(rule)
+                            .map_err(std::io::Error::other)
+                            .and_then(|bytes| self.save_export(&filename, &bytes, false))
+                    }
+                    None => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "plugin not found")),
+                };
+                let mut reply = export_result("userscriptsExported", saved);
+                reply["count"] = json!(1);
+                self.send_to_page(tab, cap, &reply);
+            }
+            None => {
+                if self.userscripts.rules.is_empty() {
+                    self.send_to_page(tab, cap, &json!({ "type": "userscriptsExported", "ok": false, "error": "empty" }));
+                    return;
+                }
+                let mut count = 0usize;
+                let mut last_path = None;
+                let mut err: Option<String> = None;
+                for rule in &self.userscripts.rules {
+                    let filename = crate::userscripts::safe_plugin_filename(&rule.name);
+                    match crate::userscripts::export_plugin_json(rule)
+                        .map_err(std::io::Error::other)
+                        .and_then(|bytes| self.save_export(&filename, &bytes, false))
+                    {
+                        Ok(path) => {
+                            count += 1;
+                            last_path = Some(path);
+                        }
+                        Err(e) => {
+                            err = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                if let Some(error) = err {
+                    self.send_to_page(tab, cap, &json!({ "type": "userscriptsExported", "ok": false, "error": error }));
+                } else {
+                    let target = if count == 1 {
+                        last_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+                    } else {
+                        last_path
+                            .as_ref()
+                            .and_then(|p| p.parent())
+                            .map(|d| d.display().to_string())
+                            .unwrap_or_default()
+                    };
+                    self.send_to_page(
+                        tab,
+                        cap,
+                        &json!({ "type": "userscriptsExported", "ok": true, "path": target, "count": count }),
+                    );
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------
     // Power Status, Startup & Download Folder Settings
     // ------------------------------------------------------------------
