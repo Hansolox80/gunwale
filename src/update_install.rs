@@ -270,7 +270,7 @@ fn file_ending(install: Install, os: &str, arch: &str) -> Option<&'static str> {
         (Install::AppImage, "linux", "x86_64") => "-linux-x86_64.appimage",
         (Install::AppImage, "linux", "aarch64") => "-linux-aarch64.appimage",
         (Install::Deb, "linux", "x86_64") => "_amd64.deb",
-        (Install::Deb, "linux", "aarch64") => "_arm64.deb"
+        (Install::Deb, "linux", "aarch64") => "_arm64.deb",
         (Install::MacApp, "macos", "aarch64") => "-macos-arm64.zip",
         (Install::MacApp, "macos", "x86_64") => "-macos-x86_64.zip",
         (Install::MacDisk, "macos", "aarch64") => "-macos-arm64.dmg",
