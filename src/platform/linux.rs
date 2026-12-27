@@ -186,8 +186,16 @@ pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
         keep_opengl_out(data_dir, graphics_card);
+    } else if composites_only_media() && std::env::var_os(CPU_TILES).is_none() {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(CPU_TILES, "1") };
     }
 }
+
+/// WebKit: the processor draws the parts of a page, and the graphics card only puts them together.
+/// With NVIDIA's driver each part that the card draws keeps a file open, and on a long visit to
+/// YouTube they grow without end: 39,000 files and 2.6 GB of video memory after 20 minutes.
+const CPU_TILES: &str = "WEBKIT_SKIA_ENABLE_CPU_RENDERING";
 
 /// Without compositing this process only copies finished pictures to the window, yet GTK and
 /// WebKit load the OpenGL driver into it anyway: Mesa and LLVM, about 50 MB. The web processes
