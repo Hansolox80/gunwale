@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -135,6 +136,42 @@ fn has_graphics_card(dev: &Path) -> bool {
         || dev.join("nvidiactl").exists()
 }
 
+/// The limit of open files that this process was started with, once `raise_open_files` changed it.
+static LAUNCH_FILES: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// A web process keeps one open file for each part of a page that the graphics card draws. YouTube
+/// in a large window can need more than the usual limit of 1024: the page then freezes or
+/// crashes with "Too many open files". Web processes inherit the limit from this process.
+pub(super) fn raise_open_files() {
+    const ENOUGH: libc::rlim_t = 65_536;
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only use the valid struct they get.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return;
+        }
+        let raised = libc::rlimit { rlim_cur: limit.rlim_max.min(ENOUGH), ..limit };
+        if raised.rlim_cur > limit.rlim_cur && libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+            let _ = LAUNCH_FILES.set(limit);
+        }
+    }
+}
+
+/// Programs that are not part of the engine get the limit back: some of them use `select`, which
+/// cannot handle a file number above 1023.
+pub fn restore_open_files(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    if let Some(&limit) = LAUNCH_FILES.get() {
+        // SAFETY: `setrlimit` is safe to call between `fork` and `exec`, and `limit` is a copy.
+        unsafe {
+            command.pre_exec(move || {
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+                Ok(())
+            });
+        }
+    }
+}
+
 /// Must run at the very start of `main`, before any other thread exists.
 ///
 /// Without a graphics card, "acceleration" is OpenGL done by the processor in
@@ -142,6 +179,7 @@ fn has_graphics_card(dev: &Path) -> bool {
 ///
 /// Programs that this one starts must not get what is set here: see `update::as_launched`.
 pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
+    raise_open_files();
     let graphics_card = has_graphics_card(Path::new("/dev"));
     if !hardware_acceleration || !graphics_card {
         // SAFETY: called first thing in `main`, while the process is still
