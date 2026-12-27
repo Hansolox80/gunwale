@@ -1151,6 +1151,8 @@ impl Views {
         let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
+        #[cfg(target_os = "linux")]
+        platform::attach_overlay(&view);
         self.overlay = Some(Overlay { view, bounds: Cell::default(), visible: false, hidden_since: Instant::now(), used: open, covered: false });
         Ok(true)
     }

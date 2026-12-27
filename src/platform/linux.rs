@@ -426,6 +426,12 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> We
     builder.with_related_view(chrome.webview())
 }
 
+/// The menus are drawn like the top bar. Only while they are hidden: the web process they share
+/// crashes when a view on screen stops being composited, so the internal pages are left alone.
+pub fn attach_overlay(view: &WebView) {
+    apply_hw_accel_policy(&view.webview());
+}
+
 /// The views share a `WebContext`, which is the engine object here.
 pub fn share_engine<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
     builder
@@ -1428,19 +1434,118 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
         && let Some(settings) = WebViewExt::settings(wv)
     {
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
+        settings.set_hardware_acceleration_policy(if composites_only_media() {
+            HardwareAccelerationPolicy::Never
+        } else {
+            HardwareAccelerationPolicy::OnDemand
+        });
+    }
+}
+
+/// With NVIDIA's own driver, a composited view is empty until its first picture arrives: tabs and
+/// menus flicker. Without compositing they do not, but one processor core then draws every frame
+/// of a video, at about half the frame rate. So only pages that play sound are composited.
+fn composites_only_media() -> bool {
+    Path::new("/dev/nvidiactl").exists()
+}
+
+/// See `composites_only_media`. WebKit's web process crashes when a page that loads out of sight
+/// stops being composited and is then shown, so a hidden tab changes when it is first shown. A tab
+/// that played sound stays composited: the way back can crash too.
+fn composite_only_media(wv: &webkit2gtk::WebView) {
+    if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some() {
+        return;
+    }
+    let settled = Rc::new(Cell::new(wv.is_mapped()));
+    if settled.get() {
+        apply_hw_accel_policy(wv);
+    }
+    let shown = Rc::clone(&settled);
+    wv.connect_map(move |wv| {
+        if !shown.replace(true) {
+            apply_hw_accel_policy(wv);
+        }
+    });
+    wv.connect_is_playing_audio_notify(move |wv| {
+        if wv.is_playing_audio()
+            && let Some(settings) = WebViewExt::settings(wv)
+        {
+            settled.set(true);
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+        }
+    });
+}
+
+/// Without a compositing backend, the first `document.startViewTransition()` of any page (YouTube
+/// calls it when a video opens) ends the whole browser: <https://bugs.webkit.org/show_bug.cgi?id=324730>.
+/// Pages check for the function and change without the animation when it is missing.
+fn disable_view_transitions(settings: &webkit2gtk::Settings) {
+    type All = unsafe extern "C" fn() -> *mut c_void;
+    type Length = unsafe extern "C" fn(*mut c_void) -> usize;
+    type Get = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
+    type Identifier = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+    type SetEnabled = unsafe extern "C" fn(*mut c_void, *mut c_void, glib::ffi::gboolean);
+    type Unref = unsafe extern "C" fn(*mut c_void);
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    // SAFETY: the functions have these signatures since WebKitGTK 2.42; an older one lacks them and
+    // is left alone. The list is ours until `unref`, and its features live as long as it does.
+    unsafe {
+        let functions = [
+            c"webkit_settings_get_all_features",
+            c"webkit_feature_list_get_length",
+            c"webkit_feature_list_get",
+            c"webkit_feature_get_identifier",
+            c"webkit_settings_set_feature_enabled",
+            c"webkit_feature_list_unref",
+        ]
+        .map(|name| dlsym(std::ptr::null_mut(), name.as_ptr()));
+        if functions.iter().any(|function| function.is_null()) {
+            return;
+        }
+        let [all, length, get, identifier, set_enabled, unref] = functions;
+        let all = std::mem::transmute::<*mut c_void, All>(all);
+        let length = std::mem::transmute::<*mut c_void, Length>(length);
+        let get = std::mem::transmute::<*mut c_void, Get>(get);
+        let identifier = std::mem::transmute::<*mut c_void, Identifier>(identifier);
+        let set_enabled = std::mem::transmute::<*mut c_void, SetEnabled>(set_enabled);
+        let unref = std::mem::transmute::<*mut c_void, Unref>(unref);
+        let list = all();
+        if list.is_null() {
+            return;
+        }
+        for index in 0..length(list) {
+            let feature = get(list, index);
+            let name = identifier(feature);
+            if !name.is_null() && CStr::from_ptr(name) == c"ViewTransitions" {
+                set_enabled(settings.as_ptr().cast(), feature, glib::ffi::GFALSE);
+            }
+        }
+        unref(list);
     }
 }
 
 /// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
 /// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
 fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
-    apply_hw_accel_policy(wv);
+    if composites_only_media() {
+        composite_only_media(wv);
+    } else {
+        apply_hw_accel_policy(wv);
+    }
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
         settings.set_enable_html5_database(false);
         settings.set_enable_offline_web_application_cache(false);
         settings.set_enable_smooth_scrolling(true);
+        if ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"]
+            .into_iter()
+            .any(|name| std::env::var_os(name).is_some())
+            || composites_only_media()
+        {
+            disable_view_transitions(&settings);
+        }
         if let Some(opts) = options {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);
