@@ -672,6 +672,7 @@ fn request_policy(p: &PrivacySettings) -> PrivacyRequestPolicy {
         strict_referrer: p.strict_referrer,
         clipboard_permissions_guard: p.clipboard_permissions_guard,
         block_beacon_ping: p.block_beacon_ping,
+        allow_protected_content: p.allow_protected_content,
     }
 }
 
@@ -1390,6 +1391,7 @@ impl Browser {
             block_webgl: self.config.privacy.is_webgl_blocked(host.as_deref()),
             webrtc_ip_protection: self.config.privacy.webrtc_ip_protection,
             allow_indexed_db: self.config.privacy.allow_indexed_db,
+            allow_protected_content: self.config.privacy.allow_protected_content,
         };
         let privacy_script = if ViewKind::for_url(url) == ViewKind::Web {
             privacy::build_protection_script(&self.config.privacy, host.as_deref(), self.session_seed)

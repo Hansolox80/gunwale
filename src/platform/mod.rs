@@ -140,6 +140,8 @@ pub struct EngineSwitches {
     pub smart_screen: bool,
     /// Windows: videos are drawn with the page, so recordings and shared screens show them.
     pub capture_videos: bool,
+    /// Allow protected media / DRM playback (allows WebView2 Widevine CDM updates on Windows).
+    pub allow_protected_content: bool,
 }
 
 /// Options that affect how a web view is created.
@@ -160,6 +162,8 @@ pub struct EngineOptions {
     pub webrtc_ip_protection: bool,
     /// Allow sites to store data in IndexedDB (and legacy HTML5 database setting on WebKitGTK).
     pub allow_indexed_db: bool,
+    /// Allow protected media / DRM playback (Encrypted Media Extensions).
+    pub allow_protected_content: bool,
 }
 
 /// Native window chrome colors for title bar / DWM / GTK / NSAppearance.
@@ -187,6 +191,7 @@ pub struct PrivacyRequestPolicy {
     pub strict_referrer: bool,
     pub clipboard_permissions_guard: bool,
     pub block_beacon_ping: bool,
+    pub allow_protected_content: bool,
 }
 
 /// Context captured when the user right-clicks inside a website web view.

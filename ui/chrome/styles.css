@@ -496,6 +496,28 @@ button.pill:hover {
   height: 100%;
 }
 
+.tab-icon.internal .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ntp-custom-html {
+  width: 100%;
+  min-height: 220px;
+  border: 0;
+  background: transparent;
+  margin-top: 20px;
+}
+
+.drawer-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 :root[data-theme="clean-light"] .tab-icon.site:not(.has-img),
 :root[data-polarity="light"] .tab-icon.site:not(.has-img) {
   background: hsl(var(--hue, 220) 32% 88%);

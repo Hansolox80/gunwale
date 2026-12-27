@@ -169,6 +169,26 @@
   var typing = false; // a key arrived since the bar last lost the keyboard
 
   var ICON_INTERNAL_LOGO = '<svg class="internal-logo" aria-hidden="true"><use href="#ship-mark-small"/></svg>';
+  var INTERNAL_ICONS = {
+    settings: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9 5 5M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1"/></svg>',
+    downloads: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M5 7.5 8 10.5l3-3M2.5 11.5V13a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>',
+    bookmarks: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6l1.6 3.4 3.7.4-2.8 2.5.8 3.7L8 10.7l-3.3 1.9.8-3.7-2.8-2.5 3.7-.4Z"/></svg>',
+    history: '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>',
+  };
+
+  function internalPageName(url) {
+    if (typeof url !== "string" || !MB.meta.scheme) return "";
+    var s = MB.meta.scheme.toLowerCase();
+    var lower = url.toLowerCase();
+    if (lower.indexOf(s + "://") === 0) {
+      return lower.slice(s.length + 3).split(/[/?#]/)[0];
+    }
+    var m = /^https?:\/\/([^/?#]+)/.exec(lower);
+    if (m && m[1].indexOf(s + ".") === 0) {
+      return m[1].slice(s.length + 1);
+    }
+    return "";
+  }
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
@@ -182,9 +202,10 @@
 
   function renderIcon(iconEl, item, loading) {
     var internal = MB.isInternal(item.url);
+    var page = internal ? internalPageName(item.url) : "";
     var kind = loading ? "loading" : internal ? "internal" : "site";
     var letter = MB.monogram(item.title, item.url);
-    var key = kind + ":" + letter + ":" + (kind === "site" ? item.favicon || "" : "");
+    var key = kind + ":" + page + ":" + letter + ":" + (kind === "site" ? item.favicon || "" : "");
     if (iconEl.dataset.key === key) return;
     iconEl.dataset.key = key;
     iconEl.className = "tab-icon " + kind;
@@ -194,7 +215,7 @@
       return;
     }
     if (kind === "internal") {
-      iconEl.innerHTML = ICON_INTERNAL_LOGO;
+      iconEl.innerHTML = INTERNAL_ICONS[page] || ICON_INTERNAL_LOGO;
       return;
     }
     var mono = document.createElement("span");

@@ -1244,6 +1244,12 @@ impl Engine {
         let text = Rc::clone(&hooks.text);
         let answers = Rc::clone(&self.permissions);
         wv.connect_permission_request(move |wv, request| {
+            // Encrypted Media Extensions (DRM) key system access: follow the setting directly
+            // (WebKitGTK denies it by default if nobody answers).
+            if request.is::<webkit2gtk::MediaKeySystemPermissionRequest>() {
+                answer_permission(request, (privacy_policy)().allow_protected_content);
+                return true;
+            }
             // The engine decides the rest: the pointer lock of games works, the others are refused.
             let Some(question) = permission_question(request) else { return false };
             if (privacy_policy)().clipboard_permissions_guard {
@@ -1485,6 +1491,8 @@ fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);
             settings.set_enable_html5_database(opts.allow_indexed_db);
+            settings.set_enable_encrypted_media(opts.allow_protected_content);
+            settings.set_enable_media_capabilities(opts.allow_protected_content);
         }
     }
 }

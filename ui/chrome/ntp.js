@@ -23,9 +23,11 @@
     showGreeting: false,
     greetingText: "",
     showSearch: true,
+    showQuickLinks: true,
     linksColumns: 4,
     linksShape: "rounded",
     showNotes: false,
+    customHtml: "",
     hideCustomizeTrigger: false,
   };
 
@@ -57,6 +59,7 @@
   var notesTimer = null;
   var notesDirty = false;
   var greetingTimer = null;
+  var customHtmlTimer = null;
   var dimTimer = null;
   var dragIndex = -1;
   var searchTab = null; // the tab whose search the box shows
@@ -86,6 +89,8 @@
   var linkUrlEl = null;
   var notesCardEl = null;
   var notesEl = null;
+  var customHtmlEl = null;
+  var lastCustomHtml = "";
   var privateEl = null;
   var drawerEl = null;
   var presetsEl = null;
@@ -101,7 +106,9 @@
   var optGreetingEl = null;
   var greetingInputEl = null;
   var optSearchEl = null;
+  var optLinksEl = null;
   var optNotesEl = null;
+  var customHtmlInputEl = null;
   var optHideTriggerEl = null;
 
   function syncBrand() {
@@ -136,12 +143,14 @@
     p.showGreeting = !!p.showGreeting;
     p.greetingText = typeof p.greetingText === "string" ? p.greetingText.slice(0, 60) : "";
     p.showSearch = p.showSearch !== false;
+    p.showQuickLinks = p.showQuickLinks !== false;
     var cols = Number(p.linksColumns);
     p.linksColumns = (cols === 4 || cols === 6 || cols === 8) ? cols : 4;
     if (p.linksShape !== "rounded" && p.linksShape !== "square" && p.linksShape !== "circle") {
       p.linksShape = "rounded";
     }
     p.showNotes = !!p.showNotes;
+    p.customHtml = typeof p.customHtml === "string" ? p.customHtml.slice(0, 32768) : "";
     p.hideCustomizeTrigger = !!p.hideCustomizeTrigger;
     return p;
   }
@@ -157,9 +166,11 @@
       showGreeting: !!p.showGreeting,
       greetingText: p.greetingText,
       showSearch: !!p.showSearch,
+      showQuickLinks: p.showQuickLinks !== false,
       linksColumns: p.linksColumns,
       linksShape: p.linksShape,
       showNotes: !!p.showNotes,
+      customHtml: p.customHtml || "",
       hideCustomizeTrigger: !!p.hideCustomizeTrigger,
     };
   }
@@ -315,7 +326,13 @@
           '<label class="ntp-toggle-row"><span data-i18n="newtab.showGreeting"></span><input id="ntp-opt-greeting" class="switch" type="checkbox"></label>' +
           '<input id="ntp-greeting-input" class="drawer-field" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder" hidden>' +
           '<label class="ntp-toggle-row"><span data-i18n="newtab.showSearch"></span><input id="ntp-opt-search" class="switch" type="checkbox"></label>' +
+          '<label class="ntp-toggle-row"><span data-i18n="newtab.showQuickLinks"></span><input id="ntp-opt-links" class="switch" type="checkbox"></label>' +
           '<label class="ntp-toggle-row"><span data-i18n="newtab.showNotes"></span><input id="ntp-opt-notes" class="switch" type="checkbox"></label>' +
+        "</section>" +
+        '<section class="ntp-drawer-sec">' +
+          '<div class="ntp-drawer-label" data-i18n="newtab.customHtml"></div>' +
+          '<textarea id="ntp-custom-html-input" class="drawer-field drawer-textarea" maxlength="32768" spellcheck="false" data-i18n-placeholder="newtab.customHtmlPlaceholder"></textarea>' +
+          '<span class="ntp-toggle-hint" data-i18n="newtab.customHtmlHint"></span>' +
         "</section>" +
         '<section class="ntp-drawer-sec">' +
           '<div class="ntp-drawer-label" id="ntp-cols-label" data-i18n="newtab.linksColumns"></div>' +
@@ -361,7 +378,9 @@
     optGreetingEl = aside.querySelector("#ntp-opt-greeting");
     greetingInputEl = aside.querySelector("#ntp-greeting-input");
     optSearchEl = aside.querySelector("#ntp-opt-search");
+    optLinksEl = aside.querySelector("#ntp-opt-links");
     optNotesEl = aside.querySelector("#ntp-opt-notes");
+    customHtmlInputEl = aside.querySelector("#ntp-custom-html-input");
     optHideTriggerEl = aside.querySelector("#ntp-opt-hide-trigger");
 
     aside.querySelector("#ntp-drawer-close").addEventListener("click", closeDrawer);
@@ -446,8 +465,19 @@
     optSearchEl.addEventListener("change", function () {
       savePrefs({ showSearch: optSearchEl.checked });
     });
+    optLinksEl.addEventListener("change", function () {
+      savePrefs({ showQuickLinks: optLinksEl.checked });
+    });
     optNotesEl.addEventListener("change", function () {
       savePrefs({ showNotes: optNotesEl.checked });
+    });
+    customHtmlInputEl.addEventListener("input", function () {
+      prefs.customHtml = customHtmlInputEl.value.slice(0, 32768);
+      applyCustomHtml(prefs.customHtml, false);
+      clearTimeout(customHtmlTimer);
+      customHtmlTimer = setTimeout(function () {
+        MB.send({ cmd: "saveNewTabPrefs", prefs: cleanPrefs(prefs) });
+      }, 300);
     });
     optHideTriggerEl.addEventListener("change", function () {
       savePrefs({ hideCustomizeTrigger: optHideTriggerEl.checked });
@@ -583,12 +613,61 @@
     }
   }
 
+  function ensureCustomHtmlFrame() {
+    if (customHtmlEl) return customHtmlEl;
+    var frame = document.createElement("iframe");
+    frame.id = "ntp-custom-html";
+    frame.className = "ntp-custom-html";
+    // Strictly sandboxed: no scripts, no same-origin, no IPC, no forms, no navigation.
+    frame.setAttribute("sandbox", "");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("title", MB.t("newtab.customHtml"));
+    frame.hidden = true;
+    innerEl.appendChild(frame);
+    customHtmlEl = frame;
+    return frame;
+  }
+
+  function wrapCustomHtml(raw) {
+    if (/^\s*<!doctype|^\s*<html\b/i.test(raw)) return raw;
+    return '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      "html,body{margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;}" +
+      "</style></head><body>" + raw + "</body></html>";
+  }
+
+  function applyCustomHtml(raw, isPrivate) {
+    var html = !isPrivate && typeof raw === "string" ? raw : "";
+    if (!html.trim()) {
+      if (customHtmlEl) {
+        customHtmlEl.hidden = true;
+        if (lastCustomHtml !== "") {
+          lastCustomHtml = "";
+          customHtmlEl.srcdoc = "";
+        }
+      }
+      return;
+    }
+    var frame = ensureCustomHtmlFrame();
+    frame.hidden = false;
+    if (lastCustomHtml !== html) {
+      lastCustomHtml = html;
+      frame.srcdoc = wrapCustomHtml(html);
+    }
+  }
+
   function applyPrefs(p, wallpaperUrl, isPrivate) {
     applyBackground(p, wallpaperUrl, isPrivate);
     syncClock(p, isPrivate);
     renderGreeting(p, isPrivate);
     wordmarkEl.hidden = !isPrivate && (p.showClock || p.showGreeting);
     searchEl.hidden = !isPrivate && !p.showSearch;
+    var showLinks = !isPrivate && p.showQuickLinks !== false;
+    linksHeaderEl.hidden = !showLinks;
+    linksEl.hidden = !showLinks;
+    if (!showLinks) {
+      editing = false;
+      closeForm();
+    }
     syncGridLayout();
     if (lastShape !== p.linksShape) {
       lastShape = p.linksShape;
@@ -601,6 +680,7 @@
     } else if (notesCardEl) {
       notesCardEl.hidden = true;
     }
+    applyCustomHtml(p.customHtml, isPrivate);
     cornerZoneEl.hidden = isPrivate || !!p.hideCustomizeTrigger;
   }
 
@@ -858,7 +938,9 @@
     greetingInputEl.hidden = !prefs.showGreeting;
     if (document.activeElement !== greetingInputEl) greetingInputEl.value = prefs.greetingText;
     optSearchEl.checked = prefs.showSearch;
+    optLinksEl.checked = prefs.showQuickLinks !== false;
     optNotesEl.checked = prefs.showNotes;
+    if (document.activeElement !== customHtmlInputEl) customHtmlInputEl.value = prefs.customHtml || "";
     optHideTriggerEl.checked = !!prefs.hideCustomizeTrigger;
     drawerEl.querySelectorAll('input[name="ntp-cols"]').forEach(function (r) {
       r.checked = Number(r.value) === prefs.linksColumns;

@@ -155,7 +155,7 @@ const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
 InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{smart_screen} \
---disable-background-networking --disable-component-update --disable-sync --no-pings \
+--disable-background-networking --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
 --no-first-run --disable-default-apps --disable-extensions \
 --disable-speech-api --disable-auto-reload";
@@ -171,6 +171,10 @@ fn browser_args(switches: EngineSwitches) -> String {
     let mut args = DEFAULT_BROWSER_ARGS.replace("{smart_screen}", smart_screen);
     if !switches.smart_screen {
         args.push_str(" --disable-client-side-phishing-detection");
+    }
+    // Keep component updates enabled when DRM playback is allowed so WebView2 can install/update Widevine CDM.
+    if !switches.allow_protected_content {
+        args.push_str(" --disable-component-update");
     }
     if !switches.hardware_acceleration {
         args.push_str(" --disable-gpu");
@@ -2716,7 +2720,19 @@ mod tests {
 
     use super::*;
 
-    const USUAL: EngineSwitches = EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true };
+    const USUAL: EngineSwitches = EngineSwitches {
+        hardware_acceleration: true,
+        smart_screen: false,
+        capture_videos: true,
+        allow_protected_content: true,
+    };
+
+    #[test]
+    fn drm_allows_component_updates_for_widevine_when_enabled() {
+        assert!(!browser_args(USUAL).contains("--disable-component-update"));
+        let off = browser_args(EngineSwitches { allow_protected_content: false, ..USUAL });
+        assert!(off.contains("--disable-component-update"), "{off}");
+    }
 
     #[test]
     fn smartscreen_is_off_unless_it_was_turned_on() {

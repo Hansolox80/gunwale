@@ -570,10 +570,14 @@ pub struct NewTabPrefs {
     pub show_greeting: bool,
     pub greeting_text: String,
     pub show_search: bool,
+    /// Show the Quick Links grid on the New Tab page.
+    pub show_quick_links: bool,
     /// 4, 6 or 8 columns.
     pub links_columns: u8,
     pub links_shape: NtpLinkShape,
     pub show_notes: bool,
+    /// Optional user HTML rendered inside a sandboxed (script-free) iframe on the New Tab page.
+    pub custom_html: String,
     /// Hide the hover-reveal customize button in the bottom-right corner of New Tab.
     pub hide_customize_trigger: bool,
 }
@@ -590,9 +594,11 @@ impl Default for NewTabPrefs {
             show_greeting: false,
             greeting_text: String::new(),
             show_search: true,
+            show_quick_links: true,
             links_columns: 4,
             links_shape: NtpLinkShape::Rounded,
             show_notes: false,
+            custom_html: String::new(),
             hide_customize_trigger: true,
         }
     }
@@ -836,6 +842,7 @@ impl Config {
             hardware_acceleration: self.performance.hardware_acceleration,
             smart_screen: self.privacy.smart_screen,
             capture_videos: self.performance.capture_videos,
+            allow_protected_content: self.privacy.allow_protected_content,
         }
     }
 
@@ -881,6 +888,7 @@ impl Config {
         self.new_tab.gradient_preset = self.new_tab.gradient_preset.min(3);
         self.new_tab.image_dim = self.new_tab.image_dim.min(85);
         self.new_tab.greeting_text = self.new_tab.greeting_text.trim().chars().take(60).collect();
+        self.new_tab.custom_html = self.new_tab.custom_html.chars().take(32 * 1024).collect();
         self.new_tab.links_columns = match self.new_tab.links_columns {
             0..=5 => 4,
             6..=7 => 6,

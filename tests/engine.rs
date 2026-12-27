@@ -124,7 +124,12 @@ fn main() {
     let profile = tempfile::tempdir().expect("a folder for the profile");
     let mut context = WebContext::new(Some(profile.path().to_path_buf()));
     let options = EngineOptions {
-        switches: EngineSwitches { hardware_acceleration: true, smart_screen: false, capture_videos: true },
+        switches: EngineSwitches {
+            hardware_acceleration: true,
+            smart_screen: false,
+            capture_videos: true,
+            allow_protected_content: true,
+        },
         is_chrome: false,
         is_private: false,
         dark_theme: true,
@@ -132,6 +137,7 @@ fn main() {
         block_webgl: false,
         webrtc_ip_protection: false,
         allow_indexed_db: true,
+        allow_protected_content: true,
     };
     let loaded = proxy.clone();
     let builder = platform::configure_builder(WebViewBuilder::new_with_web_context(&mut context), options)

@@ -143,6 +143,7 @@ pub struct TabPrivacyOptions {
     pub block_webgl: bool,
     pub webrtc_ip_protection: bool,
     pub allow_indexed_db: bool,
+    pub allow_protected_content: bool,
 }
 
 struct TabView {
@@ -400,6 +401,7 @@ impl Views {
                 block_webgl: false,
                 webrtc_ip_protection: false,
                 allow_indexed_db: true,
+                allow_protected_content: false,
             };
             // Opened again right after it closed, or after an update: the engine of the old copy can
             // still be putting the profile away.
@@ -643,6 +645,7 @@ impl Views {
             block_webgl: privacy_opts.block_webgl,
             webrtc_ip_protection: privacy_opts.webrtc_ip_protection,
             allow_indexed_db: privacy_opts.allow_indexed_db,
+            allow_protected_content: privacy_opts.allow_protected_content,
         };
         let bounds = content_rect(&self.window, layout);
         let load_url = protocol::to_load_url(display_url);
@@ -1123,6 +1126,7 @@ impl Views {
             block_webgl: false,
             webrtc_ip_protection: false,
             allow_indexed_db: true,
+            allow_protected_content: false,
         };
         let ipc_proxy = self.proxy.clone();
         let window_id = self.window_id;

@@ -301,9 +301,13 @@
                   <input class="field" id="nt-greeting-text" type="text" maxlength="60" data-i18n-placeholder="newtab.greetingPlaceholder">
                 </div>
                 <label class="setting" data-switch="newTab.showSearch" data-label="newtab.showSearch"></label>
-                <div class="setting" data-segmented="newTab.linksColumns" data-number data-label="newtab.linksColumns" data-options="4=4 6=6 8=8"></div>
-                <div class="setting" data-segmented="newTab.linksShape" data-label="newtab.linksShape" data-options="rounded=newtab.shapeRounded square=newtab.shapeSquare circle=newtab.shapeCircle"></div>
+                <label class="setting" data-switch="newTab.showQuickLinks" data-label="newtab.showQuickLinks"></label>
+                <div class="setting" data-segmented="newTab.linksColumns" data-requires="newTab.showQuickLinks" data-number data-label="newtab.linksColumns" data-options="4=4 6=6 8=8"></div>
+                <div class="setting" data-segmented="newTab.linksShape" data-requires="newTab.showQuickLinks" data-label="newtab.linksShape" data-options="rounded=newtab.shapeRounded square=newtab.shapeSquare circle=newtab.shapeCircle"></div>
                 <label class="setting" data-switch="newTab.showNotes" data-label="newtab.showNotes"></label>
+                <div class="setting stack" data-label="newtab.customHtml" data-hint="newtab.customHtmlHint">
+                  <textarea class="field code-field" id="nt-custom-html" maxlength="32768" spellcheck="false" data-i18n-placeholder="newtab.customHtmlPlaceholder"></textarea>
+                </div>
                 <label class="setting" data-switch="newTab.hideCustomizeTrigger" data-label="newtab.customizeTriggerHide" data-hint="settings.newtab.cornerButtonHint"></label>
               </div>
             </div>
@@ -477,6 +481,7 @@
             <label class="setting" data-switch="privacy.blockWebgpu" data-label="settings.privacy.blockWebgpu" data-hint="settings.privacy.blockWebgpuHint"></label>
             <label class="setting" data-switch="privacy.webrtcIpProtection" data-label="settings.privacy.webrtcProtection" data-hint="settings.privacy.webrtcProtectionHint"></label>
             <label class="setting" data-switch="privacy.allowIndexedDb" data-label="settings.privacy.allowIndexedDb" data-hint="settings.privacy.allowIndexedDbHint"></label>
+            <label class="setting" data-switch="privacy.allowProtectedContent" data-label="settings.privacy.allowProtectedContent" data-hint="settings.privacy.allowProtectedContentHint"></label>
             <label class="setting" data-switch="privacy.blockHardwareSensors" data-label="settings.privacy.blockSensors" data-hint="settings.privacy.blockSensorsHint"></label>
             <label class="setting" data-switch="privacy.clipboardPermissionsGuard" data-label="settings.privacy.clipboardGuard" data-hint="settings.privacy.clipboardGuardHint"></label>
           </div>

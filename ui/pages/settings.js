@@ -816,6 +816,7 @@
   SECTIONS.newtab = function () {
     var stage = $("nt-preview-stage");
     var greeting = $("nt-greeting-text");
+    var customHtml = $("nt-custom-html");
     var clockTimer = null;
     var renderedLinks = "";
     var renderDim = bindRange("nt-image-dim", "newTab.imageDim", MB.percent, renderPreview);
@@ -862,6 +863,11 @@
       config.newTab.greetingText = greeting.value.slice(0, 60);
       renderPreview();
       save(350);
+    });
+    customHtml.addEventListener("input", function () {
+      if (!config) return;
+      config.newTab.customHtml = customHtml.value.slice(0, 32768);
+      save(400);
     });
 
     handlers.wallpaperResult = function (msg) {
@@ -950,6 +956,7 @@
       $("nt-pv-brand").hidden = nt.showClock || nt.showGreeting;
       setText($("nt-pv-wordmark"), MB.meta.appName || "");
       $("nt-pv-search").hidden = !nt.showSearch;
+      $("nt-pv-shortcuts").hidden = nt.showQuickLinks === false;
       $("nt-pv-notes").hidden = !nt.showNotes;
       renderClock();
       renderLinks();
@@ -968,6 +975,7 @@
       });
       renderDim();
       if (document.activeElement !== greeting) greeting.value = nt.greetingText || "";
+      if (document.activeElement !== customHtml) customHtml.value = nt.customHtml || "";
       renderPreview();
     }
 
@@ -1149,6 +1157,7 @@
     blockWebgpu: [false, true],
     webrtcIpProtection: [true, true],
     allowIndexedDb: [true, true],
+    allowProtectedContent: [true, false],
     blockHardwareSensors: [false, true],
     blockBeaconPing: [true, true],
     clipboardPermissionsGuard: [false, true],
