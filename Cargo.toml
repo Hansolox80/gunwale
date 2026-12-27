@@ -31,7 +31,7 @@ adblock = { version = "0.13", default-features = false, features = ["full-regex-
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # Local encrypted vault (AES-256-GCM, pure Rust, opened lazily on demand).
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "getrandom", "zeroize"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "getrandom", "zeroize"] }
 # Checks a downloaded update against the published checksums (already in the tree through `wry`).
 sha2 = { version = "0.11", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
