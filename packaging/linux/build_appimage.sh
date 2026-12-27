@@ -132,29 +132,66 @@ exec "${HERE}/usr/bin/gunwale" "$@"
 EOF
 chmod 0755 "${APPDIR}/AppRun"
 
-# Locate or download appimagetool
-APPIMAGETOOL=""
-if command -v appimagetool >/dev/null 2>&1; then
-  APPIMAGETOOL="$(command -v appimagetool)"
-else
-  TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
-  APPIMAGETOOL="${WORK_DIR}/appimagetool-${ARCH}.AppImage"
-  echo "Downloading appimagetool from ${TOOL_URL}..."
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "${APPIMAGETOOL}" "${TOOL_URL}"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "${APPIMAGETOOL}" "${TOOL_URL}"
-  else
-    echo "Error: appimagetool not installed and neither curl nor wget is available" >&2
+# Pin both AppImage components and verify their published SHA-256 digests before use.
+# appimagetool 1.9.1: https://github.com/AppImage/appimagetool/releases/tag/1.9.1
+# type2-runtime 20251108: https://github.com/AppImage/type2-runtime/releases/tag/20251108
+APPIMAGETOOL_VERSION="1.9.1"
+RUNTIME_VERSION="20251108"
+case "${ARCH}" in
+  x86_64)
+    TOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    ;;
+  aarch64)
+    TOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    ;;
+  *)
+    echo "Error: unsupported AppImage architecture: ${ARCH}" >&2
     exit 1
+    ;;
+esac
+
+command -v sha256sum >/dev/null 2>&1 || {
+  echo "Error: sha256sum is required to verify AppImage build tools" >&2
+  exit 1
+}
+
+download_verified() {
+  local url="$1" output="$2" expected_sha256="$3"
+  echo "Downloading ${url}..."
+  if command -v curl >/dev/null 2>&1; then
+    curl --fail --location --silent --show-error \
+      --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 \
+      --output "${output}" "${url}"
+  elif command -v wget >/dev/null 2>&1; then
+    wget --quiet --tries=4 --timeout=30 --output-document="${output}" "${url}"
+  else
+    echo "Error: curl or wget is required to download AppImage build tools" >&2
+    return 1
   fi
-  chmod +x "${APPIMAGETOOL}"
-fi
+  if ! printf '%s  %s\n' "${expected_sha256}" "${output}" | sha256sum --check --status; then
+    echo "Error: SHA-256 verification failed for ${url}" >&2
+    rm -f "${output}"
+    return 1
+  fi
+}
+
+APPIMAGETOOL="${WORK_DIR}/appimagetool-${APPIMAGETOOL_VERSION}-${ARCH}.AppImage"
+RUNTIME_FILE="${WORK_DIR}/runtime-${RUNTIME_VERSION}-${ARCH}"
+TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-${ARCH}.AppImage"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/${RUNTIME_VERSION}/runtime-${ARCH}"
+
+download_verified "${TOOL_URL}" "${APPIMAGETOOL}" "${TOOL_SHA256}"
+chmod 0755 "${APPIMAGETOOL}"
+download_verified "${RUNTIME_URL}" "${RUNTIME_FILE}" "${RUNTIME_SHA256}"
 
 OUT_FILE="${OUT_DIR}/Gunwale-v${VERSION}-linux-${ARCH}.AppImage"
 
-# APPIMAGE_EXTRACT_AND_RUN=1 avoids requiring FUSE2 inside CI containers/runners
-ARCH="${ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${OUT_FILE}"
+# Supply the pinned runtime explicitly so appimagetool never fetches a moving runtime.
+# APPIMAGE_EXTRACT_AND_RUN=1 avoids requiring FUSE2 inside CI containers/runners.
+ARCH="${ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "${APPIMAGETOOL}" \
+  --no-appstream --runtime-file "${RUNTIME_FILE}" "${APPDIR}" "${OUT_FILE}"
 chmod +x "${OUT_FILE}"
 
 echo "Created AppImage: ${OUT_FILE}"
