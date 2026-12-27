@@ -69,6 +69,8 @@ Pre-built binaries for `v1.0.0-beta.7.1` (**Gunwale 1.0-b7.1 — Keel**, Open Se
 | macOS (Intel) | Disk Image (`.dmg`) / App Bundle (`.zip`) | `Gunwale-v1.0.0-beta.7.1-macos-x86_64.dmg` / `.zip` |
 | All | SHA-256 Checksums | `SHA256SUMS.txt` |
 
+The release workflow also builds native Linux ARM64 (AArch64) packages on an ARM64 runner. Those assets are published with releases created from commits containing this workflow; the currently listed `v1.0.0-beta.7.1` release predates this addition and does not contain Linux ARM64 downloads.
+
 On Linux, MP4 video (H.264/AAC) needs a GStreamer codec package. The `.deb` installs it; with the AppImage or the tarball, install it yourself: `gstreamer1.0-libav` (Debian, Ubuntu) or `gstreamer1-plugin-libav` (Fedora). Without it, an MP4 address is downloaded instead of played.
 
 ### Check your download
@@ -274,10 +276,17 @@ The memory comes from the graphics driver, which now loads only for pages that d
 | OS | Requirement |
 |----|-------------|
 | Windows | Windows 10 or 11 with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11). |
-| Linux | WebKitGTK 4.1. Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`. Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel`. |
+| Linux (x86_64 and ARM64 / AArch64) | WebKitGTK 4.1. Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`. Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel`. |
 | macOS | macOS 11 or newer (`WKWebView` is built in). |
 
 Requires [Rust](https://rustup.rs) 1.89 or newer.
+
+On Linux ARM64, the native target is `aarch64-unknown-linux-gnu`. The same WebKitGTK 4.1 development dependencies are required; build natively with:
+
+```sh
+cargo build --locked --release --target aarch64-unknown-linux-gnu
+```
+
 
 ```sh
 git clone https://github.com/Hansolox80/gunwale.git
