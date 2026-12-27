@@ -1415,6 +1415,10 @@ impl Browser {
         platform::raise_window(&self.views.window, activation);
     }
 
+    pub fn is_on_current_desktop(&self) -> bool {
+        platform::on_current_desktop(&self.views.window)
+    }
+
     /// Restore saved tabs as *sleeping* (no web view, almost no memory) and return
     /// the one to load. It is `gunwale://welcome` on first launch.
     fn restore_session(&mut self, mut session: Session) -> Option<TabId> {

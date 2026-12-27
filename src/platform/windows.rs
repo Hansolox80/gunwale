@@ -83,7 +83,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FOS_FORCEFILESYSTEM,
     FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH, ShellExecuteW,
+    IVirtualDesktopManager, SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH, ShellExecuteW,
+    VirtualDesktopManager,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
@@ -393,6 +394,16 @@ pub fn activation_token() -> Option<String> {
 pub fn raise_window(window: &Window, _activation: Option<&str>) {
     window.set_minimized(false);
     window.set_focus();
+}
+
+/// Focusing a window on another virtual desktop makes Windows switch to that desktop.
+pub fn on_current_desktop(window: &Window) -> bool {
+    // SAFETY: COM is initialized on the main UI thread by tao/wry, and the HWND is our live window.
+    let here = unsafe {
+        CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER)
+            .and_then(|desktops| desktops.IsWindowOnCurrentVirtualDesktop(HWND(window.hwnd() as _)))
+    };
+    here.map_or(true, |here| here.as_bool())
 }
 
 /// Prepare the window builder for a native frameless frame while keeping

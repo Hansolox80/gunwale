@@ -242,6 +242,11 @@ pub fn activation_token() -> Option<String> {
     None
 }
 
+/// Only Windows opens a window per virtual desktop.
+pub fn on_current_desktop(_window: &Window) -> bool {
+    true
+}
+
 pub fn raise_window(window: &Window, _activation: Option<&str>) {
     window.set_minimized(false);
     window.set_focus();

@@ -370,6 +370,11 @@ pub fn activation_token() -> Option<String> {
     ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].iter().find_map(|name| std::env::var(name).ok())
 }
 
+/// Only Windows opens a window per virtual desktop.
+pub fn on_current_desktop(_window: &Window) -> bool {
+    true
+}
+
 /// Bring the window to the front. Desktops that prevent focus stealing need the launch's token.
 pub fn raise_window(window: &Window, activation: Option<&str>) {
     let gtk_window = window.gtk_window();
