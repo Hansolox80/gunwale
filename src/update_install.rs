@@ -266,8 +266,11 @@ fn file_ending(install: Install, os: &str, arch: &str) -> Option<&'static str> {
         (Install::WindowsSetup { .. }, "windows", "x86_64") => "-windows-x64-setup.exe",
         (Install::Program, "windows", "x86_64") => "-windows-x64.exe",
         (Install::Program, "linux", "x86_64") => "-linux-x86_64",
+        (Install::Program, "linux", "aarch64") => "-linux-aarch64",
         (Install::AppImage, "linux", "x86_64") => "-linux-x86_64.appimage",
+        (Install::AppImage, "linux", "aarch64") => "-linux-aarch64.appimage",
         (Install::Deb, "linux", "x86_64") => "_amd64.deb",
+        (Install::Deb, "linux", "aarch64") => "_arm64.deb"
         (Install::MacApp, "macos", "aarch64") => "-macos-arm64.zip",
         (Install::MacApp, "macos", "x86_64") => "-macos-x86_64.zip",
         (Install::MacDisk, "macos", "aarch64") => "-macos-arm64.dmg",
@@ -1037,7 +1040,7 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Mutex;
 
-    const NAMES: [&str; 11] = [
+    const NAMES: [&str; 14] = [
         "Gunwale-v1.0.0-beta.4-linux-x86_64.AppImage",
         "Gunwale-v1.0.0-beta.4-macos-arm64.dmg",
         "Gunwale-v1.0.0-beta.4-macos-arm64.zip",
@@ -1049,6 +1052,9 @@ mod tests {
         "gunwale-v1.0.0-beta.4-windows-x64-setup.exe",
         "gunwale-v1.0.0-beta.4-windows-x64.exe",
         "gunwale_1.0.0-beta.4_amd64.deb",
+        "Gunwale-v1.0.0-beta.4-linux-aarch64.AppImage",
+        "gunwale-v1.0.0-beta.4-linux-aarch64",
+        "gunwale_1.0.0-beta.4_arm64.deb",
     ];
 
     fn sums(names: &[&str]) -> String {
@@ -1071,6 +1077,9 @@ mod tests {
             (Install::Program, "linux", "x86_64", NAMES[5]),
             (Install::AppImage, "linux", "x86_64", NAMES[0]),
             (Install::Deb, "linux", "x86_64", NAMES[10]),
+            (Install::AppImage, "linux", "aarch64", NAMES[11]),
+            (Install::Program, "linux", "aarch64", NAMES[12]),
+            (Install::Deb, "linux", "aarch64", NAMES[13]),
             (Install::MacApp, "macos", "aarch64", NAMES[2]),
             (Install::MacApp, "macos", "x86_64", NAMES[4]),
             (Install::MacDisk, "macos", "aarch64", NAMES[1]),
@@ -1079,7 +1088,6 @@ mod tests {
             assert_eq!(pick(&list, install, os, arch).as_deref(), Some(name), "{install:?} {os} {arch}");
         }
         // Nothing is published for these.
-        assert_eq!(pick(&list, Install::Program, "linux", "aarch64"), None);
         assert_eq!(pick(&list, user, "windows", "aarch64"), None);
         assert_eq!(pick(&list, Install::Unknown, "linux", "x86_64"), None);
     }
