@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
@@ -135,6 +136,42 @@ fn has_graphics_card(dev: &Path) -> bool {
         || dev.join("nvidiactl").exists()
 }
 
+/// The limit of open files that this process was started with, once `raise_open_files` changed it.
+static LAUNCH_FILES: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// A web process keeps one open file for each part of a page that the graphics card draws. YouTube
+/// in a large window can need more than the usual limit of 1024: the page then freezes or
+/// crashes with "Too many open files". Web processes inherit the limit from this process.
+pub(super) fn raise_open_files() {
+    const ENOUGH: libc::rlim_t = 65_536;
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only use the valid struct they get.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return;
+        }
+        let raised = libc::rlimit { rlim_cur: limit.rlim_max.min(ENOUGH), ..limit };
+        if raised.rlim_cur > limit.rlim_cur && libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+            let _ = LAUNCH_FILES.set(limit);
+        }
+    }
+}
+
+/// Programs that are not part of the engine get the limit back: some of them use `select`, which
+/// cannot handle a file number above 1023.
+pub fn restore_open_files(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    if let Some(&limit) = LAUNCH_FILES.get() {
+        // SAFETY: `setrlimit` is safe to call between `fork` and `exec`, and `limit` is a copy.
+        unsafe {
+            command.pre_exec(move || {
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+                Ok(())
+            });
+        }
+    }
+}
+
 /// Must run at the very start of `main`, before any other thread exists.
 ///
 /// Without a graphics card, "acceleration" is OpenGL done by the processor in
@@ -142,14 +179,23 @@ fn has_graphics_card(dev: &Path) -> bool {
 ///
 /// Programs that this one starts must not get what is set here: see `update::as_launched`.
 pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
+    raise_open_files();
     let graphics_card = has_graphics_card(Path::new("/dev"));
     if !hardware_acceleration || !graphics_card {
         // SAFETY: called first thing in `main`, while the process is still
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
         keep_opengl_out(data_dir, graphics_card);
+    } else if composites_only_media() && std::env::var_os(CPU_TILES).is_none() {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(CPU_TILES, "1") };
     }
 }
+
+/// WebKit: the processor draws the parts of a page, and the graphics card only puts them together.
+/// With NVIDIA's driver each part that the card draws keeps a file open, and on a long visit to
+/// YouTube they grow without end: 39,000 files and 2.6 GB of video memory after 20 minutes.
+const CPU_TILES: &str = "WEBKIT_SKIA_ENABLE_CPU_RENDERING";
 
 /// Without compositing this process only copies finished pictures to the window, yet GTK and
 /// WebKit load the OpenGL driver into it anyway: Mesa and LLVM, about 50 MB. The web processes
@@ -424,6 +470,12 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
 /// starting one of their own (each WebKit web process costs ~60 MB).
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
     builder.with_related_view(chrome.webview())
+}
+
+/// The menus are drawn like the top bar. Only while they are hidden: the web process they share
+/// crashes when a view on screen stops being composited, so the internal pages are left alone.
+pub fn attach_overlay(view: &WebView) {
+    apply_hw_accel_policy(&view.webview());
 }
 
 /// The views share a `WebContext`, which is the engine object here.
@@ -1428,19 +1480,118 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
         && let Some(settings) = WebViewExt::settings(wv)
     {
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
+        settings.set_hardware_acceleration_policy(if composites_only_media() {
+            HardwareAccelerationPolicy::Never
+        } else {
+            HardwareAccelerationPolicy::OnDemand
+        });
+    }
+}
+
+/// With NVIDIA's own driver, a composited view is empty until its first picture arrives: tabs and
+/// menus flicker. Without compositing they do not, but one processor core then draws every frame
+/// of a video, at about half the frame rate. So only pages that play sound are composited.
+fn composites_only_media() -> bool {
+    Path::new("/dev/nvidiactl").exists()
+}
+
+/// See `composites_only_media`. WebKit's web process crashes when a page that loads out of sight
+/// stops being composited and is then shown, so a hidden tab changes when it is first shown. A tab
+/// that played sound stays composited: the way back can crash too.
+fn composite_only_media(wv: &webkit2gtk::WebView) {
+    if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some() {
+        return;
+    }
+    let settled = Rc::new(Cell::new(wv.is_mapped()));
+    if settled.get() {
+        apply_hw_accel_policy(wv);
+    }
+    let shown = Rc::clone(&settled);
+    wv.connect_map(move |wv| {
+        if !shown.replace(true) {
+            apply_hw_accel_policy(wv);
+        }
+    });
+    wv.connect_is_playing_audio_notify(move |wv| {
+        if wv.is_playing_audio()
+            && let Some(settings) = WebViewExt::settings(wv)
+        {
+            settled.set(true);
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+        }
+    });
+}
+
+/// Without a compositing backend, the first `document.startViewTransition()` of any page (YouTube
+/// calls it when a video opens) ends the whole browser: <https://bugs.webkit.org/show_bug.cgi?id=324730>.
+/// Pages check for the function and change without the animation when it is missing.
+fn disable_view_transitions(settings: &webkit2gtk::Settings) {
+    type All = unsafe extern "C" fn() -> *mut c_void;
+    type Length = unsafe extern "C" fn(*mut c_void) -> usize;
+    type Get = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
+    type Identifier = unsafe extern "C" fn(*mut c_void) -> *const c_char;
+    type SetEnabled = unsafe extern "C" fn(*mut c_void, *mut c_void, glib::ffi::gboolean);
+    type Unref = unsafe extern "C" fn(*mut c_void);
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    // SAFETY: the functions have these signatures since WebKitGTK 2.42; an older one lacks them and
+    // is left alone. The list is ours until `unref`, and its features live as long as it does.
+    unsafe {
+        let functions = [
+            c"webkit_settings_get_all_features",
+            c"webkit_feature_list_get_length",
+            c"webkit_feature_list_get",
+            c"webkit_feature_get_identifier",
+            c"webkit_settings_set_feature_enabled",
+            c"webkit_feature_list_unref",
+        ]
+        .map(|name| dlsym(std::ptr::null_mut(), name.as_ptr()));
+        if functions.iter().any(|function| function.is_null()) {
+            return;
+        }
+        let [all, length, get, identifier, set_enabled, unref] = functions;
+        let all = std::mem::transmute::<*mut c_void, All>(all);
+        let length = std::mem::transmute::<*mut c_void, Length>(length);
+        let get = std::mem::transmute::<*mut c_void, Get>(get);
+        let identifier = std::mem::transmute::<*mut c_void, Identifier>(identifier);
+        let set_enabled = std::mem::transmute::<*mut c_void, SetEnabled>(set_enabled);
+        let unref = std::mem::transmute::<*mut c_void, Unref>(unref);
+        let list = all();
+        if list.is_null() {
+            return;
+        }
+        for index in 0..length(list) {
+            let feature = get(list, index);
+            let name = identifier(feature);
+            if !name.is_null() && CStr::from_ptr(name) == c"ViewTransitions" {
+                set_enabled(settings.as_ptr().cast(), feature, glib::ffi::GFALSE);
+            }
+        }
+        unref(list);
     }
 }
 
 /// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
 /// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
 fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
-    apply_hw_accel_policy(wv);
+    if composites_only_media() {
+        composite_only_media(wv);
+    } else {
+        apply_hw_accel_policy(wv);
+    }
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
         settings.set_enable_html5_database(false);
         settings.set_enable_offline_web_application_cache(false);
         settings.set_enable_smooth_scrolling(true);
+        if ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"]
+            .into_iter()
+            .any(|name| std::env::var_os(name).is_some())
+            || composites_only_media()
+        {
+            disable_view_transitions(&settings);
+        }
         if let Some(opts) = options {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);

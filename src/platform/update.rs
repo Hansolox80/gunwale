@@ -46,6 +46,8 @@ pub fn as_launched(command: &mut Command) -> &mut Command {
     if let Ok(raw) = std::fs::read("/proc/self/environ") {
         command.env_clear().envs(launch_environment(&raw));
     }
+    #[cfg(target_os = "linux")]
+    super::linux::restore_open_files(command);
     command
 }
 
@@ -132,6 +134,21 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("PATH="), "{text}");
         assert!(!text.contains("__EGL_VENDOR_LIBRARY_FILENAMES") && !text.contains("GDK_GL=disable"), "{text}");
+    }
+
+    #[test]
+    fn web_processes_get_more_open_files_and_other_programs_do_not() {
+        let limit = |command: &mut Command| {
+            let out = command.args(["-c", "ulimit -Sn"]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let before = limit(&mut Command::new("sh"));
+        crate::platform::linux::raise_open_files();
+        let most = String::from_utf8(Command::new("sh").args(["-c", "ulimit -Hn"]).output().unwrap().stdout).unwrap();
+        if let (Ok(before), Ok(most)) = (before.parse::<u64>(), most.trim().parse::<u64>()) {
+            assert_eq!(limit(&mut Command::new("sh")), before.max(most.min(65_536)).to_string());
+        }
+        assert_eq!(limit(as_launched(&mut Command::new("sh"))), before);
     }
 }
 
