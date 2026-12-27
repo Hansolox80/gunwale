@@ -716,12 +716,9 @@ impl FilterState {
 
     /// Attach or detach the filters on one tab to match its current page.
     fn apply(&self, entry: &TabEntry, page_url: &str) {
-        if self.filters.is_empty() {
-            return;
-        }
         let Some(view) = entry.view.upgrade() else { return };
         let Some(manager) = view.user_content_manager() else { return };
-        let want = (entry.filter_active)(page_url);
+        let want = !self.filters.is_empty() && (entry.filter_active)(page_url);
         if want == entry.attached.get() {
             return;
         }
@@ -742,6 +739,20 @@ impl FilterState {
         for entry in &self.tabs {
             self.apply(entry, &entry.url());
         }
+    }
+
+    /// Detach all filters from every tab and cancel any in-flight filter load.
+    fn clear(&mut self) {
+        self.wanted = None;
+        self.prune();
+        for entry in &self.tabs {
+            if entry.attached.replace(false)
+                && let Some(manager) = entry.view.upgrade().and_then(|v| v.user_content_manager())
+            {
+                manager.remove_all_filters();
+            }
+        }
+        self.filters.clear();
     }
 
     /// Swap the filters on every tab.
@@ -1128,7 +1139,10 @@ impl Engine {
 
     /// Load the filter for the current settings and lists, unless it is the one in use.
     fn ensure_filter_loaded(&self) {
-        let Some(rules) = (self.rules)() else { return };
+        let Some(rules) = (self.rules)() else {
+            self.filter.borrow_mut().clear();
+            return;
+        };
         let mut state = self.filter.borrow_mut();
         if state.wanted.as_ref() == Some(&rules.identifier) {
             return;
@@ -1392,7 +1406,11 @@ impl Engine {
             let mut state = self.filter.borrow_mut();
             state.prune();
             state.apply_all();
-            state.tabs.iter().any(TabEntry::wants_filter)
+            let any = state.tabs.iter().any(TabEntry::wants_filter);
+            if !any {
+                state.clear();
+            }
+            any
         };
         if wanted {
             self.ensure_filter_loaded();

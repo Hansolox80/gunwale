@@ -550,16 +550,20 @@ pub fn referrer_for_navigation(from_url: &str, to_url: &str, strict: bool) -> Op
 /// Only blocks that are enabled (and not exempted on `host`) are emitted. When
 /// no JS-based protection is active, returns an empty string (0 bytes).
 pub fn build_protection_script(settings: &PrivacySettings, host: Option<&str>, session_seed: u64) -> String {
+    let ex = host.map(|h| settings.exception_for(h)).unwrap_or_default();
+    if ex.pause_adblock && ex.allow_fingerprinting && ex.allow_webgl {
+        return String::new();
+    }
     let resist_fp = settings.is_fingerprinting_protected(host);
     let block_webgl = settings.is_webgl_blocked(host);
-    let block_webgpu = settings.block_webgpu;
-    let webrtc_ip = settings.webrtc_ip_protection;
-    let block_sensors = settings.block_hardware_sensors;
-    let block_beacon = settings.block_beacon_ping;
-    let clipboard_guard = settings.clipboard_permissions_guard;
+    let block_webgpu = settings.block_webgpu && !ex.allow_fingerprinting;
+    let webrtc_ip = settings.webrtc_ip_protection && !(ex.pause_adblock && ex.allow_fingerprinting);
+    let block_sensors = settings.block_hardware_sensors && !ex.allow_fingerprinting;
+    let block_beacon = settings.block_beacon_ping && !ex.pause_adblock;
+    let clipboard_guard = settings.clipboard_permissions_guard && !ex.allow_fingerprinting;
     let gpc = settings.global_privacy_control;
     let dnt = settings.do_not_track;
-    let strict_ref = settings.strict_referrer;
+    let strict_ref = settings.strict_referrer && !(ex.pause_adblock && ex.allow_fingerprinting);
 
     if !(resist_fp
         || block_webgl
@@ -845,6 +849,23 @@ mod tests {
         assert!(!relaxed_gl.contains("/webgl/i"));
         assert!(!relaxed_gl.contains("OffscreenCanvas"));
         assert!(relaxed_gl.contains("0x9245"));
+
+        // Pausing adblock disables tracker beacon interception; allowing all protections emits 0 bytes.
+        let mut paused = PrivacySettings::strict();
+        paused.set_site_exception("example.com", SiteException { pause_adblock: true, ..Default::default() });
+        assert!(!build_protection_script(&paused, Some("example.com"), 7).contains("sendBeacon"));
+
+        let mut all_exempt = PrivacySettings::strict();
+        all_exempt.set_site_exception(
+            "youtube.com",
+            SiteException {
+                pause_adblock: true,
+                allow_fingerprinting: true,
+                allow_webgl: true,
+                allow_http: true,
+            },
+        );
+        assert_eq!(build_protection_script(&all_exempt, Some("www.youtube.com"), 7), "");
     }
 
     #[test]

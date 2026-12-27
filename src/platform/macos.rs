@@ -638,6 +638,23 @@ impl MacFilterState {
         entry.attached.set(want);
     }
 
+    /// Detach all rule lists and cancel any in-flight load.
+    fn clear(&mut self) {
+        self.wanted = None;
+        self.prune();
+        for entry in &self.tabs {
+            if entry.attached.replace(false)
+                && let Some(manager) = entry.manager.load()
+            {
+                for old in &self.rule_lists {
+                    // SAFETY: `manager` and `old` are live main-thread Objective-C objects.
+                    unsafe { manager.removeContentRuleList(old) };
+                }
+            }
+        }
+        self.rule_lists.clear();
+    }
+
     /// Swap the lists on every tab.
     fn replace(&mut self, lists: Vec<Retained<WKContentRuleList>>) {
         self.prune();
@@ -848,7 +865,10 @@ impl Engine {
 
     /// Load the list for the current settings, unless it is the one in use.
     fn ensure_filter_loaded(&self) {
-        let Some(rules) = (self.rules)() else { return };
+        let Some(rules) = (self.rules)() else {
+            self.filter.borrow_mut().clear();
+            return;
+        };
         let mut state = self.filter.borrow_mut();
         if state.wanted.as_ref() == Some(&rules.identifier) {
             return;
@@ -899,10 +919,14 @@ impl Engine {
             let mut state = self.filter.borrow_mut();
             state.prune();
             state.apply_all();
-            state.tabs.iter().any(|entry| {
+            let any = state.tabs.iter().any(|entry| {
                 let url = entry.view.load().map(|v| MacFilterState::current_url(&v)).unwrap_or_default();
                 (entry.filter_active)("") || (entry.filter_active)(&url)
-            })
+            });
+            if !any {
+                state.clear();
+            }
+            any
         };
         if wanted {
             self.ensure_filter_loaded();

@@ -936,7 +936,10 @@ impl Browser {
 
     pub(super) fn set_site_paused(&mut self, paused: bool) {
         let Some(id) = self.tabs.active_id() else { return };
-        let Some(host) = self.tabs.get(id).and_then(|t| AdBlocker::site_key(&t.url)) else { return };
+        let Some((url, host)) = self.tabs.get(id).and_then(|t| AdBlocker::site_key(&t.url).map(|h| (t.url.clone(), h)))
+        else {
+            return;
+        };
         let mut next = self.config.clone();
         let mut ex = next.privacy.exception_for(&host);
         ex.pause_adblock = paused;
@@ -947,8 +950,9 @@ impl Browser {
         }
         next.privacy.paused_sites = sanitize_hosts(next.privacy.paused_sites);
         self.apply_config(next);
-        // Reload so the page loads with (or without) its blocked content.
-        self.reload();
+        // Recreate the tab view so both native filters and JS blockers (e.g. beacon guard) update immediately.
+        self.views.destroy_tab_view(id);
+        self.create_view(id, &url, true);
         self.overlay.refresh_pending = true;
     }
 
@@ -966,7 +970,7 @@ impl Browser {
         };
         let mut next = self.config.clone();
         let mut ex = next.privacy.exception_for(&host);
-        let need_recreate = allow_fingerprinting.is_some() || allow_webgl.is_some();
+        let need_recreate = pause_adblock.is_some() || allow_fingerprinting.is_some() || allow_webgl.is_some();
         if let Some(v) = pause_adblock {
             ex.pause_adblock = v;
         }
