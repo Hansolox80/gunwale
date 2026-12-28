@@ -699,6 +699,59 @@ fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
+/// The host of the plain-http page that an HTTPS warning is about, as the URL parser gives it.
+/// `set_site_exception` and `exception_for` normalise it once, like `https_upgrade_target` does,
+/// so a host that starts with `www.` is stored under the name that HTTPS-Only looks up.
+fn warning_http_host(target: &str) -> Option<String> {
+    url::Url::parse(target)
+        .ok()
+        .filter(|parsed| parsed.scheme() == "http")
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+}
+
+/// Privacy changes to an address before it loads: tracking parameters go and HTTPS-Only tries the
+/// page over https://. Returns `(final_url, upgraded_from_http_original, stripped_param_count)`.
+fn preprocess_address(
+    privacy: &PrivacySettings,
+    temp_http_allowed: &HashSet<String>,
+    raw_url: &str,
+) -> (String, Option<String>, u64) {
+    // The page inside a source view gets the same promises as one shown on its own.
+    if let Some(inner) = navigation::view_source_of(raw_url) {
+        let (stripped, upgraded_from, stripped_count) = preprocess_web_address(privacy, temp_http_allowed, inner);
+        return (
+            format!("view-source:{stripped}"),
+            upgraded_from.map(|from| format!("view-source:{from}")),
+            stripped_count,
+        );
+    }
+    if !is_web(raw_url) {
+        return (raw_url.to_string(), None, 0);
+    }
+    preprocess_web_address(privacy, temp_http_allowed, raw_url)
+}
+
+fn preprocess_web_address(
+    privacy: &PrivacySettings,
+    temp_http_allowed: &HashSet<String>,
+    raw_url: &str,
+) -> (String, Option<String>, u64) {
+    let (stripped, stripped_count) = if privacy.strip_tracking_params {
+        let before = count_query_params(raw_url);
+        let out = privacy::strip_tracking_params(raw_url);
+        let after = count_query_params(&out);
+        (out, before.saturating_sub(after))
+    } else {
+        (raw_url.to_string(), 0)
+    };
+    if let Some(upgraded) =
+        privacy::https_upgrade_target(&stripped, privacy.https_only, temp_http_allowed, &privacy.site_exceptions)
+    {
+        return (upgraded, Some(stripped), stripped_count);
+    }
+    (stripped, None, stripped_count)
+}
+
 fn random_seed() -> u64 {
     let mut h = RandomState::new().build_hasher();
     h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
@@ -1570,39 +1623,7 @@ impl Browser {
     /// Apply privacy URL transforms (tracking-parameter stripping + HTTPS-Only upgrade).
     /// Returns `(final_url, upgraded_from_http_original, stripped_param_count)`.
     fn preprocess_navigation_url(&self, raw_url: &str) -> (String, Option<String>, u64) {
-        // The page inside a source view gets the same promises as one shown on its own.
-        if let Some(inner) = navigation::view_source_of(raw_url) {
-            let (stripped, upgraded_from, stripped_count) = self.preprocess_web_url(inner);
-            return (
-                format!("view-source:{stripped}"),
-                upgraded_from.map(|from| format!("view-source:{from}")),
-                stripped_count,
-            );
-        }
-        if !is_web(raw_url) {
-            return (raw_url.to_string(), None, 0);
-        }
-        self.preprocess_web_url(raw_url)
-    }
-
-    fn preprocess_web_url(&self, raw_url: &str) -> (String, Option<String>, u64) {
-        let (stripped, stripped_count) = if self.config.privacy.strip_tracking_params {
-            let before = count_query_params(raw_url);
-            let out = privacy::strip_tracking_params(raw_url);
-            let after = count_query_params(&out);
-            (out, before.saturating_sub(after))
-        } else {
-            (raw_url.to_string(), 0)
-        };
-        if let Some(upgraded) = privacy::https_upgrade_target(
-            &stripped,
-            self.config.privacy.https_only,
-            &self.temp_http_allowed,
-            &self.config.privacy.site_exceptions,
-        ) {
-            return (upgraded, Some(stripped), stripped_count);
-        }
-        (stripped, None, stripped_count)
+        preprocess_address(&self.config.privacy, &self.temp_http_allowed, raw_url)
     }
 
     fn open_tab(&mut self, display_url: &str, placement: Placement) -> TabId {
@@ -1754,9 +1775,31 @@ impl Browser {
         if is_new_tab(url) {
             return false;
         }
+        // A tab that wakes up or comes back with the session gets the rules of a new address too:
+        // tracking parameters go, and an http:// page is tried over https:// first, so the HTTPS
+        // warning comes back when the upgrade fails.
+        let (processed, upgraded_from, stripped_params) = self.preprocess_navigation_url(url);
+        if stripped_params > 0 {
+            self.stats.record_params_stripped(stripped_params);
+        }
+        let shown = navigation::without_credentials(&processed).into_owned();
+        let url = shown.as_str();
         if !navigation::can_open(url) {
             self.show_navigation_error(id, url.to_string(), "ERR_UNKNOWN_URL_SCHEME".to_string());
             return true;
+        }
+        if self.tabs.get(id).is_some_and(|t| t.url != shown) {
+            let origin_changed =
+                self.tabs.get(id).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(&shown));
+            self.keep_login_address(id, &shown, &processed);
+            self.tabs.set_url(id, &shown);
+            if origin_changed {
+                self.refresh_favicon(id);
+            }
+        }
+        if let Some(orig) = upgraded_from {
+            self.stats.record_https_upgrade();
+            self.https_upgraded.insert(id, (orig, processed));
         }
         // An error belongs to the view that shows it.
         if protocol::page_of(url) != Some(InternalPage::Error) {
@@ -4491,7 +4534,9 @@ impl Browser {
                     }
                     return;
                 }
-                let plain_http = target.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
+                // The host as HTTPS-Only will look it up again: the same normalisation that
+                // `https_upgrade_target` uses, so a double `www.` is not saved under another name.
+                let plain_http_host = warning_http_host(target);
                 match action {
                     HttpsWarningAction::Back => {
                         self.go_back();
@@ -4501,23 +4546,20 @@ impl Browser {
                         }
                     }
                     HttpsWarningAction::ContinueOnce => {
-                        if plain_http
-                            && let Some(host) = navigation::host_of(target)
-                        {
-                            self.temp_http_allowed.insert(host);
-                            self.load_in_tab(Some(id), &url);
+                        if let Some(host) = plain_http_host.as_deref() {
+                            self.temp_http_allowed.insert(host.to_string());
+                            // The warning is no page to go back to: Back returns to the one before it.
+                            self.load_in_tab_inner(Some(id), &url, false);
                         }
                     }
                     HttpsWarningAction::AllowSite => {
-                        if plain_http
-                            && let Some(host) = navigation::host_of(target)
-                        {
+                        if let Some(host) = plain_http_host.as_deref() {
                             let mut next = self.config.clone();
-                            let mut ex = next.privacy.exception_for(&host);
+                            let mut ex = next.privacy.exception_for(host);
                             ex.allow_http = true;
-                            next.privacy.set_site_exception(&host, ex);
+                            next.privacy.set_site_exception(host, ex);
                             self.apply_config(next);
-                            self.load_in_tab(Some(id), &url);
+                            self.load_in_tab_inner(Some(id), &url, false);
                         }
                     }
                 }
@@ -6402,6 +6444,45 @@ mod tests {
         } else {
             assert_eq!(saved.tabs[0].url, "");
             assert!(back.tabs().is_empty());
+        }
+    }
+
+    #[test]
+    fn restored_source_pages_get_https_only_and_tracking_rules() {
+        let privacy = privacy::PrivacySettings::strict();
+        let none = HashSet::new();
+        let (url, upgraded, stripped) =
+            preprocess_address(&privacy, &none, "view-source:http://a.test/x?utm_source=news&q=1");
+        assert_eq!(url, "view-source:https://a.test/x?q=1");
+        assert_eq!(upgraded.as_deref(), Some("view-source:http://a.test/x?q=1"));
+        assert_eq!(stripped, 1);
+        let (url, upgraded, _) = preprocess_address(&privacy, &none, "view-source:https://a.test/x");
+        assert_eq!((url.as_str(), upgraded), ("view-source:https://a.test/x", None));
+
+        let mut temp = HashSet::new();
+        temp.insert("a.test".to_string());
+        let (url, upgraded, _) = preprocess_address(&privacy, &temp, "view-source:http://a.test/");
+        assert_eq!((url.as_str(), upgraded), ("view-source:http://a.test/", None));
+    }
+
+    #[test]
+    fn the_exception_of_a_warning_uses_the_same_host_as_https_only() {
+        // `host_of` removes every `www.`, while HTTPS-Only normalises the parsed host once: the
+        // warning must save the exception under the name that HTTPS-Only looks up.
+        assert_eq!(warning_http_host("http://www.www.example.com/x").as_deref(), Some("www.www.example.com"));
+        assert_eq!(navigation::host_of("http://www.www.example.com/x").as_deref(), Some("example.com"));
+        assert_eq!(warning_http_host("https://www.example.com/"), None);
+        assert_eq!(warning_http_host("view-source:http://a.test/"), None);
+
+        for host_url in ["http://www.example.com/x", "http://www.www.example.com/x"] {
+            let mut privacy = privacy::PrivacySettings::strict();
+            let host = warning_http_host(host_url).unwrap();
+            let mut exception = privacy.exception_for(&host);
+            exception.allow_http = true;
+            privacy.set_site_exception(&host, exception);
+            let none = HashSet::new();
+            let (url, upgraded, _) = preprocess_address(&privacy, &none, &format!("view-source:{host_url}"));
+            assert_eq!((url.as_str(), upgraded), (format!("view-source:{host_url}").as_str(), None), "{host_url}");
         }
     }
 
