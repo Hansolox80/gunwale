@@ -1012,8 +1012,14 @@ impl Browser {
     }
 
     pub(super) fn restore_commit(&mut self, mut windows: Vec<Session>, to: RestoreTo) {
+        // A window without a tab that can open back is no window to keep: the count the page was
+        // told says how many tabs come, and every window here brings as many as it has.
+        let has_tabs = |w: &Session| w.tabs.iter().any(|t| navigation::can_restore(&t.url));
         match to {
-            RestoreTo::NewWindow => self.open_windows(windows),
+            RestoreTo::NewWindow => {
+                windows.retain(has_tabs);
+                self.open_windows(windows);
+            }
             RestoreTo::Here => {
                 let mut front = None;
                 for session in &windows {
@@ -1027,7 +1033,9 @@ impl Browser {
             RestoreTo::Replace => {
                 self.commit_session("", false);
                 let old: Vec<TabId> = self.tabs.tabs().iter().map(|t| t.id).collect();
-                let first = windows.remove(0);
+                let Some(at) = windows.iter().position(has_tabs) else { return };
+                let first = windows.remove(at);
+                windows.retain(has_tabs);
                 let Some(front) = reopen_tabs(&mut self.tabs, &first, Instant::now()) else { return };
                 self.workspace = first.workspace;
                 self.activate_tab(front);

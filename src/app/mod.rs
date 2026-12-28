@@ -3173,13 +3173,17 @@ impl Browser {
             let url = t.url.clone();
             let title = t.title.clone();
             let scroll = t.scroll;
+            // HTTPS upgrade succeeded cleanly, also when the tab shows the source of the page.
+            if has_page
+                && !self.tab_errors.contains_key(&tab)
+                && !self.engine_errors.contains(&tab)
+                && navigation::view_source_of(&url).unwrap_or(&url).starts_with("https://")
+            {
+                self.https_upgraded.remove(&tab);
+            }
             // While an error shows, the tab keeps the address that failed: nothing was visited.
             // Nor when the first load of the tab was stopped or had nothing to show.
             if has_page && is_web(&url) && !self.tab_errors.contains_key(&tab) && !self.engine_errors.contains(&tab) {
-                // HTTPS upgrade succeeded cleanly.
-                if navigation::view_source_of(&url).unwrap_or(&url).starts_with("https://") {
-                    self.https_upgraded.remove(&tab);
-                }
                 if new_visit {
                     self.stats.record_page_visit(&url);
                 }
@@ -6225,8 +6229,22 @@ fn session_address(url: &str) -> String {
     if url.len() <= SESSION_URL_LIMIT {
         return url.to_string();
     }
-    // Half an address opens nothing: leave out whole parts, from the end.
-    let shorter = url.split(['?', '#']).next().filter(|u| u.len() <= SESSION_URL_LIMIT).map(str::to_string);
+    // The page inside a source view is shortened like any other, and the wrapper stays.
+    if let Some(inner) = navigation::view_source_of(url) {
+        const WRAPPER: &str = "view-source:";
+        let short = shorten_address(inner, SESSION_URL_LIMIT.saturating_sub(WRAPPER.len()));
+        return if short.is_empty() { String::new() } else { format!("{WRAPPER}{short}") };
+    }
+    shorten_address(url, SESSION_URL_LIMIT)
+}
+
+/// An address that fits `limit`, or nothing when its host alone is longer: half an address opens
+/// nothing, so whole parts go, from the end.
+fn shorten_address(url: &str, limit: usize) -> String {
+    if url.len() <= limit {
+        return url.to_string();
+    }
+    let shorter = url.split(['?', '#']).next().filter(|u| u.len() <= limit).map(str::to_string);
     shorter.or_else(|| favicons::origin_of(url)).unwrap_or_default()
 }
 
@@ -6359,6 +6377,13 @@ mod tests {
         assert_eq!(session_address(&format!("https://a.test/{long}")), "https://a.test");
         let source = "view-source:https://a.test/";
         assert_eq!(session_address(source), if crate::platform::VIEW_SOURCE { source } else { "" });
+        let long_source = format!("view-source:https://a.test/?{long}");
+        let kept = session_address(&long_source);
+        if crate::platform::VIEW_SOURCE {
+            assert_eq!(kept, "view-source:https://a.test/");
+        } else {
+            assert!(kept.is_empty());
+        }
     }
 
     #[test]
