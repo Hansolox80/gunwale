@@ -728,8 +728,19 @@ fn theme_colors_for(config: &Config, private: bool, system_dark: bool, app: Opti
     let dark_pages = look.site_colors.dark(dark, system_dark);
     if let Some(colour) = app.and_then(|app| app.bar_color()).and_then(crate::config::parse_hex_rgb) {
         bg = colour;
-        dark = crate::config::is_rgb_dark(colour);
-        text = if dark { (0xee, 0xf1, 0xf6) } else { (0x14, 0x17, 0x1f) };
+        // Of the two texts, the one that reads better wins, so a colour in the middle cannot hide
+        // the bar. The high contrast of Windows keeps the colours of the system (styles.css).
+        let light = (0xee, 0xf1, 0xf6);
+        let dark_text = (0x14, 0x17, 0x1f);
+        let (of, od, ob) = (
+            crate::config::rgb_luminance(light),
+            crate::config::rgb_luminance(dark_text),
+            crate::config::rgb_luminance(colour),
+        );
+        let ratio = |a: f64, b: f64| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        let light_text = ratio(of, ob) >= ratio(od, ob);
+        text = if light_text { light } else { dark_text };
+        dark = light_text;
     }
     WindowThemeColors { bg, text, dark, dark_pages }
 }
@@ -6627,6 +6638,12 @@ mod tests {
         assert_eq!(colors.text, (0x14, 0x17, 0x1f));
         assert!(!colors.dark);
         assert!(colors.dark_pages, "what pages are told stays with the settings");
+        // A colour in the middle takes the text that reads better, not the one of a light/dark rule.
+        let grey = WebApp { theme_color: Some("#808080".into()), ..Default::default() };
+        let colors = theme_colors_for(&cfg, false, true, Some(&grey));
+        assert_eq!(colors.bg, (0x80, 0x80, 0x80));
+        assert_eq!(colors.text, (0x14, 0x17, 0x1f), "dark text reads better on grey");
+        assert!(!colors.dark);
         // Without a colour of its own, or with one that is not hex, the window keeps the settings.
         for app in [WebApp::default(), WebApp { theme_color: Some("red".into()), ..Default::default() }] {
             assert_eq!(theme_colors_for(&cfg, false, true, Some(&app)), theme_colors_for(&cfg, false, true, None));

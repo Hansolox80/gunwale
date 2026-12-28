@@ -1791,6 +1791,11 @@
         report();
         return;
       }
+      // The panel of installed sites comes again when a try fails or an app goes: the name the
+      // person typed stays in the field.
+      if (again && content.panel === "webApps" && refs && refs.snapshot) {
+        content = Object.assign({}, content, refs.snapshot());
+      }
       render(content);
     },
     // Fresh data for the panel on screen (keeps focus and typed text).

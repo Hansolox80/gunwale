@@ -235,10 +235,19 @@ pub fn parse_hex_rgb(s: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-pub fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
+fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
     // Perceived luminance (Rec. 601).
     let lum = 0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64;
     lum < 140.0
+}
+
+/// WCAG 2.1 relative luminance of a colour, between 0 and 1.
+pub fn rgb_luminance((r, g, b): (u8, u8, u8)) -> f64 {
+    let channel = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
 impl Theme {

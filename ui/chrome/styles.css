@@ -91,14 +91,17 @@ body {
   border-bottom-color: var(--private-border);
 }
 
-/* The window of a site wears the colour that its manifest chose for its bar (`applyAppTint`). */
-:root[data-app-tint] #top {
-  background: var(--app-strip-bg);
-  color: var(--app-text);
-  --text-primary: var(--app-text);
-  --text-secondary: var(--app-text-soft);
-  --bg-hover: var(--app-hover);
-  --bg-active: var(--app-active);
+/* The window of a site wears the colour that its manifest chose for its bar (`applyAppTint`).
+   Not in the high contrast of Windows: there the colours of the system decide, like elsewhere. */
+@media not all and (forced-colors: active) {
+  :root[data-app-tint] #top {
+    background: var(--app-strip-bg);
+    color: var(--app-text);
+    --text-primary: var(--app-text);
+    --text-secondary: var(--app-text-soft);
+    --bg-hover: var(--app-hover);
+    --bg-active: var(--app-active);
+  }
 }
 
 #bar {

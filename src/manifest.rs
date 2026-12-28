@@ -161,8 +161,9 @@ pub fn manifest_url(page_url: &str, declared: &str) -> Option<Url> {
     same_site(&page, &manifest).then_some(manifest)
 }
 
-/// Where the app starts: `start_url` of the manifest when it is the same site as the page and can
-/// be installed, without a name and password in it. `None` leaves the page the person was on.
+/// Where the app starts: `start_url` of the manifest, resolved against the address the manifest
+/// came from (after its redirects), when it is the same site as the page and can be installed,
+/// without a name and password in it. `None` leaves the page the person was on.
 pub fn start_url(manifest_url: &Url, page_url: &str, declared: &str) -> Option<String> {
     let page = Url::parse(page_url).ok()?;
     let start = manifest_url.join(declared.trim()).ok()?;
@@ -200,7 +201,8 @@ fn icon_score(icon: &Icon) -> Option<i64> {
     if purposes.contains(&"monochrome") {
         return None;
     }
-    let base = if purposes.contains(&"maskable") { 600 } else { 1000 };
+    // "any maskable" fills its square too, so only a maskable one comes after.
+    let base = if purposes.contains(&"maskable") && !purposes.contains(&"any") { 600 } else { 1000 };
     let sizes = icon.sizes.trim();
     if sizes.is_empty() || sizes.eq_ignore_ascii_case("any") {
         return Some(base);
@@ -251,20 +253,20 @@ fn fetch_with(agent: &ureq::Agent, manifest_at: &Url, page_url: &str) -> Option<
     if !same_site(&page, manifest_at) {
         return None;
     }
-    let (content_type, body) = download(agent, manifest_at.clone(), &page, MAX_MANIFEST)?;
+    let (content_type, body, at) = download(agent, manifest_at.clone(), &page, MAX_MANIFEST)?;
     if !is_json(&content_type) {
         return None;
     }
     let manifest = Manifest::parse(&body)?;
-    let icon = best_icon(manifest_at, page_url, &manifest.icons).and_then(|at| {
-        let (content_type, bytes) = download(agent, at, &page, MAX_DOWNLOAD)?;
+    let icon = best_icon(&at, page_url, &manifest.icons).and_then(|at| {
+        let (content_type, bytes, _) = download(agent, at, &page, MAX_DOWNLOAD)?;
         // `process` keeps only pictures; one that is drawn (SVG) has no picture for the shortcut.
         let (mime, png) = favicons::process(&content_type, &bytes)?;
         (mime == "image/png").then_some(png)
     });
     let found = Fetched {
         name: manifest.suggested_name().map(str::to_string),
-        start_url: manifest.start_url.as_deref().and_then(|raw| start_url(manifest_at, page_url, raw)),
+        start_url: manifest.start_url.as_deref().and_then(|raw| start_url(&at, page_url, raw)),
         theme_color: manifest.theme_color,
         background_color: manifest.background_color,
         icon,
@@ -296,8 +298,10 @@ fn is_json(content_type: &str) -> bool {
     ct.is_empty() || ct.contains("json") || ct == "text/plain" || ct == "application/octet-stream"
 }
 
-/// GET with the cap of `limit` bytes, following redirects only inside the site of the page.
-fn download(agent: &ureq::Agent, url: Url, page: &Url, limit: u64) -> Option<(String, Vec<u8>)> {
+/// GET with the cap of `limit` bytes, following redirects only inside the site of the page. The
+/// answer comes with the address it came from: what the manifest says of its own site is of that
+/// one, and not of the address it was first asked for.
+fn download(agent: &ureq::Agent, url: Url, page: &Url, limit: u64) -> Option<(String, Vec<u8>, Url)> {
     let mut url = url;
     for _ in 0..=MAX_REDIRECTS {
         let mut res = agent.get(url.as_str()).call().ok()?;
@@ -312,7 +316,7 @@ fn download(agent: &ureq::Agent, url: Url, page: &Url, limit: u64) -> Option<(St
         }
         let content_type = header("content-type").unwrap_or("").to_string();
         let body = res.body_mut().with_config().limit(limit).read_to_vec().ok()?;
-        return Some((content_type, body));
+        return Some((content_type, body, url));
     }
     None
 }
@@ -402,31 +406,36 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming().take(3) {
                 let mut stream = stream.unwrap();
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let request = String::from_utf8_lossy(&buf[..n]).to_string();
-                let (content_type, body): (&str, Vec<u8>) = if request.starts_with("GET /m.json ") {
-                    let json = r##"{"name":"Local App","start_url":"./start",
-                        "theme_color":"#336699","background_color":"#fff",
-                        "icons":[{"src":"/i.png","sizes":"192x192","type":"image/png"}]}"##;
-                    ("application/manifest+json", json.as_bytes().to_vec())
-                } else if request.starts_with("GET /i.png ") {
-                    let picture = image::RgbaImage::from_pixel(192, 192, image::Rgba([30, 120, 200, 255]));
-                    let mut png = Vec::new();
-                    image::DynamicImage::ImageRgba8(picture)
-                        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                        .unwrap();
-                    ("image/png", png)
-                } else {
-                    ("text/plain", Vec::new())
-                };
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n",
-                    body.len()
-                );
+                let (status, location, content_type, body): (&str, &str, &str, Vec<u8>) =
+                    if request.starts_with("GET /m.json ") {
+                        // The manifest has moved: what it says is of the address it ends on.
+                        ("302 Found", "/v2/m.json", "text/plain", Vec::new())
+                    } else if request.starts_with("GET /v2/m.json ") {
+                        let json = r##"{"name":"Local App","start_url":"./start",
+                            "theme_color":"#336699","background_color":"#fff",
+                            "icons":[{"src":"i.png","sizes":"192x192","type":"image/png"}]}"##;
+                        ("200 OK", "", "application/manifest+json", json.as_bytes().to_vec())
+                    } else if request.starts_with("GET /v2/i.png ") {
+                        let picture = image::RgbaImage::from_pixel(192, 192, image::Rgba([30, 120, 200, 255]));
+                        let mut png = Vec::new();
+                        image::DynamicImage::ImageRgba8(picture)
+                            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                            .unwrap();
+                        ("200 OK", "", "image/png", png)
+                    } else {
+                        ("200 OK", "", "text/plain", Vec::new())
+                    };
+                let mut head =
+                    format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n", body.len());
+                if !location.is_empty() {
+                    head.push_str(&format!("Location: {location}\r\n"));
+                }
+                head.push_str("Connection: close\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(&body);
             }
@@ -434,11 +443,13 @@ mod tests {
         let page = format!("http://127.0.0.1:{port}/app");
         let manifest = Url::parse(&format!("http://127.0.0.1:{port}/m.json")).unwrap();
         let guard = outside::Guard::new(&page);
-        let agent = guard.agent(ureq::Agent::config_builder().proxy(None).build());
+        // Like the agent of the fetcher: no redirect is followed by the library itself.
+        let agent = guard.agent(ureq::Agent::config_builder().proxy(None).max_redirects(0).build());
         let found = fetch_with(&agent, &manifest, &page).unwrap();
         server.join().unwrap();
         assert_eq!(found.name.as_deref(), Some("Local App"));
-        assert_eq!(found.start_url.as_deref(), Some(format!("http://127.0.0.1:{port}/start").as_str()));
+        // The start and the icon are of the address the manifest ends on, not the first one.
+        assert_eq!(found.start_url.as_deref(), Some(format!("http://127.0.0.1:{port}/v2/start").as_str()));
         assert_eq!(found.theme_color.as_deref(), Some("#336699"));
         assert_eq!(found.background_color.as_deref(), Some("#ffffff"));
         let icon = image::load_from_memory(found.icon.as_deref().unwrap()).unwrap();
@@ -511,6 +522,12 @@ mod tests {
             icon("/icons/48.png", "48x48", "image/png", "any"),
         ];
         assert_eq!(best(&plain_and_maskable).as_deref(), Some("https://app.example/icons/48.png"));
+        // "any maskable" fills its square too, so it comes before one that is only maskable.
+        let both_purposes = [
+            icon("/icons/mask.png", "512x512", "image/png", "maskable"),
+            icon("/icons/two.png", "192x192", "image/png", "any maskable"),
+        ];
+        assert_eq!(best(&both_purposes).as_deref(), Some("https://app.example/icons/two.png"));
         assert_eq!(best(&[icon("/a.png", "any", "image/png", "")]).as_deref(), Some("https://app.example/a.png"));
         let relative = [icon("relative/icon.png", "192x192", "image/png", "any")];
         assert_eq!(best(&relative).as_deref(), Some("https://app.example/static/relative/icon.png"));

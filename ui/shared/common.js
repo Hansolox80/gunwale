@@ -364,16 +364,19 @@
       delete root.dataset.appTint;
       return;
     }
-    var dark = isDarkRgb(rgb);
-    var text = dark ? [238, 241, 246] : [20, 23, 31];
-    var toward = dark ? [255, 255, 255] : [0, 0, 0];
     var bg = rgbToHex(rgb);
-    var soft = reachContrast(mixRgb(text, rgb, dark ? 0.34 : 0.30), text, [bg], 4.5);
+    var light = [238, 241, 246];
+    var dark = [20, 23, 31];
+    // Of the two texts, the one that reads better wins: a colour in the middle cannot hide the bar.
+    var isLight = contrastRatio(rgbToHex(light), bg) >= contrastRatio(rgbToHex(dark), bg);
+    var text = isLight ? light : dark;
+    var toward = isLight ? [255, 255, 255] : [0, 0, 0];
+    var soft = reachContrast(mixRgb(text, rgb, isLight ? 0.34 : 0.30), text, [bg], 4.5);
     root.style.setProperty("--app-strip-bg", bg);
     root.style.setProperty("--app-text", rgbToHex(text));
     root.style.setProperty("--app-text-soft", soft);
-    root.style.setProperty("--app-hover", rgbToHex(mixRgb(rgb, toward, dark ? 0.10 : 0.08)));
-    root.style.setProperty("--app-active", rgbToHex(mixRgb(rgb, toward, dark ? 0.18 : 0.14)));
+    root.style.setProperty("--app-hover", rgbToHex(mixRgb(rgb, toward, isLight ? 0.10 : 0.08)));
+    root.style.setProperty("--app-active", rgbToHex(mixRgb(rgb, toward, isLight ? 0.18 : 0.14)));
     root.dataset.appTint = "";
   }
 
