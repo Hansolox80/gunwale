@@ -1536,7 +1536,7 @@
     "rangeAll": "Celou dobu",
     "resetButton": "Obnovit statistiky",
     "resetConfirmTitle": "Obnovit všechny statistiky?",
-    "resetConfirmBody": "Tím se vymaže každý počítač, denní aktivita a seznamy webů. Vaše záložky, historie a hesla nejsou ovlivněny.",
+    "resetConfirmBody": "Tím se vymažou všechna počítadla, denní aktivita a seznamy webů. Vaše záložky, historie a hesla nejsou ovlivněny.",
     "resetConfirmAction": "Obnovit statistiky",
     "resetConfirmSecond": "Kliknutím znovu potvrdíte",
     "kpiBlocked": "Blokované reklamy a sledování",
