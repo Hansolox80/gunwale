@@ -455,9 +455,10 @@ pub enum UserEvent {
         cap: Capability,
         preview: BrowserPreview,
     },
-    /// The blocker has its rules in memory.
+    /// The blocker has its rules in memory: the one of a private window, or the one that all the others
+    /// share.
     AdblockLoaded {
-        window: WindowId,
+        window: Option<WindowId>,
     },
     /// The filter lists of `tier` were asked for.
     ListsChecked {
@@ -929,7 +930,11 @@ impl Browser {
         // One of the windows with tabs does it.
         let leads = app.is_none() && beside.is_none_or(|b| !b.is_normal());
         let look = app.as_ref().map_or_else(|| config.appearance.clone(), |_| config.appearance.of_app());
-        let adblock = Rc::new(AdBlocker::new(config.adblock.enabled, &config.privacy.paused_sites));
+        // The rules are the largest thing that this process has in memory: one copy for all windows.
+        let shared_blocker = beside.filter(|_| !is_private).map(|b| Rc::clone(&b.adblock));
+        let is_first = shared_blocker.is_none();
+        let adblock = shared_blocker
+            .unwrap_or_else(|| Rc::new(AdBlocker::new(config.adblock.enabled, &config.privacy.paused_sites)));
         let tier = config.adblock.tier;
         adblock.set_cache_path(paths.filters_dir().join(adblock::tier_snapshot_filename(tier)));
         adblock.set_override_rules_path(paths.filters_dir().join(adblock::tier_rules_filename(tier)));
@@ -1106,8 +1111,8 @@ impl Browser {
             privacy: Rc::clone(&shared_privacy),
             downloads: download_hooks,
         });
-        {
-            let (proxy, window) = (proxy.clone(), views.window_id());
+        if is_first {
+            let (proxy, window) = (proxy.clone(), is_private.then(|| views.window_id()));
             adblock.on_loaded(move || {
                 let _ = proxy.send_event(UserEvent::AdblockLoaded { window });
             });
@@ -5963,7 +5968,8 @@ impl Browser {
         if let Some(next) = next {
             push_deadline(next);
         }
-        if self.views.idle_without_sites(now) {
+        let sites_open = self.windows.borrow_mut().any_sites(self.number, self.views.has_sites());
+        if !sites_open && self.views.idle_without_sites(now) {
             self.adblock.release();
         }
         // WebKit blocks with a copy of its own. Ours only counts and hides, when a page loads.

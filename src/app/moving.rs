@@ -293,12 +293,14 @@ impl Browser {
             // The page was lost on the way, and is loaded again below.
             (tab.loading, tab.playing_audio) = (false, false);
         }
+        // At once: the window that it left can close right now, and would let the rules of the blocker go.
+        self.windows.borrow_mut().any_sites(self.number, self.views.has_sites());
         if let Some(address) = moved.login_address {
             self.login_addresses.insert(id, address);
         }
         let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
         if self.views.kind(id) == Some(ViewKind::Web) && !self.adblock.is_inactive_on(&url) {
-            // The blocker of a new window has no rules yet.
+            // It can be the only website: then nobody has asked for the rules yet.
             self.adblock.load();
         }
         self.activate_tab(id);

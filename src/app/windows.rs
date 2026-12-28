@@ -30,6 +30,8 @@ struct Shown {
     downloads: usize,
     /// A page of it loads or plays.
     busy: bool,
+    /// It has the page of a website.
+    sites: bool,
 }
 
 pub(super) type SharedWindows = Rc<RefCell<Open>>;
@@ -71,6 +73,14 @@ impl Open {
 
     pub fn downloads(&self) -> usize {
         self.windows.values().map(|w| w.downloads).sum()
+    }
+
+    /// Whether one of them has a website open: they share the rules of the blocker.
+    pub fn any_sites(&mut self, number: u32, has: bool) -> bool {
+        if let Some(window) = self.windows.get_mut(&number) {
+            window.sites = has;
+        }
+        self.windows.values().any(|w| w.sites)
     }
 
     /// Something was done or loaded in one of them.
@@ -170,7 +180,12 @@ impl Browser {
     }
 
     pub(super) fn leave_list(&self) {
-        self.windows.borrow_mut().windows.remove(&self.number);
+        let mut open = self.windows.borrow_mut();
+        open.windows.remove(&self.number);
+        if !open.any_sites(self.number, false) {
+            // Its websites were the last ones.
+            self.adblock.release();
+        }
     }
 
     /// The other normal windows follow.
@@ -275,6 +290,17 @@ mod tests {
         }
         assert_eq!(open.others(site), [(b, "ä".repeat(NAME_LIMIT)), (a, "News (+2)".into())]);
         assert_eq!(open.others(a).len(), 1, "a site in a window of its own has no tabs");
+    }
+
+    #[test]
+    fn the_rules_stay_while_one_window_has_a_website() {
+        let mut open = Open::default();
+        let (a, b) = (open.add(), open.add());
+        assert!(!open.any_sites(a, false));
+        assert!(open.any_sites(b, true));
+        assert!(open.any_sites(a, false), "the other window needs them");
+        open.windows.remove(&b);
+        assert!(!open.any_sites(b, true), "it is gone, whatever it still says");
     }
 
     #[test]

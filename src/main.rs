@@ -600,6 +600,11 @@ fn main() {
                         b.handle_user_event(UserEvent::Storage(ev.clone()));
                     }
                 }
+                UserEvent::AdblockLoaded { window: None } => {
+                    for b in windows.values_mut().filter(|b| !b.is_private()) {
+                        b.handle_user_event(UserEvent::AdblockLoaded { window: None });
+                    }
+                }
                 UserEvent::News { from, news } => {
                     for (_, b) in windows.iter_mut().filter(|(id, b)| **id != from && !b.is_private()) {
                         b.handle_user_event(UserEvent::News { from, news: news.clone() });
@@ -723,12 +728,12 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::MigrationLoaded { window, .. }
         | UserEvent::MigrationProgress { window, .. }
         | UserEvent::MigrationPreview { window, .. }
-        | UserEvent::AdblockLoaded { window }
         | UserEvent::ListsChecked { window, .. }
         | UserEvent::DiagnosticsReady { window, .. }
         | UserEvent::DeferredNavigationAbort { window, .. }
         | UserEvent::UninstallStarted { window, .. }
         | UserEvent::WindowSignal { window, .. } => Some(*window),
+        UserEvent::AdblockLoaded { window } => *window,
         UserEvent::Storage(_)
         | UserEvent::OpenWindow { .. }
         | UserEvent::NewWindow

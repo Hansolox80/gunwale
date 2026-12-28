@@ -1734,9 +1734,13 @@ impl Views {
         }
     }
 
+    pub fn has_sites(&self) -> bool {
+        self.tabs.values().any(|t| t.kind == ViewKind::Web)
+    }
+
     /// Whether [`tidy_memory`](Self::tidy_memory) has something to do now, with no site open.
     pub fn idle_without_sites(&self, now: Instant) -> bool {
-        self.tidy_at.is_some_and(|at| now >= at) && !self.tabs.values().any(|t| t.kind == ViewKind::Web)
+        self.tidy_at.is_some_and(|at| now >= at) && !self.has_sites()
     }
 
     /// Give freed memory back to the system when it is time. Returns when to check again.
