@@ -46,14 +46,15 @@ const PASTE_SCRIPT: &str = r#"
       }
       return { doc, target: target || doc };
     };
+    const pastes = (globalThis.__gunwalePastes ||= new Map());
     if (mode === "capture") {
       const found = resolveTarget();
-      globalThis.__gunwalePaste = found ? { id, doc: found.doc, target: found.target } : null;
+      if (found) pastes.set(id, found);
       return !!found;
     }
-    const pending = globalThis.__gunwalePaste;
-    if (!pending || pending.id !== id) return false;
-    globalThis.__gunwalePaste = null;
+    const pending = pastes.get(id);
+    pastes.delete(id);
+    if (mode === "clear" || !pending) return false;
     const cur = resolveTarget();
     if (!cur || cur.doc !== pending.doc || cur.target !== pending.target || !pending.target.isConnected) {
       return false;
@@ -297,6 +298,25 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
     let (clip_gen, expected_clip) = clipboard_generation();
     let paste_id = next_paste_id();
     let weak = view.downgrade();
+    let clear = {
+        let doc_gen = Rc::clone(&doc_gen);
+        let weak = weak.clone();
+        move || {
+            if doc_gen.get() == expected_doc
+                && let Some(wv) = weak.upgrade()
+            {
+                let args = paste_arguments("clear", paste_id, "", "", "");
+                wv.call_async_javascript_function(
+                    PASTE_SCRIPT,
+                    Some(&args),
+                    Some(PASTE_WORLD),
+                    None,
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+            }
+        }
+    };
     let wv = view.clone();
     glib::MainContext::default().spawn_local(async move {
         let capture = paste_arguments("capture", paste_id, "", "", "");
@@ -305,9 +325,11 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
             .await
             .is_ok_and(|v| v.to_string() == "true");
         if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip {
+            clear();
             return;
         }
         if !captured {
+            clear();
             if fallback_to_native {
                 wv.execute_editing_command("Paste");
             }
@@ -315,6 +337,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
         }
         clipboard().request_contents(&gdk::Atom::intern("TARGETS"), move |clipboard, selection| {
             if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip {
+                clear();
                 return;
             }
             let names: Vec<String> = selection
@@ -325,6 +348,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
                 .collect();
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             let Some((mime, name)) = choose_image_target(&refs) else {
+                clear();
                 if fallback_to_native && let Some(wv) = weak.upgrade() {
                     wv.execute_editing_command("Paste");
                 }
@@ -335,11 +359,13 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
             let weak_inner = weak.clone();
             clipboard.request_contents(&gdk::Atom::intern(mime), move |_, data| {
                 if doc_gen_inner.get() != expected_doc || clip_gen_inner.get() != expected_clip {
+                    clear();
                     return;
                 }
                 let Some(wv) = weak_inner.upgrade() else { return };
                 let len = data.length();
                 if !usize::try_from(len).is_ok_and(|n| n > 0 && n <= MAX_PASTE_BYTES) {
+                    clear();
                     tracing::debug!("image paste skipped: {len} bytes (limit {MAX_PASTE_BYTES})");
                     if fallback_to_native {
                         wv.execute_editing_command("Paste");
@@ -349,6 +375,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
                 let encoded = glib::base64_encode(&data.data());
                 glib::MainContext::default().spawn_local(async move {
                     if doc_gen_inner.get() != expected_doc || clip_gen_inner.get() != expected_clip {
+                        clear();
                         return;
                     }
                     let args = paste_arguments("paste", paste_id, &encoded, mime, name);
@@ -356,6 +383,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
                         .call_async_javascript_function_future(PASTE_SCRIPT, Some(&args), Some(PASTE_WORLD), None)
                         .await
                     {
+                        clear();
                         tracing::debug!("image paste: {e}");
                     }
                 });
@@ -486,6 +514,11 @@ mod tests {
         assert!(PASTE_SCRIPT.contains("composed: true"));
         assert!(PASTE_SCRIPT.contains("if (!doc) return null;"));
         assert!(PASTE_SCRIPT.contains("cur.target !== pending.target"));
+        assert!(PASTE_SCRIPT.contains("globalThis.__gunwalePastes ||= new Map()"));
+        assert!(PASTE_SCRIPT.contains("pastes.set(id, found)"));
+        assert!(PASTE_SCRIPT.contains("pastes.get(id)"));
+        assert!(PASTE_SCRIPT.contains("pastes.delete(id)"));
+        assert!(PASTE_SCRIPT.contains("mode === \"clear\""));
         assert_eq!(paste_arguments("paste", 1, "AA==", "image/png", "image.png").type_().as_str(), "a{sv}");
     }
 
