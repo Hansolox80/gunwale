@@ -303,6 +303,8 @@ pub struct ClosedTab {
     pub group: Option<TabGroup>,
     pub omnibox_draft: Option<String>,
     pub search_draft: Option<String>,
+    /// When that was.
+    pub at: Instant,
 }
 
 /// Where a new tab is inserted.
@@ -597,6 +599,7 @@ impl TabManager {
             group,
             omnibox_draft: tab.omnibox_draft,
             search_draft: tab.search_draft,
+            at: now,
         });
         while self.closed.len() > CLOSED_STACK_LIMIT {
             self.closed.pop_front();

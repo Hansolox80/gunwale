@@ -126,6 +126,13 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 const OFFER_CHECK: Duration = Duration::from_millis(200);
 
 /// What the web engine holds while our own downloader asks for the same file.
+/// A download that goes to another window with the page that it comes from.
+pub(super) struct MovedFile {
+    download: downloads::MovedDownload,
+    request: Option<PendingDownload>,
+    peak_speed: Option<u64>,
+}
+
 pub(super) struct Offered {
     offer: u64,
     /// Until when our own downloader may answer.
@@ -741,7 +748,7 @@ impl Browser {
         else {
             return platform::drop_offer(offer);
         };
-        if !platform::take_offer(offer, id, &dest, replaces) {
+        if !platform::take_offer(offer, id, &dest, replaces, &self.reach.downloads) {
             let error = Some(format!("{}the engine has it no more", downloader::NOT_GIVEN));
             self.end_download(id, false, false, None, None, error);
         } else if paused {
@@ -792,9 +799,12 @@ impl Browser {
                     *peak = (*peak).max(speed);
                 }
             }
-            DownloadNotice::Unsure(_) => {
-                // It needs an answer, whatever the panel does with files that are done.
-                self.show_downloads();
+            DownloadNotice::Unsure(id) => {
+                // It needs an answer, whatever the panel does with files that are done. When it went to
+                // another window meanwhile, it asks there.
+                if self.downloads.borrow().get(id).is_some() {
+                    self.show_downloads();
+                }
             }
             DownloadNotice::Picture { url, saved } => {
                 let id = {
@@ -992,6 +1002,24 @@ impl Browser {
         self.chrome_dirty = true;
     }
 
+    /// This window closes and `to` stays: that one goes on with what is still on its way.
+    pub fn hand_over_files(&mut self, to: &mut Self) {
+        let mut files = self.views.hand_over_files(&mut to.views, &to.reach.downloads);
+        // What our own downloader tells names this window, and `main.rs` finds the one that has the file.
+        files.extend(self.active_downloads.keys());
+        files.sort_unstable();
+        files.dedup();
+        to.active_downloads.extend(self.active_downloads.drain());
+        to.offered.extend(self.offered.drain());
+        let files = files.into_iter().filter_map(|id| self.give_download(id)).collect();
+        to.take_downloads(files);
+    }
+
+    /// Whether the download is in the list of this window.
+    pub fn has_download(&self, id: u64) -> bool {
+        self.downloads.borrow().get(id).is_some()
+    }
+
     /// The window closes, and what runs in it ends, except where the engine goes on without it. It may have a
     /// whole file whose end it didn't tell: that one stays.
     pub(super) fn end_downloads(&mut self) {
@@ -1000,11 +1028,12 @@ impl Browser {
             ctrl.cancel();
         }
         self.active_downloads.clear();
-        self.offered.clear();
+        // The page of an offer can be in another window by now.
+        self.offered.drain().for_each(|(_, held)| platform::drop_offer(held.offer));
         let ids: Vec<u64> =
             self.downloads.borrow().items().iter().filter(|d| downloads::is_running(d)).map(|d| d.id).collect();
         self.gone.set(true);
-        self.views.end_downloads();
+        self.views.end_downloads(&self.reach.downloads);
         for id in ids.into_iter().filter(|id| !platform::DOWNLOADS_GO_ON || ours.contains(id)) {
             {
                 // Nobody would tell the end later, and the other windows would show it as one that runs. When
@@ -1016,6 +1045,37 @@ impl Browser {
                 }
             }
             self.store_end(id);
+        }
+    }
+
+    /// The page of a download goes to another window: that one has it from now on, and here it is one of the
+    /// stored list.
+    pub(super) fn give_download(&mut self, id: u64) -> Option<MovedFile> {
+        let download = self.downloads.borrow_mut().take(id)?;
+        self.downloads_dirty = true;
+        self.chrome_dirty = true;
+        self.read_downloads_again(false);
+        let (request, peak_speed) = (self.download_requests.remove(&id), self.download_peak_speed.remove(&id));
+        Some(MovedFile { download, request, peak_speed })
+    }
+
+    /// See [`give_download`](Self::give_download).
+    pub(super) fn take_downloads(&mut self, files: Vec<MovedFile>) {
+        if files.is_empty() {
+            return;
+        }
+        let mut asks = false;
+        for MovedFile { download, request, peak_speed } in files {
+            let mut model = self.downloads.borrow_mut();
+            let id = model.put(download);
+            asks |= model.get(id).is_some_and(|d| d.asks);
+            self.download_requests.extend(request.map(|request| (id, request)));
+            self.download_peak_speed.extend(peak_speed.map(|speed| (id, speed)));
+        }
+        self.downloads_dirty = true;
+        self.chrome_dirty = true;
+        if asks {
+            self.show_downloads();
         }
     }
 
@@ -1354,6 +1414,7 @@ impl Browser {
     /// What this window remembers of visited sites besides the pages that are open.
     pub(super) fn forget_visits(&mut self) {
         self.tabs.forget_closed();
+        self.windows.borrow_mut().forget_closed();
         self.stats.forget_sites();
     }
 

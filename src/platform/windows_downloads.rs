@@ -18,6 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -52,7 +53,6 @@ struct Offer {
     op: ICoreWebView2DownloadOperation,
     deferral: ICoreWebView2Deferral,
     view: usize,
-    hooks: DownloadHooks,
     checked: bool,
 }
 
@@ -78,6 +78,7 @@ struct Running {
     dest: PathBuf,
     /// The person chose a file that is already there.
     replaces: bool,
+    /// Of the window that has it in its list.
     hooks: DownloadHooks,
     /// SmartScreen looks at the file.
     checked: bool,
@@ -128,7 +129,6 @@ pub(super) fn hold(
     args: &ICoreWebView2DownloadStartingEventArgs,
     op: &ICoreWebView2DownloadOperation,
     view: &ICoreWebView2,
-    hooks: &DownloadHooks,
     checked: bool,
 ) -> windows::core::Result<u64> {
     // SAFETY: live COM objects, inside their event.
@@ -139,7 +139,6 @@ pub(super) fn hold(
         op: op.clone(),
         deferral,
         view: identity(view),
-        hooks: hooks.clone(),
         checked,
     };
     OFFERS.with_borrow_mut(|offers| offers.insert(token, offer));
@@ -233,8 +232,9 @@ fn refuse(offer: &Offer) {
     }
 }
 
-/// Let the engine write the file it offered, as the download `id`. `false`: the offer is gone.
-pub fn take_offer(token: u64, id: u64, dest: &Path, replaces: bool) -> bool {
+/// Let the engine write the file it offered, as the download `id` of the window with these `hooks`. That one
+/// takes it: the page can have gone to another window since the offer. `false`: the offer is gone.
+pub fn take_offer(token: u64, id: u64, dest: &Path, replaces: bool, hooks: &DownloadHooks) -> bool {
     let Some(offer) = OFFERS.with_borrow_mut(|offers| offers.remove(&token)) else { return false };
     let part = part_path_for(dest);
     if let Some(folder) = dest.parent() {
@@ -256,7 +256,7 @@ pub fn take_offer(token: u64, id: u64, dest: &Path, replaces: bool) -> bool {
         part,
         dest: dest.to_path_buf(),
         replaces,
-        hooks: offer.hooks,
+        hooks: hooks.clone(),
         checked: offer.checked,
         phase: Phase::Runs,
         paused: false,
@@ -602,19 +602,46 @@ pub fn has_downloads(view: &WebView) -> bool {
         || RUNNING.with_borrow(|all| all.values().any(|r| r.view == view))
 }
 
-/// The window closes: what runs in this view ends, and unfinished files go.
-pub fn end_downloads(view: &WebView) {
+/// The page goes to another window, and what the engine writes for it goes along: from now on the window
+/// with these `hooks` hears of it. Returns which downloads that are.
+pub fn move_downloads(view: &WebView, hooks: &DownloadHooks) -> Vec<u64> {
     let view = identity(&view.webview());
-    let offers: Vec<Offer> =
-        OFFERS.with_borrow_mut(|all| all.extract_if(|_, offer| offer.view == view).map(|(_, offer)| offer).collect());
+    RUNNING.with_borrow_mut(|all| {
+        let its = all.iter_mut().filter(|(_, r)| r.view == view);
+        its.map(|(&id, r)| {
+            r.hooks = hooks.clone();
+            id
+        })
+        .collect()
+    })
+}
+
+/// Whether both are of the same window.
+fn is_same(a: &DownloadHooks, b: &DownloadHooks) -> bool {
+    Rc::ptr_eq(&a.finish, &b.finish)
+}
+
+/// The window with these `views` and `hooks` closes: what runs in it ends, and unfinished files go.
+pub fn end_downloads(views: &[&WebView], hooks: &DownloadHooks) {
+    let views: Vec<usize> = views.iter().map(|view| identity(&view.webview())).collect();
+    let offers: Vec<Offer> = OFFERS.with_borrow_mut(|all| {
+        all.extract_if(|_, offer| views.contains(&offer.view)).map(|(_, offer)| offer).collect()
+    });
     offers.iter().for_each(refuse);
-    let ids: Vec<u64> = RUNNING.with_borrow(|all| all.iter().filter(|(_, r)| r.view == view).map(|(&id, _)| id).collect());
+    let ends = |r: &Running| views.contains(&r.view) || is_same(&r.hooks, hooks);
+    let ids: Vec<u64> = RUNNING.with_borrow(|all| all.iter().filter(|(_, r)| ends(r)).map(|(&id, _)| id).collect());
     for id in ids {
         let Some((op, part, checked, phase)) = of(id, |r| (r.op.clone(), r.part.clone(), r.checked, r.phase)) else { continue };
         let named = matches!(phase, Phase::Whole { .. });
         // One that is whole needs no second look any more.
         if !named && (checked || !is_whole(&part, &ask_engine(&op), Duration::ZERO)) {
-            cancel(id);
+            if of(id, |r| is_same(&r.hooks, hooks)) == Some(true) {
+                cancel(id);
+            } else {
+                // Another window has it in its list: our own downloader began there, and gave the file back to
+                // the engine after the page had gone.
+                fail(id, &reason(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED));
+            }
             continue;
         }
         if !named {

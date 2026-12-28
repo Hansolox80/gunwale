@@ -24,6 +24,8 @@ use crate::webview::SidebarSide;
 const HOLDS_FOR: f64 = 24.0;
 /// A picture of a page that was made for a drag that never came.
 const PAGE_KEPT_FOR: Duration = Duration::from_secs(10);
+/// A strip says where the tab goes that was dropped on it in some milliseconds. After this its last word counts.
+const ANSWERS_IN: Duration = Duration::from_millis(500);
 /// No side of a picture is longer.
 const LONGEST_SIDE: u32 = 2048;
 
@@ -51,6 +53,8 @@ pub struct DropPlace {
 pub(super) struct Drag {
     dragged: Option<Dragged>,
     place: Option<DropPlace>,
+    /// `place` is where the tab was dropped, and not only where it was a moment before.
+    is_final: bool,
     /// The page of a tab that is about to leave the strip.
     page: Option<(TabId, RgbImage, Instant)>,
 }
@@ -122,20 +126,14 @@ impl Browser {
         let at = on_screen(place.0, place.1);
         let grab = if look.grab.is_finite() { look.grab.clamp(0.0, 400.0) } else { 0.0 };
         let mut dragged = Dragged { tab: id, pinned, grab, alone: None };
-        let mut grip = None;
-        if alone {
-            let was_large = window.is_maximized();
-            if was_large {
-                window.set_maximized(false);
-            }
-            // Where it goes back to, and where it is when it no longer fills the screen.
-            let home = window.outer_position().ok()?;
-            dragged.alone = Some((home, was_large));
-            grip = Some(if was_large {
-                super::moving::tab_in_window(grab, scale)
-            } else {
-                (at.0 - home.x, at.1 - home.y)
-            });
+        let was_large = alone && window.is_maximized();
+        let grip = match alone {
+            false => None,
+            true if was_large => Some(super::moving::tab_in_window(grab, scale)),
+            true => window.outer_position().ok().map(|home| (at.0 - home.x, at.1 - home.y)),
+        };
+        if alone && grip.is_none() {
+            return None;
         }
         let still = self.energy_saver_active()
             || matches!(self.config.appearance.motion, MotionLevel::Reduced | MotionLevel::Off);
@@ -144,6 +142,20 @@ impl Browser {
             let _ = proxy.send_event(UserEvent::WindowSignal { window: from, signal });
         };
         platform::follow_pointer(window, drawn, at, grip, still, Rc::new(tell)).then_some(())?;
+        if alone {
+            // Not before: a window that can't go along stays as it is.
+            if was_large {
+                window.set_maximized(false);
+            }
+            // Where it goes back to, and where it is when it no longer fills the screen.
+            let Ok(home) = window.outer_position() else {
+                platform::let_go_of_pointer(false);
+                window.set_maximized(was_large);
+                return None;
+            };
+            dragged.alone = Some((home, was_large));
+            platform::bring_dragged_window();
+        }
         self.drag.dragged = Some(dragged);
         if let Some((_, page, _)) = self.drag.page.take().filter(|(tab, ..)| *tab == id) {
             platform::show_dragged_page(&page);
@@ -151,9 +163,15 @@ impl Browser {
         Some(())
     }
 
-    /// The strip under the pointer made room there.
-    pub(super) fn on_drop_place(&mut self, index: Option<usize>, group: Option<TabGroupId>) {
+    /// The strip under the pointer made room there. `last`: the tab was dropped.
+    pub(super) fn on_drop_place(&mut self, index: Option<usize>, group: Option<TabGroupId>, last: bool) {
         self.drag.place = Some(DropPlace { index, group });
+        self.drag.is_final |= last;
+    }
+
+    /// The tab that the pointer has, as long as it is open.
+    fn dragged(&self) -> Option<Dragged> {
+        self.drag.dragged.filter(|dragged| self.tabs.get(dragged.tab).is_some())
     }
 
     fn is_dragged_alone(&self) -> bool {
@@ -184,16 +202,18 @@ impl Browser {
         in_strip && platform::is_seen_at(window, at, except.map(|b| &b.views.window))
     }
 
-    fn tab_over(&self, dragged: Dragged, at: Point) {
+    /// The strip makes room, and answers with the place. `last`: the tab is dropped there, and the answer
+    /// decides ([`Drag::is_final`]).
+    fn tab_over(&self, dragged: Dragged, at: Point, last: bool) {
         let Some((x, y)) = self.in_window(at) else { return };
         let tab = serde_json::json!({
-            "id": dragged.tab, "x": x, "y": y, "grab": dragged.grab, "pinned": dragged.pinned,
+            "id": dragged.tab, "x": x, "y": y, "grab": dragged.grab, "pinned": dragged.pinned, "last": last,
         });
         self.views.eval_chrome(&format!("window.mb && window.mb.tabOver({tab});"));
     }
 
     fn tab_left(&mut self) {
-        self.drag.place = None;
+        (self.drag.place, self.drag.is_final) = (None, false);
         self.views.eval_chrome("window.mb && window.mb.tabLeft();");
     }
 
@@ -206,6 +226,14 @@ impl Browser {
     pub(super) fn end_drag(&mut self) {
         (self.drag.dragged, self.drag.page) = (None, None);
         self.views.eval_chrome("window.mb && window.mb.tabDragEnded();");
+    }
+
+    /// A window that went along with its only tab goes back to where it was.
+    fn return_home(&self) {
+        if let Some((home, was_large)) = self.drag.dragged.and_then(|dragged| dragged.alone) {
+            self.views.window.set_outer_position(home);
+            self.views.window.set_maximized(was_large);
+        }
     }
 
     /// Dropped on the strip from where it came.
@@ -233,39 +261,40 @@ pub struct Drags {
     over: Option<WindowId>,
     /// The picture of the tab stays until this window shows it.
     waits_for: Option<WindowId>,
+    /// The button is up, and the strip under it has to say where the tab goes.
+    asked: Option<Asked>,
+    /// Tabs that go to another window now.
+    dropped: Vec<Dropped>,
+}
+
+/// A tab of `from` was dropped at `at`, on the strip of [`Drags::over`]. Its answer comes until then.
+struct Asked {
+    from: WindowId,
+    at: Point,
+    until: Instant,
 }
 
 /// A tab that goes to another window.
 pub struct Dropped {
+    pub from: WindowId,
     pub tab: TabId,
     pub to: MoveTo,
+    pub at: Point,
     pub place: Option<DropPlace>,
 }
 
 impl Drags {
-    /// The pointer that has a tab of `from` is at `at`. Returns where the tab goes when it was dropped, if
-    /// that is another window.
-    pub fn step(
-        &mut self,
-        windows: &mut HashMap<WindowId, Browser>,
-        from: WindowId,
-        step: DragStep,
-        at: (i32, i32),
-    ) -> Option<Dropped> {
+    /// The pointer that has a tab of `from` is at `at`.
+    pub fn step(&mut self, windows: &mut HashMap<WindowId, Browser>, from: WindowId, step: DragStep, at: (i32, i32)) {
+        if let Some(asked) = self.asked.take() {
+            // The next drag is here already.
+            self.settle(windows, asked.from, asked.at);
+        }
         self.from = Some(from);
         let at = (f64::from(at.0), f64::from(at.1));
-        let source = windows.get(&from)?;
-        let dragged = source.drag.dragged.filter(|dragged| source.tabs.get(dragged.tab).is_some());
-        let Some(dragged) = dragged.filter(|_| step != DragStep::Cancel) else {
-            self.leave(windows, None);
-            platform::let_go_of_pointer(false);
-            let source = windows.get_mut(&from)?;
-            if let Some((home, was_large)) = source.drag.dragged.and_then(|dragged| dragged.alone) {
-                source.views.window.set_outer_position(home);
-                source.views.window.set_maximized(was_large);
-            }
-            source.end_drag();
-            return None;
+        let Some(source) = windows.get(&from) else { return };
+        let Some(dragged) = source.dragged().filter(|_| step != DragStep::Cancel) else {
+            return self.give_up(windows, from);
         };
         // A window that goes along covers the others, and has no strip for its own tab.
         let along = source.is_dragged_alone().then_some(source);
@@ -277,39 +306,79 @@ impl Drags {
             self.leave(windows, there);
             platform::drag_is_over(there.is_some());
         }
-        let over = there.and_then(|id| windows.get(&id));
-        if step == DragStep::Move {
-            over.inspect(|b| b.tab_over(dragged, at));
-            return None;
+        let is_dropped = step == DragStep::Drop;
+        match there.and_then(|id| windows.get_mut(&id)) {
+            Some(over) => {
+                over.drag.is_final = false;
+                over.tab_over(dragged, at, is_dropped);
+                if is_dropped {
+                    // What it said until now is about where the pointer was before.
+                    self.asked = Some(Asked { from, at, until: Instant::now() + ANSWERS_IN });
+                }
+            }
+            None if is_dropped => self.settle(windows, from, at),
+            None => {}
         }
-        self.over = None;
+    }
+
+    /// The tab stays where it was.
+    fn give_up(&mut self, windows: &mut HashMap<WindowId, Browser>, from: WindowId) {
+        self.leave(windows, None);
+        platform::let_go_of_pointer(false);
+        if let Some(source) = windows.get_mut(&from) {
+            source.return_home();
+            source.end_drag();
+        }
+    }
+
+    /// A tab of `from` was dropped at `at`, on the strip of `over` or where none is.
+    fn settle(&mut self, windows: &mut HashMap<WindowId, Browser>, from: WindowId, at: Point) {
+        let Some(dragged) = windows.get(&from).and_then(Browser::dragged) else {
+            // The page closed its tab meanwhile, or the window did.
+            return self.give_up(windows, from);
+        };
+        let there = self.over.take().filter(|id| windows.contains_key(id));
+        let over = there.and_then(|id| windows.get(&id));
         let place = over.and_then(|b| b.drag.place);
+        let to = over.map_or(MoveTo::NewWindow, |b| MoveTo::Window(b.number()));
+        let Some(source) = windows.get_mut(&from) else { return };
         if there == Some(from) {
             platform::let_go_of_pointer(false);
-            let source = windows.get_mut(&from)?;
             source.drag.place = None;
             if let Some(place) = place {
                 source.put_back(dragged.tab, place);
             }
             source.end_drag();
-            return None;
-        }
-        if over.is_none() && dragged.alone.is_some() {
+        } else if there.is_none() && dragged.alone.is_some() {
             // The window is there already.
             platform::let_go_of_pointer(false);
-            let source = windows.get_mut(&from)?;
             source.end_drag();
             if source.is_at_the_top(at) {
                 source.views.window.set_maximized(true);
             }
             source.focus_active();
-            return None;
+        } else {
+            if to == MoveTo::NewWindow {
+                platform::let_go_of_pointer(true);
+            }
+            self.dropped.push(Dropped { from, tab: dragged.tab, to, at, place });
         }
-        let to = over.map_or(MoveTo::NewWindow, |b| MoveTo::Window(b.number()));
-        if to == MoveTo::NewWindow {
-            platform::let_go_of_pointer(true);
+    }
+
+    /// The next tab that goes to another window, once its strip has answered. [`landed`](Self::landed) comes
+    /// after it.
+    pub fn next(&mut self, windows: &mut HashMap<WindowId, Browser>) -> Option<Dropped> {
+        let strip = self.over.and_then(|id| windows.get(&id));
+        let is_answered = strip.is_none_or(|b| b.drag.is_final);
+        if let Some(asked) = self.asked.take_if(|asked| is_answered || Instant::now() >= asked.until) {
+            self.settle(windows, asked.from, asked.at);
         }
-        Some(Dropped { tab: dragged.tab, to, place })
+        self.dropped.pop()
+    }
+
+    /// When to come back for an answer that doesn't come.
+    pub fn wake_at(&self) -> Option<Instant> {
+        self.asked.as_ref().map(|asked| asked.until)
     }
 
     fn leave(&mut self, windows: &mut HashMap<WindowId, Browser>, to: Option<WindowId>) {
@@ -326,9 +395,13 @@ impl Drags {
         to: MoveTo,
         there: Option<WindowId>,
     ) {
+        let is_refused = there.is_none();
         self.waits_for = there.filter(|_| to == MoveTo::NewWindow);
         if let Some(there) = there.and_then(|id| windows.get_mut(&id)) {
             there.drag.place = None;
+        } else if let Some(strip) = windows.values_mut().find(|b| to == MoveTo::Window(b.number())) {
+            // It made room for nothing.
+            strip.tab_left();
         }
         let source = windows.get_mut(&from);
         // A window that went along and closes now stays out of sight.
@@ -337,6 +410,9 @@ impl Drags {
             platform::let_go_of_pointer(false);
         }
         if let Some(source) = source {
+            if is_refused {
+                source.return_home();
+            }
             source.end_drag();
         }
     }
@@ -345,6 +421,7 @@ impl Drags {
     pub fn after_events(&mut self, windows: &mut HashMap<WindowId, Browser>) {
         if self.over.is_some() && self.from.is_some_and(|id| !windows.contains_key(&id)) {
             // It closed while its tab was over the strip of another one.
+            self.asked = None;
             self.leave(windows, None);
         }
         if self.waits_for.is_some_and(|id| windows.get(&id).is_none_or(Browser::is_drawn)) {

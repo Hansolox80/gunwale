@@ -346,6 +346,7 @@
       if (!held) return;
       clearTimeout(held.timer);
       els.splitDropCue.hidden = true;
+      markChips(null);
       if (held.moved && held.el.isConnected) {
         held.el.classList.remove("dragging", "leaving", "joins");
         held.el.classList.add("settling");
@@ -363,6 +364,7 @@
       if (!held) return;
       clearTimeout(held.timer);
       els.splitDropCue.hidden = true;
+      markChips(null);
       if (!held.moved) return;
       held.el.classList.remove("dragging", "leaving", "joins");
       still();
@@ -392,10 +394,14 @@
     }
 
     // A tab is over the strip: `tab.x` and `tab.y` are where the pointer is, `tab.grab` how far it is from
-    // the front edge of the tab.
+    // the front edge of the tab. `tab.last`: it is dropped there, and Rust waits for the answer.
     function over(tab) {
-      if (!page.state()) return;
+      if (!page.state()) {
+        if (tab.last) MB.send({ cmd: "tabPlace", index: null, group: null, last: true });
+        return;
+      }
       if (!room) openRoom(tab);
+      room.tab = Object.assign({}, tab, { last: false });
       var ours = out && out.id === tab.id ? tabOf(tab.id) : null;
       var pointer = (vertical() ? tab.y : tab.x) + scrolled() - room.at.scrolled;
       var moving = {
@@ -406,7 +412,7 @@
       var place = lookFor(room.at, moving);
       room.lead = moving.lead;
       var key = [place.slot, place.group, place.join].join();
-      if (room.key === key) return;
+      if (room.key === key && !tab.last) return;
       room.key = key;
       makeRoom(room.at, place.join === null ? place.slot : null);
       markChips(place.join);
@@ -415,6 +421,7 @@
         // The number of a tab from elsewhere can be one of ours too.
         index: place.join === null ? indexFor(room.at, place.slot, room.ours ? tab.id : null) : null,
         group: place.group,
+        last: !!tab.last,
       });
     }
 
@@ -506,6 +513,8 @@
       if (held) {
         if (!held.el.isConnected) {
           clearTimeout(held.timer);
+          els.splitDropCue.hidden = true;
+          markChips(null);
           drag = null;
         } else if (held.dropped && arrived(held)) {
           clearTimeout(held.timer);
@@ -534,8 +543,13 @@
       if (!kept) return;
       kept.at = measure(room ? room.el : page.tabs.get(out.id));
       if (out && !out.alone) page.tabs.get(out.id).classList.add("away");
-      makeRoom(kept.at, null);
-      if (room) room.key = "";
+      if (room) {
+        // The pointer may rest, and other tabs have come or gone: its place has another number now.
+        room.key = "";
+        over(room.tab);
+      } else {
+        makeRoom(kept.at, null);
+      }
       flowing();
     }
 

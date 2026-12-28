@@ -48,7 +48,7 @@
 //! * [`edit`] — native undo, cut, copy, paste and select all in a page.
 //! * [`refocus`] — the window is active again: the keyboard goes back to the view that had it.
 //! * [`take_offer`], [`drop_offer`], [`offered_bytes`], [`check_downloads`], [`keep_download`],
-//!   [`pause_download`], [`has_downloads`] and [`end_downloads`] — the files that the engine writes
+//!   [`pause_download`], [`has_downloads`], [`move_downloads`] and [`end_downloads`] — the files that the engine writes
 //!   itself (Windows).
 //! * [`copy_text`], [`copy_secret`], [`copy_image`] — the system clipboard. Scripts may only write to it while
 //!   their page has the keyboard, which the top bar never has when a menu closes.
@@ -115,11 +115,12 @@ mod windows_edge;
 pub use windows::*;
 #[cfg(target_os = "windows")]
 pub use windows_downloads::{
-    check_downloads, drop_offer, end_downloads, has_downloads, keep_download, offered_bytes, pause_download, take_offer,
+    check_downloads, drop_offer, end_downloads, has_downloads, keep_download, move_downloads, offered_bytes,
+    pause_download, take_offer,
 };
 #[cfg(target_os = "windows")]
 pub use windows_drag::{
-    drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
+    bring_dragged_window, drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
 };
 #[cfg(target_os = "windows")]
 pub use windows_edge::DrawerEdge;
@@ -149,11 +150,13 @@ mod no_offers {
     use std::path::Path;
     use std::time::Instant;
 
+    use super::DownloadHooks;
+
     pub fn offered_bytes(_token: u64) -> u64 {
         0
     }
     pub fn drop_offer(_token: u64) {}
-    pub fn take_offer(_token: u64, _id: u64, _dest: &Path, _replaces: bool) -> bool {
+    pub fn take_offer(_token: u64, _id: u64, _dest: &Path, _replaces: bool, _hooks: &DownloadHooks) -> bool {
         false
     }
     pub fn pause_download(_id: u64, _paused: bool) -> bool {
@@ -166,7 +169,10 @@ mod no_offers {
     pub fn has_downloads(_view: &wry::WebView) -> bool {
         false
     }
-    pub fn end_downloads(_view: &wry::WebView) {}
+    pub fn move_downloads(_view: &wry::WebView, _hooks: &DownloadHooks) -> Vec<u64> {
+        Vec::new()
+    }
+    pub fn end_downloads(_views: &[&wry::WebView], _hooks: &DownloadHooks) {}
 }
 #[cfg(not(target_os = "windows"))]
 pub use no_offers::*;
@@ -590,8 +596,6 @@ pub struct TabHooks {
     pub opens_windows: Rc<dyn Fn(&str) -> bool>,
     /// Current live privacy request/permission policy.
     pub privacy_policy: Rc<dyn Fn() -> PrivacyRequestPolicy>,
-    /// Windows: the downloads of the window that the page is in now.
-    pub downloads: Rc<dyn Fn() -> DownloadHooks>,
     /// Interface text by locale key, for native dialogs.
     pub text: Rc<dyn Fn(&str) -> String>,
     /// Windows: a SmartScreen warning can take the place of a page, and has to stay there.
@@ -643,6 +647,8 @@ mod no_drags {
         false
     }
 
+    pub fn bring_dragged_window() {}
+
     pub fn show_dragged_page(_page: &image::RgbImage) {}
 
     pub fn drag_is_over(_over: bool) {}
@@ -658,7 +664,7 @@ mod no_drags {
 }
 #[cfg(not(target_os = "windows"))]
 pub use no_drags::{
-    drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
+    bring_dragged_window, drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
 };
 
 #[cfg(not(target_os = "windows"))]

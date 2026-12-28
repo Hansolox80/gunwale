@@ -613,7 +613,7 @@ pub struct Browser {
     download_requests: HashMap<u64, PendingDownload>,
     /// Tabs that recently triggered an HTTP(S) download handoff (suppresses spurious abort errors).
     recent_download_tabs: HashMap<TabId, (String, Instant)>,
-    pending_aborts: HashMap<TabId, (String, Instant)>,
+    pending_aborts: HashMap<TabId, PendingAbort>,
     /// Last list read from the database (for the Downloads page actions).
     stored_downloads: Vec<DownloadRecord>,
     /// Per-site zoom (host -> level), loaded once at startup.
@@ -725,6 +725,39 @@ pub struct Browser {
     clearing: Option<ClearJob>,
     exit_requested: bool,
     shut_down: bool,
+}
+
+impl UserEvent {
+    /// The download that this is about: it can have gone to another window.
+    pub fn download(&self) -> Option<u64> {
+        let Self::Download { notice, .. } = self else { return None };
+        match notice {
+            DownloadNotice::Started(id)
+            | DownloadNotice::Progress(id)
+            | DownloadNotice::Unsure(id)
+            | DownloadNotice::Finished(id)
+            | DownloadNotice::AccelAccepted { id }
+            | DownloadNotice::AccelRefused { id }
+            | DownloadNotice::AccelProgress { id, .. }
+            | DownloadNotice::AccelFinished { id, .. } => Some(*id),
+            DownloadNotice::Picture { .. } | DownloadNotice::NoFolder { .. } | DownloadNotice::SaveChosen { .. } => None,
+        }
+    }
+
+    /// The window that this was for is gone.
+    pub fn let_go(self) {
+        if let Self::Download { notice: DownloadNotice::SaveChosen { request, .. }, .. } = self {
+            request.offer.into_iter().for_each(platform::drop_offer);
+        }
+    }
+}
+
+/// A load that failed, and that may have become a download.
+#[derive(Clone)]
+struct PendingAbort {
+    url: String,
+    code: String,
+    load: LoadId,
 }
 
 pub(crate) fn is_new_tab(url: &str) -> bool {
@@ -931,7 +964,7 @@ impl Browser {
         let leads = app.is_none() && beside.is_none_or(|b| !b.is_normal());
         let look = app.as_ref().map_or_else(|| config.appearance.clone(), |_| config.appearance.of_app());
         // The rules are the largest thing that this process has in memory: one copy for all windows.
-        let shared_blocker = beside.filter(|_| !is_private).map(|b| Rc::clone(&b.adblock));
+        let shared_blocker = beside.filter(|_| !is_private).map(|b| Rc::new(b.adblock.for_another_window()));
         let is_first = shared_blocker.is_none();
         let adblock = shared_blocker
             .unwrap_or_else(|| Rc::new(AdBlocker::new(config.adblock.enabled, &config.privacy.paused_sites)));
@@ -1149,7 +1182,8 @@ impl Browser {
             shared_privacy,
             reach,
             session_seed: random_seed(),
-            video_mark: random_seed(),
+            // A page keeps its scripts when it goes to another window.
+            video_mark: beside.map_or_else(random_seed, |b| b.video_mark),
             temp_http_allowed: HashSet::new(),
             https_upgraded: HashMap::new(),
             https_warnings: HashMap::new(),
@@ -1770,7 +1804,7 @@ impl Browser {
     fn tab_hooks(&self, owner: &Owner) -> TabHooks {
         let proxy = self.proxy.clone();
         let of = || Rc::clone(owner);
-        let (told, blocker, rules, filter, let_go, privacy, downloads) = (of(), of(), of(), of(), of(), of(), of());
+        let (told, blocker, rules, filter, let_go, privacy) = (of(), of(), of(), of(), of(), of());
         TabHooks {
             loads: LoadSeq::default(),
             signal: Rc::new(move |signal| {
@@ -1781,7 +1815,6 @@ impl Browser {
             filter_active: Rc::new(move |page| !filter.reach().blocker.is_inactive_on(page)),
             opens_windows: Rc::new(move |page| let_go.reach().blocker.is_let_go(page)),
             privacy_policy: Rc::new(move || request_policy(&privacy.reach().privacy.borrow())),
-            downloads: Rc::new(move || downloads.reach().downloads.clone()),
             text: self.views.text(),
             security_warnings: self.engine_switches.smart_screen,
         }
@@ -2872,13 +2905,6 @@ impl Browser {
         self.views.eval_chrome("window.mb && window.mb.focusAddress();");
     }
 
-    fn reopen_closed(&mut self) {
-        if let Some(id) = self.tabs.reopen_closed(Instant::now()) {
-            self.refresh_favicon(id);
-            self.activate_tab(id);
-        }
-    }
-
     // ------------------------------------------------------------------
     // Zoom (per site, remembered in the database)
     // ------------------------------------------------------------------
@@ -3468,20 +3494,25 @@ impl Browser {
         // crossing IPC. Wait briefly via a one-shot wake before replacing the tab.
         // The same for a reload that the engine may still start.
         if code == "ERR_CONNECTION_ABORTED" || !load.is_settled() {
-            self.pending_aborts.insert(id, (url.clone(), now));
-            let proxy = self.proxy.clone();
-            let window = self.views.window_id();
-            let _ = std::thread::Builder::new().name("gw-abort-grace".into()).spawn(move || {
-                std::thread::sleep(Duration::from_millis(220));
-                let _ = proxy.send_event(UserEvent::DeferredNavigationAbort { window, tab: id, url, code, load });
-            });
+            self.wait_for_download(id, PendingAbort { url, code, load });
             return;
         }
         self.show_navigation_error(id, url, code);
     }
 
+    /// Show the error of a load a little later, unless it turns out to be a download or loads again.
+    fn wait_for_download(&mut self, id: TabId, abort: PendingAbort) {
+        let PendingAbort { url, code, load } = abort.clone();
+        self.pending_aborts.insert(id, abort);
+        let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let _ = std::thread::Builder::new().name("gw-abort-grace".into()).spawn(move || {
+            std::thread::sleep(Duration::from_millis(220));
+            let _ = proxy.send_event(UserEvent::DeferredNavigationAbort { window, tab: id, url, code, load });
+        });
+    }
+
     fn on_deferred_navigation_abort(&mut self, id: TabId, url: String, code: String, load: &LoadId) {
-        let matches_pending = self.pending_aborts.get(&id).is_some_and(|(u, _)| u == &url);
+        let matches_pending = self.pending_aborts.get(&id).is_some_and(|abort| abort.url == url);
         if !matches_pending {
             return;
         }
@@ -4240,7 +4271,7 @@ impl Browser {
             IpcMessage::DropTab { id, x, y } => self.drop_tab(id, x, y),
             IpcMessage::PrepareTabDrag { id, width, height } => self.prepare_drag(id, width, height),
             IpcMessage::TabDragOut { id, x, y, alone, look } => self.start_drag(id, (x, y), alone, &look),
-            IpcMessage::TabPlace { index, group } => self.on_drop_place(index, group),
+            IpcMessage::TabPlace { index, group, last } => self.on_drop_place(index, group, last),
             IpcMessage::MoveTab { id, index } => {
                 if self.tabs.move_tab(id, index) {
                     self.mark_changed();
@@ -4721,7 +4752,6 @@ impl Browser {
         let can_split = self.fits_in_split(id) && self.split_partner(id).is_some();
         let can_bookmark = is_web(&tab.url) && !self.is_private();
         let can_copy_url = !tab.url.is_empty() && !is_new_tab(&tab.url);
-        let can_reopen = self.tabs.closed_count() > 0;
         let tab_url = tab.url.clone();
         let tab_pinned = tab.pinned;
         let tab_muted = tab.muted;
@@ -4839,12 +4869,7 @@ impl Browser {
             "tabId": id,
             "disabled": !has_right,
         }));
-        items.push(serde_json::json!({
-            "label": i18n::t(lang, "contextMenu.reopenClosedTab"),
-            "action": "reopenClosedTab",
-            "shortcut": keys::label(Shortcut::ReopenClosedTab, lang),
-            "disabled": !can_reopen,
-        }));
+        items.push(self.reopen_row());
         if !self.is_private() {
             items.push(serde_json::json!({ "type": "separator" }));
             items.push(self.workspaces_row());
@@ -5065,7 +5090,6 @@ impl Browser {
 
     fn show_new_tab_menu(&mut self, x: f64, y: f64) {
         let lang = self.config.language.as_str();
-        let can_reopen = self.tabs.closed_count() > 0;
         let mut items = serde_json::json!([
             {
                 "label": i18n::t(lang, "contextMenu.customizeNewTab"),
@@ -5076,12 +5100,7 @@ impl Browser {
                 "action": "newTab",
                 "shortcut": keys::label(Shortcut::NewTab, lang),
             },
-            {
-                "label": i18n::t(lang, "contextMenu.reopenClosedTab"),
-                "action": "reopenClosedTab",
-                "shortcut": keys::label(Shortcut::ReopenClosedTab, lang),
-                "disabled": !can_reopen,
-            },
+            self.reopen_row(),
             { "type": "separator" },
             {
                 "label": i18n::t(lang, "contextMenu.statistics"),

@@ -261,9 +261,34 @@ fn open_request(
     }
 }
 
-/// A tab goes to another normal window, or to a new one. That window is there before the tab leaves its
-/// own, so nothing is lost when it can't open. `at` is where it was dropped, and `place` where the strip
-/// there made room for it. Returns the window that has it now.
+/// One more normal window, beside the one in front, with the tabs of `session`.
+fn open_beside(
+    target: &EventLoopWindowTarget<UserEvent>,
+    profile: &mut Profile,
+    windows: &mut HashMap<WindowId, Browser>,
+    primary: &mut Option<WindowId>,
+    focused: &mut WindowId,
+    session: Session,
+) {
+    let front = primary.and_then(|id| windows.get(&id));
+    let beside = front.or_else(|| any_of_profile(windows));
+    let config = beside.map_or_else(|| config::load_config(&profile.paths.config_file()), |b| b.config().clone());
+    if beside.is_none() {
+        profile.forget_own_pages(&config);
+    }
+    match profile.window(target, config, session, &[], beside, None) {
+        Ok(b) => {
+            *focused = b.window_id();
+            *primary = Some(*focused);
+            windows.insert(*focused, b);
+        }
+        Err(e) => tracing::error!("could not open a window: {e}"),
+    }
+}
+
+/// A tab goes to another normal window, or to a new one. That window and the page are there before the tab
+/// leaves its own, so nothing is lost when one of them can't. `at` is where it was dropped, and `place` where
+/// the strip there made room for it. Returns the window that has it now.
 #[allow(clippy::too_many_arguments)]
 fn move_tab(
     target: &EventLoopWindowTarget<UserEvent>,
@@ -299,8 +324,14 @@ fn move_tab(
         }
     };
     let there = there?;
-    let moved = windows.get_mut(&from).and_then(|b| b.give_tab(tab));
-    let (window, moved) = windows.get_mut(&there).zip(moved)?;
+    let [Some(source), Some(window)] = windows.get_disjoint_mut([&from, &there]) else { return None };
+    if !source.send_page(tab, window) {
+        if to == MoveTo::NewWindow {
+            window.stay_away();
+        }
+        return None;
+    }
+    let moved = source.give_tab(tab, window)?;
     let new = window.take_tab(moved, place);
     moves.begin((from, tab), (there, new));
     if let Some(at) = at.filter(|_| to != MoveTo::NewWindow && place.is_none()) {
@@ -449,7 +480,13 @@ fn main() {
                         id: WindowId,
                         ending: bool| {
         if let Some(mut browser) = windows.remove(&id) {
-            let other = windows.iter_mut().find(|(_, b)| b.is_normal());
+            let mut other = windows.iter_mut().find(|(_, b)| b.is_normal());
+            if !ending
+                && !browser.is_private()
+                && let Some((_, other)) = &mut other
+            {
+                browser.hand_over_files(other);
+            }
             browser.shutdown(ending || other.is_none(), ending);
             if *primary == Some(id) {
                 *primary = other.as_ref().map(|(id, _)| **id);
@@ -521,13 +558,14 @@ fn main() {
             },
             Event::UserEvent(user_event) => match moves.redirect(user_event) {
                 UserEvent::NewWindow => {
-                    let beside = primary_window_id.and_then(|id| windows.get(&id));
-                    // With no normal window open yet it is the first one, with its tabs.
-                    let event = beside.map_or_else(
-                        || UserEvent::Open(LaunchRequest::default()),
-                        |b| UserEvent::OpenWindow { session: Box::new(b.new_window()) },
-                    );
-                    let _ = profile.proxy.send_event(event);
+                    let front = primary_window_id.and_then(|id| windows.get(&id));
+                    let (primary, focused) = (&mut primary_window_id, &mut focused_window);
+                    if let Some(session) = front.map(Browser::new_window) {
+                        open_beside(target, &mut profile, &mut windows, primary, focused, session);
+                    } else {
+                        // It is the first normal one, with its tabs.
+                        open_request(target, &mut profile, &mut windows, primary, focused, LaunchRequest::default());
+                    }
                 }
                 UserEvent::MoveTab { window, tab, to } => {
                     move_tab(
@@ -544,21 +582,7 @@ fn main() {
                     );
                 }
                 UserEvent::WindowSignal { window, signal: WindowEventSignal::Dragged(step, at) } => {
-                    if let Some(dropped) = drags.step(&mut windows, window, step, at) {
-                        let there = move_tab(
-                            target,
-                            &mut profile,
-                            &mut windows,
-                            &mut primary_window_id,
-                            &mut focused_window,
-                            &mut moves,
-                            (window, dropped.tab),
-                            dropped.to,
-                            Some((f64::from(at.0), f64::from(at.1))),
-                            dropped.place,
-                        );
-                        drags.landed(&mut windows, window, dropped.to, there);
-                    }
+                    drags.step(&mut windows, window, step, at);
                 }
                 UserEvent::DropTab { window, tab, at } => {
                     // Its own window first: where the system doesn't say what covers what, that is in front.
@@ -611,17 +635,8 @@ fn main() {
                     }
                 }
                 UserEvent::OpenWindow { session } => {
-                    if let Some(beside) = primary_window_id.and_then(|id| windows.get(&id)) {
-                        let opened = profile.window(target, beside.config().clone(), *session, &[], Some(beside), None);
-                        match opened {
-                            Ok(b) => {
-                                focused_window = b.window_id();
-                                primary_window_id = Some(focused_window);
-                                windows.insert(focused_window, b);
-                            }
-                            Err(e) => tracing::error!("could not open a window: {e}"),
-                        }
-                    }
+                    let (primary, focused) = (&mut primary_window_id, &mut focused_window);
+                    open_beside(target, &mut profile, &mut windows, primary, focused, *session);
                 }
                 UserEvent::Menu(MenuChoice::Quit) => {
                     // As the close button of every window: one with several tabs may ask first.
@@ -637,16 +652,34 @@ fn main() {
                     }
                 }
                 other => {
-                    if let Some(win_id) = event_window_id(&other)
-                        && let Some(b) = windows.get_mut(&win_id)
-                    {
-                        b.handle_user_event(other);
+                    let here = event_window_id(&other).filter(|id| windows.contains_key(id));
+                    // The window of a download closed, and another one goes on with it.
+                    let heir = || other.download().and_then(|file| windows.iter().find(|(_, b)| b.has_download(file)));
+                    match here.or_else(|| heir().map(|(&id, _)| id)).and_then(|id| windows.get_mut(&id)) {
+                        Some(b) => b.handle_user_event(other),
+                        // The window that asked where the file goes is gone, and the engine still holds it.
+                        None => other.let_go(),
                     }
                 }
             },
             // The system ends the program (Quit in the Dock, end of the session).
             Event::LoopDestroyed => quit = true,
             Event::MainEventsCleared => {
+                while let Some(dropped) = drags.next(&mut windows) {
+                    let there = move_tab(
+                        target,
+                        &mut profile,
+                        &mut windows,
+                        &mut primary_window_id,
+                        &mut focused_window,
+                        &mut moves,
+                        (dropped.from, dropped.tab),
+                        dropped.to,
+                        Some(dropped.at),
+                        dropped.place,
+                    );
+                    drags.landed(&mut windows, dropped.from, dropped.to, there);
+                }
                 for b in windows.values_mut() {
                     b.flush();
                 }
@@ -696,7 +729,7 @@ fn main() {
         }
 
         let now = Instant::now();
-        let next_wake = windows.values_mut().filter_map(|b| b.tick(now)).min();
+        let next_wake = windows.values_mut().filter_map(|b| b.tick(now)).chain(drags.wake_at()).min();
         platform::wake_at(next_wake);
         *control_flow = match next_wake {
             Some(when) => ControlFlow::WaitUntil(when),

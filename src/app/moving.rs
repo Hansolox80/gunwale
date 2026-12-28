@@ -1,6 +1,7 @@
 //! A tab goes to another normal window. Where the engine can do that (`platform::MOVES_PAGES`), its page
-//! goes with it as it is: a video plays on and what was typed stays. `main.rs` has the windows, so it
-//! carries the tab from one to the other.
+//! goes with it as it is: a video plays on, what was typed stays, and a file on its way comes along.
+//! `main.rs` has the windows, so it carries the tab from one to the other: first the page
+//! ([`Browser::send_page`]), which the system can refuse, and only then what this program knows of it.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -9,11 +10,12 @@ use tao::dpi::PhysicalPosition;
 use tao::window::WindowId;
 
 use super::dragging::DropPlace;
-use super::{Browser, Settling, UserEvent};
+use super::pages::MovedFile;
+use super::{Browser, PendingAbort, Settling, UserEvent};
 use crate::config::{Session, SessionTab, WindowPlace};
 use crate::i18n;
 use crate::ipc::Source;
-use crate::navigation::HistoryMove;
+use crate::navigation::{self, HistoryMove};
 use crate::platform;
 use crate::protocol::InternalPage;
 use crate::storage::Job;
@@ -35,7 +37,16 @@ pub enum MoveTo {
 pub struct MovedTab {
     tab: Tab,
     page: Option<Page>,
+    /// What the engine still writes for the page.
+    files: Vec<MovedFile>,
     login_address: Option<String>,
+    /// The address that the warning about HTTP is about, and the hosts that the person let through after it.
+    https_warning: Option<String>,
+    http_allowed: Vec<String>,
+    allowed_once: Option<(String, Instant)>,
+    /// A load that failed: it can still become a download.
+    pending_abort: Option<PendingAbort>,
+    recent_download: Option<(String, Instant)>,
     upgraded: Option<(String, String)>,
     history_move: Option<HistoryMove>,
     blocked_urls: Option<HashSet<String>>,
@@ -182,16 +193,9 @@ impl Browser {
         vec![serde_json::json!({ "label": label, "action": "moveTab", "submenu": rows })]
     }
 
-    /// The tab leaves this window. Its last one takes the window with it, unless files are still on their
-    /// way here: then the window stays and shows them.
-    pub fn give_tab(&mut self, id: TabId) -> Option<MovedTab> {
-        self.tabs.get(id)?;
-        let is_last = self.tabs.len() == 1;
-        if is_last && self.downloads.borrow().active_count() > 0 {
-            self.open_tab(&InternalPage::Downloads.display_url(), Placement::End);
-        } else {
-            self.exit_requested |= is_last;
-        }
+    /// The page of the tab goes to the window of `to`, before the tab does. False: the system didn't let it go,
+    /// and it is where it was.
+    pub fn send_page(&mut self, id: TabId, to: &Self) -> bool {
         if self.find.tab == Some(id) {
             self.close_find();
         }
@@ -201,26 +205,54 @@ impl Browser {
         self.hide_overlay();
         // What is still drawn under the active page can be this one.
         self.finish_leaving();
+        self.views.send_page(id, &to.views.window)
+    }
+
+    /// Nothing came to this new window: it closes again.
+    pub fn stay_away(&mut self) {
+        self.exit_requested = true;
+    }
+
+    /// The tab leaves this window for `to`, where its page is already ([`send_page`](Self::send_page)). The
+    /// last one takes the window with it, and another window goes on with its files. Where the engine can't do
+    /// that, the window stays and shows them.
+    pub fn give_tab(&mut self, id: TabId, to: &Self) -> Option<MovedTab> {
+        let tab = self.tabs.get(id)?;
+        let addresses = std::iter::once(&tab.url).chain(&tab.back_stack).chain(&tab.forward_stack);
+        let hosts: HashSet<String> = addresses.filter_map(|url| navigation::host_of(url)).collect();
+        let http_allowed = self.temp_http_allowed.intersection(&hosts).cloned().collect();
+        let allowed_once = self.adblock.allowed_once(&tab.url);
+        let (page, files) = self.views.take_page(id, &to.reach.downloads);
+        let files = files.into_iter().filter_map(|id| self.give_download(id)).collect();
+        let is_last = self.tabs.len() == 1;
+        let files_go_on = platform::MOVES_PAGES || platform::DOWNLOADS_GO_ON;
+        if is_last && !files_go_on && self.downloads.borrow().active_count() > 0 {
+            self.open_tab(&InternalPage::Downloads.display_url(), Placement::End);
+        } else {
+            self.exit_requested |= is_last;
+        }
         self.leaving.warm.retain(|&(tab, _)| tab != id);
         if let Some((url, title)) = self.titles.forget(id) {
             self.storage.send(Job::SetTitle { url, title });
         }
         self.pending_sleep.remove(&id);
-        self.pending_aborts.remove(&id);
-        self.recent_download_tabs.remove(&id);
-        self.https_warnings.remove(&id);
         self.tab_errors.remove(&id);
         self.cards.forget(id);
         self.import.forget(id);
         self.machine.forget(id);
 
         let old_split = self.tabs.split_view();
-        let page = self.views.take_page(id);
         let (tab, activation) = self.tabs.take(id, Instant::now())?;
         let moved = MovedTab {
             tab,
             page,
+            files,
             login_address: self.login_addresses.remove(&id),
+            https_warning: self.https_warnings.remove(&id),
+            http_allowed,
+            allowed_once,
+            pending_abort: self.pending_aborts.remove(&id),
+            recent_download: self.recent_download_tabs.remove(&id),
             upgraded: self.https_upgraded.remove(&id),
             history_move: self.history_moves.remove(&id),
             blocked_urls: self.blocked_urls.remove(&id),
@@ -258,16 +290,26 @@ impl Browser {
         if page.is_none() {
             (tab.state, tab.loading, tab.playing_audio) = (TabState::Sleeping, false, false);
         }
-        let has_page = page.is_some();
         let id = self.tabs.put(tab, index.map_or(Placement::End, Placement::At));
         if let Some(group) = place.and_then(|place| place.group) {
             self.tabs.move_tab_to_group(id, Some(group), index);
         }
-        if page.is_some_and(|page| self.views.put_page(id, page, &self.reach)) {
-            fn keep<T>(map: &mut HashMap<TabId, T>, id: TabId, value: Option<T>) {
-                if let Some(value) = value {
-                    map.insert(id, value);
-                }
+        fn keep<T>(map: &mut HashMap<TabId, T>, id: TabId, value: Option<T>) {
+            if let Some(value) = value {
+                map.insert(id, value);
+            }
+        }
+        keep(&mut self.login_addresses, id, moved.login_address);
+        keep(&mut self.https_warnings, id, moved.https_warning);
+        self.temp_http_allowed.extend(moved.http_allowed);
+        if let Some(allowed) = moved.allowed_once {
+            self.adblock.keep_allowed(allowed);
+        }
+        if let Some(page) = page {
+            self.views.put_page(id, page, &self.reach);
+            keep(&mut self.recent_download_tabs, id, moved.recent_download);
+            if let Some(abort) = moved.pending_abort {
+                self.wait_for_download(id, abort);
             }
             keep(&mut self.https_upgraded, id, moved.upgraded);
             keep(&mut self.history_moves, id, moved.history_move);
@@ -289,15 +331,10 @@ impl Browser {
                     tabs.insert(id);
                 }
             }
-        } else if let Some(tab) = self.tabs.get_mut(id).filter(|_| has_page) {
-            // The page was lost on the way, and is loaded again below.
-            (tab.loading, tab.playing_audio) = (false, false);
         }
+        self.take_downloads(moved.files);
         // At once: the window that it left can close right now, and would let the rules of the blocker go.
         self.windows.borrow_mut().any_sites(self.number, self.views.has_sites());
-        if let Some(address) = moved.login_address {
-            self.login_addresses.insert(id, address);
-        }
         let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
         if self.views.kind(id) == Some(ViewKind::Web) && !self.adblock.is_inactive_on(&url) {
             // It can be the only website: then nobody has asked for the rules yet.

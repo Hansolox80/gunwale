@@ -1153,9 +1153,37 @@ impl Views {
         }
     }
 
-    /// The window closes: what the engine still writes for its pages ends.
-    pub fn end_downloads(&mut self) {
-        self.tabs.values().map(|t| &t.view).chain(&self.parked).for_each(platform::end_downloads);
+    /// The window closes and `to` stays: the pages for which the engine still writes files go there, parked. The
+    /// window with these `hooks` hears of them. Returns which downloads those are.
+    pub fn hand_over_files(&mut self, to: &mut Self, hooks: &DownloadHooks) -> Vec<u64> {
+        let mut files = Vec::new();
+        let with_files = self.tabs.extract_if(|_, page| platform::MOVES_PAGES && platform::has_downloads(&page.view));
+        let pages: Vec<WebView> = with_files
+            .map(|(_, page)| {
+                page.owner.tab.set(NO_TAB);
+                if let Err(e) = page.view.set_visible(false).and_then(|()| page.view.load_url("about:blank")) {
+                    tracing::warn!("a page could not be put away for its download: {e}");
+                }
+                page.view
+            })
+            .chain(self.parked.drain(..))
+            .collect();
+        for view in pages {
+            if platform::move_page(&view, &to.window) {
+                files.extend(platform::move_downloads(&view, hooks));
+                to.parked.push(view);
+            } else {
+                self.parked.push(view);
+            }
+        }
+        files
+    }
+
+    /// The window closes: what the engine still writes for its pages, and for the list of the window (`hooks`),
+    /// ends.
+    pub fn end_downloads(&mut self, hooks: &DownloadHooks) {
+        let views: Vec<&WebView> = self.tabs.values().map(|t| &t.view).chain(&self.parked).collect();
+        platform::end_downloads(&views, hooks);
         self.parked.clear();
     }
 
@@ -1167,29 +1195,43 @@ impl Views {
         true
     }
 
-    /// The page of a website leaves this window for another one. Pages of ours are loaded again there:
-    /// what they show belongs to their window. So is every page where the engine can't move a view.
-    pub fn take_page(&mut self, id: TabId) -> Option<Page> {
-        let may_go = |t: &TabView| platform::MOVES_PAGES && t.kind == ViewKind::Web;
-        if !self.tabs.get(&id).is_some_and(may_go) {
-            return None;
-        }
-        self.set_tab_visible(id, false, false);
-        self.tabs.remove(&id).map(Page)
+    /// The view of a tab whose page can go to another window. Pages of ours are loaded again there: what
+    /// they show belongs to their window. So is every page where the engine can't move a view.
+    fn movable(&self, id: TabId) -> Option<&TabView> {
+        self.tabs.get(&id).filter(|t| platform::MOVES_PAGES && t.kind == ViewKind::Web)
     }
 
-    /// A page of another window arrives, out of sight. False when that failed: then it is gone.
-    pub fn put_page(&mut self, id: TabId, Page(page): Page, reach: &Rc<Reach>) -> bool {
-        if !platform::move_page(&page.view, &self.window) {
-            return false;
+    /// The page of a tab goes to `window`, out of sight. It still is of the tab here, until
+    /// [`take_page`](Self::take_page). False: it could not go, and everything is as before.
+    pub fn send_page(&self, id: TabId, window: &Window) -> bool {
+        let Some(page) = self.movable(id) else { return true };
+        let was_shown = page.shown.get();
+        self.set_tab_visible(id, false, false);
+        let is_there = platform::move_page(&page.view, window);
+        if !is_there && was_shown {
+            self.set_tab_visible(id, true, false);
         }
+        is_there
+    }
+
+    /// The page leaves this window, for the one that [`send_page`](Self::send_page) brought it to. `hooks` are
+    /// of that one: what the engine writes for the page goes along. Returns those downloads too.
+    pub fn take_page(&mut self, id: TabId, hooks: &DownloadHooks) -> (Option<Page>, Vec<u64>) {
+        let files = self.movable(id).map(|page| platform::move_downloads(&page.view, hooks));
+        match files {
+            Some(files) => (self.tabs.remove(&id).map(Page), files),
+            None => (None, Vec::new()),
+        }
+    }
+
+    /// A page of another window arrives.
+    pub fn put_page(&mut self, id: TabId, Page(page): Page, reach: &Rc<Reach>) {
         page.owner.tab.set(id);
         *page.owner.reach.borrow_mut() = Rc::clone(reach);
         self.tabs.insert(id, page);
         if let Some(o) = &mut self.overlay {
             o.covered = true;
         }
-        true
     }
 
     /// The browser is about to load something else: failures reported until then are old news.

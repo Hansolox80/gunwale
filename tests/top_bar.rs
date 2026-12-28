@@ -952,3 +952,83 @@ fn numbers_follow_the_forms_of_each_language() {
         same(texts("ru"), ["0 things", "1 thing", "2 things", "33\u00a0%"], "Russian");
     "#);
 }
+
+/// Tabs side by side, 100 px wide with 2 px between them, and what the strip needs to know of each.
+const SIDE_BY_SIDE: &str = r#"
+    Element.prototype.getBoundingClientRect = function () {
+        var strip = this.parentNode && this.parentNode.id === "tabs" ? this.parentNode.children : [];
+        var left = Math.max(0, strip.indexOf(this)) * 102;
+        return { left: left, top: 0, right: left + 100, bottom: 30, width: 100, height: 30 };
+    };
+    // `group`: the tabs of a group that is collapsed.
+    function bar(ids, group) {
+        show(ids[0], "https://a.example/", {
+            tabs: ids.map(function (id) {
+                var its = group && group.indexOf(id) >= 0 ? 5 : null;
+                return { id: id, title: "Tab " + id, url: "https://a.example/" + id, groupId: its, pinned: false };
+            }),
+            groups: group ? [{ id: 5, name: "Group", color: "blue", collapsed: true }] : [],
+            isPrivate: false,
+        });
+    }
+    // The pointer has a tab of another window by its middle.
+    function over(x, last) { mb.tabOver({ id: 1, x: x, y: 10, grab: 50, pinned: false, last: !!last }); }
+    function places() { return messages("tabPlace").map(function (m) { return [m.index, m.last]; }); }
+"#;
+
+#[test]
+fn a_strip_says_where_a_dropped_tab_goes_and_not_where_it_was_before() {
+    run(&[SIDE_BY_SIDE, r#"
+        bar([1, 2, 3]);
+        over(10);
+        same(places(), [[0, false]], "in front of all");
+        over(12);
+        same(places().length, 1, "the same place is told once");
+        over(400, true);
+        same(places()[1], [3, true], "the place under the pointer when the button was let go");
+        over(400, true);
+        same(places().length, 3, "Rust waits for each last answer");
+    "#].concat());
+}
+
+#[test]
+fn a_tab_that_rests_over_a_strip_keeps_its_place_when_other_tabs_come() {
+    run(&[SIDE_BY_SIDE, r#"
+        function moved() {
+            var tabs = document.getElementById("tabs").children.filter(function (el) { return el.style.transform; });
+            return tabs.map(function (el) { return el.dataset.id; });
+        }
+        bar([1, 2, 3]);
+        over(210);
+        same([places(), moved()], [[[2, false]], ["3"]], "behind two tabs");
+        bar([7, 8, 1, 2, 3]);
+        same([places().slice(1), moved()], [[[2, false]], ["1", "2", "3"]], "under the pointer are other tabs now");
+        bar([1]);
+        same([places().slice(2), moved()], [[[1, false]], []], "at the end when the others are gone");
+        mb.tabLeft(); wait(1000);
+        bar([1, 2]);
+        same([places().length, moved()], [3, []], "it went on: nothing is told, and nothing moves");
+    "#].concat());
+}
+
+#[test]
+fn a_group_is_no_longer_marked_when_the_drag_ends_without_a_drop() {
+    run(&[SIDE_BY_SIDE, r#"
+        bar([1, 2], [2]);
+        var strip = document.getElementById("tabs"), chip, tab;
+        strip.children.forEach(function (el) { if (el.className === "tab-group-chip") chip = el; if (el.dataset.id === "1") tab = el; });
+        tab.closest = function (q) { return q === ".tab" ? tab : null; };
+        function isMarked() { return chip.classList.contains("drop-target"); }
+        function hold() {
+            fire(strip, "mousedown", { target: tab, button: 0, clientX: 50, clientY: 10 });
+            fire(window, "mousemove", { target: strip, buttons: 1, clientX: 60, clientY: 10 });
+            fire(window, "mousemove", { target: strip, buttons: 1, clientX: 100, clientY: 10 });
+            same(isMarked(), true, "the tab is over the group");
+        }
+        hold(); press("Escape");
+        same([isMarked(), messages("moveTabToGroup")], [false, []], "Escape gives it up");
+        wait(1000); hold();
+        fire(window, "mousemove", { target: strip, buttons: 0, clientX: 100, clientY: 10 });
+        same([isMarked(), messages("moveTabToGroup")], [false, []], "the button was let go elsewhere");
+    "#].concat());
+}

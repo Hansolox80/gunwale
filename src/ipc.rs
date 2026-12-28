@@ -349,9 +349,12 @@ pub enum IpcMessage {
         look: Box<DrawnLook>,
     },
     /// The strip made room for the tab over it: its place among all tabs, or none at the end of `group`.
+    /// `last`: the tab was dropped, and this is the place that counts.
     TabPlace {
         index: Option<usize>,
         group: Option<TabGroupId>,
+        #[serde(default)]
+        last: bool,
     },
     /// Typing in the address bar: ask for suggestions. The rectangle is the
     /// address bar's, in top bar CSS pixels, so the list can sit under it.
@@ -1814,6 +1817,7 @@ mod tests {
             r#"{"cmd":"prepareTabDrag","id":1,"width":298,"height":187}"#,
             r#"{"cmd":"tabDragOut","id":1,"x":10,"y":90,"alone":false,"look":{"tab":"","tabHot":[1,2],"grab":3.5}}"#,
             r#"{"cmd":"tabPlace","index":2,"group":null}"#,
+            r#"{"cmd":"tabPlace","index":null,"group":7,"last":true}"#,
             r#"{"cmd":"openUpdateRelease"}"#,
             r#"{"cmd":"dismissUpdate","version":"9.9.9"}"#,
             r#"{"cmd":"setSiteException","allowFingerprinting":true,"allowWebgl":true,"allowHttp":true}"#,

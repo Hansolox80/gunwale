@@ -407,6 +407,12 @@ pub struct Downloads {
     speeds: HashMap<u64, SpeedTracker>,
 }
 
+/// A download on its way from the list of a window to that of another.
+pub struct MovedDownload {
+    item: DownloadItem,
+    speed: Option<SpeedTracker>,
+}
+
 /// The windows share the engine's downloads: no two have the same id.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -495,6 +501,23 @@ impl Downloads {
     pub fn reserve_unique_path(&self, dir: &Path, suggested: &str, url: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
         let name = if suggested.trim().is_empty() { file_name_from_url(url) } else { sanitize_file_name(suggested) };
         RESERVED_NAMES.with_borrow(|names| unique_path(dir, &name, taken, names))
+    }
+
+    /// The page that a file comes from goes to another window, and the download with it. It keeps its id
+    /// and the name that is reserved for it.
+    pub fn take(&mut self, id: u64) -> Option<MovedDownload> {
+        let at = self.items.iter().position(|d| d.id == id)?;
+        Some(MovedDownload { item: self.items.remove(at), speed: self.speeds.remove(&id) })
+    }
+
+    /// See [`take`](Self::take). Returns its id.
+    pub fn put(&mut self, MovedDownload { item, speed }: MovedDownload) -> u64 {
+        let id = item.id;
+        self.speeds.extend(speed.map(|speed| (id, speed)));
+        // The newest first, and they get their ids in turn.
+        let at = self.items.iter().position(|d| d.id < id).unwrap_or(self.items.len());
+        self.items.insert(at, item);
+        id
     }
 
     pub fn get(&self, id: u64) -> Option<&DownloadItem> {
@@ -1186,6 +1209,28 @@ mod tests {
         // The engine reports the end of the transfer after the cancel: the state must not change.
         d.finish(id, true, None);
         assert_eq!(d.get(id).unwrap().state, DownloadState::Cancelled);
+    }
+
+    #[test]
+    fn a_download_goes_to_the_list_of_another_window_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut here, mut there) = (Downloads::new(), Downloads::new());
+        let begin = |list: &mut Downloads, name: &str| list.start(&format!("https://a.test/{name}"), dir.path(), "", |_| false);
+        let (older, _) = begin(&mut there, "older.bin");
+        let (id, path) = begin(&mut here, "file.bin");
+        let (newer, _) = begin(&mut there, "newer.bin");
+        assert!(here.progress(id, 10, Some(20)));
+        here.toggle_open_when_done(id);
+        let before = here.get(id).cloned();
+        let moved = here.take(id).expect("it is there");
+        assert_eq!(there.put(moved), id, "the engine and the database know it by its number");
+        assert_eq!((there.get(id).cloned(), here.get(id)), (before, None));
+        assert_eq!(there.items().iter().map(|d| d.id).collect::<Vec<_>>(), [newer, id, older], "the newest first");
+        assert!(here.take(id).is_none() && !here.progress(id, 15, None), "one window has it");
+        // Its name stays reserved until it is over, wherever that is.
+        assert_ne!(begin(&mut here, "file.bin").1, path);
+        assert!(there.progress(id, 20, Some(20)) && there.cancel(id).is_some());
+        assert_eq!(begin(&mut here, "file.bin").1, path);
     }
 
     #[test]

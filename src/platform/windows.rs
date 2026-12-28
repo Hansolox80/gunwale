@@ -2180,15 +2180,15 @@ fn watch_keys_for(view: &WebView, tell: Rc<RefCell<Option<WindowSignalCb>>>) {
     }
 }
 
-/// Put a view into another window of this program. The page goes on as it is.
+/// Put a view into another window of this program. The page goes on as it is. False: it stays where it is.
 pub fn move_page(view: &WebView, window: &Window) -> bool {
-    let controller = view.controller();
-    // The old window gives the keyboard back to what had it last.
-    LAST_FOCUS.with_borrow_mut(|last| last.retain(|_, had| *had != controller));
     if let Err(e) = view.reparent(window.hwnd()) {
         tracing::warn!("a page could not go to another window: {e}");
         return false;
     }
+    let controller = view.controller();
+    // The old window gives the keyboard back to what had it last.
+    LAST_FOCUS.with_borrow_mut(|last| last.retain(|_, had| *had != controller));
     // The lists of a page (`<select>`) open where the engine thinks that the window is.
     // SAFETY: live COM controller, on the UI thread.
     let _ = unsafe { controller.NotifyParentWindowPositionChanged() };
@@ -3095,7 +3095,6 @@ fn attach(
             let doc_url_dl = Rc::clone(&current_doc_url);
             let recent_downloads_dl = Rc::clone(&recent_downloads);
             let checked = hooks.security_warnings;
-            let downloads = Rc::clone(&hooks.downloads);
             let wv_dl = webview.clone();
             if let Err(e) = w4.add_DownloadStarting(
                 &DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
@@ -3165,7 +3164,7 @@ fn attach(
                     let content_type = op.MimeType(&mut raw_type).map(|()| take_pwstr(raw_type)).unwrap_or_default();
 
                     let held = (arrival == Arrival::New)
-                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, &downloads(), checked));
+                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, checked));
                     let offer = held
                         .and_then(|held| held.inspect_err(|e| tracing::warn!("a download could not wait: {e}")).ok());
                     if offer.is_none() {

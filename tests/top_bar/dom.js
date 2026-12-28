@@ -160,6 +160,13 @@ window.MutationObserver = function (fn) {
   this.disconnect = function () { observer = null; };
 };
 Object.defineProperty(Element.prototype, "parentElement", { get: function () { return this.parentNode || null; } });
+Object.defineProperty(Element.prototype, "isConnected", {
+  get: function () {
+    var top = this;
+    while (top.parentNode) top = top.parentNode;
+    return top === document.body || top.id in ids;
+  },
+});
 Object.defineProperty(Element.prototype, "value", {
   get: function () { return this._value; },
   set: function (v) { this._value = String(v); this.setSelectionRange(this._value.length, this._value.length); },

@@ -26,11 +26,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, EnumWindows, GWL_EXSTYLE, GetCursorPos, GetWindowLongW, GetWindowRect, IsIconic,
-    IsWindowVisible, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SetTimer, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, EnumWindows, GWL_EXSTYLE, GetCursorPos, GetWindowLongW, GetWindowRect, IsChild,
+    IsIconic, IsWindowVisible, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{BOOL, w};
 
@@ -184,6 +184,8 @@ struct Drag {
     painted: f32,
     /// Whether the pointer can be asked for, see [`sees_input`].
     polls: bool,
+    /// Nobody else has the pointer, but the window lost it: the next tick takes it again.
+    lost_pointer: bool,
     button_up: Option<Instant>,
     told: Instant,
     untold: bool,
@@ -235,7 +237,8 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 }
 
 /// Take over the pointer for a tab of `window`, which is at `at` on the screen. `grip`: it is the only tab, so
-/// the window goes along, held at this place. `still`: nothing grows. False when that isn't possible.
+/// the window goes along, held at this place: from the first move on, or from [`bring_dragged_window`].
+/// `still`: nothing grows. False when that isn't possible, and then nothing changed.
 pub fn follow_pointer(
     window: &Window,
     look: Look,
@@ -271,6 +274,7 @@ pub fn follow_pointer(
         grows: (0.0, 1.0, started),
         painted: if still { 1.0 } else { 0.0 },
         polls: sees_input(),
+        lost_pointer: false,
         button_up: None,
         told: now,
         untold: true,
@@ -278,10 +282,18 @@ pub fn follow_pointer(
         fades: None,
     };
     DRAG.with_borrow_mut(|slot| *slot = Some(drag));
-    if let Some(grip) = grip {
+    true
+}
+
+/// A window that goes along comes under the pointer now.
+pub fn bring_dragged_window() {
+    let window = DRAG.with_borrow(|slot| {
+        let drag = slot.as_ref().filter(|drag| !drag.over)?;
+        Some((drag.owner, drag.at, drag.grip?))
+    });
+    if let Some((owner, at, grip)) = window {
         put_window(owner, at, grip);
     }
-    true
 }
 
 /// The picture of the page came.
@@ -470,8 +482,36 @@ fn finish(step: DragStep, at: Option<POINT>) {
     run(then);
 }
 
+/// `owner` lost the pointer to the window `to`, or to none. The views of the top bar and of the pages are in
+/// other processes, and one of them can let it go for all of the window.
+fn lost_pointer(owner: HWND, to: HWND) {
+    // SAFETY: a plain query. A window that ended meanwhile is no child.
+    let is_ours = to.is_invalid() || unsafe { IsChild(owner, to) }.as_bool();
+    if to == owner {
+        return;
+    }
+    if !is_ours {
+        return finish(DragStep::Cancel, None);
+    }
+    DRAG.with_borrow_mut(|slot| {
+        if let Some(drag) = slot.as_mut().filter(|drag| drag.dropped.is_none()) {
+            drag.lost_pointer = true;
+        }
+    });
+}
+
 fn tick() {
     let now = Instant::now();
+    let again = DRAG.with_borrow_mut(|slot| {
+        let drag = slot.as_mut().filter(|drag| drag.dropped.is_none())?;
+        std::mem::take(&mut drag.lost_pointer).then_some(drag.owner)
+    });
+    if let Some(owner) = again {
+        // SAFETY: our live window. Windows wants this to be done after the message that told of it.
+        unsafe {
+            SetCapture(owner);
+        }
+    }
     let (polls, then) = DRAG.with_borrow_mut(|slot| {
         let Some(drag) = slot else { return (false, Then::Nothing) };
         let is_over =
@@ -533,6 +573,10 @@ pub(super) fn on_message(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_KEYDOWN if wparam.0 == usize::from(VK_ESCAPE.0) => finish(DragStep::Cancel, None),
         // Another window took over, or the screen was locked.
         WM_CANCELMODE => finish(DragStep::Cancel, None),
+        WM_CAPTURECHANGED => {
+            lost_pointer(window, HWND(lparam.0 as _));
+            return None;
+        }
         WM_TIMER if wparam.0 == TIMER => tick(),
         WM_NCDESTROY => {
             drop(DRAG.with_borrow_mut(Option::take));

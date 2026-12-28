@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use super::{Browser, UserEvent, session_of};
 use crate::adblock::AdBlockConfig;
-use crate::config::{Config, Session};
+use crate::config::{Config, Session, WindowPlace};
+use crate::ipc::Shortcut;
+use crate::keys;
 use crate::memory::Cleanup;
 use crate::storage::StorageEvent;
 use crate::userscripts::UserScriptRule;
@@ -18,6 +20,8 @@ use crate::userscripts::UserScriptRule;
 #[derive(Debug, Default)]
 pub(super) struct Open {
     windows: BTreeMap<u32, Shown>,
+    /// Windows that were closed while others stayed, the last one at the end. Only in memory.
+    closed: Vec<(Session, Instant)>,
     opened: u32,
     cleanup: Cleanup,
 }
@@ -35,6 +39,9 @@ struct Shown {
 }
 
 pub(super) type SharedWindows = Rc<RefCell<Open>>;
+
+/// How many closed windows can come back.
+const CLOSED_LIMIT: usize = 5;
 
 /// Letters of a title in the menu that names the windows.
 const NAME_LIMIT: usize = 50;
@@ -63,6 +70,41 @@ impl Open {
         if let Some(window) = self.windows.get_mut(&number) {
             window.session = session;
         }
+    }
+
+    /// The window closes and the others stay: `Ctrl+Shift+T` brings it back to its `place`, or as large as the
+    /// screen without one. One that only shows a new tab has nothing to bring.
+    fn remember(&mut self, number: u32, place: Option<WindowPlace>, now: Instant) {
+        let Some(window) = self.windows.get_mut(&number) else { return };
+        let is_large = place.is_none();
+        let session = std::mem::take(&mut window.session);
+        // A session that says how large it was also says that it comes back.
+        let session = Session { place, wanted: true, restart: is_large, maximized: is_large, ..session };
+        if session.tabs.iter().all(|tab| super::is_new_tab(&tab.url)) {
+            return;
+        }
+        if self.closed.len() == CLOSED_LIMIT {
+            self.closed.remove(0);
+        }
+        self.closed.push((session, now));
+    }
+
+    /// The window that was closed last, when that was after `tab`: a tab that was closed then comes first.
+    pub fn reopen(&mut self, tab: Option<Instant>) -> Option<Session> {
+        if !self.window_is_next(tab) {
+            return None;
+        }
+        self.closed.pop().map(|(session, _)| session)
+    }
+
+    /// Whether [`reopen`](Self::reopen) has one.
+    pub fn window_is_next(&self, tab: Option<Instant>) -> bool {
+        self.closed.last().is_some_and(|&(_, at)| tab.is_none_or(|tab| at >= tab))
+    }
+
+    /// The history goes, and they are part of it.
+    pub fn forget_closed(&mut self) {
+        self.closed = Vec::new();
     }
 
     pub fn set_downloads(&mut self, number: u32, running: usize) {
@@ -142,6 +184,54 @@ impl Browser {
         self.windows.borrow_mut().show(self.number, session);
     }
 
+    /// Where the window is, for one that opens there again. None: it fills the screen.
+    fn place(&self) -> Option<WindowPlace> {
+        let window = &self.views.window;
+        if window.is_maximized() || self.full_screen.is_on() {
+            return None;
+        }
+        let (corner, size) = (window.outer_position().ok()?, window.outer_size());
+        Some(WindowPlace { corner: (corner.x, corner.y), size: Some((size.width, size.height)) })
+    }
+
+    /// Whether a window comes back before the last closed tab of this one.
+    pub(super) fn window_is_next(&self) -> bool {
+        self.is_normal() && self.windows.borrow().window_is_next(self.tabs.closed_tabs().back().map(|tab| tab.at))
+    }
+
+    /// Bring back what was closed last: a tab of this window, or another window.
+    pub(super) fn reopen_closed(&mut self) {
+        if self.window_is_next() {
+            let last_tab = self.tabs.closed_tabs().back().map(|tab| tab.at);
+            let mut session = self.windows.borrow_mut().reopen(last_tab);
+            // The monitor can be gone, and one that was minimized was nowhere.
+            let is_seen = |place: &WindowPlace| {
+                let (x, y) = (f64::from(place.corner.0) + 60.0, f64::from(place.corner.1) + 20.0);
+                self.views.window.monitor_from_point(x, y).is_some()
+            };
+            if let Some(session) = &mut session {
+                session.place = session.place.filter(is_seen);
+            }
+            return self.open_windows(session.into_iter().collect());
+        }
+        if let Some(id) = self.tabs.reopen_closed(Instant::now()) {
+            self.refresh_favicon(id);
+            self.activate_tab(id);
+        }
+    }
+
+    /// The row of a menu for [`reopen_closed`](Self::reopen_closed).
+    pub(super) fn reopen_row(&self) -> serde_json::Value {
+        let (lang, is_window) = (self.config.language.as_str(), self.window_is_next());
+        let label = if is_window { "contextMenu.reopenClosedWindow" } else { "contextMenu.reopenClosedTab" };
+        serde_json::json!({
+            "label": crate::i18n::t(lang, label),
+            "action": "reopenClosedTab",
+            "shortcut": keys::label(Shortcut::ReopenClosedTab, lang),
+            "disabled": !is_window && self.tabs.closed_count() == 0,
+        })
+    }
+
     /// The other windows call this one by what the top bar shows now.
     pub(super) fn tell_name(&self) {
         let Some(tab) = self.tabs.active().filter(|_| self.is_normal()) else { return };
@@ -173,8 +263,10 @@ impl Browser {
         self.save_file(self.paths.session_file(), &session);
     }
 
-    /// This window closes for good while others stay: it doesn't come back with them.
+    /// This window closes for good while others stay: it doesn't come back with them, but the person can
+    /// open it again.
     pub(super) fn leave_windows(&self) {
+        self.windows.borrow_mut().remember(self.number, self.place(), Instant::now());
         self.leave_list();
         self.write_session();
     }
@@ -255,6 +347,7 @@ impl Browser {
 mod tests {
     use super::*;
     use crate::config::SessionTab;
+    use crate::protocol::InternalPage;
 
     fn session(url: &str) -> Session {
         Session { tabs: vec![SessionTab { url: url.into(), ..Default::default() }], ..Default::default() }
@@ -279,6 +372,38 @@ mod tests {
         open.set_downloads(b, 2);
         open.set_downloads(a, 7);
         assert_eq!(open.downloads(), 2);
+    }
+
+    #[test]
+    fn a_closed_window_comes_back_before_the_tabs_that_were_closed_earlier() {
+        let mut open = Open::default();
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let close = |open: &mut Open, url: &str, seconds| {
+            let number = open.add();
+            open.show(number, session(url));
+            open.remember(number, None, at(seconds));
+            open.windows.remove(&number);
+        };
+        assert!(open.reopen(None).is_none());
+        close(&mut open, &InternalPage::NewTab.display_url(), 1);
+        assert!(!open.window_is_next(None), "a window with a new tab only");
+        close(&mut open, "https://a.test/", 10);
+        assert!(open.reopen(Some(at(11))).is_none(), "the tab was closed after it");
+        assert!(open.window_is_next(Some(at(9))));
+        let back = open.reopen(Some(at(9))).unwrap();
+        assert!(back.wanted && back.tabs[0].url == "https://a.test/");
+        assert!(open.reopen(None).is_none(), "once");
+        for n in 0..9 {
+            close(&mut open, &format!("https://{n}.test/"), 20 + n);
+        }
+        assert_eq!(open.closed.len(), CLOSED_LIMIT);
+        assert_eq!(open.reopen(None).unwrap().tabs[0].url, "https://8.test/", "the last one first");
+        open.forget_closed();
+        assert!(open.reopen(None).is_none(), "the history was cleared");
+        // It never goes to the disk, nor back to the next start.
+        close(&mut open, "https://b.test/", 60);
+        assert!(!serde_json::to_string(&open.file()).unwrap().contains("b.test"));
     }
 
     #[test]

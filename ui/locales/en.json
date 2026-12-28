@@ -1475,6 +1475,7 @@
     "closeOtherTabs": "Close other tabs",
     "closeTabsRight": "Close tabs to the right",
     "reopenClosedTab": "Reopen closed tab",
+    "reopenClosedWindow": "Reopen closed window",
     "groupRename": "Rename group…",
     "groupColor": "Change color",
     "groupNewTab": "New tab in group",
