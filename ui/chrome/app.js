@@ -502,7 +502,7 @@
     sidebarTimer = setTimeout(function close() {
       if (overSidebar) return;
       // A tab is on its way, or its menu or card is open: the names stay.
-      if (drag || tipWatch) sidebarTimer = setTimeout(close, 200);
+      if (dragging.isHeld() || tipWatch) sidebarTimer = setTimeout(close, 200);
       else openSidebar(false);
     }, RAIL_LEAVE);
   }
@@ -1003,7 +1003,7 @@
     // The page changes at once, and so does the bar.
     if (tabChanged) root.dataset.switching = "";
     syncAddress();
-    renderTabs();
+    dragging.render(renderTabs);
     renderToolbar();
     renderBookmarksBar();
     renderProgress();
@@ -1099,7 +1099,7 @@
   }
 
   els.tabs.addEventListener("pointerover", function (e) {
-    if (drag) return;
+    if (dragging.isHeld()) return;
     var hc = state && state.appearance && state.appearance.hoverCard;
     if (!hc || !hc.enabled) {
       cancelTabHover(true);
@@ -1122,7 +1122,7 @@
     else {
       hoverTimer = setTimeout(function () {
         hoverTimer = null;
-        if (!drag && hoverTabId === id && tabEl.isConnected) showTabCard(tabEl);
+        if (!dragging.isHeld() && hoverTabId === id && tabEl.isConnected) showTabCard(tabEl);
       }, HOVER_DELAY);
     }
   });
@@ -1153,30 +1153,17 @@
     return el ? Number(el.dataset.id) : null;
   }
 
-  var drag = null;
-  var dropLineEl = null;
-
-  function ensureDropLine() {
-    if (!dropLineEl) {
-      dropLineEl = document.createElement("div");
-      dropLineEl.id = "tab-drop-line";
-      dropLineEl.className = "tab-drop-line";
-      dropLineEl.setAttribute("aria-hidden", "true");
-      dropLineEl.hidden = true;
-    }
-    if (dropLineEl.parentNode !== els.tabs) els.tabs.appendChild(dropLineEl);
-    return dropLineEl;
-  }
-
-  function clearDragIndicators() {
-    groupChipEls.forEach(function (chip) {
-      chip.classList.remove("drop-target");
-    });
-    if (dropLineEl) {
-      dropLineEl.hidden = true;
-      delete dropLineEl.dataset.groupColor;
-    }
-  }
+  // Drag to reorder, out of the window and into another one: drag.js.
+  var dragging = window.mbDrag({
+    els: els,
+    tabs: tabEls,
+    chips: groupChipEls,
+    state: function () { return state; },
+    isVertical: function () { return !!(state && state.appearance && isSidebarLayout(state.appearance.layout)); },
+    groupColor: groupColorOf,
+    splitPartner: splitPartner,
+    restyle: renderTabs,
+  });
 
   function groupColorOf(gid) {
     if (gid == null) return "";
@@ -1190,156 +1177,6 @@
     return "";
   }
 
-  function updateDragDropTarget(d, clientX, clientY) {
-    if (!state || !Array.isArray(state.tabs)) return { index: 0, dropChipGroupId: null, dropGroupId: null };
-
-    var pointer = d.vertical ? clientY : clientX;
-    var hitChipId = null;
-
-    // 1. For unpinned tabs, hit-test every visible tab-group chip (±6px along main axis).
-    if (!d.pinned) {
-      groupChipEls.forEach(function (chip, gid) {
-        if (hitChipId !== null || chip.hidden || !chip.isConnected) return;
-        var r = chip.getBoundingClientRect();
-        if (r.width === 0 && r.height === 0) return;
-        var hit = d.vertical
-          ? (clientY >= r.top - 6 && clientY <= r.bottom + 6 && clientX >= r.left - 10 && clientX <= r.right + 10)
-          : (clientX >= r.left - 6 && clientX <= r.right + 6 && clientY >= r.top - 10 && clientY <= r.bottom + 10);
-        if (hit) hitChipId = gid;
-      });
-    }
-
-    if (hitChipId !== null) {
-      groupChipEls.forEach(function (chip, gid) {
-        chip.classList.toggle("drop-target", gid === hitChipId);
-      });
-      if (dropLineEl) dropLineEl.hidden = true;
-      d.dropChipGroupId = hitChipId;
-      d.dropGroupId = hitChipId;
-      return { index: null, dropChipGroupId: hitChipId, dropGroupId: hitChipId };
-    }
-
-    groupChipEls.forEach(function (chip) {
-      chip.classList.remove("drop-target");
-    });
-
-    // 2. Compute insertion index among tabs and collect visible peers for slot & group detection.
-    var targetIndex = 0;
-    var visiblePeers = [];
-    var lastPinnedItem = null;
-    for (var i = 0; i < state.tabs.length; i++) {
-      var t = state.tabs[i];
-      if (t.id === d.id) continue;
-      var tPinned = !!t.pinned;
-      if (!d.pinned && tPinned) {
-        targetIndex++;
-        var pel = tabEls.get(t.id);
-        if (pel && !pel.hidden) {
-          var pr = pel.getBoundingClientRect();
-          lastPinnedItem = {
-            tab: t,
-            start: d.vertical ? pr.top : pr.left,
-            end: d.vertical ? pr.bottom : pr.right,
-          };
-        }
-        continue;
-      }
-      if (d.pinned && !tPinned) continue;
-
-      var el = tabEls.get(t.id);
-      if (el && !el.hidden) {
-        var r = el.getBoundingClientRect();
-        var start = d.vertical ? r.top : r.left;
-        var end = d.vertical ? r.bottom : r.right;
-        var center = (start + end) / 2;
-        if (center < pointer) targetIndex++;
-        visiblePeers.push({ tab: t, start: start, end: end, center: center });
-      } else if (t.groupId != null) {
-        var cChip = groupChipEls.get(t.groupId);
-        if (cChip && !cChip.hidden) {
-          var cr = cChip.getBoundingClientRect();
-          var cCenter = d.vertical ? (cr.top + cr.height / 2) : (cr.left + cr.width / 2);
-          if (cCenter < pointer) targetIndex++;
-        }
-      }
-    }
-
-    // Determine adjacent visible tabs around the insertion slot.
-    var slotPos = 0;
-    while (slotPos < visiblePeers.length && visiblePeers[slotPos].center < pointer) {
-      slotPos++;
-    }
-    var beforeItem = slotPos > 0 ? visiblePeers[slotPos - 1] : null;
-    var afterItem = slotPos < visiblePeers.length ? visiblePeers[slotPos] : null;
-
-    var dropGroupId = null;
-    var beforeG = (!d.pinned && beforeItem && beforeItem.tab.groupId != null) ? beforeItem.tab.groupId : null;
-    var afterG = (!d.pinned && afterItem && afterItem.tab.groupId != null) ? afterItem.tab.groupId : null;
-    var afterChipRect = null;
-    if (afterG !== null) {
-      var afterChip = groupChipEls.get(afterG);
-      if (afterChip && !afterChip.hidden) afterChipRect = afterChip.getBoundingClientRect();
-    }
-
-    if (!d.pinned) {
-      if (beforeG !== null && beforeG === afterG) {
-        dropGroupId = beforeG;
-      } else {
-        if (afterG !== null) {
-          var afterChipEnd = afterChipRect ? (d.vertical ? afterChipRect.bottom : afterChipRect.right) : -Infinity;
-          if (pointer >= afterChipEnd && pointer >= afterItem.start - 2) {
-            dropGroupId = afterG;
-          }
-        }
-        if (dropGroupId === null && beforeG !== null) {
-          var trailingMargin = afterItem ? 2 : 12;
-          if (pointer <= beforeItem.end + trailingMargin) {
-            dropGroupId = beforeG;
-          }
-        }
-      }
-    }
-
-    // Position the crisp 2px drop-indicator line inside #tabs.
-    var lineCoord = null;
-    if (afterItem) {
-      if (dropGroupId === null && afterG !== null && beforeG !== afterG && afterChipRect) {
-        lineCoord = (d.vertical ? afterChipRect.top : afterChipRect.left) - 2;
-      } else {
-        lineCoord = afterItem.start - 1;
-      }
-    } else if (beforeItem) {
-      lineCoord = beforeItem.end + 1;
-    } else if (lastPinnedItem) {
-      lineCoord = lastPinnedItem.end + 1;
-    }
-
-    var line = ensureDropLine();
-    if (lineCoord !== null) {
-      var tabsRect = els.tabs.getBoundingClientRect();
-      if (d.vertical) {
-        var localY = Math.max(0, Math.round(lineCoord - tabsRect.top + els.tabs.scrollTop));
-        line.style.top = localY + "px";
-        line.style.left = "";
-      } else {
-        var localX = Math.max(0, Math.round(lineCoord - tabsRect.left + els.tabs.scrollLeft));
-        line.style.left = localX + "px";
-        line.style.top = "";
-      }
-      var gColor = groupColorOf(dropGroupId);
-      if (gColor) line.dataset.groupColor = gColor;
-      else delete line.dataset.groupColor;
-      line.hidden = false;
-    } else {
-      line.hidden = true;
-    }
-
-    d.dropChipGroupId = null;
-    d.dropGroupId = dropGroupId;
-    d.targetIndex = targetIndex;
-    return { index: targetIndex, dropChipGroupId: null, dropGroupId: dropGroupId };
-  }
-
   // A click on the tab that is already open takes its page to the top, and back (Rust decides).
   // It waits for the time of a double click, which means something else.
   var againTimer = 0;
@@ -1350,23 +1187,8 @@
     var id = tabIdFrom(e.target);
     if (id === null) return;
     var prevActiveId = state ? state.activeId : null;
+    dragging.down(e, id, tabEls.get(id));
     if (id !== prevActiveId) MB.send({ cmd: "activateTab", id: id });
-    var el = tabEls.get(id);
-    var vertical = !!(state && state.appearance && isSidebarLayout(state.appearance.layout));
-    drag = {
-      id: id,
-      el: el,
-      vertical: vertical,
-      startX: e.clientX,
-      startY: e.clientY,
-      moved: false,
-      pinned: el.classList.contains("pinned"),
-      prevActiveId: prevActiveId,
-      splitEdge: null,
-      dropChipGroupId: null,
-      dropGroupId: null,
-      targetIndex: null,
-    };
   });
 
   // The tab to put beside the dragged one: the one that was active, or else the first. The New Tab
@@ -1418,26 +1240,7 @@
       document.documentElement.style.setProperty("--sidebar-w", nextW + "px");
       return;
     }
-    if (!drag) return;
-    var dist = drag.vertical ? (e.clientY - drag.startY) : (e.clientX - drag.startX);
-    if (!drag.moved && Math.abs(dist) < 6) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      drag.el.classList.add("dragging");
-      els.tabs.classList.add("reordering");
-    }
-    drag.el.style.transform = drag.vertical ? "translateY(" + dist + "px)" : "translateX(" + dist + "px)";
-    var canSplit = !!(state && state.appearance && state.appearance.allowDragSplit);
-    var nearRight = canSplit && e.clientX >= window.innerWidth - 72 && splitPartner(drag) !== null;
-    drag.splitEdge = nearRight ? "right" : null;
-    els.splitDropCue.hidden = !nearRight;
-    if (nearRight) {
-      clearDragIndicators();
-      drag.dropChipGroupId = null;
-      drag.dropGroupId = null;
-    } else {
-      updateDragDropTarget(drag, e.clientX, e.clientY);
-    }
+    dragging.move(e);
   });
 
   window.addEventListener("mouseup", function (e) {
@@ -1466,63 +1269,25 @@
       scheduleTitlebarMetrics();
       return;
     }
-    if (!drag) return;
-    var d = drag;
-    drag = null;
-    els.splitDropCue.hidden = true;
-    if (!d.moved) {
-      clearDragIndicators();
-      if (d.prevActiveId === d.id && e.detail === 1) {
-        againTimer = setTimeout(function () {
-          if (state && state.activeId === d.id) MB.send({ cmd: "activateTab", id: d.id, again: true });
-        }, 300);
-      }
-      return;
-    }
-    var drop = d.splitEdge ? null : updateDragDropTarget(d, e.clientX, e.clientY);
-    clearDragIndicators();
-    d.el.classList.remove("dragging");
-    els.tabs.classList.remove("reordering");
-    d.el.style.transform = "";
-    if (d.splitEdge) {
-      var partnerId = splitPartner(d);
-      var first = partnerId === d.prevActiveId;
-      MB.send({
-        cmd: "enterSplitView",
-        primary: first ? partnerId : d.id,
-        secondary: first ? d.id : partnerId,
-        orientation: "horizontal",
-      });
-      return;
-    }
-    if (!state || !Array.isArray(state.tabs) || !drop) return;
-    var draggedTab = null;
-    var order = [];
-    for (var ti = 0; ti < state.tabs.length; ti++) {
-      order.push(state.tabs[ti].id);
-      if (state.tabs[ti].id === d.id) draggedTab = state.tabs[ti];
-    }
-    var oldGroupId = (draggedTab && draggedTab.groupId != null) ? draggedTab.groupId : null;
-    if (!d.pinned && drop.dropChipGroupId != null) {
-      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropChipGroupId, index: null });
-    } else if (!d.pinned && drop.dropGroupId !== oldGroupId) {
-      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropGroupId, index: drop.index });
-    } else if (drop.index != null && order.indexOf(d.id) !== drop.index) {
-      MB.send({ cmd: "moveTab", id: d.id, index: drop.index });
+    var clicked = dragging.up(e);
+    if (clicked && clicked.prevActiveId === clicked.id && e.detail === 1) {
+      againTimer = setTimeout(function () {
+        if (state && state.activeId === clicked.id) MB.send({ cmd: "activateTab", id: clicked.id, again: true });
+      }, 300);
     }
   });
 
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !dragging.hasMoved()) return;
+    e.preventDefault();
+    dragging.cancel();
+  });
+
+  // A dragged tab goes on: a tab that comes to the front takes the keyboard to its page, while the
+  // pointer still holds it. When the button was let go elsewhere, the next move says so.
   window.addEventListener("blur", function () {
     winDrag = null;
     cancelTabHover(true);
-    clearDragIndicators();
-    els.splitDropCue.hidden = true;
-    if (drag) {
-      drag.el.classList.remove("dragging");
-      drag.el.style.transform = "";
-      els.tabs.classList.remove("reordering");
-      drag = null;
-    }
   });
 
   els.tabs.addEventListener("click", function (e) {
@@ -2047,6 +1812,13 @@
     update: update,
     openNtpCustomize: function () { window.mbNtp.openCustomize(); },
     renameGroup: startGroupRename,
+    // A tab that Rust drags is over the strip, went on, was dropped here, or comes back to its place.
+    tabOver: dragging.over,
+    tabLeft: dragging.left,
+    tabDropped: dragging.dropped,
+    tabDragEnded: dragging.ended,
+    // Where Rust can't follow the pointer.
+    placeTab: dragging.put,
     setLocale: function (strings, meta) {
       MB.setLocale(strings, meta);
       if (state) update(state);

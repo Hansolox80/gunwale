@@ -36,6 +36,8 @@ fn run(scenario: &str) {
         ("common.js", include_str!("../ui/shared/common.js")),
         ("newtab.js", include_str!("../ui/shared/newtab.js")),
         ("ntp.js", include_str!("../ui/chrome/ntp.js")),
+        ("strip.js", include_str!("../ui/chrome/strip.js")),
+        ("drag.js", include_str!("../ui/chrome/drag.js")),
         ("app.js", include_str!("../ui/chrome/app.js")),
         ("state", state),
         ("scenario", scenario),

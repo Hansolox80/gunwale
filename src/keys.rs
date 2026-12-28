@@ -251,6 +251,7 @@ const COMMANDS: &[(Shortcut, &str, Option<&str>)] = &[
     (Shortcut::Tab8, "Mod+8", None),
     (Shortcut::LastTab, "Mod+9", None),
     (Shortcut::TabSearch, "Mod+Shift+A", None),
+    (Shortcut::NewWindow, "Mod+N", None),
     (Shortcut::NewPrivateWindow, "Mod+Shift+N", None),
     (Shortcut::CloseWindow, "", None),
     (Shortcut::ToggleFullscreen, "F11", Some("Ctrl+Mod+F F11")),

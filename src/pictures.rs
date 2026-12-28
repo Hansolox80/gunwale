@@ -33,6 +33,18 @@ pub fn for_card(picture: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The top of a page, as large as its place in the picture of a dragged tab. It fills that place and keeps
+/// its shape: of a page that is too wide both sides are left out.
+pub fn for_drag(picture: &[u8], (width, height): (u32, u32)) -> Option<RgbImage> {
+    let page = image::load_from_memory(picture).ok()?.into_rgb8();
+    let (width, height) = (width.max(1), height.max(1));
+    let part = |of: u32, by: u32, to: u32| (u64::from(of) * u64::from(by) / u64::from(to)).max(1) as u32;
+    let wide = part(page.height(), width, height).min(page.width());
+    let long = part(page.width(), height, width).min(page.height());
+    let top = imageops::crop_imm(&page, (page.width() - wide) / 2, 0, wide, long).to_image();
+    Some(imageops::resize(&top, width, height, FilterType::Triangle))
+}
+
 /// The part that the card shows, at its size.
 pub fn small(page: RgbImage) -> RgbImage {
     let (width, height) = page.dimensions();
@@ -157,6 +169,28 @@ mod tests {
         let narrow = image::load_from_memory(&for_card(&page(200, 40)).unwrap()).unwrap();
         assert_eq!((narrow.width(), narrow.height()), (200, 40));
         assert!(for_card(b"no picture").is_none());
+    }
+
+    #[test]
+    fn the_page_of_a_dragged_tab_fills_its_place_and_keeps_its_shape() {
+        // A square of 100 px in the middle of its upper edge.
+        let square = |width: u32, height: u32| {
+            let is_in = |x: u32, y: u32| y < 100 && x.abs_diff(width / 2) < 50;
+            let page = RgbImage::from_fn(width, height, |x, y| image::Rgb([if is_in(x, y) { 255 } else { 0 }; 3]));
+            let mut out = Vec::new();
+            page.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+            out
+        };
+        for (width, height) in [(1280, 737), (2560, 1310), (984, 330), (600, 2000), (298, 187), (200, 150)] {
+            let drawn = for_drag(&square(width, height), (298, 187)).unwrap();
+            assert_eq!(drawn.dimensions(), (298, 187));
+            let is_white = |x: u32, y: u32| drawn.get_pixel(x, y).0[0] > 127;
+            let wide = (0..298).filter(|x| is_white(*x, 2)).count() as i32;
+            let long = (0..187).filter(|y| is_white(149, *y)).count() as i32;
+            assert!(wide > 8 && (wide - long).abs() * 20 <= wide.max(long), "{width} x {height}: {wide} x {long}");
+        }
+        assert!(for_drag(b"no picture", (298, 187)).is_none());
+        assert_eq!(for_drag(&square(200, 150), (0, 0)).unwrap().dimensions(), (1, 1));
     }
 
     #[test]

@@ -122,6 +122,10 @@ pub const NATIVE_DOWNLOADS: bool = true;
 
 /// Whether the downloads of the engine go on when their window closed, and still tell their end.
 pub const DOWNLOADS_GO_ON: bool = false;
+/// Whether the page of a tab can go to another window as it is ([`move_page`]).
+pub const MOVES_PAGES: bool = true;
+/// Whether the program has the pointer of a dragged tab, wherever it is on the screen (`windows_drag`).
+pub const FOLLOWS_DRAGS: bool = true;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
 /// The navigation handler of `wry` answers for every page.
@@ -612,6 +616,9 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
+    if let Some(answer) = super::windows_drag::on_message(hwnd, msg, wparam, lparam) {
+        return answer;
+    }
     match msg {
         // Alt or F10 alone: Windows would wait for a letter of the menu bar, which this window does
         // not have, and the next letter that the person types would be lost. With Alt+Space the
@@ -1718,10 +1725,13 @@ fn track_focus(view: &WebView) {
     let mut token = 0i64;
     // SAFETY: live COM controller and window, on the UI thread.
     let tracked = unsafe {
-        let window = GetAncestor(view.hwnd(), GA_ROOT).0 as isize;
         view.controller().add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |controller, _| {
                 if let Some(controller) = controller {
+                    // Asked each time: a page can go to another window.
+                    let mut parent = HWND::default();
+                    controller.ParentWindow(&mut parent)?;
+                    let window = GetAncestor(parent, GA_ROOT).0 as isize;
                     LAST_FOCUS.with_borrow_mut(|last| last.insert(window, controller));
                 }
                 Ok(())
@@ -1731,6 +1741,17 @@ fn track_focus(view: &WebView) {
     };
     if let Err(e) = tracked {
         tracing::warn!("could not follow the keyboard focus: {e}");
+    }
+}
+
+/// The size of a window with its frame. `tao` adds a title bar to what it is asked for, which ours don't
+/// have.
+pub fn set_whole_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    let (width, height) = (size.width as i32, size.height as i32);
+    let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    // SAFETY: a live window of this thread.
+    if let Err(e) = unsafe { SetWindowPos(HWND(window.hwnd() as _), None, 0, 0, width, height, flags) } {
+        tracing::warn!("a window keeps its usual size: {e}");
     }
 }
 
@@ -2148,6 +2169,32 @@ pub fn link_click_now() -> Option<LinkClick> {
     down(VK_CONTROL).then(|| LinkClick { shift: down(VK_SHIFT) })
 }
 
+/// The window doesn't get the keys that are pressed in a view: `tell` does.
+pub fn watch_keys(view: &WebView, tell: WindowSignalCb) {
+    watch_keys_for(view, Rc::new(RefCell::new(Some(tell))));
+}
+
+fn watch_keys_for(view: &WebView, tell: Rc<RefCell<Option<WindowSignalCb>>>) {
+    if let Err(e) = install_accelerator_hook(&view.controller(), tell) {
+        tracing::warn!("could not watch the keys of a view: {e}");
+    }
+}
+
+/// Put a view into another window of this program. The page goes on as it is.
+pub fn move_page(view: &WebView, window: &Window) -> bool {
+    let controller = view.controller();
+    // The old window gives the keyboard back to what had it last.
+    LAST_FOCUS.with_borrow_mut(|last| last.retain(|_, had| *had != controller));
+    if let Err(e) = view.reparent(window.hwnd()) {
+        tracing::warn!("a page could not go to another window: {e}");
+        return false;
+    }
+    // The lists of a page (`<select>`) open where the engine thinks that the window is.
+    // SAFETY: live COM controller, on the UI thread.
+    let _ = unsafe { controller.NotifyParentWindowPositionChanged() };
+    true
+}
+
 impl Engine {
     pub fn new(chrome: &WebView, _paths: &Paths, downloads: DownloadHooks, _rules: NativeFilterFn) -> Self {
         track_focus(chrome);
@@ -2158,16 +2205,14 @@ impl Engine {
         }
     }
 
-    /// Who answers the keys of the views that [`watch_keys`](Self::watch_keys) knows.
+    /// Who answers the keys of the views that [`watch_window_keys`](Self::watch_window_keys) knows.
     pub fn set_window_signal_handler(&self, handler: Rc<dyn Fn(WindowEventSignal)>) {
         *self.window_signal.borrow_mut() = Some(handler);
     }
 
-    /// The window doesn't get the keys that are pressed in a view.
-    pub fn watch_keys(&self, view: &WebView) {
-        if let Err(e) = install_accelerator_hook(&view.controller(), Rc::clone(&self.window_signal)) {
-            tracing::warn!("could not watch the keys of a view: {e}");
-        }
+    /// [`watch_keys`] for the views that stay in this window.
+    pub fn watch_window_keys(&self, view: &WebView) {
+        watch_keys_for(view, Rc::clone(&self.window_signal));
     }
 
     /// Internal pages keep the engine's menu, which follows the language of the system.
@@ -2195,7 +2240,7 @@ impl Engine {
         set_default_background(view, (255, 255, 255, 255));
         track_focus(view);
         super::windows_downloads::begin_near(view, &(self.downloads.folder)());
-        if let Err(e) = attach(view, hooks, self.downloads.clone()) {
+        if let Err(e) = attach(view, hooks) {
             tracing::warn!("could not install tab hooks: {e}");
         }
     }
@@ -2626,7 +2671,6 @@ fn source_of(view: &ICoreWebView2) -> Option<String> {
 fn attach(
     view: &WebView,
     hooks: TabHooks,
-    downloads: DownloadHooks,
 ) -> windows::core::Result<()> {
     let webview = view.webview();
     let env = view.environment();
@@ -3051,6 +3095,7 @@ fn attach(
             let doc_url_dl = Rc::clone(&current_doc_url);
             let recent_downloads_dl = Rc::clone(&recent_downloads);
             let checked = hooks.security_warnings;
+            let downloads = Rc::clone(&hooks.downloads);
             let wv_dl = webview.clone();
             if let Err(e) = w4.add_DownloadStarting(
                 &DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
@@ -3120,7 +3165,7 @@ fn attach(
                     let content_type = op.MimeType(&mut raw_type).map(|()| take_pwstr(raw_type)).unwrap_or_default();
 
                     let held = (arrival == Arrival::New)
-                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, &downloads, checked));
+                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, &downloads(), checked));
                     let offer = held
                         .and_then(|held| held.inspect_err(|e| tracing::warn!("a download could not wait: {e}")).ok());
                     if offer.is_none() {

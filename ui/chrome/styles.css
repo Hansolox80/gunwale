@@ -214,6 +214,11 @@ body {
   align-self: stretch;
 }
 
+/* However many tabs there are, some of the row is left to take the window by. */
+:root[data-layout="standard"] #tab-spacer {
+  min-width: 40px;
+}
+
 /* ---------- Buttons ---------- */
 
 .icon-btn {
@@ -414,6 +419,84 @@ button.pill:hover {
 }
 
 /* ---------- Tabs ---------- */
+
+/* A tab answers in the whole height of its row and halfway to the next one, also where nothing is drawn:
+   at the edge of the screen a person pushes the pointer up without looking. `::after` is that area. It
+   lies under what is in the tab, and the strip cuts off what is too much of it. */
+:root {
+  --tab-box: var(--tab-h);
+  --strip-h: var(--tab-row-h);
+  --strip-top: 4px;
+  --hit-above: calc((var(--strip-h) - var(--tab-box) + var(--strip-top)) / 2);
+  --hit-below: calc((var(--strip-h) - var(--tab-box) - var(--strip-top)) / 2);
+}
+
+:root[data-layout="compact"] {
+  /* Without the line under the bar. */
+  --strip-h: calc(var(--single-row-h) - 1px);
+  --strip-top: 0px;
+}
+
+:root[data-layout="standard"][data-tab-style="attached"] {
+  --tab-box: calc(var(--tab-h) + 5px);
+  --hit-above: calc(var(--strip-h) - var(--tab-box));
+  --hit-below: 0px;
+}
+
+:root[data-layout="compact"][data-tab-style="attached"] {
+  --tab-box: calc(var(--tab-h) + 4px);
+}
+
+:root[data-layout="standard"] #tabs {
+  align-self: stretch;
+  margin: calc(-1 * var(--strip-top)) 0 0 calc(-1 * var(--pad-x));
+  padding: var(--strip-top) 0 0 var(--pad-x);
+}
+
+:root[data-layout="compact"] #tabs {
+  align-self: stretch;
+}
+
+.tab,
+.tab-group-chip,
+#new-tab {
+  isolation: isolate;
+}
+
+.tab::after,
+#new-tab::after,
+:root:is([data-layout="standard"], [data-layout="compact"]) .tab-group-chip::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+}
+
+/* From inside the line around a tab, and half of the gap to its neighbour. */
+.tab::after {
+  inset: calc(-1px - var(--hit-above)) -2px calc(-1px - var(--hit-below));
+}
+
+/* The first one also up to the edge of the window. The last one ends with the strip: more would be
+   something to scroll to. */
+.tab:first-child::after {
+  left: calc(-1px - var(--pad-x));
+}
+
+.tab:last-child::after {
+  right: -1px;
+}
+
+:root:is([data-layout="standard"], [data-layout="compact"]) .tab-group-chip::before {
+  inset: calc((22px - var(--tab-box)) / 2 - var(--hit-above)) -1px calc((22px - var(--tab-box)) / 2 - var(--hit-below)) -5px;
+}
+
+#new-tab {
+  position: relative;
+}
+
+#new-tab::after {
+  inset: calc(-1px - var(--hit-above)) calc(var(--gap) / -2) calc(-1px - var(--hit-below));
+}
 
 #tabs {
   position: relative;
@@ -715,19 +798,6 @@ button.pill:hover {
   border-color: rgba(var(--accent-rgb), 0.38);
 }
 
-/* Crisp drag-and-drop insertion indicator inside #tabs (zero reflow) */
-.tab-drop-line {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--g-color, var(--accent));
-  pointer-events: none;
-  z-index: 4;
-}
-
 /* Tab width modes (horizontal layouts only) */
 :root:not([data-layout="sidebarLeft"]):not([data-layout="sidebarRight"])[data-tab-width="compact"] .tab:not(.pinned) {
   width: 140px;
@@ -749,8 +819,16 @@ button.pill:hover {
   align-items: flex-end;
 }
 
+:root[data-layout="standard"][data-tab-style="attached"] #tabs {
+  align-items: flex-end;
+}
+
+:root[data-layout="standard"][data-tab-style="attached"] .tab-group-chip {
+  margin-bottom: calc((var(--tab-box) - 22px) / 2);
+}
+
 :root[data-layout="standard"][data-tab-style="attached"] .tab {
-  height: calc(var(--tab-h) + 5px);
+  height: var(--tab-box);
   border-radius: var(--radius) var(--radius) 0 0;
 }
 
@@ -766,8 +844,7 @@ button.pill:hover {
 
 :root[data-layout="compact"][data-tab-style="attached"] .tab {
   border-radius: var(--radius) var(--radius) 0 0;
-  align-self: flex-end;
-  height: calc(var(--tab-h) + 4px);
+  height: var(--tab-box);
 }
 
 :root[data-tab-style="underline"] .tab {
@@ -850,12 +927,47 @@ button.pill:hover {
   margin-left: -6px;
 }
 
-/* Drag to reorder: the dragged tab follows the pointer. */
-.tab.dragging {
+/* The dragged tab follows the pointer, and the others make room for it (drag.js). */
+.tab.dragging,
+.tab.settling {
   z-index: 2;
-  background: var(--bg-active);
+}
+
+/* In every style of tabs: what it passes must not shine through. */
+#tabs > .tab.dragging {
+  background: var(--bg-elevated);
   border-color: var(--border-strong);
   pointer-events: none;
+}
+
+#tabs > .tab.settling {
+  background: var(--bg-elevated);
+}
+
+#tabs.reordering > :not(.dragging),
+#tabs.reordering ~ #new-tab {
+  transition: transform var(--dur-med) var(--ease-standard);
+}
+
+/* What lies under the dragged tab isn't meant. */
+#tabs:has(> .dragging) {
+  pointer-events: none;
+}
+
+/* On the name of a closed group, which shows through it. */
+.tab.joins {
+  opacity: 0.6;
+}
+
+/* It has left the strip, and Rust has it. */
+.tab.away,
+.tab.room {
+  visibility: hidden;
+}
+
+/* Where Rust can't follow the pointer: dropped here, it leaves the window. */
+.tab.leaving {
+  opacity: 0.45;
 }
 
 /* Sleeping tabs: quieter title and icon, plus a small dot cut into the icon. */
@@ -1386,7 +1498,10 @@ button.pill:hover {
   gap: 4px;
 }
 
+/* Over the padding of the sidebar, so that a tab answers up to both of its edges. */
 #sidebar #tabs {
+  margin: -6px -6px 0;
+  padding: 6px 6px 0;
   flex-direction: column;
   align-items: stretch;
   overflow-x: hidden;
@@ -1401,6 +1516,22 @@ button.pill:hover {
   flex: none;
   height: calc(var(--tab-h) + 2px);
   padding: 0 6px 0 8px;
+}
+
+#sidebar .tab::after {
+  inset: -2px -7px;
+}
+
+#sidebar .tab:first-child::after {
+  top: -7px;
+}
+
+#sidebar .tab:last-child::after {
+  bottom: -1px;
+}
+
+#sidebar #new-tab::after {
+  inset: -2px -7px -7px;
 }
 
 #sidebar .tab.in-group {
@@ -1461,15 +1592,6 @@ button.pill:hover {
 
 #sidebar .tab-group-chip::after {
   display: none;
-}
-
-#sidebar .tab-drop-line {
-  top: 0;
-  bottom: auto;
-  left: 4px;
-  right: 4px;
-  width: auto;
-  height: 2px;
 }
 
 #sidebar .tab-group-chip .tab-group-count {
@@ -1566,6 +1688,8 @@ button.pill:hover {
 }
 
 :root[data-sidebar-collapsed="true"] #sidebar #tabs {
+  margin-inline: -5px;
+  padding-inline: 5px;
   align-items: center;
 }
 

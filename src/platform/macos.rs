@@ -65,6 +65,10 @@ pub const NATIVE_DOWNLOADS: bool = false;
 
 /// Whether the downloads of the engine go on when their window closed, and still tell their end.
 pub const DOWNLOADS_GO_ON: bool = false;
+/// A tab that goes to another window loads its page again there: nobody has tried yet to move the view.
+pub const MOVES_PAGES: bool = false;
+/// A dragged tab stays with the top bar: nobody has tried yet to take the pointer from it.
+pub const FOLLOWS_DRAGS: bool = false;
 /// Without a handler, wry gives the camera and the microphone to any site.
 pub const NATIVE_PERMISSIONS: bool = false;
 /// The navigation handler of `wry` answers for every page.
@@ -1229,6 +1233,19 @@ pub struct Engine {
     rules: NativeFilterFn,
 }
 
+/// The window gets the keys that are pressed in a view.
+pub fn watch_keys(_view: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+
+/// The size of a window with its frame, which is as large as what is in it.
+pub fn set_whole_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    window.set_inner_size(size);
+}
+
+/// See `MOVES_PAGES`.
+pub fn move_page(_view: &WebView, _window: &Window) -> bool {
+    false
+}
+
 impl Engine {
     pub fn new(chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
         super::macos_loads::extend_delegate(chrome);
@@ -1255,7 +1272,7 @@ impl Engine {
 
     /// The keys come from the window: see [`install_window_hooks`].
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
-    pub fn watch_keys(&self, _view: &WebView) {}
+    pub fn watch_window_keys(&self, _view: &WebView) {}
 
     /// WebKit's menu is the system's own on macOS.
     pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}

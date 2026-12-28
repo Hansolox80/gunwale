@@ -108,12 +108,18 @@ mod windows;
 #[cfg(target_os = "windows")]
 mod windows_downloads;
 #[cfg(target_os = "windows")]
+mod windows_drag;
+#[cfg(target_os = "windows")]
 mod windows_edge;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 #[cfg(target_os = "windows")]
 pub use windows_downloads::{
     check_downloads, drop_offer, end_downloads, has_downloads, keep_download, offered_bytes, pause_download, take_offer,
+};
+#[cfg(target_os = "windows")]
+pub use windows_drag::{
+    drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
 };
 #[cfg(target_os = "windows")]
 pub use windows_edge::DrawerEdge;
@@ -584,6 +590,8 @@ pub struct TabHooks {
     pub opens_windows: Rc<dyn Fn(&str) -> bool>,
     /// Current live privacy request/permission policy.
     pub privacy_policy: Rc<dyn Fn() -> PrivacyRequestPolicy>,
+    /// Windows: the downloads of the window that the page is in now.
+    pub downloads: Rc<dyn Fn() -> DownloadHooks>,
     /// Interface text by locale key, for native dialogs.
     pub text: Rc<dyn Fn(&str) -> String>,
     /// Windows: a SmartScreen warning can take the place of a page, and has to stay there.
@@ -614,6 +622,53 @@ pub struct DownloadHooks {
     pub folder: Rc<dyn Fn() -> PathBuf>,
 }
 
+/// A dragged tab stays with the top bar, which only says where it was dropped.
+#[cfg(not(target_os = "windows"))]
+mod no_drags {
+    use std::rc::Rc;
+
+    use tao::window::Window;
+
+    use super::WindowEventSignal;
+    use crate::drag_look::Look;
+
+    pub fn follow_pointer(
+        _window: &Window,
+        _look: Look,
+        _at: (i32, i32),
+        _grip: Option<(i32, i32)>,
+        _still: bool,
+        _tell: Rc<dyn Fn(WindowEventSignal)>,
+    ) -> bool {
+        false
+    }
+
+    pub fn show_dragged_page(_page: &image::RgbImage) {}
+
+    pub fn drag_is_over(_over: bool) {}
+
+    pub fn let_go_of_pointer(_waits: bool) {}
+
+    pub fn fade_dragged() {}
+
+    /// What covers the window at this place isn't told.
+    pub fn is_seen_at(window: &Window, at: (f64, f64), _except: Option<&Window>) -> bool {
+        super::is_inside(window, at)
+    }
+}
+#[cfg(not(target_os = "windows"))]
+pub use no_drags::{
+    drag_is_over, fade_dragged, follow_pointer, is_seen_at, let_go_of_pointer, show_dragged_page,
+};
+
+#[cfg(not(target_os = "windows"))]
+fn is_inside(window: &tao::window::Window, (x, y): (f64, f64)) -> bool {
+    let Ok(corner) = window.outer_position() else { return false };
+    let (size, corner) = (window.outer_size(), (f64::from(corner.x), f64::from(corner.y)));
+    let is_in = |at: f64, from: f64, long: u32| at >= from && at < from + f64::from(long);
+    window.is_visible() && !window.is_minimized() && is_in(x, corner.0, size.width) && is_in(y, corner.1, size.height)
+}
+
 /// Cmd does what Ctrl does elsewhere, and both exist.
 pub const MAC_KEYS: bool = cfg!(target_os = "macos");
 
@@ -634,6 +689,17 @@ pub enum WindowEventSignal {
     PowerChanged,
     /// The system went from light to dark, or back.
     SystemThemeChanged,
+    /// A tab of the window is dragged (`FOLLOWS_DRAGS`), and the pointer is here on the screen.
+    Dragged(DragStep, (i32, i32)),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragStep {
+    Move,
+    /// The button was let go.
+    Drop,
+    /// The person thought better of it.
+    Cancel,
 }
 
 /// Draggable titlebar geometry in logical pixels, used by native frameless

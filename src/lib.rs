@@ -14,6 +14,7 @@ pub mod customization;
 pub mod downloader;
 pub mod dialogs;
 pub mod downloads;
+pub mod drag_look;
 pub mod drawer;
 pub mod energy;
 pub mod favicons;

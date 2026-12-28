@@ -25,12 +25,17 @@ pub(super) struct Open {
 #[derive(Debug, Default)]
 struct Shown {
     session: Session,
+    /// By which a person knows it, in the menus of the others. None: it has no tabs.
+    name: Option<String>,
     downloads: usize,
     /// A page of it loads or plays.
     busy: bool,
 }
 
 pub(super) type SharedWindows = Rc<RefCell<Open>>;
+
+/// Letters of a title in the menu that names the windows.
+const NAME_LIMIT: usize = 50;
 
 impl Open {
     /// A window opens: its number.
@@ -39,6 +44,13 @@ impl Open {
         self.windows.insert(self.opened, Shown::default());
         self.used(Instant::now());
         self.opened
+    }
+
+    /// The windows with tabs except `number`, the last one opened first: their numbers, and the names by
+    /// which a person knows them.
+    pub fn others(&self, number: u32) -> Vec<(u32, String)> {
+        let others = self.windows.iter().rev().filter(|&(&n, _)| n != number);
+        others.filter_map(|(&n, w)| Some((n, w.name.clone()?))).collect()
     }
 
     pub fn len(&self) -> usize {
@@ -89,6 +101,12 @@ impl Open {
     }
 }
 
+/// The title of the tab in front, and how many more there are.
+fn name_of(title: &str, tabs: usize) -> String {
+    let title: String = title.trim().chars().take(NAME_LIMIT).collect();
+    if tabs > 1 { format!("{title} (+{})", tabs - 1) } else { title }
+}
+
 /// Something that a normal window changed for all of them.
 #[derive(Debug, Clone)]
 pub enum News {
@@ -112,6 +130,19 @@ impl Browser {
         let mut session = session_of(&self.tabs, self.restarting, self.maximized);
         session.workspace.clone_from(&self.workspace);
         self.windows.borrow_mut().show(self.number, session);
+    }
+
+    /// The other windows call this one by what the top bar shows now.
+    pub(super) fn tell_name(&self) {
+        let Some(tab) = self.tabs.active().filter(|_| self.is_normal()) else { return };
+        let name = match (tab.title.trim(), super::is_new_tab(&tab.url)) {
+            (_, true) => name_of(&crate::i18n::t(&self.config.language, "chrome.untitled"), self.tabs.len()),
+            ("", _) => name_of(&tab.url, self.tabs.len()),
+            (title, _) => name_of(title, self.tabs.len()),
+        };
+        if let Some(window) = self.windows.borrow_mut().windows.get_mut(&self.number) {
+            window.name = Some(name);
+        }
     }
 
     pub(super) fn is_only_window(&self) -> bool {
@@ -233,6 +264,17 @@ mod tests {
         open.set_downloads(b, 2);
         open.set_downloads(a, 7);
         assert_eq!(open.downloads(), 2);
+    }
+
+    #[test]
+    fn a_menu_names_the_other_windows_by_what_they_show() {
+        let mut open = Open::default();
+        let (a, b, site) = (open.add(), open.add(), open.add());
+        for (number, title, tabs) in [(a, " News\n", 3), (b, &*"ä".repeat(200), 1)] {
+            open.windows.get_mut(&number).unwrap().name = Some(name_of(title, tabs));
+        }
+        assert_eq!(open.others(site), [(b, "ä".repeat(NAME_LIMIT)), (a, "News (+2)".into())]);
+        assert_eq!(open.others(a).len(), 1, "a site in a window of its own has no tabs");
     }
 
     #[test]

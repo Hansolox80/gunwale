@@ -64,6 +64,10 @@ pub const NATIVE_DOWNLOADS: bool = true;
 /// Whether the downloads of the engine go on when their window closed and others are open. Their end is
 /// told all the same, so the file is not lost.
 pub const DOWNLOADS_GO_ON: bool = true;
+/// A tab that goes to another window loads its page again there: nobody has tried yet to move the view.
+pub const MOVES_PAGES: bool = false;
+/// A dragged tab stays with the top bar: nobody has tried yet to take the pointer from it.
+pub const FOLLOWS_DRAGS: bool = false;
 /// Permission requests are answered natively (see [`Engine::attach_tab`]).
 pub const NATIVE_PERMISSIONS: bool = true;
 /// See [`decide_navigation`].
@@ -1477,6 +1481,19 @@ impl Drop for RunningDownloads {
     }
 }
 
+/// The window gets the keys that are pressed in a view.
+pub fn watch_keys(_view: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+
+/// The size of a window with its frame, which is as large as what is in it.
+pub fn set_whole_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    window.set_inner_size(size);
+}
+
+/// See `MOVES_PAGES`.
+pub fn move_page(_view: &WebView, _window: &Window) -> bool {
+    false
+}
+
 impl Engine {
     /// Per-window engine setup. `chrome` is the top bar (its context is the
     /// shared profile context).
@@ -1526,7 +1543,7 @@ impl Engine {
     pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
 
     /// The window gets the keys before its views: see [`install_window_hooks`].
-    pub fn watch_keys(&self, _view: &WebView) {}
+    pub fn watch_window_keys(&self, _view: &WebView) {}
 
     /// Load the filter for the current settings and lists, unless it is the one in use.
     fn ensure_filter_loaded(&self) {

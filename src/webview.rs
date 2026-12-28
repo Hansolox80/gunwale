@@ -36,10 +36,11 @@ use wry::{
     NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
 };
 
+use crate::adblock::AdBlocker;
 use crate::loads::LoadSeq;
 use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
-use crate::config::Paths;
+use crate::config::{Paths, WindowPlace};
 use crate::drawer;
 use crate::favicons::SharedFavicons;
 use crate::i18n;
@@ -49,6 +50,7 @@ use crate::platform::{
     self, ClearKinds, DownloadHooks, Engine, EngineOptions, EngineSwitches, Gesture, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     WebViewHost, WindowThemeColors,
 };
+use crate::privacy::PrivacySettings;
 use crate::protocol::{self, InternalPage, SavedPage};
 use crate::storage::{Job, StorageHandle, unix_now};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
@@ -184,8 +186,51 @@ impl ViewId {
     }
 }
 
-/// The tab of a page. It can lose its page while that is still on the screen (`Views::hand_over`).
-pub type Owner = Rc<Cell<TabId>>;
+/// What the page of a tab reaches of its window.
+pub struct Reach {
+    pub window: WindowId,
+    pub blocker: Rc<AdBlocker>,
+    pub privacy: Rc<RefCell<PrivacySettings>>,
+    pub downloads: DownloadHooks,
+}
+
+/// The tab of a page, and its window. A tab can lose its page while that is still on the screen
+/// (`Views::hand_over`), and a page can go to another window (`Views::take_page`). So everything that a
+/// page tells or asks looks here at that moment, and keeps nothing of a window.
+pub struct PageOwner {
+    tab: Cell<TabId>,
+    reach: RefCell<Rc<Reach>>,
+}
+
+pub type Owner = Rc<PageOwner>;
+
+impl PageOwner {
+    pub fn new(tab: TabId, reach: &Rc<Reach>) -> Owner {
+        Rc::new(Self { tab: Cell::new(tab), reach: RefCell::new(Rc::clone(reach)) })
+    }
+
+    pub fn tab(&self) -> TabId {
+        self.tab.get()
+    }
+
+    pub fn window(&self) -> WindowId {
+        self.reach.borrow().window
+    }
+
+    pub fn reach(&self) -> Rc<Reach> {
+        Rc::clone(&self.reach.borrow())
+    }
+}
+
+/// How a window opens: usually in the middle, or where the system wants it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WindowStart {
+    pub maximized: bool,
+    pub place: Option<WindowPlace>,
+}
+
+/// The page of a tab on its way to another window.
+pub struct Page(TabView);
 
 /// The owner of a page that outlives its tab.
 const NO_TAB: TabId = TabId::MAX;
@@ -454,12 +499,12 @@ fn unix_millis() -> u64 {
 /// What a view does when its page asks for a new tab.
 fn new_tab_handler(
     proxy: EventLoopProxy<UserEvent>,
-    window: tao::window::WindowId,
-    opener: Owner,
+    owner: Owner,
 ) -> impl Fn(String, wry::NewWindowFeatures) -> NewWindowResponse + 'static {
     move |url, _| {
         let click = platform::link_click_now();
-        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener: opener.get(), url, click });
+        let (window, opener) = (owner.window(), owner.tab());
+        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener, url, click });
         NewWindowResponse::Deny
     }
 }
@@ -527,7 +572,7 @@ impl Views {
         layout: Layout,
         switches: EngineSwitches,
         is_private: bool,
-        maximized: bool,
+        start: WindowStart,
         theme_colors: WindowThemeColors,
         title: &str,
         language: &str,
@@ -545,6 +590,12 @@ impl Views {
             .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
+        if let Some(place) = start.place {
+            wb = wb.with_position(PhysicalPosition::<i32>::from(place.corner));
+            if let Some(size) = place.size {
+                wb = wb.with_inner_size(PhysicalSize::<u32>::from(size));
+            }
+        }
         wb = platform::configure_window_builder(wb);
         if let Some(icon) = window_icon() {
             wb = wb.with_window_icon(Some(icon));
@@ -561,8 +612,12 @@ impl Views {
                 }),
             );
         }
+        // The frame is ours since the hooks: only now the size is the one that was asked for.
+        if let Some(size) = start.place.and_then(|place| place.size) {
+            platform::set_whole_size(&window, size.into());
+        }
         // After the hooks, which follow the state of the window, and before anything is drawn.
-        if maximized {
+        if start.maximized {
             window.set_maximized(true);
         }
         let host = WebViewHost::new(&window);
@@ -642,7 +697,7 @@ impl Views {
                 let _ = sig_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
             }));
         }
-        engine.watch_keys(&chrome);
+        engine.watch_window_keys(&chrome);
 
         let views = Self {
             tabs: HashMap::new(),
@@ -884,7 +939,6 @@ impl Views {
         };
         let bounds = content_rect(&self.window, layout);
         let load_url = protocol::to_load_url(display_url);
-        let window_id = self.window_id;
 
         let gestures = Rc::<Gestures>::default();
         let (seen, page_used) = (Rc::clone(&gestures), format!(r#"{{"cmd":"pageUsed","token":"{token}"}}"#));
@@ -923,15 +977,15 @@ impl Views {
                     seen.input.set(Some(Instant::now()));
                 }
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
-                    window: window_id,
-                    source: Source::Tab(ipc_owner.get()),
+                    window: ipc_owner.window(),
+                    source: Source::Tab(ipc_owner.tab()),
                     url: req.uri().to_string(),
                     body: req.into_body(),
                 });
             })
             .with_document_title_changed_handler(move |title| {
-                let tab = title_owner.get();
-                let changed = UserEvent::TitleChanged { window: window_id, tab, view: view_id, title };
+                let (window, tab) = (title_owner.window(), title_owner.tab());
+                let changed = UserEvent::TitleChanged { window, tab, view: view_id, title };
                 let _ = title_proxy.send_event(changed);
             })
             .with_on_page_load_handler(move |event, url| {
@@ -940,8 +994,8 @@ impl Views {
                     // The click that led here was for the page before.
                     fresh.input.set(None);
                 }
-                let tab = load_owner.get();
-                let load = UserEvent::PageLoad { window: window_id, tab, view: view_id, finished, url };
+                let (window, tab) = (load_owner.window(), load_owner.tab());
+                let load = UserEvent::PageLoad { window, tab, view: view_id, finished, url };
                 let _ = load_proxy.send_event(load);
             });
 
@@ -950,7 +1004,7 @@ impl Views {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
                     .with_initialization_script_for_main_only(shortcuts, true)
-                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner)));
+                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), Rc::clone(&owner)));
                 platform::relate_to_chrome(builder, &self.chrome)
             }
             ViewKind::Web => {
@@ -968,7 +1022,7 @@ impl Views {
                 }
                 if !platform::NATIVE_POPUPS {
                     let signal = Rc::clone(&hooks.signal);
-                    let new_tab = new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner));
+                    let new_tab = new_tab_handler(self.proxy.clone(), Rc::clone(&owner));
                     let gestures = Rc::clone(&gestures);
                     builder = builder.with_new_window_req_handler(move |url, features| {
                         let refused = match platform::gesture_for(&url) {
@@ -1009,8 +1063,8 @@ impl Views {
                 if protocol::loads_in_internal_view(url) || url == "about:blank" {
                     return true;
                 }
-                let url = url.to_string();
-                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: nav_owner.get(), url });
+                let (window, tab, url) = (nav_owner.window(), nav_owner.tab(), url.to_string());
+                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window, tab, url });
                 false
             }),
             // Websites can never navigate to our internal pages.
@@ -1027,13 +1081,16 @@ impl Views {
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = ViewLoads(hooks.loads.clone());
         let address = platform::watch_address(&view, Rc::clone(&hooks.signal));
-        self.engine.watch_keys(&view);
+        let (key_proxy, key_owner) = (self.proxy.clone(), Rc::clone(&owner));
+        platform::watch_keys(&view, Rc::new(move |signal| {
+            let _ = key_proxy.send_event(UserEvent::WindowSignal { window: key_owner.window(), signal });
+        }));
         match kind {
             ViewKind::Web => self.engine.attach_tab(&view, hooks),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
         self.tabs.insert(
-            owner.get(),
+            owner.tab(),
             TabView {
                 id: view_id,
                 owner,
@@ -1070,7 +1127,7 @@ impl Views {
         let removed = view.is_some();
         if let Some(TabView { owner, view, .. }) = view {
             if platform::has_downloads(&view) {
-                owner.set(NO_TAB);
+                owner.tab.set(NO_TAB);
                 platform::set_background(&view, true, false);
                 if let Err(e) = view.set_visible(false).and_then(|()| view.load_url("about:blank")) {
                     tracing::warn!("a page could not be put away for its download: {e}");
@@ -1105,8 +1162,33 @@ impl Views {
     /// The page of a tab goes to another id, with all that it still tells: the tab gets another view.
     pub fn hand_over(&mut self, id: TabId, to: TabId) -> bool {
         let Some(view) = self.tabs.remove(&id) else { return false };
-        view.owner.set(to);
+        view.owner.tab.set(to);
         self.tabs.insert(to, view);
+        true
+    }
+
+    /// The page of a website leaves this window for another one. Pages of ours are loaded again there:
+    /// what they show belongs to their window. So is every page where the engine can't move a view.
+    pub fn take_page(&mut self, id: TabId) -> Option<Page> {
+        let may_go = |t: &TabView| platform::MOVES_PAGES && t.kind == ViewKind::Web;
+        if !self.tabs.get(&id).is_some_and(may_go) {
+            return None;
+        }
+        self.set_tab_visible(id, false, false);
+        self.tabs.remove(&id).map(Page)
+    }
+
+    /// A page of another window arrives, out of sight. False when that failed: then it is gone.
+    pub fn put_page(&mut self, id: TabId, Page(page): Page, reach: &Rc<Reach>) -> bool {
+        if !platform::move_page(&page.view, &self.window) {
+            return false;
+        }
+        page.owner.tab.set(id);
+        *page.owner.reach.borrow_mut() = Rc::clone(reach);
+        self.tabs.insert(id, page);
+        if let Some(o) = &mut self.overlay {
+            o.covered = true;
+        }
         true
     }
 
@@ -1590,7 +1672,7 @@ impl Views {
         let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
-        self.engine.watch_keys(&view);
+        self.engine.watch_window_keys(&view);
         self.overlay = Some(Overlay {
             view,
             bounds: Cell::default(),

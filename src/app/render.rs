@@ -125,6 +125,8 @@ struct ChromeState<'a> {
     fullscreen: bool,
     maximized: bool,
     custom_window_controls: bool,
+    /// Rust follows the pointer of a tab that left the strip.
+    follows_drags: bool,
     macos_traffic_lights_pad: u32,
     is_private: bool,
     /// The window is for one site.
@@ -197,6 +199,7 @@ impl Browser {
             return;
         }
         self.chrome_dirty = false;
+        self.tell_name();
         let json = {
             let state = self.chrome_state();
             serde_json::to_string(&state)
@@ -315,6 +318,7 @@ impl Browser {
             fullscreen: self.full_screen.is_on(),
             maximized: self.maximized,
             custom_window_controls: crate::platform::CUSTOM_WINDOW_CONTROLS,
+            follows_drags: crate::platform::FOLLOWS_DRAGS,
             macos_traffic_lights_pad: crate::platform::MACOS_TRAFFIC_LIGHTS_PAD,
             is_private,
             app: self.app_state(),

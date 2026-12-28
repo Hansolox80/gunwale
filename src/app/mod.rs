@@ -18,7 +18,9 @@
 //! * `timemachine.rs` — snapshots of pages and sessions;
 //! * `windows.rs` — what several normal windows have in common.
 
+mod dragging;
 mod lists;
+mod moving;
 mod overlay;
 mod pages;
 mod render;
@@ -29,7 +31,7 @@ mod windows;
 mod webapps;
 mod workspaces;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
@@ -42,6 +44,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::WindowId;
 
+pub use dragging::{Drags, DropPlace};
+pub use moving::{MoveTo, Moves, Point};
 use crate::adblock::{self, AdBlockTier, AdBlocker, ResourceType};
 use crate::autofill;
 use crate::branding;
@@ -81,7 +85,8 @@ use crate::storage::{
     Query, StorageEvent, StorageHandle, Tag, unix_now,
 };
 use crate::tabs::{
-    self, Activation, DraftField, Placement, SplitOrientation, TabGroupColor, TabGroupId, TabId, TabManager, TabState,
+    self, Activation, DraftField, Placement, SplitOrientation, SplitView, TabGroupColor, TabGroupId, TabId,
+    TabManager, TabState,
 };
 use crate::uninstaller::UninstallError;
 use crate::update_install;
@@ -91,7 +96,9 @@ use crate::userscripts::UserScriptStore;
 use crate::vault::{PasswordEntry, Vault};
 use crate::video_ads;
 use crate::webapps::WebApp;
-use crate::webview::{Layout, Owner, SidebarSide, TabPrivacyOptions, ViewError, ViewId, ViewKind, Views};
+use crate::webview::{
+    Layout, Owner, PageOwner, Reach, SidebarSide, TabPrivacyOptions, ViewError, ViewId, ViewKind, Views, WindowStart,
+};
 use crate::zoom;
 
 use overlay::{FindState, OverlayState};
@@ -351,6 +358,12 @@ pub enum UserEvent {
         url: String,
         picture: Vec<u8>,
     },
+    /// The page of a tab that is dragged away from the strip, at the size of its place in the picture.
+    DragPicture {
+        window: WindowId,
+        tab: TabId,
+        picture: image::RgbImage,
+    },
     /// What the process of a page takes, for the card of its tab.
     TabMemory {
         window: WindowId,
@@ -380,6 +393,25 @@ pub enum UserEvent {
     Menu(MenuChoice),
     /// The system asked the program to end: close every window as if the person had.
     Quit,
+    /// Open another normal window with a new tab.
+    NewWindow,
+    /// A tab of `window` goes to another one.
+    MoveTab {
+        window: WindowId,
+        tab: TabId,
+        to: MoveTo,
+    },
+    /// A tab of `window` was dropped at this place on the screen, in physical pixels.
+    DropTab {
+        window: WindowId,
+        tab: TabId,
+        at: Point,
+    },
+    /// Everything that the page of this tab told before it went to another window has arrived.
+    TabMoved {
+        window: WindowId,
+        tab: TabId,
+    },
     /// Open a new isolated Private Browsing window inside the event loop, showing `urls`.
     OpenPrivateWindow {
         urls: Vec<String>,
@@ -542,6 +574,8 @@ pub struct Browser {
     private_profile: Option<PrivateProfile>,
     adblock: Rc<AdBlocker>,
     shared_privacy: Rc<RefCell<PrivacySettings>>,
+    /// What the pages of this window reach of it.
+    reach: Rc<Reach>,
     session_seed: u64,
     /// See [`video_ads::script`].
     video_mark: u64,
@@ -650,6 +684,7 @@ pub struct Browser {
     full_screen: FullScreen,
     maximized: bool,
     chrome_ready: bool,
+    drag: dragging::Drag,
     chrome_dirty: bool,
     downloads_dirty: bool,
     session_dirty: bool,
@@ -1032,10 +1067,14 @@ impl Browser {
             }
         };
 
+        let download_hooks = hooks.clone();
         // The engine runs already, with what it was started with.
         let switches = beside.map_or_else(|| config.engine_switches(), |b| b.engine_switches);
         // A restart for an update shows the window as it was.
-        let maximized = session.restart && session.maximized;
+        let start = WindowStart {
+            maximized: session.restart && session.maximized,
+            place: session.place,
+        };
         let mut views = Views::new(
             target,
             proxy.clone(),
@@ -1044,7 +1083,7 @@ impl Browser {
             layout,
             switches,
             is_private,
-            maximized,
+            start,
             theme_colors,
             &title,
             &config.language,
@@ -1061,6 +1100,12 @@ impl Browser {
         let windows = beside.map(|b| Rc::clone(&b.windows)).unwrap_or_default();
         let number = windows.borrow_mut().add();
         win_cell.set(Some(views.window_id()));
+        let reach = Rc::new(Reach {
+            window: views.window_id(),
+            blocker: Rc::clone(&adblock),
+            privacy: Rc::clone(&shared_privacy),
+            downloads: download_hooks,
+        });
         {
             let (proxy, window) = (proxy.clone(), views.window_id());
             adblock.on_loaded(move || {
@@ -1082,7 +1127,7 @@ impl Browser {
         } else {
             String::new()
         };
-        let maximized = maximized || views.is_maximized();
+        let maximized = start.maximized || views.is_maximized();
 
         let mut browser = Self {
             views,
@@ -1097,6 +1142,7 @@ impl Browser {
             private_profile,
             adblock,
             shared_privacy,
+            reach,
             session_seed: random_seed(),
             video_mark: random_seed(),
             temp_http_allowed: HashSet::new(),
@@ -1158,6 +1204,7 @@ impl Browser {
             full_screen: FullScreen::default(),
             maximized,
             chrome_ready: false,
+            drag: dragging::Drag::default(),
             chrome_dirty: true,
             downloads_dirty: false,
             session_dirty: false,
@@ -1386,6 +1433,9 @@ impl Browser {
         if let Some(app) = &self.app {
             let start = app.url.clone();
             self.open_tab(&start, Placement::End);
+            return;
+        }
+        if session.arriving {
             return;
         }
         let restored = self.restore_session(session);
@@ -1714,23 +1764,19 @@ impl Browser {
     /// Native hooks for a website tab: engine signals become events.
     fn tab_hooks(&self, owner: &Owner) -> TabHooks {
         let proxy = self.proxy.clone();
-        let window = self.views.window_id();
-        let owner = Rc::clone(owner);
-        let blocker = Rc::clone(&self.adblock);
-        let filter = Rc::clone(&self.adblock);
-        let let_go = Rc::clone(&self.adblock);
-        let rules = Rc::clone(&self.adblock);
-        let priv_ref = Rc::clone(&self.shared_privacy);
+        let of = || Rc::clone(owner);
+        let (told, blocker, rules, filter, let_go, privacy, downloads) = (of(), of(), of(), of(), of(), of(), of());
         TabHooks {
             loads: LoadSeq::default(),
             signal: Rc::new(move |signal| {
-                let _ = proxy.send_event(UserEvent::Tab { window, tab: owner.get(), signal });
+                let _ = proxy.send_event(UserEvent::Tab { window: told.window(), tab: told.tab(), signal });
             }),
-            block: Rc::new(move |url, page, kind| blocker.check_now(url, page, kind)),
-            when_rules_ready: Rc::new(move |answer| rules.when_loaded(answer)),
-            filter_active: Rc::new(move |page| !filter.is_inactive_on(page)),
-            opens_windows: Rc::new(move |page| let_go.is_let_go(page)),
-            privacy_policy: Rc::new(move || request_policy(&priv_ref.borrow())),
+            block: Rc::new(move |url, page, kind| blocker.reach().blocker.check_now(url, page, kind)),
+            when_rules_ready: Rc::new(move |answer| rules.reach().blocker.when_loaded(answer)),
+            filter_active: Rc::new(move |page| !filter.reach().blocker.is_inactive_on(page)),
+            opens_windows: Rc::new(move |page| let_go.reach().blocker.is_let_go(page)),
+            privacy_policy: Rc::new(move || request_policy(&privacy.reach().privacy.borrow())),
+            downloads: Rc::new(move || downloads.reach().downloads.clone()),
             text: self.views.text(),
             security_warnings: self.engine_switches.smart_screen,
         }
@@ -1753,7 +1799,7 @@ impl Browser {
             // Ready by the time the page asks for its first files.
             self.adblock.load();
         }
-        let owner = Owner::new(Cell::new(id));
+        let owner = PageOwner::new(id, &self.reach);
         let hooks = self.tab_hooks(&owner);
         let layout = self.layout();
         let host = navigation::host_of(url);
@@ -2193,22 +2239,25 @@ impl Browser {
             } else {
                 self.views.close_tab_view(id);
             }
-            if outcome.activation.is_none()
-                && let Some(sv) = old_split
-                && self.tabs.split_view().is_none()
-            {
-                let active = self.tabs.active_id();
-                for tid in [sv.primary, sv.secondary] {
-                    if tid != id && Some(tid) != active {
-                        let can_suspend =
-                            self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                        self.views.set_tab_visible(tid, false, can_suspend);
-                    }
-                }
-                self.relayout();
+            if outcome.activation.is_none() {
+                self.put_split_away(old_split, id);
             }
         }
         self.mark_changed();
+    }
+
+    /// One half of a split view is gone, and it was not the active one: only that stays on screen.
+    fn put_split_away(&mut self, old_split: Option<SplitView>, gone: TabId) {
+        let Some(sv) = old_split.filter(|_| self.tabs.split_view().is_none()) else { return };
+        let active = self.tabs.active_id();
+        for tid in [sv.primary, sv.secondary] {
+            if tid != gone && Some(tid) != active {
+                let can_suspend =
+                    self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
+                self.views.set_tab_visible(tid, false, can_suspend);
+            }
+        }
+        self.relayout();
     }
 
     /// Close several tabs. The one that stays comes to the front first: no tab in between is loaded
@@ -2683,6 +2732,9 @@ impl Browser {
                 self.open_new_tab(self.new_tab_place());
                 self.focus_address_bar();
             }
+            Shortcut::NewWindow => {
+                let _ = self.proxy.send_event(UserEvent::NewWindow);
+            }
             Shortcut::NewPrivateWindow => {
                 let _ = self.proxy.send_event(UserEvent::OpenPrivateWindow { urls: Vec::new() });
             }
@@ -2920,7 +2972,12 @@ impl Browser {
             UserEvent::PageLoad { tab, finished, url, .. } => self.on_page_load(tab, finished, &url),
             UserEvent::TimeMachine { event, .. } => self.on_machine(event),
             UserEvent::News { news, .. } => self.on_news(news),
-            UserEvent::OpenWindow { .. } => {} // main.rs opens it.
+            // main.rs has the windows.
+            UserEvent::OpenWindow { .. }
+            | UserEvent::NewWindow
+            | UserEvent::MoveTab { .. }
+            | UserEvent::DropTab { .. }
+            | UserEvent::TabMoved { .. } => {}
             UserEvent::NewWindowRequested { opener, url, click, .. } => self.on_new_window(opener, &url, click),
             UserEvent::CrossNavigate { tab, url, .. } => {
                 let display = protocol::to_display_url(&url);
@@ -2946,6 +3003,7 @@ impl Browser {
                     self.overlay.card_changed(tab);
                 }
             }
+            UserEvent::DragPicture { tab, picture, .. } => self.on_drag_picture(tab, picture),
             UserEvent::WallpaperSoftened { task, blur, picture, .. } => {
                 if task == self.wallpaper_task {
                     let file = self.paths.wallpaper().file(blur);
@@ -3017,6 +3075,7 @@ impl Browser {
                 WindowEventSignal::Activated => self.on_window_focused(),
                 WindowEventSignal::PowerChanged => self.refresh_power_status(),
                 WindowEventSignal::SystemThemeChanged => self.on_system_theme(),
+                WindowEventSignal::Dragged(..) => {} // main.rs has the windows.
             },
             UserEvent::OpenPrivateWindow { .. } | UserEvent::Open(_) | UserEvent::Launch { .. } | UserEvent::Quit => {}
         }
@@ -3831,6 +3890,10 @@ impl Browser {
                     let key = if reason == ipc::Denied::TooLarge { "importTooLarge" } else { "importUnreadable" };
                     self.import_failed(id, cap, key);
                 }
+                // The top bar gave up a tab that nobody took: it would stay out of sight.
+                if matches!(source, Source::Chrome) && ipc::is_drag(body) {
+                    self.end_drag();
+                }
             }
         }
     }
@@ -4169,6 +4232,10 @@ impl Browser {
                 self.hide_overlay();
                 self.focus_active();
             }
+            IpcMessage::DropTab { id, x, y } => self.drop_tab(id, x, y),
+            IpcMessage::PrepareTabDrag { id, width, height } => self.prepare_drag(id, width, height),
+            IpcMessage::TabDragOut { id, x, y, alone, look } => self.start_drag(id, (x, y), alone, &look),
+            IpcMessage::TabPlace { index, group } => self.on_drop_place(index, group),
             IpcMessage::MoveTab { id, index } => {
                 if self.tabs.move_tab(id, index) {
                     self.mark_changed();
@@ -4733,6 +4800,7 @@ impl Browser {
             "action": "duplicateTab",
             "tabId": id,
         }));
+        items.extend(self.move_rows(id));
         items.push(serde_json::json!({ "type": "separator" }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.bookmarkTab"),
@@ -5167,6 +5235,16 @@ impl Browser {
             "duplicateTab" => {
                 if let Some(id) = tab_id {
                     self.tab_action(id, TabAction::Duplicate);
+                }
+            }
+            "moveToNewWindow" => {
+                if let Some(id) = tab_id {
+                    self.move_tab_to(id, MoveTo::NewWindow);
+                }
+            }
+            "moveToWindow" => {
+                if let (Some(id), Some(window)) = (tab_id, value.as_deref().and_then(|n| n.parse().ok())) {
+                    self.move_tab_to(id, MoveTo::Window(window));
                 }
             }
             "bookmarkTab" => {
@@ -5898,6 +5976,9 @@ impl Browser {
                 self.adblock.release();
                 platform::release_freed_memory();
             }
+        }
+        if let Some(next) = self.tidy_drag(now) {
+            push_deadline(next);
         }
         if let Some(next) = self.views.tidy_memory(now) {
             push_deadline(next);

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use gunwale::app::{Browser, UserEvent, window_of};
+use gunwale::app::{Browser, Drags, DropPlace, MoveTo, Moves, Point, UserEvent, window_of};
 use gunwale::config::{self, Config, Paths, Session};
 use gunwale::favicons::{self, Fetcher, SharedFavicons};
 use gunwale::launch::{self, Launch, LaunchRequest};
@@ -17,9 +17,10 @@ use gunwale::navigation;
 use gunwale::owner_only;
 use gunwale::private_mode::{self, Ending};
 use gunwale::storage::{self, StorageHandle, StorageThread};
+use gunwale::tabs::TabId;
 use gunwale::timemachine::library::Handle as TimeMachine;
 use gunwale::update_install::{self, Helper};
-use gunwale::platform::{self, MenuChoice};
+use gunwale::platform::{self, MenuChoice, WindowEventSignal};
 use gunwale::{autofill, branding, i18n, keys};
 use tao::event::{ElementState, Event, MouseButton, WindowEvent};
 use gunwale::webapps::{WebApp, WebApps};
@@ -260,6 +261,57 @@ fn open_request(
     }
 }
 
+/// A tab goes to another normal window, or to a new one. That window is there before the tab leaves its
+/// own, so nothing is lost when it can't open. `at` is where it was dropped, and `place` where the strip
+/// there made room for it. Returns the window that has it now.
+#[allow(clippy::too_many_arguments)]
+fn move_tab(
+    target: &EventLoopWindowTarget<UserEvent>,
+    profile: &mut Profile,
+    windows: &mut HashMap<WindowId, Browser>,
+    primary: &mut Option<WindowId>,
+    focused: &mut WindowId,
+    moves: &mut Moves,
+    (from, tab): (WindowId, TabId),
+    to: MoveTo,
+    at: Option<Point>,
+    place: Option<DropPlace>,
+) -> Option<WindowId> {
+    let source = windows.get(&from).filter(|b| b.can_move(tab, to))?;
+    let there = match to {
+        MoveTo::Window(number) => {
+            windows.values().find(|b| b.is_normal() && b.number() == number).map(Browser::window_id)
+        }
+        MoveTo::NewWindow => {
+            let empty = || Session { arriving: true, ..Default::default() };
+            let session = at.map_or_else(empty, |at| source.window_at(at));
+            match profile.window(target, source.config().clone(), session, &[], Some(source), None) {
+                Ok(b) => {
+                    let id = b.window_id();
+                    windows.insert(id, b);
+                    Some(id)
+                }
+                Err(e) => {
+                    tracing::error!("could not open a window: {e}");
+                    None
+                }
+            }
+        }
+    };
+    let there = there?;
+    let moved = windows.get_mut(&from).and_then(|b| b.give_tab(tab));
+    let (window, moved) = windows.get_mut(&there).zip(moved)?;
+    let new = window.take_tab(moved, place);
+    moves.begin((from, tab), (there, new));
+    if let Some(at) = at.filter(|_| to != MoveTo::NewWindow && place.is_none()) {
+        window.settle_at(new, at);
+    }
+    let _ = profile.proxy.send_event(UserEvent::TabMoved { window: from, tab });
+    window.raise(None);
+    (*primary, *focused) = (Some(there), there);
+    Some(there)
+}
+
 fn main() {
     platform::search_only_the_system();
     if !branding::FROM_STORE
@@ -418,6 +470,7 @@ fn main() {
         }
     };
 
+    let (mut moves, mut drags) = (Moves::default(), Drags::default());
     let mut restart: Option<Helper> = None;
     let mut ending: Option<Ending> = None;
 
@@ -466,7 +519,70 @@ fn main() {
                 }
                 _ => {}
             },
-            Event::UserEvent(user_event) => match user_event {
+            Event::UserEvent(user_event) => match moves.redirect(user_event) {
+                UserEvent::NewWindow => {
+                    let beside = primary_window_id.and_then(|id| windows.get(&id));
+                    // With no normal window open yet it is the first one, with its tabs.
+                    let event = beside.map_or_else(
+                        || UserEvent::Open(LaunchRequest::default()),
+                        |b| UserEvent::OpenWindow { session: Box::new(b.new_window()) },
+                    );
+                    let _ = profile.proxy.send_event(event);
+                }
+                UserEvent::MoveTab { window, tab, to } => {
+                    move_tab(
+                        target,
+                        &mut profile,
+                        &mut windows,
+                        &mut primary_window_id,
+                        &mut focused_window,
+                        &mut moves,
+                        (window, tab),
+                        to,
+                        None,
+                        None,
+                    );
+                }
+                UserEvent::WindowSignal { window, signal: WindowEventSignal::Dragged(step, at) } => {
+                    if let Some(dropped) = drags.step(&mut windows, window, step, at) {
+                        let there = move_tab(
+                            target,
+                            &mut profile,
+                            &mut windows,
+                            &mut primary_window_id,
+                            &mut focused_window,
+                            &mut moves,
+                            (window, dropped.tab),
+                            dropped.to,
+                            Some((f64::from(at.0), f64::from(at.1))),
+                            dropped.place,
+                        );
+                        drags.landed(&mut windows, window, dropped.to, there);
+                    }
+                }
+                UserEvent::DropTab { window, tab, at } => {
+                    // Its own window first: where the system doesn't say what covers what, that is in front.
+                    let is_other = |b: &&Browser| b.window_id() != window && b.is_seen_at(at);
+                    let is_home = windows.get(&window).is_some_and(|b| b.is_seen_at(at));
+                    let other = windows.values().find(is_other).filter(|_| !is_home);
+                    let to = other.map_or(MoveTo::NewWindow, |b| MoveTo::Window(b.number()));
+                    if let Some(alone) = windows.get(&window).filter(|b| !b.can_move(tab, to)) {
+                        alone.follow_its_tab(tab, at);
+                    }
+                    move_tab(
+                        target,
+                        &mut profile,
+                        &mut windows,
+                        &mut primary_window_id,
+                        &mut focused_window,
+                        &mut moves,
+                        (window, tab),
+                        to,
+                        Some(at),
+                        None,
+                    );
+                }
+                UserEvent::TabMoved { window, tab } => moves.end((window, tab)),
                 UserEvent::OpenPrivateWindow { urls } => {
                     let request = LaunchRequest { urls, private: true, ..Default::default() };
                     open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
@@ -529,6 +645,7 @@ fn main() {
                 for b in windows.values_mut() {
                     b.flush();
                 }
+                drags.after_events(&mut windows);
             }
             _ => {}
         }
@@ -594,6 +711,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::Script { window, .. }
         | UserEvent::Download { window, .. }
         | UserEvent::CardPicture { window, .. }
+        | UserEvent::DragPicture { window, .. }
         | UserEvent::TimeMachine { window, .. }
         | UserEvent::TabMemory { window, .. }
         | UserEvent::DrawerMoves { window }
@@ -613,6 +731,10 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::WindowSignal { window, .. } => Some(*window),
         UserEvent::Storage(_)
         | UserEvent::OpenWindow { .. }
+        | UserEvent::NewWindow
+        | UserEvent::MoveTab { .. }
+        | UserEvent::DropTab { .. }
+        | UserEvent::TabMoved { .. }
         | UserEvent::News { .. }
         | UserEvent::Menu(_)
         | UserEvent::OpenPrivateWindow { .. }

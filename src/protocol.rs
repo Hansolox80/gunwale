@@ -214,6 +214,11 @@ fn favicon_origin() -> String {
     load_url_for(FAVICON_HOST, "")
 }
 
+/// The top bar, as an origin.
+fn chrome_origin() -> String {
+    load_url_for(InternalPage::Chrome.host(), "")
+}
+
 /// Origin of the wallpaper host as it appears in CSP source lists.
 fn wallpaper_origin() -> String {
     load_url_for(WALLPAPER_HOST, "")
@@ -269,6 +274,8 @@ const CHROME_CSS: Packed = packed!("ui/chrome/styles.css");
 const CHROME_JS: Packed = packed!("ui/chrome/app.js");
 const PAGES_CSS: Packed = packed!("ui/pages/pages.css");
 const CHROME_NTP_JS: Packed = packed!("ui/chrome/ntp.js");
+const CHROME_STRIP_JS: Packed = packed!("ui/chrome/strip.js");
+const CHROME_DRAG_JS: Packed = packed!("ui/chrome/drag.js");
 const OVERLAY_HTML: Packed = packed!("ui/overlay/index.html");
 const OVERLAY_CSS: Packed = packed!("ui/overlay/overlay.css");
 const OVERLAY_JS: Packed = packed!("ui/overlay/overlay.js");
@@ -444,6 +451,8 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Chrome, "/styles.css") => Some((CHROME_CSS, CSS)),
         (InternalPage::Chrome, "/app.js") => Some((CHROME_JS, JS)),
         (InternalPage::Chrome, "/ntp.js") => Some((CHROME_NTP_JS, JS)),
+        (InternalPage::Chrome, "/strip.js") => Some((CHROME_STRIP_JS, JS)),
+        (InternalPage::Chrome, "/drag.js") => Some((CHROME_DRAG_JS, JS)),
         (InternalPage::Overlay, "/" | "/index.html") => Some((OVERLAY_HTML, HTML)),
         (InternalPage::Overlay, "/overlay.css") => Some((OVERLAY_CSS, CSS)),
         (InternalPage::Overlay, "/overlay.js") => Some((OVERLAY_JS, JS)),
@@ -575,6 +584,9 @@ pub fn favicon_response(icon: Option<(String, Vec<u8>)>) -> Response<Cow<'static
         .header(header::CACHE_CONTROL, "max-age=3600")
         .header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", FAVICON_CSP)
+        // Every page of ours shows them. Only the top bar may read their pixels, for the picture of a
+        // dragged tab.
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, chrome_origin())
         .body(Cow::Owned(data))
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&b""[..])))
 }
@@ -789,6 +801,8 @@ mod tests {
             ("chrome/index.html", CHROME_HTML),
             ("chrome/app.js", CHROME_JS),
             ("chrome/ntp.js", CHROME_NTP_JS),
+            ("chrome/strip.js", CHROME_STRIP_JS),
+            ("chrome/drag.js", CHROME_DRAG_JS),
             ("overlay/index.html", OVERLAY_HTML),
             ("overlay/overlay.js", OVERLAY_JS),
             ("pages/settings.html", SETTINGS_HTML),
@@ -835,6 +849,9 @@ mod tests {
         let res = favicon_response(Some(("image/svg+xml".into(), b"<svg/>".to_vec())));
         assert_eq!(res.headers()[header::CONTENT_TYPE], "image/svg+xml");
         assert!(res.headers()["Content-Security-Policy"].to_str().unwrap().contains("sandbox"));
+        let reader = res.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN].to_str().unwrap();
+        assert_eq!(page_of(&format!("{reader}/")), Some(InternalPage::Chrome), "nobody else reads them");
+        assert!(!reader.ends_with('/'), "an origin has no path");
         assert_eq!(favicon_response(None).status(), StatusCode::NOT_FOUND);
         assert!(csp(None).contains(&favicon_origin()));
     }

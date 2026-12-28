@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::{Config, NewTabPrefs, QuickLink};
+use crate::drag_look::DrawnLook;
 use crate::migration::{DuplicatePolicy, HistoryRange};
 use crate::navigation::SearchEngine;
 use crate::protocol::{self, InternalPage};
@@ -113,6 +114,7 @@ impl Capability {
 #[serde(rename_all = "kebab-case")]
 pub enum Shortcut {
     NewTab,
+    NewWindow,
     NewPrivateWindow,
     CloseTab,
     ReopenClosedTab,
@@ -323,6 +325,33 @@ pub enum IpcMessage {
     MoveTab {
         id: TabId,
         index: usize,
+    },
+    /// A tab was dropped away from the strip, at this place in CSS pixels of the top bar: it goes to
+    /// the window there, or to a new one.
+    DropTab {
+        id: TabId,
+        x: f64,
+        y: f64,
+    },
+    /// A dragged tab moves away from the strip. The picture of its page gets this size.
+    PrepareTabDrag {
+        id: TabId,
+        width: u32,
+        height: u32,
+    },
+    /// The pointer took a tab out of the strip, and is at this place in CSS pixels of the top bar. From now
+    /// on Rust follows it (`platform::FOLLOWS_DRAGS`). `alone`: the only tab of its window.
+    TabDragOut {
+        id: TabId,
+        x: f64,
+        y: f64,
+        alone: bool,
+        look: Box<DrawnLook>,
+    },
+    /// The strip made room for the tab over it: its place among all tabs, or none at the end of `group`.
+    TabPlace {
+        index: Option<usize>,
+        group: Option<TabGroupId>,
     },
     /// Typing in the address bar: ask for suggestions. The rectangle is the
     /// address bar's, in top bar CSS pixels, so the list can sit under it.
@@ -1054,6 +1083,10 @@ impl IpcMessage {
             | Self::ReopenClosedTab
             | Self::ReopenClosedAt { .. }
             | Self::MoveTab { .. }
+            | Self::DropTab { .. }
+            | Self::PrepareTabDrag { .. }
+            | Self::TabDragOut { .. }
+            | Self::TabPlace { .. }
             | Self::TabAction { .. }
             | Self::TabHover { .. }
             | Self::TabHoverEnd
@@ -1185,19 +1218,30 @@ pub enum Denied {
 /// Largest file that a page may import: bookmarks, settings or passwords.
 pub const IMPORT_LIMIT: usize = 16 * 1024 * 1024;
 
-/// Whether the message carries a whole file. The command is always its first field.
+/// The two pictures of a dragged tab. They grow with the scale of the screen: 210 KB at 500 %.
+const DRAG_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Whether the message carries a whole file.
 pub fn is_import(body: &str) -> bool {
+    is_one_of(body, &["importBookmarksHtml", "previewImport", "vaultImportPasswordsCsv"])
+}
+
+/// Whether the top bar gives up a tab with it (`TabDragOut`).
+pub fn is_drag(body: &str) -> bool {
+    is_one_of(body, &["\"tabDragOut\""])
+}
+
+/// Whether the message is one of `commands`. The command is always its first field.
+fn is_one_of(body: &str, commands: &[&str]) -> bool {
     let start = &body.as_bytes()[..body.len().min(48)];
-    ["importBookmarksHtml", "previewImport", "vaultImportPasswordsCsv"]
-        .iter()
-        .any(|cmd| start.windows(cmd.len()).any(|part| part == cmd.as_bytes()))
+    commands.iter().any(|cmd| start.windows(cmd.len()).any(|part| part == cmd.as_bytes()))
 }
 
 /// Parse and authorise a raw message. `tab_token` is the secret of the
 /// sending tab (if the sender is a tab).
 pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result<IpcMessage, Denied> {
     // Settings/Welcome may import Netscape HTML, portable config JSON, or a local wallpaper image;
-    // Chrome stays bounded at 64 KB except for `setNewTabWallpaper`.
+    // Chrome stays bounded at 64 KB except for `setNewTabWallpaper` and the pictures of `tabDragOut`.
     let limit = match cap {
         // Quotes and line ends take two bytes each in a message.
         Capability::Settings | Capability::Passwords if is_import(body) => 2 * IMPORT_LIMIT,
@@ -1206,6 +1250,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
         Capability::TimeMachine => 1024 * 1024,
         // The New Tab page takes pictures of up to 8 MB, a third more as text.
         Capability::Chrome if body.contains("\"setNewTabWallpaper\"") => 12 * 1024 * 1024,
+        Capability::Chrome if is_drag(body) => DRAG_LIMIT,
         _ => 64 * 1024,
     };
     if body.len() > limit {
@@ -1284,6 +1329,10 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SleepInactiveTabs
                 | M::FocusPage
                 | M::MoveTab { .. }
+                | M::DropTab { .. }
+                | M::PrepareTabDrag { .. }
+                | M::TabDragOut { .. }
+                | M::TabPlace { .. }
                 | M::Suggest { .. }
                 | M::SaveDraft { .. }
                 | M::NewTabShown { .. }
@@ -1761,6 +1810,10 @@ mod tests {
     fn websites_and_userscripts_cannot_use_any_phase3_command() {
         for body in [
             r#"{"cmd":"newPrivateWindow"}"#,
+            r#"{"cmd":"dropTab","id":1,"x":10,"y":400}"#,
+            r#"{"cmd":"prepareTabDrag","id":1,"width":298,"height":187}"#,
+            r#"{"cmd":"tabDragOut","id":1,"x":10,"y":90,"alone":false,"look":{"tab":"","tabHot":[1,2],"grab":3.5}}"#,
+            r#"{"cmd":"tabPlace","index":2,"group":null}"#,
             r#"{"cmd":"openUpdateRelease"}"#,
             r#"{"cmd":"dismissUpdate","version":"9.9.9"}"#,
             r#"{"cmd":"setSiteException","allowFingerprinting":true,"allowWebgl":true,"allowHttp":true}"#,
@@ -1919,6 +1972,26 @@ mod tests {
         }
         let huge = format!(r#"{{"cmd":"navigate","input":"{}"}}"#, "a".repeat(70_000));
         assert_eq!(authorize(Capability::Chrome, &huge, None), Err(Denied::TooLarge));
+    }
+
+    #[test]
+    fn a_dragged_tab_brings_its_pictures_on_every_screen() {
+        let message = |cmd: &str, size: usize| {
+            let look = format!(r#"{{"tab":"{}","tabHot":[1,2],"grab":3.5}}"#, "a".repeat(size));
+            format!(r#"{{"cmd":"{cmd}","id":1,"x":10,"y":90,"alone":false,"look":{look}}}"#)
+        };
+        for size in [12_800, 70_000, 210_000, 1_500_000] {
+            assert!(authorize(Capability::Chrome, &message("tabDragOut", size), None).is_ok(), "{size}");
+        }
+        let large = message("tabDragOut", DRAG_LIMIT);
+        assert_eq!(authorize(Capability::Chrome, &large, None), Err(Denied::TooLarge));
+        assert!(is_drag(&large), "so the strip gets its tab back");
+        for cap in [Capability::Web, Capability::Settings, Capability::Overlay] {
+            assert!(authorize(cap, &message("tabDragOut", 70_000), Some("t")).is_err(), "{cap:?}");
+        }
+        // Only the command counts, and not what a person typed.
+        let typed = format!(r#"{{"cmd":"navigate","input":"{}\"tabDragOut\""}}"#, "a".repeat(70_000));
+        assert_eq!(authorize(Capability::Chrome, &typed, None), Err(Denied::TooLarge));
     }
 
     #[test]

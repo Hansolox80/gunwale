@@ -484,6 +484,12 @@ impl TabManager {
             typed: false,
             stays_awake_until: None,
         };
+        self.insert(tab, placement);
+        id
+    }
+
+    fn insert(&mut self, tab: Tab, placement: Placement) {
+        let (id, pinned) = (tab.id, tab.pinned);
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
             Placement::AfterActive => self.active.and_then(|a| self.index_of(a)).map_or(self.tabs.len(), |i| i + 1),
@@ -502,6 +508,19 @@ impl TabManager {
             tab.group_id = Some(group);
         }
         self.keep_groups_together();
+    }
+
+    /// Take a tab out for another window. It doesn't count as closed. Also returns what is shown now,
+    /// when it was the active one.
+    pub fn take(&mut self, id: TabId, now: Instant) -> Option<(Tab, Option<Activation>)> {
+        self.remove(id, now).map(|(_, tab, activation)| (tab, activation))
+    }
+
+    /// Put a tab of another window here. It gets an id of this one and leaves its group behind.
+    pub fn put(&mut self, tab: Tab, placement: Placement) -> TabId {
+        let id = self.spare_id();
+        let state = if tab.state == TabState::Sleeping { TabState::Sleeping } else { TabState::Background };
+        self.insert(Tab { id, state, group_id: None, ..tab }, placement);
         id
     }
 
@@ -567,22 +586,29 @@ impl TabManager {
     /// Close a tab and remember it. When it was the active one, [`Self::next_after_closing`] says
     /// which tab takes its place.
     pub fn close(&mut self, id: TabId, now: Instant) -> Option<CloseOutcome> {
-        let index = self.index_of(id)?;
-        let next = self.next_after_closing(&[id]);
-        let tab = self.tabs.remove(index);
+        let group = self.get(id)?.group_id.and_then(|g| self.group(g)).cloned();
+        let (index, tab, activation) = self.remove(id, now)?;
         self.closed.push_back(ClosedTab {
             id,
             url: tab.url,
             title: tab.title,
             pinned: tab.pinned,
             index,
-            group: tab.group_id.and_then(|g| self.group(g)).cloned(),
+            group,
             omnibox_draft: tab.omnibox_draft,
             search_draft: tab.search_draft,
         });
         while self.closed.len() > CLOSED_STACK_LIMIT {
             self.closed.pop_front();
         }
+        Some(CloseOutcome { closed: id, activation })
+    }
+
+    /// Take a tab out: where it was, the tab, and what is shown now when it was the active one.
+    fn remove(&mut self, id: TabId, now: Instant) -> Option<(usize, Tab, Option<Activation>)> {
+        let index = self.index_of(id)?;
+        let next = self.next_after_closing(&[id]);
+        let tab = self.tabs.remove(index);
         self.mru.retain(|&tid| tid != id);
         if self.is_in_split(id) {
             self.split_view = None;
@@ -604,7 +630,7 @@ impl TabManager {
         if self.groups.capacity() > self.groups.len().saturating_mul(4) + 16 {
             self.groups.shrink_to_fit();
         }
-        Some(CloseOutcome { closed: id, activation })
+        Some((index, tab, activation))
     }
 
     /// Pop the most recently closed tab and reinsert it (inactive).
@@ -1358,6 +1384,29 @@ mod tests {
         assert_eq!(m.get(b2).unwrap().url, "b");
         assert_eq!(m.index_of(b2), Some(1));
         assert!(m.reopen_closed(now).is_none());
+    }
+
+    #[test]
+    fn a_tab_goes_to_another_window_as_it_is() {
+        let (mut from, mut to, now) = (TabManager::new(), TabManager::new(), Instant::now());
+        let ids: Vec<TabId> = ["a", "b", "c"].map(|url| open(&mut from, url, now)).to_vec();
+        let there: Vec<TabId> = ["x", "y"].map(|url| open(&mut to, url, now)).to_vec();
+        let group = from.create_group("G", TabGroupColor::Blue, Some(ids[1]), false);
+        from.activate(ids[1], now);
+        from.set_draft(ids[1], DraftField::Omnibox, Some("half an addr"));
+        if let Some(tab) = from.get_mut(ids[1]) {
+            (tab.muted, tab.typed, tab.back_stack) = (true, true, vec!["before".into()]);
+        }
+        let (tab, activation) = from.take(ids[1], now).unwrap();
+        assert_eq!(activation.map(|a| (a.previous, a.current)), Some((None, ids[2])));
+        assert_eq!((from.len(), from.closed_count(), from.group(group)), (2, 0, None), "it was not closed");
+        let id = to.put(tab, Placement::At(1));
+        assert!(!there.contains(&id) && to.index_of(id) == Some(1));
+        let tab = to.get(id).unwrap();
+        assert_eq!((tab.url.as_str(), tab.state, tab.group_id), ("b", TabState::Background, None));
+        assert!(tab.muted && tab.typed && tab.back_stack == ["before"] && tab.omnibox_draft.is_some());
+        assert_eq!(to.activate(id, now).map(|a| a.current), Some(id));
+        assert!(from.take(ids[1], now).is_none());
     }
 
     #[test]

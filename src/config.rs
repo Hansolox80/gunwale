@@ -1545,6 +1545,21 @@ pub struct Session {
     /// The person asked for these tabs: they open whatever the start preference says.
     #[serde(skip)]
     pub wanted: bool,
+    /// The window is for a tab that comes from another one: it opens none itself.
+    #[serde(skip)]
+    pub arriving: bool,
+    /// Where it opens, when that isn't left to the system.
+    #[serde(skip)]
+    pub place: Option<WindowPlace>,
+}
+
+/// A place for a window, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPlace {
+    /// Its upper left corner on the screen.
+    pub corner: (i32, i32),
+    /// Its whole size, when it isn't the usual one.
+    pub size: Option<(u32, u32)>,
 }
 
 /// Resolved on-disk locations.
@@ -2542,6 +2557,8 @@ mod tests {
             workspace: Some("Work".into()),
             windows: vec![Session { active_index: 2, ..Default::default() }],
             wanted: false,
+            arriving: false,
+            place: None,
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_json_or_default::<Session>(&path), s);

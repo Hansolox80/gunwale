@@ -151,6 +151,8 @@ mod asset_minify {
         "ui/shared/link_preview.js",
         "ui/chrome/app.js",
         "ui/chrome/ntp.js",
+        "ui/chrome/strip.js",
+        "ui/chrome/drag.js",
         "ui/overlay/overlay.js",
         "ui/pages/lists.js",
         "ui/pages/history.js",

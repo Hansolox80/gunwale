@@ -141,11 +141,13 @@ When the **bookmarks bar** is on, the bar grows by 34px (Spacious), 30px (Comfor
 
 Controls: icon buttons are 30px (26px in compact density), with `--radius`, transparent until hover. Tabs are 200px wide and shrink to 96px (compact width: 140 to 72, wide: 260 to 120); the active tab never goes below 144px so its title stays readable. Pinned tabs are an icon only. In windows too narrow for everything, secondary toolbar buttons hide first and the address bar keeps its space.
 
+**What answers a click** is larger than what is drawn: a tab, the name of a group and the button for a new tab take the whole height of their row and half of the gap to the next one (`.tab::after`), the first tab also the space up to the edge of the window. In a maximized window a person pushes the pointer to the upper edge without looking. 40 px beside the tabs stay free to take the window by.
+
 Tab states, in order of visual weight:
 1. **Active:** `--bg-elevated` fill, subtle border, primary text.
 2. **Inactive:** transparent, secondary text; hover uses `--bg-hover`.
 3. **Playing sound:** a small speaker button (`.tab-audio`) appears; click to mute (`.muted`). Tabs that play sound never go to sleep.
-4. **Dragging:** the dragged tab (`.dragging`) follows the pointer while the others stay put (`#tabs.reordering`). Only `transform` and `opacity` may animate.
+4. **Dragging:** the dragged tab (`.dragging`) follows the pointer on `--bg-elevated`, in every style of tabs, and the others glide aside (`--dur-med`). An item gives way when the front edge of the tab has passed its middle. The tab wears the line of the group that it would be in; over the name of a closed group it is see-through (`.joins`) and the name lights up. Let go, it glides into its place (`.settling`). Only `transform` and `opacity` may animate. More than 28 px away from the strip the tab leaves it and the others close the gap. On Windows a card follows the pointer from then on: 300 px wide, the title above the top of the page, a line in `--border-strong` and the one soft shadow that the browser has, because it floats over other programs. Over the strip of any window it shrinks to the tab alone (150 ms) and that strip makes room. Elsewhere the tab fades (`.leaving`, 45%). `Escape` puts everything back. A window with one tab goes along itself.
 5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
 6. **Loading:** icon becomes a 12px accent spinner.
 
