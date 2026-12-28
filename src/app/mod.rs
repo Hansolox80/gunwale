@@ -1788,7 +1788,10 @@ impl Browser {
             self.show_navigation_error(id, url.to_string(), "ERR_UNKNOWN_URL_SCHEME".to_string());
             return true;
         }
-        if self.tabs.get(id).is_some_and(|t| t.url != shown) {
+        // The native error view keeps the address that failed in the tab.
+        if protocol::page_of(&shown) != Some(InternalPage::Error)
+            && self.tabs.get(id).is_some_and(|t| t.url != shown)
+        {
             let origin_changed =
                 self.tabs.get(id).map(|t| favicons::origin_of(&t.url)) != Some(favicons::origin_of(&shown));
             self.keep_login_address(id, &shown, &processed);
@@ -6480,6 +6483,7 @@ mod tests {
             let mut exception = privacy.exception_for(&host);
             exception.allow_http = true;
             privacy.set_site_exception(&host, exception);
+            privacy.sanitize(); // as `apply_config` does after saving an exception
             let none = HashSet::new();
             let (url, upgraded, _) = preprocess_address(&privacy, &none, &format!("view-source:{host_url}"));
             assert_eq!((url.as_str(), upgraded), (format!("view-source:{host_url}").as_str(), None), "{host_url}");

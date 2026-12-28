@@ -362,11 +362,11 @@ impl PrivacySettings {
     }
 }
 
-/// Normalise a host key: trim, strip trailing dots, lowercase, strip a leading
-/// `www.` prefix, and validate hostname characters and length.
+/// Normalise a host key: trim, strip trailing dots, lowercase, strip leading
+/// `www.` prefixes, and validate hostname characters and length.
 pub fn normalize_host(host: &str) -> Option<String> {
     let trimmed = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let normalized = trimmed.strip_prefix("www.").unwrap_or(&trimmed);
+    let normalized = trimmed.trim_start_matches("www.");
     if normalized.is_empty()
         || normalized.len() > 253
         || normalized.starts_with('.')
