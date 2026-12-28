@@ -203,6 +203,32 @@ fn is_refused(text: &str) -> bool {
     }
 }
 
+/// The website inside `view-source:http://…` or `view-source:https://…`, if that is what it is.
+/// The source of anything else is never opened.
+pub fn view_source_of(url: &str) -> Option<&str> {
+    let (scheme, inner) = url.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("view-source") {
+        return None;
+    }
+    if inner.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let parsed = Url::parse(inner).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some()).then_some(inner)
+}
+
+/// The address a tab keeps after a page loaded: a `view-source:` tab goes on showing the source,
+/// because WebView2 reports the address inside it and not the one it was given.
+pub fn keep_view_source(shown: &str, reported: String) -> String {
+    let is_inner = reported.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        || reported.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
+    if shown.get(..12).is_some_and(|s| s.eq_ignore_ascii_case("view-source:")) && is_inner {
+        format!("view-source:{reported}")
+    } else {
+        reported
+    }
+}
+
 /// Whether a tab can load the address. The others get the error page.
 pub fn can_open(url: &str) -> bool {
     let is = |scheme: &str| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme));
@@ -212,6 +238,7 @@ pub fn can_open(url: &str) -> bool {
         || is("https:")
         || is("file:")
         || (is(PROTOCOL_SCHEME) && url[PROTOCOL_SCHEME.len()..].starts_with(':'))
+        || (crate::platform::VIEW_SOURCE && view_source_of(url).is_some())
 }
 
 /// Whether a site may open a window of its own at this address: a website, or an empty page that it
@@ -488,6 +515,9 @@ fn is_plausible_domain(host: &str) -> bool {
 
 /// Classify a (display) URL for the address bar security indicator.
 pub fn security_of(url: &str) -> Security {
+    if let Some(inner) = view_source_of(url) {
+        return security_of(inner);
+    }
     let lower = url.to_ascii_lowercase();
     if lower.starts_with("https://") {
         Security::Secure
@@ -638,11 +668,11 @@ mod tests {
             "about:config",
             "chrome://settings",
             "foo+bar://x y",
-            "view-source:https://a.test/",
         ] {
             assert_eq!(target(text), OmniboxTarget::Refused(text.to_string()));
             assert!(!can_open(text), "{text}");
         }
+        assert_eq!(target("view-source:https://a.test/"), OmniboxTarget::Refused("view-source:https://a.test/".into()));
         for text in ["define:word", "about: the book", "data: what is it", "éé:/", "a b://c", "site:a.test x"] {
             assert!(matches!(target(text), OmniboxTarget::Search(_)), "{text}");
         }
@@ -650,6 +680,41 @@ mod tests {
         for url in ["", "about:blank", "https://a.test/", "HTTP://a.test", "file:///tmp/x", &internal] {
             assert!(can_open(url), "{url}");
         }
+    }
+
+    #[test]
+    fn a_view_source_tab_opens_only_where_the_engine_shows_it() {
+        assert_eq!(view_source_of("view-source:https://a.test/x?y=1"), Some("https://a.test/x?y=1"));
+        assert_eq!(view_source_of("VIEW-SOURCE:http://a.test/"), Some("http://a.test/"));
+        assert_eq!(view_source_of("https://a.test/"), None);
+        for bad in [
+            "view-source:",
+            "view-source:javascript:alert(1)",
+            "view-source:file:///tmp/x",
+            "view-source:about:blank",
+            "view-source:https://",
+            "view-source:https://a.test/ b",
+        ] {
+            assert_eq!(view_source_of(bad), None, "{bad}");
+        }
+        assert_eq!(can_open("view-source:https://a.test/"), crate::platform::VIEW_SOURCE);
+        assert!(!can_open("view-source:javascript:alert(1)"));
+        assert!(!can_open("view-source:file:///tmp/x"));
+    }
+
+    #[test]
+    fn a_view_source_tab_keeps_its_address() {
+        assert_eq!(
+            keep_view_source("view-source:https://a.test/", "https://a.test/".to_string()),
+            "view-source:https://a.test/"
+        );
+        assert_eq!(
+            keep_view_source("view-source:https://a.test/old", "http://a.test/new".to_string()),
+            "view-source:http://a.test/new"
+        );
+        assert_eq!(keep_view_source("https://a.test/", "https://b.test/".to_string()), "https://b.test/");
+        let error = crate::branding::internal_url("error");
+        assert_eq!(keep_view_source("view-source:https://a.test/", error.clone()), error);
     }
 
     #[test]
@@ -831,6 +896,8 @@ mod tests {
         assert_eq!(security_of("http://a.com"), Security::Insecure);
         assert_eq!(security_of(&format!("{PROTOCOL_SCHEME}://newtab")), Security::Internal);
         assert_eq!(security_of("about:blank"), Security::None);
+        assert_eq!(security_of("view-source:https://a.test/"), Security::Secure);
+        assert_eq!(security_of("view-source:http://a.test/"), Security::Insecure);
     }
 
     #[test]

@@ -3089,7 +3089,11 @@ impl Browser {
         if self.replaced_loads.remove(&tab) && finished {
             return;
         }
-        let display = protocol::to_display_url(&navigation::without_credentials(url));
+        let reported = protocol::to_display_url(&navigation::without_credentials(url));
+        let display = match self.tabs.get(tab) {
+            Some(t) => navigation::keep_view_source(&t.url, reported),
+            None => reported,
+        };
         let is_error_page =
             protocol::page_of(&display) == Some(InternalPage::Error) && self.tab_errors.contains_key(&tab);
         // The view with the failed load is gone, but its last events can still arrive (with the
