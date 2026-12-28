@@ -739,10 +739,12 @@ impl Appearance {
     /// including the optional bookmarks bar. The chrome UI's CSS uses the
     /// exact same numbers (`ui/chrome/styles.css`).
     pub fn chrome_height(&self) -> u32 {
-        self.chrome_height_for(false)
+        self.chrome_height_for(false, true)
     }
 
-    pub fn chrome_height_for(&self, on_new_tab: bool) -> u32 {
+    /// `bookmarks_bar`: whether the window may show the bookmarks bar at all (private windows
+    /// and installed sites don't).
+    pub fn chrome_height_for(&self, on_new_tab: bool, bookmarks_bar: bool) -> u32 {
         let bar = match (self.layout, self.density) {
             (LayoutMode::Standard, Density::Comfortable) => 82,
             (LayoutMode::Standard, Density::Compact) => 70,
@@ -751,7 +753,7 @@ impl Appearance {
             (_, Density::Compact) => 38,
             (_, Density::Spacious) => 50,
         };
-        bar + if self.bookmarks_bar_visible(on_new_tab) { self.bookmarks_bar_height() } else { 0 }
+        bar + if bookmarks_bar && self.bookmarks_bar_visible(on_new_tab) { self.bookmarks_bar_height() } else { 0 }
     }
 
     /// Height of the strip that moves the window: the tabs, or the only row.
@@ -2349,6 +2351,9 @@ mod tests {
         a.bookmarks_bar_mode = BookmarksBarMode::Always;
         a.show_bookmarks_bar = true;
         assert_eq!(a.chrome_height(), without + a.bookmarks_bar_height());
+        // A private window hides the bar: the top bar keeps no row for it.
+        assert_eq!(a.chrome_height_for(false, false), without);
+        assert_eq!(a.chrome_height_for(false, true), without + a.bookmarks_bar_height());
     }
 
     #[test]

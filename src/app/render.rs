@@ -318,7 +318,7 @@ impl Browser {
             macos_traffic_lights_pad: crate::platform::MACOS_TRAFFIC_LIGHTS_PAD,
             is_private,
             app: self.app_state(),
-            chrome_height: self.look().chrome_height_for(on_new_tab),
+            chrome_height: self.look().chrome_height_for(on_new_tab, self.is_normal()),
             sidebar_width: self.look().sidebar_width_px(),
             double_click: self.config.tabs.double_click,
             wheel_switches: self.config.tabs.wheel_switches,

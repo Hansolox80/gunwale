@@ -925,7 +925,7 @@ impl Browser {
             config.new_tab_url()
         };
         let layout = Layout {
-            chrome_height: look.chrome_height_for(is_new_tab(&first_url)),
+            chrome_height: look.chrome_height_for(is_new_tab(&first_url), !is_private && app.is_none()),
             sidebar_side: sidebar_side_for(look.layout),
             sidebar_width: look.sidebar_width_px(),
             drawer: 0,
@@ -1455,7 +1455,7 @@ impl Browser {
         let expanded = self.tabs.active().is_some_and(|t| is_new_tab(&t.url));
         let look = self.look();
         Layout {
-            chrome_height: look.chrome_height_for(expanded),
+            chrome_height: look.chrome_height_for(expanded, self.is_normal()),
             sidebar_side: sidebar_side_for(look.layout),
             sidebar_width: look.sidebar_width_px(),
             drawer: self.drawer_px(Instant::now()),
