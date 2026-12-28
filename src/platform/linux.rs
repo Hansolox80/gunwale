@@ -716,8 +716,7 @@ pub fn paste_from_menu(view: &WebView) -> bool {
     if !linux_copy::wants_image_paste(&wv) {
         return false;
     }
-    linux_copy::paste_image(&wv, true);
-    true
+    linux_copy::paste_image(&wv, true)
 }
 
 fn is_paste_key_match(held: gdk::ModifierType, key: Option<Key>) -> bool {
@@ -1589,6 +1588,7 @@ impl Engine {
         draw_when_ready(&wv);
         swipe_when_used(&wv);
         if linux_copy::webkit_needs_image_paste_fix() {
+            linux_copy::track_document(&wv);
             wv.connect_key_press_event(|wv, event| {
                 if is_paste_key(event) && linux_copy::wants_image_paste(wv) {
                     linux_copy::paste_image(wv, false);

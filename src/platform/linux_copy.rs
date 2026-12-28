@@ -9,7 +9,7 @@ use gtk::glib::object::ObjectExt;
 use gtk::{gdk, gdk_pixbuf, gio, glib};
 use image::RgbaImage;
 use url::Url;
-use webkit2gtk::{CookieManagerExt, SettingsExt, WebContextExt, WebViewExt};
+use webkit2gtk::{CookieManagerExt, LoadEvent, SettingsExt, WebContextExt, WebViewExt};
 use wry::{WebView, WebViewExtUnix};
 
 use crate::outside;
@@ -21,27 +21,35 @@ const MAX_PASTE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
 const PASTE_IMAGE: &str = r#"
+    let target = document.activeElement;
+    while (target) {
+      if (target.shadowRoot && target.shadowRoot.activeElement) {
+        target = target.shadowRoot.activeElement;
+      } else if (target.tagName === "IFRAME") {
+        let doc = null;
+        try {
+          doc = target.contentDocument;
+        } catch (_) {
+          return;
+        }
+        if (!doc) return;
+        target = doc.activeElement || doc;
+      } else {
+        break;
+      }
+    }
     const raw = atob(data);
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     const file = new File([bytes], name, { type: mime });
     const dt = new DataTransfer();
     dt.items.add(file);
-    let target = document.activeElement;
-    while (target) {
-      if (target.shadowRoot && target.shadowRoot.activeElement) {
-        target = target.shadowRoot.activeElement;
-      } else if (target.tagName === "IFRAME") {
-        try {
-          const inner = target.contentDocument && target.contentDocument.activeElement;
-          if (!inner || inner === target) break;
-          target = inner;
-        } catch (_) { break; }
-      } else {
-        break;
-      }
-    }
-    const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt });
+    const ev = new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clipboardData: dt,
+    });
     (target || document).dispatchEvent(ev);
 "#;
 
@@ -155,13 +163,50 @@ pub fn wants_image_paste(view: &webkit2gtk::WebView) -> bool {
     webkit_needs_image_paste_fix() && view.uri().is_some_and(|u| is_web_uri(&u))
 }
 
+type DocGenEntry = (glib::WeakRef<webkit2gtk::WebView>, Rc<Cell<u64>>);
+
+thread_local! {
+    static DOC_GENS: std::cell::RefCell<Vec<DocGenEntry>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Track main-frame load generations so pending async image pastes cancel after navigation or reload.
+pub fn track_document(view: &webkit2gtk::WebView) {
+    let generation = Rc::new(Cell::new(0u64));
+    let bumped = Rc::clone(&generation);
+    view.connect_load_changed(move |_, event| {
+        if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+            bumped.set(bumped.get().wrapping_add(1));
+        }
+    });
+    let weak = view.downgrade();
+    DOC_GENS.with_borrow_mut(|docs| {
+        docs.retain(|(w, _)| w.upgrade().is_some());
+        docs.push((weak, generation));
+    });
+}
+
+fn doc_generation(view: &webkit2gtk::WebView) -> Option<(Rc<Cell<u64>>, u64)> {
+    DOC_GENS.with_borrow_mut(|docs| {
+        docs.retain(|(w, _)| w.upgrade().is_some());
+        docs.iter()
+            .find(|(w, _)| w.upgrade().as_ref() == Some(view))
+            .map(|(_, generation)| (Rc::clone(generation), generation.get()))
+    })
+}
+
+fn is_same_generation(expected: u64, current: u64) -> bool {
+    expected == current
+}
+
 fn choose_image_target(targets: &[&str]) -> Option<(&'static str, &'static str)> {
     let has_text_or_uri = targets.iter().any(|t| {
-        t.eq_ignore_ascii_case("utf8_string")
-            || t.eq_ignore_ascii_case("text")
-            || t.eq_ignore_ascii_case("string")
-            || t.eq_ignore_ascii_case("text/uri-list")
-            || t.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("text/plain"))
+        let mime = t.split(';').next().unwrap_or(t).trim();
+        mime.eq_ignore_ascii_case("utf8_string")
+            || mime.eq_ignore_ascii_case("text")
+            || mime.eq_ignore_ascii_case("string")
+            || mime.eq_ignore_ascii_case("text/uri-list")
+            || mime.eq_ignore_ascii_case("text/plain")
+            || mime.eq_ignore_ascii_case("text/html")
     });
     if has_text_or_uri {
         return None;
@@ -187,9 +232,16 @@ fn paste_arguments(data: &str, mime: &str, name: &str) -> glib::Variant {
 
 /// Inject an image from the clipboard as a page `paste` event on WebKitGTK < 2.54.1.
 /// When `fallback_to_native` is set, delegates non-image pastes back to `Paste`.
-pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) {
+/// Returns `false` if this view has no tracked document generation yet.
+pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool {
+    let Some((doc_gen, expected_gen)) = doc_generation(view) else {
+        return false;
+    };
     let weak = view.downgrade();
     clipboard().request_contents(&gdk::Atom::intern("TARGETS"), move |clipboard, selection| {
+        if !is_same_generation(expected_gen, doc_gen.get()) {
+            return;
+        }
         let names: Vec<String> = selection
             .targets()
             .unwrap_or_default()
@@ -198,13 +250,28 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) {
             .collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let Some((mime, name)) = choose_image_target(&refs) else {
-            if fallback_to_native && let Some(wv) = weak.upgrade() {
+            if fallback_to_native
+                && is_same_generation(expected_gen, doc_gen.get())
+                && let Some(wv) = weak.upgrade()
+            {
                 wv.execute_editing_command("Paste");
             }
             return;
         };
+        let doc_gen_inner = Rc::clone(&doc_gen);
+        let weak_inner = weak.clone();
         clipboard.request_contents(&gdk::Atom::intern(mime), move |_, data| {
-            let Some(wv) = weak.upgrade() else { return };
+            if !is_same_generation(expected_gen, doc_gen_inner.get()) {
+                return;
+            }
+            let Some(wv) = weak_inner.upgrade() else { return };
+            let len_ok = usize::try_from(data.length()).is_ok_and(|n| n > 0 && n <= MAX_PASTE_BYTES);
+            if !len_ok {
+                if fallback_to_native {
+                    wv.execute_editing_command("Paste");
+                }
+                return;
+            }
             let bytes = data.data();
             if bytes.is_empty() || bytes.len() > MAX_PASTE_BYTES {
                 if fallback_to_native {
@@ -213,7 +280,11 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) {
                 return;
             }
             let encoded = glib::base64_encode(&bytes);
+            let doc_gen_js = Rc::clone(&doc_gen_inner);
             glib::MainContext::default().spawn_local(async move {
+                if !is_same_generation(expected_gen, doc_gen_js.get()) {
+                    return;
+                }
                 let args = paste_arguments(&encoded, mime, name);
                 if let Err(e) = wv.call_async_javascript_function_future(PASTE_IMAGE, Some(&args), None, None).await {
                     tracing::debug!("image paste: {e}");
@@ -221,6 +292,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) {
             });
         });
     });
+    true
 }
 
 async fn find_image(view: &webkit2gtk::WebView, url: &str, page: &str) -> Option<RgbaImage> {
@@ -333,12 +405,18 @@ mod tests {
         assert!(!is_web_uri("gunwale://settings"));
         assert!(!is_web_uri("é"));
         assert_eq!(choose_image_target(&["image/png"]), Some(("image/png", "image.png")));
-        assert_eq!(choose_image_target(&["text/html", "image/png"]), Some(("image/png", "image.png")));
+        assert_eq!(choose_image_target(&["text/html", "image/png"]), None);
+        assert_eq!(choose_image_target(&["text/html;charset=utf-8", "image/png"]), None);
+        assert_eq!(choose_image_target(&["TEXT/HTML; charset=UTF-8", "image/png"]), None);
         assert_eq!(choose_image_target(&["image/webp", "image/jpeg"]), Some(("image/jpeg", "image.jpg")));
         assert_eq!(choose_image_target(&["UTF8_STRING", "image/png"]), None);
         assert_eq!(choose_image_target(&["text/plain;charset=utf-8", "image/png"]), None);
         assert_eq!(choose_image_target(&["text/uri-list", "image/png"]), None);
         assert_eq!(choose_image_target(&[]), None);
+        assert!(is_same_generation(7, 7));
+        assert!(!is_same_generation(7, 8));
+        assert!(PASTE_IMAGE.contains("composed: true"));
+        assert!(PASTE_IMAGE.contains("if (!doc) return;"));
         assert_eq!(paste_arguments("AA==", "image/png", "image.png").type_().as_str(), "a{sv}");
     }
 
