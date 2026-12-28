@@ -218,11 +218,16 @@ pub fn view_source_of(url: &str) -> Option<&str> {
 }
 
 /// The address a tab keeps after a page loaded: a `view-source:` tab goes on showing the source,
-/// because WebView2 reports the address inside it and not the one it was given.
+/// because WebView2 reports the address inside it and not the one it was given. The reported page
+/// must be the one inside the stored address: after Back, the stored address can be a source page
+/// that the tab left, and an ordinary page must not turn into a source tab.
 pub fn keep_view_source(shown: &str, reported: String) -> String {
+    let same = view_source_of(shown)
+        .and_then(|inner| Some(Url::parse(inner).ok()? == Url::parse(&reported).ok()?))
+        .unwrap_or(false);
     let is_inner = reported.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
         || reported.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
-    if shown.get(..12).is_some_and(|s| s.eq_ignore_ascii_case("view-source:")) && is_inner {
+    if same && is_inner {
         format!("view-source:{reported}")
     } else {
         reported
@@ -725,8 +730,18 @@ mod tests {
             "view-source:https://a.test/"
         );
         assert_eq!(
+            keep_view_source("view-source:https://a.test", "https://a.test/".to_string()),
+            "view-source:https://a.test/"
+        );
+        // Back to an ordinary page whose stored address is still the source page it left.
+        assert_eq!(
+            keep_view_source("view-source:https://a.test/", "https://b.test/".to_string()),
+            "https://b.test/"
+        );
+        // A source page that went on to another address is an ordinary page now.
+        assert_eq!(
             keep_view_source("view-source:https://a.test/old", "http://a.test/new".to_string()),
-            "view-source:http://a.test/new"
+            "http://a.test/new"
         );
         assert_eq!(keep_view_source("https://a.test/", "https://b.test/".to_string()), "https://b.test/");
         let error = crate::branding::internal_url("error");

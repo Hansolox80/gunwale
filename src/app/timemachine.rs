@@ -17,6 +17,7 @@ use super::overlay::PanelKind;
 use super::{Browser, QueryTarget, UserEvent, is_web, reopen_tabs};
 use crate::config::{Session, SessionGroup, SessionSplit, SessionTab};
 use crate::ipc::Capability;
+use crate::navigation;
 use crate::protocol::{self, InternalPage};
 use crate::storage::{Query, unix_now};
 use crate::tabs::{Placement, TabId, TabState};
@@ -239,7 +240,13 @@ fn to_json(value: impl Serialize) -> Option<Value> {
 /// can hold, and without what was being typed.
 pub(super) fn commit_of(mut session: Session) -> Session {
     for tab in &mut session.tabs {
-        tab.url = if is_web(&tab.url) { address::clean_link(&tab.url) } else { tab.url.clone() };
+        tab.url = if is_web(&tab.url) {
+            address::clean_link(&tab.url)
+        } else if let Some(inner) = navigation::view_source_of(&tab.url) {
+            format!("view-source:{}", address::clean_link(inner))
+        } else {
+            tab.url.clone()
+        };
         (tab.omnibox_draft, tab.search_draft, tab.scroll) = (None, None, None);
     }
     (session.restart, session.maximized, session.workspace) = (false, false, None);
@@ -566,7 +573,11 @@ impl Browser {
                 self.reply(page, Capability::TimeMachine, n, Some(json!({})));
             }
             MachineEvent::Restore { page, n, windows, to } => {
-                let tabs: usize = windows.iter().map(|w| w.tabs.len()).sum();
+                let tabs: usize = windows
+                    .iter()
+                    .flat_map(|w| &w.tabs)
+                    .filter(|t| navigation::can_restore(&t.url))
+                    .count();
                 self.reply(page, Capability::TimeMachine, n, (tabs > 0).then(|| json!({ "tabs": tabs })));
                 if tabs > 0 {
                     self.restore_commit(windows, to);
@@ -979,7 +990,10 @@ impl Browser {
         let Some(library) = &self.machine.library else { return };
         let (windows, name, now) = (self.open_session(), name.to_string(), unix_now());
         // A browser that shows only its own pages has nothing to come back to.
-        if !windows.iter().flat_map(|w| &w.tabs).any(|t| is_web(&t.url)) {
+        let worth_keeping = windows.iter().flat_map(|w| &w.tabs).any(|t| {
+            is_web(&t.url) || (crate::platform::VIEW_SOURCE && navigation::view_source_of(&t.url).is_some())
+        });
+        if !worth_keeping {
             return;
         }
         library.run(move |lib| {
@@ -1101,11 +1115,13 @@ mod tests {
         session.tabs[0].url = "https://a.example/x?token=secret&page=2".into();
         session.tabs[0].omnibox_draft = Some("half typed".into());
         session.tabs[1].url = InternalPage::Settings.display_url();
+        session.tabs[2].url = "view-source:https://a.example/x?token=secret&page=2".into();
         session.restart = true;
         let saved = commit_of(session);
         assert_eq!(saved.tabs[0].url, "https://a.example/x?page=2");
         assert!(saved.tabs[0].omnibox_draft.is_none() && !saved.restart);
         assert_eq!(saved.tabs[1].url, InternalPage::Settings.display_url());
+        assert_eq!(saved.tabs[2].url, "view-source:https://a.example/x?page=2");
     }
 
     #[test]

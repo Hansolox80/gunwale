@@ -7,10 +7,16 @@
   var targetUrl = "";
   var targetHost = "";
 
+  // The name of the site that lacks the encrypted connection: the page inside a view-source: address.
+  function hostOfTarget(url) {
+    var inner = /^view-source:/i.test(url) ? url.replace(/^view-source:/i, "") : url;
+    return MB.hostOf(inner) || MB.hostOf(url) || url;
+  }
+
   function readParams() {
     var params = new URLSearchParams(location.search || "");
     targetUrl = params.get("url") || "";
-    targetHost = MB.hostOf(targetUrl) || targetUrl;
+    targetHost = hostOfTarget(targetUrl);
   }
 
   function renderText() {
@@ -44,7 +50,7 @@
       if (msg.appearance) MB.applyAppearance(msg.appearance);
       if (msg.targetUrl) {
         targetUrl = msg.targetUrl;
-        targetHost = MB.hostOf(targetUrl) || targetUrl;
+        targetHost = hostOfTarget(targetUrl);
         renderText();
       }
     }

@@ -1570,9 +1570,22 @@ impl Browser {
     /// Apply privacy URL transforms (tracking-parameter stripping + HTTPS-Only upgrade).
     /// Returns `(final_url, upgraded_from_http_original, stripped_param_count)`.
     fn preprocess_navigation_url(&self, raw_url: &str) -> (String, Option<String>, u64) {
+        // The page inside a source view gets the same promises as one shown on its own.
+        if let Some(inner) = navigation::view_source_of(raw_url) {
+            let (stripped, upgraded_from, stripped_count) = self.preprocess_web_url(inner);
+            return (
+                format!("view-source:{stripped}"),
+                upgraded_from.map(|from| format!("view-source:{from}")),
+                stripped_count,
+            );
+        }
         if !is_web(raw_url) {
             return (raw_url.to_string(), None, 0);
         }
+        self.preprocess_web_url(raw_url)
+    }
+
+    fn preprocess_web_url(&self, raw_url: &str) -> (String, Option<String>, u64) {
         let (stripped, stripped_count) = if self.config.privacy.strip_tracking_params {
             let before = count_query_params(raw_url);
             let out = privacy::strip_tracking_params(raw_url);
@@ -3164,7 +3177,7 @@ impl Browser {
             // Nor when the first load of the tab was stopped or had nothing to show.
             if has_page && is_web(&url) && !self.tab_errors.contains_key(&tab) && !self.engine_errors.contains(&tab) {
                 // HTTPS upgrade succeeded cleanly.
-                if url.starts_with("https://") {
+                if navigation::view_source_of(&url).unwrap_or(&url).starts_with("https://") {
                     self.https_upgraded.remove(&tab);
                 }
                 if new_visit {
@@ -3458,15 +3471,19 @@ impl Browser {
         } else {
             (categorize_error_code(&code).to_string(), None, None)
         };
+        let inner_url = navigation::view_source_of(&url).unwrap_or(&url);
+        let upgraded_inner = |upgraded: &str| navigation::view_source_of(upgraded).unwrap_or(upgraded).to_string();
         if let Some((original, upgraded)) = self.https_upgraded.remove(&id)
-            && url.starts_with("https://")
-            && navigation::host_of(&url) == navigation::host_of(&upgraded)
+            && inner_url.starts_with("https://")
+            && navigation::host_of(inner_url) == navigation::host_of(&upgraded_inner(&upgraded))
             && may_open_over_http(&code)
         {
             let original = navigation::without_credentials(&original).into_owned();
             let encoded = utf8_percent_encode(&original, NON_ALPHANUMERIC).to_string();
             self.https_warnings.insert(id, original);
-            self.load_in_tab(Some(id), &format!("{}?url={encoded}", InternalPage::HttpsWarning.display_url()));
+            // The attempt and the warning are no pages for Back: it returns to the one before them, or
+            // to a New Tab, instead of loading the address that failed one more time.
+            self.load_in_tab_inner(Some(id), &format!("{}?url={encoded}", InternalPage::HttpsWarning.display_url()), false);
             return;
         }
 
@@ -4461,10 +4478,11 @@ impl Browser {
             }
             IpcMessage::HttpsWarningAction { action, url } => {
                 let Some(id) = source_tab else { return };
+                let target = navigation::view_source_of(&url).unwrap_or(&url);
                 if action != HttpsWarningAction::Back && self.https_warnings.get(&id) != Some(&url) {
                     // The page of an earlier start, or one that nobody was sent to. Asking for the address again
                     // brings the warning when it is due.
-                    if is_web(&url) {
+                    if is_web(&url) || (navigation::view_source_of(&url).is_some() && navigation::can_open(&url)) {
                         self.load_in_tab(Some(id), &url);
                     }
                     return;
@@ -4478,16 +4496,16 @@ impl Browser {
                         }
                     }
                     HttpsWarningAction::ContinueOnce => {
-                        if url.starts_with("http://")
-                            && let Some(host) = navigation::host_of(&url)
+                        if target.starts_with("http://")
+                            && let Some(host) = navigation::host_of(target)
                         {
                             self.temp_http_allowed.insert(host);
                             self.load_in_tab(Some(id), &url);
                         }
                     }
                     HttpsWarningAction::AllowSite => {
-                        if url.starts_with("http://")
-                            && let Some(host) = navigation::host_of(&url)
+                        if target.starts_with("http://")
+                            && let Some(host) = navigation::host_of(target)
                         {
                             let mut next = self.config.clone();
                             let mut ex = next.privacy.exception_for(&host);
