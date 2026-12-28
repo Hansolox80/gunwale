@@ -65,7 +65,7 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,753 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`, `cs`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,753 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/balanced/full, `balanced` is written `standard` in the settings: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor)
   fullscreen.rs    full screen: who asked for it (the person or a page), and when it ends
   filter_lists.rs  the public lists: address, tag and copy of each one by itself, what counts as a list, when to ask again
@@ -96,7 +96,7 @@ assets/icons/      pure vector UI ship mark (`ship-mark.svg`), immutable Quick L
 packaging/         `check_tag.sh` (a tag must be the version of Cargo.toml), `release_version.sh` (the version in the names of the files), Windows NSIS (runs as the person, `/REMOVE_DATA=1|0`, tested by `test_installer.py`) + portable zip + MSIX for the Microsoft Store (`make_msix.ps1`, `STORE.md`), Linux .desktop/.deb/AppImage (`AppRun` says what to install when the engine is missing, `try_appimage.sh` tries that on other systems), macOS .app/.dmg + `smoke_test.sh` (opens the packaged app: window, screenshot, clean quit)
 .github/workflows/ ci.yml (Windows and Linux: check/clippy/test/locale parity) + macos.yml (the same steps on macOS, never cancelled by a push, and a GUI smoke test that opens `Gunwale.app`: it decides the build, so no tag without it) + release.yml (tag builds) + store.yml (MSIX for the Microsoft Store) + appimage.yml (the AppImage on Arch, CachyOS, Fedora, openSUSE, Debian and Ubuntu) + audit.yml (known vulnerabilities)
 ui/
-  locales/         en.json + pt-BR.json + fr.json + ru.json (100% key parity)
+  locales/         en.json + pt-BR.json + fr.json + ru.json + cs.json (100% key parity)
   shared/          tokens.css (18 themes + custom, high contrast + group colors + CSS mask `.ship-mark` + custom sliders/switches), motion.css (compositor-only GPU motion), common.js, newtab.js (what a New Tab shows, shared with the preview), link_preview.js
   chrome/          frameless top bar, vertical sidebar (`Ctrl+B`), redesigned Tab Groups with drag-and-drop, Split View, window controls (`− □ ×`), clean NTP + hover-reveal drawer
   overlay/         shared child view for popovers (368px Downloads popover w/ search, more menu & double-click open-when-done), native styled context menus (tabs/groups/web/NTP/toolbar), and top-right login save/autofill popups (0 extra WebViews)
@@ -152,7 +152,7 @@ ui/
 - **Branding:** never write the product name or the scheme literally. Use
   `branding::*` in Rust, `{app}` in locale files and `MB.meta` in JS. Tests in
   `protocol.rs` and `i18n.rs` fail if the name leaks into UI files.
-- **Language:** the UI supports `en`, `pt-BR`, `fr` and `ru` via `ui/locales/*.json`
+- **Language:** the UI supports `en`, `pt-BR`, `fr`, `ru` and `cs` via `ui/locales/*.json`
   (100% key parity verified by `cargo test` and `ci.yml`), with live
   switching via `MB.setLocale()` without restarting. Never hard-code
   user-visible text in HTML/JS/Rust; add a key to all locales instead.
