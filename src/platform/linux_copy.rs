@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gtk::glib::object::ObjectExt;
 use gtk::{gdk, gdk_pixbuf, gio, glib};
 use image::RgbaImage;
 use url::Url;
@@ -15,7 +16,34 @@ use crate::outside;
 
 /// Largest image file downloaded for a copy.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Largest clipboard image injected on paste (keeps base64 memory bounded).
+const MAX_PASTE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+
+const PASTE_IMAGE: &str = r#"
+    const raw = atob(data);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const file = new File([bytes], name, { type: mime });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    let target = document.activeElement;
+    while (target) {
+      if (target.shadowRoot && target.shadowRoot.activeElement) {
+        target = target.shadowRoot.activeElement;
+      } else if (target.tagName === "IFRAME") {
+        try {
+          const inner = target.contentDocument && target.contentDocument.activeElement;
+          if (!inner || inner === target) break;
+          target = inner;
+        } catch (_) { break; }
+      } else {
+        break;
+      }
+    }
+    const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt });
+    (target || document).dispatchEvent(ev);
+"#;
 
 /// Let the engine draw an image our decoders don't know (SVG, AVIF) or only the page can reach
 /// (`blob:`). Runs out of reach of the page's own scripts.
@@ -100,6 +128,100 @@ pub fn copy_image(view: &WebView, url: &str, page: &str) {
 
 /// The engine's own menu never opens.
 pub fn close_page_menu() {}
+
+// ponytail: WebKitGTK bug #325114 is fixed in 2.54.1; remove this shim (and the rare distro-backport double-paste risk
+// on Ctrl+V) once older versions are unsupported.
+fn webkit_drops_clipboard_images(major: u32, minor: u32, micro: u32) -> bool {
+    (major, minor, micro) < (2, 54, 1)
+}
+
+pub fn webkit_needs_image_paste_fix() -> bool {
+    // SAFETY: pure version getters with no preconditions.
+    unsafe {
+        webkit_drops_clipboard_images(
+            webkit2gtk::ffi::webkit_get_major_version(),
+            webkit2gtk::ffi::webkit_get_minor_version(),
+            webkit2gtk::ffi::webkit_get_micro_version(),
+        )
+    }
+}
+
+fn is_web_uri(uri: &str) -> bool {
+    uri.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || uri.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+}
+
+pub fn wants_image_paste(view: &webkit2gtk::WebView) -> bool {
+    webkit_needs_image_paste_fix() && view.uri().is_some_and(|u| is_web_uri(&u))
+}
+
+fn choose_image_target(targets: &[&str]) -> Option<(&'static str, &'static str)> {
+    let has_text_or_uri = targets.iter().any(|t| {
+        t.eq_ignore_ascii_case("utf8_string")
+            || t.eq_ignore_ascii_case("text")
+            || t.eq_ignore_ascii_case("string")
+            || t.eq_ignore_ascii_case("text/uri-list")
+            || t.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("text/plain"))
+    });
+    if has_text_or_uri {
+        return None;
+    }
+    const CANDIDATES: [(&str, &str); 4] = [
+        ("image/png", "image.png"),
+        ("image/jpeg", "image.jpg"),
+        ("image/webp", "image.webp"),
+        ("image/gif", "image.gif"),
+    ];
+    CANDIDATES
+        .into_iter()
+        .find(|(mime, _)| targets.iter().any(|t| t.eq_ignore_ascii_case(mime)))
+}
+
+fn paste_arguments(data: &str, mime: &str, name: &str) -> glib::Variant {
+    let named = glib::VariantDict::new(None);
+    named.insert("data", data);
+    named.insert("mime", mime);
+    named.insert("name", name);
+    named.end()
+}
+
+/// Inject an image from the clipboard as a page `paste` event on WebKitGTK < 2.54.1.
+/// When `fallback_to_native` is set, delegates non-image pastes back to `Paste`.
+pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) {
+    let weak = view.downgrade();
+    clipboard().request_contents(&gdk::Atom::intern("TARGETS"), move |clipboard, selection| {
+        let names: Vec<String> = selection
+            .targets()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.name().to_string())
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let Some((mime, name)) = choose_image_target(&refs) else {
+            if fallback_to_native && let Some(wv) = weak.upgrade() {
+                wv.execute_editing_command("Paste");
+            }
+            return;
+        };
+        clipboard.request_contents(&gdk::Atom::intern(mime), move |_, data| {
+            let Some(wv) = weak.upgrade() else { return };
+            let bytes = data.data();
+            if bytes.is_empty() || bytes.len() > MAX_PASTE_BYTES {
+                if fallback_to_native {
+                    wv.execute_editing_command("Paste");
+                }
+                return;
+            }
+            let encoded = glib::base64_encode(&bytes);
+            glib::MainContext::default().spawn_local(async move {
+                let args = paste_arguments(&encoded, mime, name);
+                if let Err(e) = wv.call_async_javascript_function_future(PASTE_IMAGE, Some(&args), None, None).await {
+                    tracing::debug!("image paste: {e}");
+                }
+            });
+        });
+    });
+}
 
 async fn find_image(view: &webkit2gtk::WebView, url: &str, page: &str) -> Option<RgbaImage> {
     let file = if url.starts_with("http") {
@@ -199,6 +321,25 @@ mod tests {
     #[test]
     fn script_arguments_have_the_type_webkit_wants() {
         assert_eq!(arguments("blob:x").type_().as_str(), "a{sv}");
+    }
+
+    #[test]
+    fn image_paste_selection_and_arguments() {
+        assert!(webkit_drops_clipboard_images(2, 52, 6));
+        assert!(webkit_drops_clipboard_images(2, 54, 0));
+        assert!(!webkit_drops_clipboard_images(2, 54, 1));
+        assert!(is_web_uri("https://gemini.google.com/app"));
+        assert!(is_web_uri("http://localhost:8000"));
+        assert!(!is_web_uri("gunwale://settings"));
+        assert!(!is_web_uri("é"));
+        assert_eq!(choose_image_target(&["image/png"]), Some(("image/png", "image.png")));
+        assert_eq!(choose_image_target(&["text/html", "image/png"]), Some(("image/png", "image.png")));
+        assert_eq!(choose_image_target(&["image/webp", "image/jpeg"]), Some(("image/jpeg", "image.jpg")));
+        assert_eq!(choose_image_target(&["UTF8_STRING", "image/png"]), None);
+        assert_eq!(choose_image_target(&["text/plain;charset=utf-8", "image/png"]), None);
+        assert_eq!(choose_image_target(&["text/uri-list", "image/png"]), None);
+        assert_eq!(choose_image_target(&[]), None);
+        assert_eq!(paste_arguments("AA==", "image/png", "image.png").type_().as_str(), "a{sv}");
     }
 
     #[test]

@@ -44,7 +44,7 @@ use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
     PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
-    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
+    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_copy, linux_egl,
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
@@ -710,9 +710,25 @@ pub fn edit(view: &WebView, command: &str) -> bool {
     true
 }
 
-/// [`edit`] pastes, once the page has the keyboard again.
-pub fn paste_from_menu(_view: &WebView) -> bool {
-    false
+/// [`edit`] pastes, once the page has the keyboard again; on WebKitGTK < 2.54.1, handle image paste directly.
+pub fn paste_from_menu(view: &WebView) -> bool {
+    let wv = view.webview();
+    if !linux_copy::wants_image_paste(&wv) {
+        return false;
+    }
+    linux_copy::paste_image(&wv, true);
+    true
+}
+
+fn is_paste_key_match(held: gdk::ModifierType, key: Option<Key>) -> bool {
+    use gdk::ModifierType as Held;
+    held.contains(Held::CONTROL_MASK)
+        && !held.intersects(Held::MOD1_MASK | Held::SHIFT_MASK | Held::MOD5_MASK | Held::SUPER_MASK | Held::HYPER_MASK)
+        && key == Some(Key::Char('V'))
+}
+
+fn is_paste_key(event: &gdk::EventKey) -> bool {
+    is_paste_key_match(event.state(), key_of(event))
 }
 
 pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
@@ -1572,6 +1588,14 @@ impl Engine {
         leave_room(&wv);
         draw_when_ready(&wv);
         swipe_when_used(&wv);
+        if linux_copy::webkit_needs_image_paste_fix() {
+            wv.connect_key_press_event(|wv, event| {
+                if is_paste_key(event) && linux_copy::wants_image_paste(wv) {
+                    linux_copy::paste_image(wv, false);
+                }
+                glib::Propagation::Proceed
+            });
+        }
         if let Some(opts) = options
             && let Some(cm) = self.context.as_ref().and_then(|c| c.cookie_manager())
         {
@@ -2787,5 +2811,17 @@ mod tests {
         assert_eq!(code(glib::Error::new(PolicyError::CannotUseRestrictedPort, port)), "ERR_ADDRESS_INVALID");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "Error resolving “a.test”")), "ERR_NAME_NOT_RESOLVED");
         assert_eq!(code(glib::Error::new(gio::IOErrorEnum::Failed, "?")), "ERR_FAILED");
+    }
+
+    #[test]
+    fn paste_key_matches_ctrl_v_only() {
+        use gdk::ModifierType as Held;
+        let v = Key::on_layout(Some('v'), Some('v'));
+        assert!(is_paste_key_match(Held::CONTROL_MASK, v));
+        assert!(is_paste_key_match(Held::CONTROL_MASK | Held::LOCK_MASK, v));
+        assert!(!is_paste_key_match(Held::CONTROL_MASK | Held::SHIFT_MASK, v));
+        assert!(!is_paste_key_match(Held::CONTROL_MASK | Held::MOD1_MASK, v));
+        assert!(!is_paste_key_match(Held::empty(), v));
+        assert!(!is_paste_key_match(Held::CONTROL_MASK, Key::on_layout(Some('c'), Some('c'))));
     }
 }
