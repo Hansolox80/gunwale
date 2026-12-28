@@ -4491,6 +4491,7 @@ impl Browser {
                     }
                     return;
                 }
+                let plain_http = target.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
                 match action {
                     HttpsWarningAction::Back => {
                         self.go_back();
@@ -4500,7 +4501,7 @@ impl Browser {
                         }
                     }
                     HttpsWarningAction::ContinueOnce => {
-                        if target.starts_with("http://")
+                        if plain_http
                             && let Some(host) = navigation::host_of(target)
                         {
                             self.temp_http_allowed.insert(host);
@@ -4508,7 +4509,7 @@ impl Browser {
                         }
                     }
                     HttpsWarningAction::AllowSite => {
-                        if target.starts_with("http://")
+                        if plain_http
                             && let Some(host) = navigation::host_of(target)
                         {
                             let mut next = self.config.clone();
