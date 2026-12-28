@@ -56,6 +56,7 @@ published after the fix is out, with credit to you unless you prefer none. There
 | Local vault | Passwords, cards or documents that can be read without the key of the system (DPAPI on Windows, Secret Service on Linux), or that a wrong site gets from autofill |
 | Ad and tracker blocker | A filter list or a page that runs code, stops the browser or reads files |
 | Installers and packages | More rights than needed, files or keys that another user can change, the MSIX package of the Microsoft Store |
+| Website, [gunwale.site](https://gunwale.site) | A download link that leads to a file which isn't ours, a script of somebody else in a page |
 
 ## Out of scope
 
@@ -68,3 +69,17 @@ published after the fix is out, with credit to you unless you prefer none. There
   [issue](https://github.com/Hansolox80/gunwale/issues/new/choose).
 - The warning of Windows about an unknown publisher. The Windows files are not signed yet; each release
   has checksums and a build attestation: `gh attestation verify <file> --repo Hansolox80/gunwale`.
+- An antivirus that flags a file of a release whose checksum matches. That is no secret: see below.
+
+## Scans of each release
+
+From `1.0-b8` on, every file of a release is checked on [VirusTotal](https://www.virustotal.com), and the
+reports are linked in the release notes and in the [README](README.md#security-scans).
+
+- **Detections are shown, not hidden:** the count, the engine and the name that it gave. A count can change
+  after the release, so the link has the last word.
+- **A clean report proves little,** and so does a detection by an automatic model alone. What ties a file to
+  this code is its checksum in `SHA256SUMS.txt` and its build attestation.
+- **If your antivirus flags a file,** compare its checksum first. When it matches, tell us the antivirus, the
+  name of the detection and the file in [issue #19](https://github.com/Hansolox80/gunwale/issues/19). When it
+  **doesn't** match, don't open the file, and send a private report as above: say where you got it.
