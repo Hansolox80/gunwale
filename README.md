@@ -124,7 +124,7 @@ The built-in updater makes the second check by itself and refuses a file that do
 - **Windows:** SmartScreen may say *Windows protected your PC*. Choose **More info → Run anyway** (*Mais informações → Executar assim mesmo*).
 - **macOS:** Gatekeeper may refuse to open the app. Move it to Applications and run `xattr -cr /Applications/Gunwale.app` once.
 
-An antivirus can also mistake a new, unsigned program for a threat. Make the two checks above before you allow it.
+An antivirus can also mistake a new, unsigned program for a threat, and some do with `1.0-b8`: [Security scans](#security-scans) says which ones. Make the two checks above before you allow it.
 
 ### Updates
 
@@ -132,7 +132,17 @@ Gunwale looks for a new version a few seconds after it opens, on the channel you
 
 ## Security scans
 
-Each link below is the [VirusTotal](https://www.virustotal.com) analysis of one file of the `1.0-b8` release; the count is how many engines flagged it when the file was checked. The files with 1 or 2 detections out of 60+ engines (the macOS arm64 `.dmg` and the Windows setup and `.exe`) are most likely the false positives that unsigned programs often get. That has not been confirmed: the files have no commercial code signature yet. See [Check your download](#check-your-download).
+From `1.0-b8` on, every file of a release is checked on [VirusTotal](https://www.virustotal.com), and the reports are linked in the release notes and here. Read them together with the other two checks: the code is [open source](LICENSE), GitHub Actions builds each file in public, and `SHA256SUMS.txt` says whether yours is the same one ([Check your download](#check-your-download)).
+
+**Two of the 16 files of `1.0-b8` for Windows and one for macOS are flagged by some engines**, 13 by none. As read on 2026-12-28:
+
+- **The Windows installer, 3 of 70:** Microsoft (`Trojan:Win32/Wacatac.B!ml`), SecureAge (`Malicious`) and Trapmine (`Malicious.moderate.ml.score`). It was 2 of 70 when the file came out; Microsoft was added in a later analysis.
+- **The Windows program by itself, 2 of 70:** SecureAge and Trapmine, with the same names.
+- **The `.dmg` for Apple Silicon, 1 of 62:** Microsoft (`Trojan:Script/Wacatac.C!ml`).
+
+Those are generic names or scores of automatic models, not a description of something that the file does, and programs without a commercial signature often get them. We believe that they are false positives, but none of the three companies has confirmed it yet. So SmartScreen or your antivirus may warn about the installer or remove it: [issue #19](https://github.com/Hansolox80/gunwale/issues/19) is about that. A version signed by Microsoft, through the Microsoft Store, was submitted and isn't out yet.
+
+A report can change when an engine looks at the file again. The link always has the newest count; the table has the one of 2026-12-28.
 
 | File | Detections | Report |
 |------|-----------:|--------|
@@ -147,7 +157,7 @@ Each link below is the [VirusTotal](https://www.virustotal.com) analysis of one 
 | `Gunwale-v1.0.0-beta.8-macos-x86_64.dmg` | 0/61 | [VirusTotal](https://www.virustotal.com/gui/file/811a1b6e21503f6dc0a3ba66cc1f17ee8d08d35198c963b2dafd172fac13eec0) |
 | `Gunwale-v1.0.0-beta.8-macos-x86_64.zip` | 0/65 | [VirusTotal](https://www.virustotal.com/gui/file/d4350050a655de5c64fabbc1b8ee1914838c3eb9daa677b4957190eaccd7b140) |
 | `gunwale-v1.0.0-beta.8-windows-x64-portable.zip` | 0/67 | [VirusTotal](https://www.virustotal.com/gui/file/f42704ea3935b01048b56cf07c5126826a8c41fd06182200468e51458b8a6b35) |
-| `gunwale-v1.0.0-beta.8-windows-x64-setup.exe` | 2/70 | [VirusTotal](https://www.virustotal.com/gui/file/352fa31834608540775267e76d8c40cf0f6b4e130a278d7b880c411d56096e14) |
+| `gunwale-v1.0.0-beta.8-windows-x64-setup.exe` | 3/70 | [VirusTotal](https://www.virustotal.com/gui/file/352fa31834608540775267e76d8c40cf0f6b4e130a278d7b880c411d56096e14) |
 | `gunwale-v1.0.0-beta.8-windows-x64.exe` | 2/70 | [VirusTotal](https://www.virustotal.com/gui/file/eddeec17b8e1c33fe0d697eaf0eab0299245228319d8270660c81531aa20be7f) |
 | `gunwale_1.0.0-beta.8_amd64.deb` | 0/62 | [VirusTotal](https://www.virustotal.com/gui/file/91b18146f2284ed406098aad374c9ecd63030d663569d9693515af71a19dacd4) |
 | `gunwale_1.0.0-beta.8_arm64.deb` | 0/62 | [VirusTotal](https://www.virustotal.com/gui/file/5adeeb1dbe3de134ec04c0a9a08fdb63c3a060ebc1468ffa8ae0a5659fac09e6) |
@@ -403,7 +413,7 @@ No. On the websites of the Chrome Web Store and of Edge Add-ons, the button that
 That happens only with *Warn about dangerous sites and downloads* on: Microsoft SmartScreen doesn't know the file. Keep it if you trust where it comes from.
 
 **Another program says that Gunwale uses 700 MB with a few tabs. The page here says less.**
-There are two reasons, and both happen. Programs count memory in different ways: the same four tabs are `302`, `706` or `807 MB`. And real use needs more than a fresh start: in our longest session those tabs held up to `705 MB` of RAM, while a YouTube video played in another tab. See [four real websites](#four-real-websites-in-four-browsers) for the numbers and for what to do about it.
+There are two reasons, and both happen. Programs count memory in different ways: the same four tabs are `156`, `723` or `297 MB`, all of them at rest. And real use needs more than a fresh start: in our longest session those tabs held up to `705 MB` of RAM, while a YouTube video played in another tab. See [four real websites](#four-real-websites-in-four-browsers) for the numbers and for what to do about it.
 
 ## Build from source
 
@@ -564,7 +574,7 @@ Gunwale uses **Harbor** (Stable / *Latest*), **Open Sea** (Beta & RC / *Pre-rele
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep every file of `ui/locales/` in exact key parity with `en.json`, follow [`design.md`](design.md), and keep idle CPU/RAM near zero.
+Issues and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) has the set-up, the rules and what happens to a pull request, and [SECURITY.md](SECURITY.md) says how to report a security problem in private. Before opening a PR, run `cargo clippy --all-targets -- -D warnings` and `cargo test`, keep every file of `ui/locales/` in exact key parity with `en.json`, follow [`design.md`](design.md), and keep idle CPU/RAM near zero.
 
 ### Contributors
 
