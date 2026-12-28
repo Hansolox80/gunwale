@@ -6259,7 +6259,7 @@ fn reopen_tabs(tabs: &mut TabManager, session: &Session, now: Instant) -> Option
     let mut ids = Vec::with_capacity(session.tabs.len());
     let mut active = None;
     for (i, t) in session.tabs.iter().enumerate() {
-        if navigation::normalize_url(&t.url).is_none() {
+        if !navigation::can_restore(&t.url) {
             continue;
         }
         let id = tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
@@ -6339,6 +6339,26 @@ mod tests {
         let long = "x".repeat(SESSION_URL_LIMIT);
         assert_eq!(session_address(&format!("https://a.test/x?{long}")), "https://a.test/x");
         assert_eq!(session_address(&format!("https://a.test/{long}")), "https://a.test");
+        let source = "view-source:https://a.test/";
+        assert_eq!(session_address(source), if crate::platform::VIEW_SOURCE { source } else { "" });
+    }
+
+    #[test]
+    fn source_tabs_come_back_after_a_restart_where_they_open() {
+        let now = Instant::now();
+        let source = "view-source:https://a.test/";
+        let mut tabs = TabManager::new();
+        tabs.open(source, "a.test", Placement::End, false, false, now);
+        let saved = session_of(&tabs, true, false);
+        let mut back = TabManager::new();
+        reopen_tabs(&mut back, &saved, now);
+        if crate::platform::VIEW_SOURCE {
+            assert_eq!(back.tabs().len(), 1);
+            assert_eq!(back.tabs()[0].url, source);
+        } else {
+            assert_eq!(saved.tabs[0].url, "");
+            assert!(back.tabs().is_empty());
+        }
     }
 
     /// B71-1: what was left in the language before.
