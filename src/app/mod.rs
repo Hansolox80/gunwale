@@ -62,6 +62,7 @@ use crate::keys::{self, Combo, Pressed};
 use crate::launch::LaunchRequest;
 use crate::link_preview;
 use crate::loads::{LoadId, LoadSeq};
+use crate::manifest;
 use crate::memory;
 use crate::migration::{BrowserPreview, DetectedBrowser, DuplicatePolicy, Found, ImportOptions};
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
@@ -154,6 +155,8 @@ pub enum ScriptKind {
     Unsaved,
     /// The title of the page that stayed.
     Title,
+    /// Where the page's web app manifest is, for the Installed Sites panel.
+    Manifest,
 }
 
 /// Tabs already replaced by another one, where views can be put over each other.
@@ -338,6 +341,15 @@ pub enum UserEvent {
         tab: TabId,
         kind: ScriptKind,
         result: String,
+    },
+    /// The web app manifest of the page in the Installed Sites panel was read, or could not be.
+    Manifest {
+        window: WindowId,
+        tab: TabId,
+        page: String,
+        /// The request this answers ([`overlay::OverlayState::manifest_asked`]).
+        serial: u64,
+        found: Option<manifest::Fetched>,
     },
     Storage(StorageEvent),
     Download {
@@ -705,11 +717,21 @@ fn random_seed() -> u64 {
     h.finish()
 }
 
-fn theme_colors_for(config: &Config, private: bool, system_dark: bool) -> WindowThemeColors {
+/// The colours of the window of a site (when `app` is given) or of the browser: those of the
+/// settings, with the ones that the site's manifest gave for the bar of its app.
+fn theme_colors_for(config: &Config, private: bool, system_dark: bool, app: Option<&WebApp>) -> WindowThemeColors {
     let look = &config.appearance;
     let tint = private.then_some(look.private_tint);
-    let (bg, text, dark) = look.resolved_theme(system_dark).window_colors_with_custom(tint, &look.custom_theme);
-    WindowThemeColors { bg, text, dark, dark_pages: look.site_colors.dark(dark, system_dark) }
+    let (mut bg, mut text, mut dark) =
+        look.resolved_theme(system_dark).window_colors_with_custom(tint, &look.custom_theme);
+    // What pages are told stays with the settings: only the frame takes the colour of the site.
+    let dark_pages = look.site_colors.dark(dark, system_dark);
+    if let Some(colour) = app.and_then(|app| app.bar_color()).and_then(crate::config::parse_hex_rgb) {
+        bg = colour;
+        dark = crate::config::is_rgb_dark(colour);
+        text = if dark { (0xee, 0xf1, 0xf6) } else { (0x14, 0x17, 0x1f) };
+    }
+    WindowThemeColors { bg, text, dark, dark_pages }
 }
 
 fn next_group_color(index: usize) -> TabGroupColor {
@@ -944,7 +966,7 @@ impl Browser {
             PowerStatus::default()
         };
         let system_dark = config.appearance.follows_system() && platform::system_prefers_dark();
-        let theme_colors = theme_colors_for(&config, is_private, system_dark);
+        let theme_colors = theme_colors_for(&config, is_private, system_dark, app.as_ref());
         let title = if is_private {
             format!("{} — {}", branding::APP_NAME, i18n::t(&config.language, "chrome.privateBadge"))
         } else if let Some(app) = &app {
@@ -1297,7 +1319,8 @@ impl Browser {
 
     /// Everything takes the colours of the settings: the window, our pages and what sites are told.
     fn retheme(&mut self) {
-        self.views.set_window_theme(theme_colors_for(&self.config, self.is_private(), self.system_dark));
+        let colors = theme_colors_for(&self.config, self.is_private(), self.system_dark, self.app.as_ref());
+        self.views.set_window_theme(colors);
         self.broadcast_appearance_to_internal_pages();
         if self.overlay.panel.is_some() {
             self.overlay.refresh_pending = true;
@@ -1322,7 +1345,7 @@ impl Browser {
 
     /// The colours of the address of a link in a corner of the page.
     fn link_look(&self) -> link_preview::Look {
-        link_preview::Look::of(theme_colors_for(&self.config, self.is_private(), self.system_dark))
+        link_preview::Look::of(theme_colors_for(&self.config, self.is_private(), self.system_dark, self.app.as_ref()))
     }
 
     /// It follows the settings in the pages that are open too.
@@ -2931,6 +2954,7 @@ impl Browser {
             }
             UserEvent::Tab { tab, signal, .. } => self.on_tab_signal(tab, signal),
             UserEvent::Script { tab, kind, result, .. } => self.on_script(tab, kind, &result),
+            UserEvent::Manifest { tab, page, serial, found, .. } => self.on_manifest(tab, &page, serial, found),
             UserEvent::Storage(event) => self.on_storage(event),
             UserEvent::Download { notice, .. } => self.on_download(notice),
             UserEvent::DrawerMoves { .. } => {
@@ -3544,6 +3568,7 @@ impl Browser {
                     self.on_title(tab, &title);
                 }
             }
+            ScriptKind::Manifest => self.on_manifest_script(tab, result),
         }
     }
 
@@ -6578,14 +6603,37 @@ mod tests {
         cfg.appearance.theme = Theme::TokyoNight;
 
         cfg.appearance.color_mode = ColorMode::System;
-        assert!(!theme_colors_for(&cfg, false, false).dark);
-        assert!(theme_colors_for(&cfg, false, true).dark);
+        assert!(!theme_colors_for(&cfg, false, false, None).dark);
+        assert!(theme_colors_for(&cfg, false, true, None).dark);
 
         cfg.appearance.color_mode = ColorMode::Light;
-        assert!(!theme_colors_for(&cfg, false, true).dark);
+        assert!(!theme_colors_for(&cfg, false, true, None).dark);
 
         cfg.appearance.color_mode = ColorMode::Dark;
-        assert!(theme_colors_for(&cfg, false, false).dark);
+        assert!(theme_colors_for(&cfg, false, false, None).dark);
+    }
+
+    #[test]
+    fn an_app_window_takes_the_colours_of_its_site_for_the_frame_only() {
+        let mut cfg = Config::default();
+        cfg.appearance.color_mode = ColorMode::Dark;
+        let app = WebApp {
+            theme_color: Some("#f4f4f4".into()),
+            background_color: Some("#102030".into()),
+            ..Default::default()
+        };
+        let colors = theme_colors_for(&cfg, false, true, Some(&app));
+        assert_eq!(colors.bg, (0xf4, 0xf4, 0xf4));
+        assert_eq!(colors.text, (0x14, 0x17, 0x1f));
+        assert!(!colors.dark);
+        assert!(colors.dark_pages, "what pages are told stays with the settings");
+        // Without a colour of its own, or with one that is not hex, the window keeps the settings.
+        for app in [WebApp::default(), WebApp { theme_color: Some("red".into()), ..Default::default() }] {
+            assert_eq!(theme_colors_for(&cfg, false, true, Some(&app)), theme_colors_for(&cfg, false, true, None));
+        }
+        // The colour behind the page is the one for the bar when the manifest gave no other.
+        let behind = WebApp { background_color: Some("#102030".into()), ..Default::default() };
+        assert_eq!(theme_colors_for(&cfg, false, true, Some(&behind)).bg, (0x10, 0x20, 0x30));
     }
 
     #[test]

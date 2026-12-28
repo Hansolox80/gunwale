@@ -1047,6 +1047,7 @@
     setText(appTitle.firstChild, app.name);
     setText(appTitle.lastChild, app.address || "");
     appTitle.lastChild.classList.toggle("insecure", state.security === "insecure");
+    MB.applyAppTint(app.themeColor || "");
   }
 
   function leaveNewTab() {

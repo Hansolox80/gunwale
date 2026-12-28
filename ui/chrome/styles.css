@@ -91,6 +91,16 @@ body {
   border-bottom-color: var(--private-border);
 }
 
+/* The window of a site wears the colour that its manifest chose for its bar (`applyAppTint`). */
+:root[data-app-tint] #top {
+  background: var(--app-strip-bg);
+  color: var(--app-text);
+  --text-primary: var(--app-text);
+  --text-secondary: var(--app-text-soft);
+  --bg-hover: var(--app-hover);
+  --bg-active: var(--app-active);
+}
+
 #bar {
   flex: 1 1 auto;
   min-height: 0;

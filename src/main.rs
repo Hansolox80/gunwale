@@ -592,6 +592,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::CrossNavigate { window, .. }
         | UserEvent::Tab { window, .. }
         | UserEvent::Script { window, .. }
+        | UserEvent::Manifest { window, .. }
         | UserEvent::Download { window, .. }
         | UserEvent::CardPicture { window, .. }
         | UserEvent::TimeMachine { window, .. }

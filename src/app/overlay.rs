@@ -15,6 +15,7 @@ use super::{Browser, QueryTarget, UserEvent, is_new_tab, is_web};
 use crate::adblock::AdBlocker;
 use crate::config::{StartupBehavior, sanitize_hosts};
 use crate::ipc::{Capability, Panel};
+use crate::manifest::Fetched;
 use crate::navigation::{self, OmniboxTarget};
 use crate::page_scripts;
 use crate::platform;
@@ -103,6 +104,13 @@ pub(super) struct OverlayState {
     closed: Option<(PanelKind, Instant)>,
     /// When the current overlay panel was opened or first became visible.
     opened_at: Option<Instant>,
+    /// What the manifest of the Installed Sites panel's page said: (the page, what was read). Kept
+    /// only while that panel is open.
+    pub site_manifest: Option<(String, Fetched)>,
+    /// The page whose manifest the Installed Sites panel asked for, with the number of that request.
+    pub manifest_asked: Option<(String, u64)>,
+    /// Counts those requests, so an old answer is not taken for a new one.
+    pub manifest_seq: u64,
 }
 
 impl OverlayState {
@@ -135,6 +143,12 @@ impl OverlayState {
 
     fn should_ignore_close(&self, focus: bool, now: Instant) -> bool {
         !focus && self.opened_at.is_some_and(|t| now.saturating_duration_since(t) < OPEN_GRACE)
+    }
+
+    /// The manifest that the Installed Sites panel read is not about any page any more.
+    pub fn forget_manifest(&mut self) {
+        self.site_manifest = None;
+        self.manifest_asked = None;
     }
 }
 
@@ -196,6 +210,9 @@ impl Browser {
             self.views.hide_overlay();
             if prev_kind == Some(PanelKind::ContextMenu) {
                 platform::close_page_menu();
+            }
+            if prev_kind == Some(PanelKind::WebApps) {
+                self.overlay.forget_manifest();
             }
         }
         self.overlay.first_list = None;
@@ -441,6 +458,7 @@ impl Browser {
             PanelKind::Downloads | PanelKind::Shield | PanelKind::Bookmark | PanelKind::TimeMachine => {
                 self.chrome_dirty = true;
             }
+            PanelKind::WebApps => self.overlay.forget_manifest(),
             PanelKind::ContextMenu => platform::close_page_menu(),
             _ => {}
         }
@@ -632,6 +650,9 @@ impl Browser {
         }
         if kind == PanelKind::TimeMachine {
             return self.panel_state();
+        }
+        if kind == PanelKind::WebApps {
+            return Some(self.web_apps_content(false));
         }
         let appearance = self.appearance_payload();
         if kind == PanelKind::Downloads {

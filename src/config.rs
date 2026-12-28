@@ -235,7 +235,7 @@ pub fn parse_hex_rgb(s: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
+pub fn is_rgb_dark((r, g, b): (u8, u8, u8)) -> bool {
     // Perceived luminance (Rec. 601).
     let lum = 0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64;
     lum < 140.0

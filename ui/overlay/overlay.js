@@ -1415,7 +1415,7 @@
     closeQuestion: { render: renderCloseQuestion, fade: true },
     timeMachine: { render: renderTimeMachine, fade: true },
     workspaces: { render: renderWorkspaces, fade: true },
-    webApps: { render: renderWebApps, fade: true },
+    webApps: { render: renderWebApps, patch: patchWebApps, fade: true },
   };
 
   // ------------------------------------------------------------------
@@ -1592,8 +1592,11 @@
 
     var body = el("div", "body");
     var input = null;
+    var check = null;
+    var error = null;
     if (content.site) {
-      input = textField(content.name === undefined ? content.title : content.name);
+      // The name that the site's manifest gave, or the title of the page, until the person writes another.
+      input = textField(content.name == null ? content.title : content.name);
       input.maxLength = content.limit;
       input.placeholder = MB.t("webApps.name");
       input.setAttribute("aria-label", MB.t("webApps.name"));
@@ -1602,13 +1605,14 @@
       function send() {
         if (!install.disabled) act("install", content.site, input.value);
       }
-      function check() { install.disabled = !input.value.trim(); }
+      check = function () { install.disabled = !input.value.trim(); };
       input.addEventListener("input", check);
+      input.addEventListener("input", function () { if (refs) refs.edited = true; });
       onEnter(input, function (e) { if (!e.repeat) send(); });
       check();
       var form = el("div", "workspace-form");
       form.append(input, install);
-      var error = el("p", "field-error", content.failed ? MB.t("webApps.failed") : "");
+      error = el("p", "field-error", content.failed ? MB.t("webApps.failed") : "");
       error.setAttribute("role", "alert");
       body.append(form, error, el("p", "note", MB.t("webApps.about", { site: content.host })));
     } else {
@@ -1631,8 +1635,24 @@
     refs = {
       input: input,
       selectAll: true,
+      edited: false,
+      check: check,
+      error: error,
       snapshot: function () { return input ? { name: input.value } : {}; },
     };
+  }
+
+  // The manifest arrived after the panel opened: its name fills the field only while nothing was typed.
+  // A failed try only says so in the line below the field, so the typed name stays.
+  function patchWebApps(content) {
+    if (!refs || !current || current.site !== content.site) return false;
+    var name = content.name == null ? content.title : content.name;
+    if (refs.input && !refs.edited && name && refs.input.value !== name) {
+      refs.input.value = name;
+      if (refs.check) refs.check();
+    }
+    if (content.failed && !current.failed && refs.error) refs.error.textContent = MB.t("webApps.failed");
+    return true;
   }
 
   // Drop the panel's DOM, timer, state and inline styles.

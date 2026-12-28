@@ -34,6 +34,12 @@ pub struct WebApp {
     /// The files that open it, to remove them with it.
     #[serde(deserialize_with = "each_known")]
     pub shortcuts: Vec<PathBuf>,
+    /// The colour that the site's manifest chose for its bar (`#rrggbb`).
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
+    pub theme_color: Option<String>,
+    /// The colour behind the site before it draws (`#rrggbb`), from its manifest.
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
 }
 
 /// What `apps.json` has, in the order they were installed.
@@ -59,6 +65,15 @@ pub fn can_install(url: &str) -> bool {
 }
 
 impl WebApp {
+    /// The colour of the bar of its window: the one that the manifest chose for the bar, or the
+    /// one behind the page when there is none. Only `#rrggbb`, also in a file written by hand.
+    pub fn bar_color(&self) -> Option<&str> {
+        [self.theme_color.as_deref(), self.background_color.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|colour| crate::config::parse_hex_rgb(colour).is_some())
+    }
+
     /// The address that the window has to show: the page is not of the site that was installed, or did
     /// not come over a secure connection. The bar has no other sign of it.
     pub fn stranger(&self, url: &str) -> Option<String> {
@@ -110,7 +125,7 @@ impl WebApps {
         if name.is_empty() || !can_install(&url) || self.list.len() >= LIMIT || taken {
             return None;
         }
-        self.list.push(WebApp { id, name, url, shortcuts: Vec::new() });
+        self.list.push(WebApp { id, name, url, shortcuts: Vec::new(), ..Default::default() });
         self.list.last_mut()
     }
 
@@ -196,6 +211,22 @@ mod tests {
         let apps: WebApps = serde_json::from_str(json).unwrap();
         assert!(apps.find("00000000000000ab").is_none());
         assert_eq!(apps.find("00000000000000ac").unwrap().shortcuts.last(), Some(&PathBuf::from("/a.lnk")));
+    }
+
+    #[test]
+    fn colours_of_a_manifest_are_kept_and_old_files_still_open() {
+        let json = r##"{"list":[
+            {"id":"00000000000000ab","name":"x","url":"https://x.test/","themeColor":"#112233","backgroundColor":"#aabbcc"},
+            {"id":"00000000000000ac","name":"y","url":"https://y.test/"}]}"##;
+        let apps: WebApps = serde_json::from_str(json).unwrap();
+        let x = apps.find("00000000000000ab").unwrap();
+        assert_eq!((x.bar_color(), x.background_color.as_deref()), (Some("#112233"), Some("#aabbcc")));
+        let y = apps.find("00000000000000ac").unwrap();
+        assert_eq!((y.theme_color.as_deref(), y.background_color.as_deref(), y.bar_color()), (None, None, None));
+        let written = serde_json::to_value(y).unwrap();
+        assert!(written.get("themeColor").is_none() && written.get("backgroundColor").is_none());
+        let fallback = WebApp { background_color: Some("#aabbcc".into()), ..Default::default() };
+        assert_eq!(fallback.bar_color(), Some("#aabbcc"));
     }
 
     #[test]
