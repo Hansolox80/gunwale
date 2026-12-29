@@ -460,13 +460,29 @@ button.pill:hover {
   transition: background-color var(--ease), color var(--ease), border-color var(--ease);
 }
 
+/* A vertical strip can be only one icon wide. Move along the strip. */
+.tab {
+  --tab-offset: translateX(-18px);
+  --tab-in: 300ms;
+  --tab-out: 200ms;
+}
+
+#sidebar .tab {
+  --tab-offset: translateY(-16px);
+}
+
+:root[data-motion="snappy"] .tab {
+  --tab-in: 155ms;
+  --tab-out: 110ms;
+}
+
 @keyframes mb-tab-exit {
-  to { opacity: 0; transform: scale(0.94); }
+  to { opacity: 0; transform: var(--tab-offset) scale(0.62); }
 }
 
 .tab.mb-tab-exit {
   pointer-events: none;
-  animation: mb-tab-exit var(--dur-exit) var(--ease-exit) both;
+  animation: mb-tab-exit var(--tab-out) ease-in both;
 }
 
 .tab:hover {

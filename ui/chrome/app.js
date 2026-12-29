@@ -338,6 +338,26 @@
 
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+  function motionEnabled() {
+    var look = document.documentElement.dataset;
+    return !reduceMotion.matches && look.energySaver !== "true" &&
+      (look.motion === "smooth" || look.motion === "snappy");
+  }
+
+  // A quick click often ends before :active gets its first paint.
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest(".icon-btn, .win-btn");
+    if (!button || button.disabled || !motionEnabled()) return;
+    var icon = button.querySelector("svg:not(.ring)");
+    if (!icon || !icon.animate) return;
+    if (button === els.winMax) icon = button.querySelector(document.documentElement.dataset.maximized ? ".win-icon-restore" : ".win-icon-max");
+    icon.animate([
+      { transform: "scale(0.72)" },
+      { transform: "scale(1.16)", offset: 0.55 },
+      { transform: "scale(1)" }
+    ], { duration: document.documentElement.dataset.motion === "smooth" ? 280 : 150, easing: "ease-out" });
+  }, true);
+
   function animateTab(el, entering) {
     var name = entering ? "mb-tab-enter" : "mb-tab-exit";
     function finish(event) {
@@ -355,7 +375,7 @@
     el.addEventListener("animationend", finish);
     el.addEventListener("animationcancel", finish);
     // Hidden views may never start the animation.
-    var fallback = setTimeout(finish, 250);
+    var fallback = setTimeout(finish, entering ? 400 : 250);
   }
 
   // Keep a closing tab in its old slot until it fades, outside the live tab order.
@@ -366,9 +386,7 @@
   }
 
   function renderTabs() {
-    var look = document.documentElement.dataset;
-    var motion = !reduceMotion.matches && look.energySaver !== "true" &&
-      (look.motion === "smooth" || look.motion === "snappy");
+    var motion = motionEnabled();
     var difference = state.tabs.length - tabEls.size;
     var enter = motion && tabEls.size > 0 && difference === 1;
     var seen = new Set();
@@ -466,6 +484,15 @@
       var expectedNext = nextLive(prev);
       if (expectedNext !== el) els.tabs.insertBefore(el, expectedNext);
       if (opening && !el.hidden) animateTab(el, true);
+      // Switching between existing tabs does not create a new tab element.
+      if (motion && active && lastActiveId !== null && lastActiveId !== tab.id &&
+          difference === 0 && !drag && el._icon.animate) {
+        el._icon.animate([
+          { transform: "translateY(5px) scale(0.76)", opacity: 0.45 },
+          { transform: "translateY(-2px) scale(1.1)", offset: 0.6 },
+          { transform: "none", opacity: 1 }
+        ], { duration: document.documentElement.dataset.motion === "smooth" ? 260 : 130, easing: "ease-out" });
+      }
       prev = el;
     });
     groupChipEls.forEach(function (chip, gid) {
