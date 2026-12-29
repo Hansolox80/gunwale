@@ -1874,17 +1874,12 @@
     "title": "Installed sites",
     "name": "Name of the app",
     "install": "Install",
-    "about": "{site} gets a window of its own, without tabs, and a shortcut on the desktop and in the Start menu. Nothing runs while the window is closed.",
     "cannot": "Open a site that uses HTTPS to install it.",
     "failed": "The shortcut could not be made. Try again.",
     "remove": "Remove the app and its shortcuts",
     "website": "Website",
     "themeColor": "Theme color",
     "themeAuto": "Automatic",
-    "facts": "Included with the app",
-    "window": "Its own window with the app's logo and color",
-    "pinTitle": "Pin to Start",
-    "pinHint": "After installing, open Start, right-click the app and choose Pin to Start.",
     "installed": "Installed apps"
   },
   "workspaces": {

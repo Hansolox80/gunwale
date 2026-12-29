@@ -1645,17 +1645,6 @@
     return preview;
   }
 
-  function webAppFacts() {
-    var box = el("div", "web-app-facts");
-    box.append(
-      el("div", "section-title", MB.t("webApps.facts")),
-      infoLine("window", MB.t("webApps.window"), "web-app-fact"),
-      infoLine("pin", MB.t("webApps.pinTitle"), "web-app-fact"),
-      el("p", "note", MB.t("webApps.pinHint"))
-    );
-    return box;
-  }
-
   // While the person writes the name, the preview says it too.
   function setWebAppHeading(preview, text) {
     var heading = preview && preview.querySelector(".web-app-heading");
@@ -1700,7 +1689,7 @@
       field.append(label, form);
       error = el("p", "field-error", content.failed ? MB.t("webApps.failed") : "");
       error.setAttribute("role", "alert");
-      body.append(preview, field, error, el("p", "note", MB.t("webApps.about", { site: content.host })), webAppFacts());
+      body.append(preview, field, error);
     } else {
       body.appendChild(el("p", "note", MB.t("webApps.cannot")));
     }

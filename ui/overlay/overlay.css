@@ -1176,8 +1176,7 @@ body::after {
   white-space: nowrap;
 }
 
-.web-app-line,
-.web-app-fact {
+.web-app-line {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1192,25 +1191,10 @@ body::after {
   white-space: nowrap;
 }
 
-.web-app-fact {
-  align-items: flex-start;
-  line-height: 1.4;
-}
-
-.web-app-fact > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.web-app-line > .icon,
-.web-app-fact > .icon {
+.web-app-line > .icon {
   width: 13px;
   height: 13px;
   flex: none;
-}
-
-.web-app-fact > .icon {
-  margin-top: 2px;
 }
 
 .web-app-theme {
@@ -1241,18 +1225,6 @@ body::after {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.web-app-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.web-app-facts .note {
-  margin-top: 2px;
 }
 
 .row-logo {

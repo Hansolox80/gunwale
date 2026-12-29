@@ -1874,17 +1874,12 @@
     "title": "Sites installés",
     "name": "Nom de l’application",
     "install": "Installer",
-    "about": "{site} obtient sa propre fenêtre, sans onglets, et un raccourci sur le bureau et dans le menu Démarrer. Rien ne tourne quand la fenêtre est fermée.",
     "cannot": "Ouvrez un site qui utilise HTTPS pour l’installer.",
     "failed": "Le raccourci n’a pas pu être créé. Réessayez.",
     "remove": "Supprimer l’application et ses raccourcis",
     "website": "Site",
     "themeColor": "Couleur du thème",
     "themeAuto": "Automatique",
-    "facts": "Inclus avec l’application",
-    "window": "Sa propre fenêtre avec le logo et la couleur de l’application",
-    "pinTitle": "Épingler à l’écran d’accueil",
-    "pinHint": "Après l’installation, ouvrez l’écran d’accueil, faites un clic droit sur l’application et choisissez Épingler à l’écran d’accueil.",
     "installed": "Applications installées"
   },
   "workspaces": {
