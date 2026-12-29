@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::glib::object::ObjectExt;
+use gtk::prelude::WidgetExt;
 use gtk::{gdk, gdk_pixbuf, gio, glib};
 use image::RgbaImage;
 use url::Url;
@@ -28,6 +29,7 @@ const PASTE_WORLD: &str = "paste-image";
 const PASTE_SCRIPT: &str = r#"
     const resolveTarget = () => {
       let doc = document;
+      const docs = [doc];
       let target = doc.activeElement;
       while (target) {
         if (target.shadowRoot && target.shadowRoot.activeElement) {
@@ -39,21 +41,52 @@ const PASTE_SCRIPT: &str = r#"
             return null;
           }
           if (!doc) return null;
+          docs.push(doc);
           target = doc.activeElement || doc;
         } else {
           break;
         }
       }
-      return { doc, target: target || doc };
+      return { doc, docs, target: target || doc };
     };
     const pastes = (globalThis.__gunwalePastes ||= new Map());
     if (mode === "capture") {
       const found = resolveTarget();
-      if (found) pastes.set(id, found);
-      return !!found;
+      if (!found) return false;
+      const listeners = [];
+      const listen = (node, type, fn, capture = false) => {
+        if (!node) return;
+        node.addEventListener(type, fn, capture);
+        listeners.push([node, type, fn, capture]);
+      };
+      const cancel = () => {
+        const entry = pastes.get(id);
+        if (!entry) return;
+        pastes.delete(id);
+        entry.cleanup();
+      };
+      const checkFocus = () => {
+        const cur = resolveTarget();
+        if (!cur || cur.doc !== found.doc || cur.target !== found.target) {
+          cancel();
+        }
+      };
+      if (found.target !== found.doc) listen(found.target, "blur", cancel);
+      for (const d of found.docs) {
+        listen(d.defaultView, "blur", cancel);
+        listen(d, "focus", checkFocus, true);
+      }
+      found.cleanup = () => {
+        for (const [node, type, fn, capture] of listeners) {
+          node.removeEventListener(type, fn, capture);
+        }
+      };
+      pastes.set(id, found);
+      return true;
     }
     const pending = pastes.get(id);
     pastes.delete(id);
+    if (pending) pending.cleanup();
     if (mode === "clear" || !pending) return false;
     const cur = resolveTarget();
     if (!cur || cur.doc !== pending.doc || cur.target !== pending.target || !pending.target.isConnected) {
@@ -185,7 +218,8 @@ pub fn wants_image_paste(view: &webkit2gtk::WebView) -> bool {
     webkit_needs_image_paste_fix() && view.uri().is_some_and(|u| is_web_uri(&u))
 }
 
-type DocGenEntry = (glib::WeakRef<webkit2gtk::WebView>, Rc<Cell<u64>>);
+type DocGenEntry = (glib::WeakRef<webkit2gtk::WebView>, Rc<Cell<u64>>, Rc<Cell<u64>>);
+type ViewState = (Rc<Cell<u64>>, u64, Rc<Cell<u64>>, u64);
 
 thread_local! {
     static DOC_GENS: std::cell::RefCell<Vec<DocGenEntry>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -236,19 +270,25 @@ pub fn track_document(view: &webkit2gtk::WebView) {
             bumped.set(bumped.get().wrapping_add(1));
         }
     });
+    let focus_gen = Rc::new(Cell::new(0u64));
+    let focus_bumped = Rc::clone(&focus_gen);
+    view.connect_focus_out_event(move |_, _| {
+        focus_bumped.set(focus_bumped.get().wrapping_add(1));
+        glib::Propagation::Proceed
+    });
     let weak = view.downgrade();
     DOC_GENS.with_borrow_mut(|docs| {
-        docs.retain(|(w, _)| w.upgrade().is_some());
-        docs.push((weak, generation));
+        docs.retain(|(w, _, _)| w.upgrade().is_some());
+        docs.push((weak, generation, focus_gen));
     });
 }
 
-fn doc_generation(view: &webkit2gtk::WebView) -> Option<(Rc<Cell<u64>>, u64)> {
+fn doc_generation(view: &webkit2gtk::WebView) -> Option<ViewState> {
     DOC_GENS.with_borrow_mut(|docs| {
-        docs.retain(|(w, _)| w.upgrade().is_some());
+        docs.retain(|(w, _, _)| w.upgrade().is_some());
         docs.iter()
-            .find(|(w, _)| w.upgrade().as_ref() == Some(view))
-            .map(|(_, generation)| (Rc::clone(generation), generation.get()))
+            .find(|(w, _, _)| w.upgrade().as_ref() == Some(view))
+            .map(|(_, generation, focus)| (Rc::clone(generation), generation.get(), Rc::clone(focus), focus.get()))
     })
 }
 
@@ -292,7 +332,7 @@ fn paste_arguments(mode: &str, id: u64, data: &str, mime: &str, name: &str) -> g
 /// When `fallback_to_native` is set, delegates non-image pastes back to `Paste`.
 /// Returns `false` if this view has no tracked document generation yet.
 pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool {
-    let Some((doc_gen, expected_doc)) = doc_generation(view) else {
+    let Some((doc_gen, expected_doc, focus_gen, expected_focus)) = doc_generation(view) else {
         return false;
     };
     let (clip_gen, expected_clip) = clipboard_generation();
@@ -324,7 +364,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
             .call_async_javascript_function_future(PASTE_SCRIPT, Some(&capture), Some(PASTE_WORLD), None)
             .await
             .is_ok_and(|v| v.to_string() == "true");
-        if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip {
+        if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip || focus_gen.get() != expected_focus {
             clear();
             return;
         }
@@ -336,7 +376,7 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
             return;
         }
         clipboard().request_contents(&gdk::Atom::intern("TARGETS"), move |clipboard, selection| {
-            if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip {
+            if doc_gen.get() != expected_doc || clip_gen.get() != expected_clip || focus_gen.get() != expected_focus {
                 clear();
                 return;
             }
@@ -356,9 +396,13 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
             };
             let doc_gen_inner = Rc::clone(&doc_gen);
             let clip_gen_inner = Rc::clone(&clip_gen);
+            let focus_gen_inner = Rc::clone(&focus_gen);
             let weak_inner = weak.clone();
             clipboard.request_contents(&gdk::Atom::intern(mime), move |_, data| {
-                if doc_gen_inner.get() != expected_doc || clip_gen_inner.get() != expected_clip {
+                if doc_gen_inner.get() != expected_doc
+                    || clip_gen_inner.get() != expected_clip
+                    || focus_gen_inner.get() != expected_focus
+                {
                     clear();
                     return;
                 }
@@ -374,7 +418,10 @@ pub fn paste_image(view: &webkit2gtk::WebView, fallback_to_native: bool) -> bool
                 }
                 let encoded = glib::base64_encode(&data.data());
                 glib::MainContext::default().spawn_local(async move {
-                    if doc_gen_inner.get() != expected_doc || clip_gen_inner.get() != expected_clip {
+                    if doc_gen_inner.get() != expected_doc
+                        || clip_gen_inner.get() != expected_clip
+                        || focus_gen_inner.get() != expected_focus
+                    {
                         clear();
                         return;
                     }
@@ -519,6 +566,10 @@ mod tests {
         assert!(PASTE_SCRIPT.contains("pastes.get(id)"));
         assert!(PASTE_SCRIPT.contains("pastes.delete(id)"));
         assert!(PASTE_SCRIPT.contains("mode === \"clear\""));
+        assert!(PASTE_SCRIPT.contains("listen(found.target, \"blur\", cancel)"));
+        assert!(PASTE_SCRIPT.contains("listen(d.defaultView, \"blur\", cancel)"));
+        assert!(PASTE_SCRIPT.contains("listen(d, \"focus\", checkFocus, true)"));
+        assert!(PASTE_SCRIPT.contains("pending.cleanup()"));
         assert_eq!(paste_arguments("paste", 1, "AA==", "image/png", "image.png").type_().as_str(), "a{sv}");
     }
 
