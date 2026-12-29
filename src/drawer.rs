@@ -36,6 +36,36 @@ fn ease(x: f64) -> f64 {
     bezier(1.0, 1.0, (low + high) / 2.0)
 }
 
+/// Manual toggles use a slightly longer slide than a hover preview. The page is
+/// clipped during the slide and resized only once, at the expanded endpoint.
+#[derive(Debug, Clone, Copy)]
+pub struct ToggleSlide {
+    start: Instant,
+    pub duration: Duration,
+    from: f64,
+    to: f64,
+}
+
+impl ToggleSlide {
+    pub fn new(previous: Option<Self>, opening: bool, motion: MotionLevel, now: Instant) -> Option<Self> {
+        let ms = match motion {
+            MotionLevel::Smooth => if opening { 310 } else { 240 },
+            MotionLevel::Snappy => if opening { 165 } else { 130 },
+            MotionLevel::Reduced | MotionLevel::Off => return None,
+        };
+        let to = f64::from(u8::from(opening));
+        let from = previous.map_or(1.0 - to, |s| s.at(now));
+        Some(Self { start: now, duration: Duration::from_millis(ms), from, to })
+    }
+
+    pub fn end(self) -> Instant { self.start + self.duration }
+
+    pub fn at(self, now: Instant) -> f64 {
+        let x = now.saturating_duration_since(self.start).as_secs_f64() / self.duration.as_secs_f64();
+        self.from + (self.to - self.from) * ease(x)
+    }
+}
+
 /// How far the sidebar is open: 0 is the narrow one, 1 the whole one.
 #[derive(Debug, Default)]
 pub struct Drawer {
@@ -127,6 +157,20 @@ impl EdgeLook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_slide_can_reverse_before_it_finishes() {
+        let now = Instant::now();
+        let open = ToggleSlide::new(None, true, MotionLevel::Smooth, now).unwrap();
+        let mid = now + Duration::from_millis(50);
+        assert_eq!(open.at(now), 0.0);
+        assert_eq!(open.at(open.end()), 1.0);
+        let close = ToggleSlide::new(Some(open), false, MotionLevel::Smooth, mid).unwrap();
+        assert_eq!(close.at(mid), open.at(mid));
+        assert_eq!(close.at(close.end()), 0.0);
+        assert!(ToggleSlide::new(None, true, MotionLevel::Off, now).is_none());
+        assert!(ToggleSlide::new(None, true, MotionLevel::Reduced, now).is_none());
+    }
 
     #[test]
     fn it_opens_quickly_and_ends_softly() {

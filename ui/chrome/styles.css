@@ -1375,6 +1375,10 @@ button.pill:hover {
   -webkit-user-select: none;
 }
 
+:root[data-sidebar-sliding] #sidebar {
+  width: var(--slide-width);
+}
+
 :root[data-private] #sidebar {
   border-color: var(--private-border);
 }

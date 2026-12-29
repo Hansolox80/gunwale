@@ -575,12 +575,50 @@
     }, RAIL_LEAVE);
   }
 
+  var sidebarSlide = null;
+
+  // Keep the full row layout while the edge moves. Only the clipping boundary
+  // changes per frame, including on New Tab where there is no page above it.
+  function slideSidebar(root, expanded, from, to, duration) {
+    var side = state.appearance.layout;
+    function cut(width) {
+      var inset = Math.max(0, expanded - width) + "px";
+      return side === "sidebarRight" ? "inset(0 0 0 " + inset + ")" : "inset(0 " + inset + " 0 0)";
+    }
+    root.dataset.sidebarSliding = "";
+    root.style.setProperty("--slide-width", expanded + "px");
+    delete root.dataset.sidebarCollapsed;
+    var animation = els.sidebar.animate([{ clipPath: cut(from) }, { clipPath: cut(to) }],
+      { duration: duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
+    sidebarSlide = { animation: animation, from: from, to: to };
+    animation.onfinish = function () {
+      if (!sidebarSlide || sidebarSlide.animation !== animation) return;
+      sidebarSlide = null;
+      animation.cancel();
+      delete root.dataset.sidebarSliding;
+      root.style.removeProperty("--slide-width");
+      if (lastSidebarLook === "collapsed") root.dataset.sidebarCollapsed = "true";
+      scheduleTitlebarMetrics();
+    };
+  }
+
   function paintSidebar() {
     var root = document.documentElement;
     var a = state.appearance || {};
     var rail = opensOnHover();
     var look = rail ? "rail" : a.sidebarCollapsed ? "collapsed" : "";
-    if (look !== lastSidebarLook) {
+    var changed = look !== lastSidebarLook;
+    var previousWidth = lastSidebarWidth;
+    if (sidebarSlide && (changed || !motionEnabled() || !isSidebarLayout(a.layout) || sidebarDrag)) {
+      var progress = sidebarSlide.animation.effect.getComputedTiming().progress || 0;
+      previousWidth = sidebarSlide.from + (sidebarSlide.to - sidebarSlide.from) * progress;
+      sidebarSlide.animation.cancel();
+      sidebarSlide = null;
+      delete root.dataset.sidebarSliding;
+      root.style.removeProperty("--slide-width");
+      if (look === "collapsed") root.dataset.sidebarCollapsed = "true";
+    }
+    if (changed) {
       lastSidebarLook = look;
       if (look === "collapsed") root.dataset.sidebarCollapsed = "true";
       else delete root.dataset.sidebarCollapsed;
@@ -591,6 +629,9 @@
       }
     }
     if (rail) root.style.setProperty("--drawer-w", a.sidebarWidth + "px");
+    if (changed && previousWidth > 0 && state.sidebarSlideMs && motionEnabled() && els.sidebar.animate) {
+      slideSidebar(root, a.sidebarWidth, previousWidth, state.sidebarWidth, state.sidebarSlideMs);
+    }
     if (!sidebarDrag && typeof state.sidebarWidth === "number" && state.sidebarWidth !== lastSidebarWidth) {
       lastSidebarWidth = state.sidebarWidth;
       root.style.setProperty("--sidebar-w", state.sidebarWidth + "px");

@@ -231,6 +231,16 @@ impl WebViewHost {
 
 pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
 
+pub fn client_animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+    let mut enabled = BOOL::default();
+    // SAFETY: this query writes one BOOL to a live output pointer.
+    let result = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut enabled).cast()), Default::default())
+    };
+    result.is_ok() && enabled.as_bool()
+}
+
 /// The portable program runs from the downloads folder, where any site can leave a `uxtheme.dll`: Windows
 /// looks there first. The libraries that Windows loads before `main` have a flag of the linker for the same
 /// (`build.rs`).
