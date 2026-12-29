@@ -1004,7 +1004,9 @@ impl Browser {
 
     /// This window closes and `to` stays: that one goes on with what is still on its way.
     pub fn hand_over_files(&mut self, to: &mut Self) {
-        let mut files = self.views.hand_over_files(&mut to.views, &to.reach.downloads);
+        self.views.park_with(&mut to.views, &to.reach);
+        // All of this list, also when its page went to another window before.
+        let mut files = platform::move_downloads(None, &self.reach.downloads, &to.reach.downloads);
         // What our own downloader tells names this window, and `main.rs` finds the one that has the file.
         files.extend(self.active_downloads.keys());
         files.sort_unstable();

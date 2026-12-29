@@ -1124,14 +1124,16 @@ fn programs(page_with: impl FnOnce(TabHooks) -> WebView, check: &mut dyn FnMut(&
     let request = ask("kept");
     check("a file that a site gives is offered with its name", &request.suggested_name, "setup (1).exe");
     let take = |offer, id, dest: &Path, hooks: &DownloadHooks| platform::take_offer(offer, id, dest, false, hooks);
-    let taken = request.offer.is_some_and(|offer| take(offer, 7, &dest, &download_hooks()));
+    let here = download_hooks();
+    let taken = request.offer.is_some_and(|offer| take(offer, 7, &dest, &here));
     check("the engine writes it", &taken.to_string(), "true");
     let there = DownloadHooks {
         finish: Rc::new(|id, _, path| ENDED.with_borrow_mut(|all| all.push((id + 100, path)))),
         ..download_hooks()
     };
-    let gone = format!("{:?} {:?}", platform::move_downloads(&view, &there), platform::move_downloads(&view, &there));
-    check("it goes to another window with its page", &gone, "[7] [7]");
+    let moves = |from, to| format!("{:?}", platform::move_downloads(Some(&view), from, to));
+    let moved = [moves(&there, &here), moves(&here, &there), moves(&here, &there)].join(" ");
+    check("it goes with its page, from the window that has it in its list", &moved, "[] [7] []");
     check("and the page stays for that long", &platform::has_downloads(&view).to_string(), "true");
     wait_for(Duration::from_secs(15), || {
         platform::check_downloads(Instant::now());
@@ -1146,7 +1148,9 @@ fn programs(page_with: impl FnOnce(TabHooks) -> WebView, check: &mut dyn FnMut(&
     // Its page is in another window than its place in the list, and that one closes.
     let other = folder.path().join("other.exe");
     let taken = ask("other").offer.is_some_and(|offer| take(offer, 8, &other, &there));
-    platform::end_downloads(&[], &download_hooks());
+    let handed = [platform::move_downloads(None, &there, &here), platform::move_downloads(None, &here, &there)];
+    check("a window that closes hands over its list, wherever the pages are", &format!("{handed:?}"), "[[8], [8]]");
+    platform::end_downloads(&[], &here);
     let before = platform::has_downloads(&view);
     platform::end_downloads(&[], &there);
     let ends = format!("{taken} {before} {}", platform::has_downloads(&view));

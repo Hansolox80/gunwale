@@ -602,14 +602,17 @@ pub fn has_downloads(view: &WebView) -> bool {
         || RUNNING.with_borrow(|all| all.values().any(|r| r.view == view))
 }
 
-/// The page goes to another window, and what the engine writes for it goes along: from now on the window
-/// with these `hooks` hears of it. Returns which downloads that are.
-pub fn move_downloads(view: &WebView, hooks: &DownloadHooks) -> Vec<u64> {
-    let view = identity(&view.webview());
+/// What the engine writes for the list of one window (`from`) goes to another (`to`), which hears of it from
+/// now on: with the page `view`, or all of it when the window closes. Returns which downloads that are.
+///
+/// One that another window has in its list stays there, wherever its page goes: that window has its place in
+/// the list, and nobody else can say whether it is still wanted.
+pub fn move_downloads(view: Option<&WebView>, from: &DownloadHooks, to: &DownloadHooks) -> Vec<u64> {
+    let view = view.map(|view| identity(&view.webview()));
     RUNNING.with_borrow_mut(|all| {
-        let its = all.iter_mut().filter(|(_, r)| r.view == view);
+        let its = all.iter_mut().filter(|(_, r)| is_same(&r.hooks, from) && view.is_none_or(|view| r.view == view));
         its.map(|(&id, r)| {
-            r.hooks = hooks.clone();
+            r.hooks = to.clone();
             id
         })
         .collect()
@@ -638,8 +641,7 @@ pub fn end_downloads(views: &[&WebView], hooks: &DownloadHooks) {
             if of(id, |r| is_same(&r.hooks, hooks)) == Some(true) {
                 cancel(id);
             } else {
-                // Another window has it in its list: our own downloader began there, and gave the file back to
-                // the engine after the page had gone.
+                // Another window has it in its list, but the page that it comes from could not go there.
                 fail(id, &reason(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED));
             }
             continue;

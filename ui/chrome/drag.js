@@ -24,6 +24,7 @@
     var drag = null; // the tab that the pointer holds in this page
     var out = null; // ours, while Rust has it
     var room = null; // the place that is open for a tab that Rust brings
+    var parting = null; // the one of a tab that went on, until the others have closed the gap
     var calm = 0;
 
     function vertical() {
@@ -158,8 +159,17 @@
       return !page.state().isPrivate;
     }
 
+    // Its place is gone at once: the strip is measured without it.
+    function forget() {
+      if (!parting) return;
+      clearTimeout(parting.timer);
+      parting.el.remove();
+      parting = null;
+    }
+
     function begin() {
       drag.moved = true;
+      forget();
       still();
       drag.at = measure(drag.el);
       drag.el.classList.add("dragging");
@@ -426,6 +436,8 @@
     }
 
     function openRoom(tab) {
+      // A tab that comes back at once gets a new one: two of them would make the others narrower.
+      forget();
       still();
       var ours = out && out.id === tab.id ? page.tabs.get(tab.id) : null;
       var el = ours;
@@ -448,12 +460,13 @@
       markChips(null);
       makeRoom(gone.at, null);
       if (gone.ours) return;
-      setTimeout(function () {
-        // It may be back already.
-        if (room && room.el === gone.el) return;
-        gone.el.remove();
-        if (!room && !drag && !out) still();
-      }, 200);
+      parting = {
+        el: gone.el,
+        timer: setTimeout(function () {
+          forget();
+          if (!room && !drag && !out) still();
+        }, 200),
+      };
     }
 
     // It was dropped on this strip. The next state has it in its place.

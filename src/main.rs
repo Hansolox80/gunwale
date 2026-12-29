@@ -261,6 +261,18 @@ fn open_request(
     }
 }
 
+/// The answer of a script names the tab that was asked. That one can be in another window by now, long after
+/// everything that its page told before the move ([`Moves`]).
+fn follow_page(windows: &HashMap<WindowId, Browser>, mut event: UserEvent) -> UserEvent {
+    if let UserEvent::Script { window, tab, view, .. } = &mut event
+        && windows.get(window).is_none_or(|b| !b.has_tab(*tab))
+        && let Some((id, now)) = windows.iter().find_map(|(id, b)| Some((*id, b.tab_of(*view)?)))
+    {
+        (*window, *tab) = (id, now);
+    }
+    event
+}
+
 /// One more normal window, beside the one in front, with the tabs of `session`.
 fn open_beside(
     target: &EventLoopWindowTarget<UserEvent>,
@@ -556,7 +568,7 @@ fn main() {
                 }
                 _ => {}
             },
-            Event::UserEvent(user_event) => match moves.redirect(user_event) {
+            Event::UserEvent(user_event) => match follow_page(&windows, moves.redirect(user_event)) {
                 UserEvent::NewWindow => {
                     let front = primary_window_id.and_then(|id| windows.get(&id));
                     let (primary, focused) = (&mut primary_window_id, &mut focused_window);
@@ -657,7 +669,6 @@ fn main() {
                     let heir = || other.download().and_then(|file| windows.iter().find(|(_, b)| b.has_download(file)));
                     match here.or_else(|| heir().map(|(&id, _)| id)).and_then(|id| windows.get_mut(&id)) {
                         Some(b) => b.handle_user_event(other),
-                        // The window that asked where the file goes is gone, and the engine still holds it.
                         None => other.let_go(),
                     }
                 }

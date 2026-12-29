@@ -169,7 +169,7 @@ mod no_offers {
     pub fn has_downloads(_view: &wry::WebView) -> bool {
         false
     }
-    pub fn move_downloads(_view: &wry::WebView, _hooks: &DownloadHooks) -> Vec<u64> {
+    pub fn move_downloads(_view: Option<&wry::WebView>, _from: &DownloadHooks, _to: &DownloadHooks) -> Vec<u64> {
         Vec::new()
     }
     pub fn end_downloads(_views: &[&wry::WebView], _hooks: &DownloadHooks) {}

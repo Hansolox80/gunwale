@@ -86,7 +86,7 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
+    ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_PARENT, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
     GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsIconic, IsWindowVisible, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
@@ -2182,8 +2182,17 @@ fn watch_keys_for(view: &WebView, tell: Rc<RefCell<Option<WindowSignalCb>>>) {
 
 /// Put a view into another window of this program. The page goes on as it is. False: it stays where it is.
 pub fn move_page(view: &WebView, window: &Window) -> bool {
+    // SAFETY: a plain query about a live window of ours.
+    let parent = || unsafe { GetAncestor(view.hwnd(), GA_PARENT) };
+    let before = parent();
     if let Err(e) = view.reparent(window.hwnd()) {
         tracing::warn!("a page could not go to another window: {e}");
+        // `wry` has more steps after the one that moves it.
+        if parent() != before
+            && let Err(e) = view.reparent(before.0 as isize)
+        {
+            tracing::error!("nor back to its own: {e}");
+        }
         return false;
     }
     let controller = view.controller();

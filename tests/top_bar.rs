@@ -1012,6 +1012,33 @@ fn a_tab_that_rests_over_a_strip_keeps_its_place_when_other_tabs_come() {
 }
 
 #[test]
+fn a_tab_that_leaves_and_comes_back_at_once_finds_the_same_strip() {
+    run(&[SIDE_BY_SIDE, r#"
+        // A strip that is full: each tab more makes the others narrower.
+        Element.prototype.getBoundingClientRect = function () {
+            var strip = this.parentNode && this.parentNode.id === "tabs" ? this.parentNode.children : [];
+            var width = 600 / Math.max(1, strip.length), left = Math.max(0, strip.indexOf(this)) * width;
+            return { left: left, top: 0, right: left + width, bottom: 30, width: width, height: 30 };
+        };
+        function rooms() {
+            return document.getElementById("tabs").children.filter(function (el) { return /room/.test(el.className); }).length;
+        }
+        var x = 215;
+        bar([1, 2, 3]);
+        over(x);
+        var direct = places().pop();
+        mb.tabLeft(); wait(50); over(x);
+        same([rooms(), places().pop()], [1, direct], "there is one place for it, as on the first way in");
+        wait(500);
+        same(rooms(), 1, "and it stays");
+        over(x, true);
+        same(places().pop()[0], direct[0], "dropped there, it goes to the same place");
+        mb.tabLeft(); wait(500);
+        same(rooms(), 0, "nothing is left of it");
+    "#].concat());
+}
+
+#[test]
 fn a_group_is_no_longer_marked_when_the_drag_ends_without_a_drop() {
     run(&[SIDE_BY_SIDE, r#"
         bar([1, 2], [2]);

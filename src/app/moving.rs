@@ -20,7 +20,7 @@ use crate::platform;
 use crate::protocol::InternalPage;
 use crate::storage::Job;
 use crate::tabs::{Activation, Placement, Tab, TabId, TabState};
-use crate::webview::{Page, ViewKind};
+use crate::webview::{Page, ViewId, ViewKind};
 
 /// A place on the screen in physical pixels, over all monitors.
 pub type Point = (f64, f64);
@@ -92,6 +92,15 @@ impl Browser {
         if self.is_normal() && self.tabs.get(tab).is_some() {
             let _ = self.proxy.send_event(UserEvent::DropTab { window: self.window_id(), tab, at });
         }
+    }
+
+    pub fn has_tab(&self, id: TabId) -> bool {
+        self.tabs.get(id).is_some()
+    }
+
+    /// The tab whose page this is.
+    pub fn tab_of(&self, page: ViewId) -> Option<TabId> {
+        self.views.tab_of(page)
     }
 
     /// Whether this window is the one that a person sees at `at`.
@@ -222,7 +231,7 @@ impl Browser {
         let hosts: HashSet<String> = addresses.filter_map(|url| navigation::host_of(url)).collect();
         let http_allowed = self.temp_http_allowed.intersection(&hosts).cloned().collect();
         let allowed_once = self.adblock.allowed_once(&tab.url);
-        let (page, files) = self.views.take_page(id, &to.reach.downloads);
+        let (page, files) = self.views.take_page(id, &self.reach.downloads, &to.reach.downloads);
         let files = files.into_iter().filter_map(|id| self.give_download(id)).collect();
         let is_last = self.tabs.len() == 1;
         let files_go_on = platform::MOVES_PAGES || platform::DOWNLOADS_GO_ON;

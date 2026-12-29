@@ -1998,13 +1998,16 @@ impl AdBlocker {
     pub fn allowed_once(&self, url: &str) -> Option<(String, Instant)> {
         let (key, now) = (normalize_host_key(url)?, Instant::now());
         let map = self.temp_allowed.borrow();
-        let allowed = map.iter().find(|(host, until)| **until > now && host_matches_domain(&key, host));
-        allowed.map(|(host, until)| (host.clone(), *until))
+        // The host and the domain above it can both be allowed: what lasts longest counts.
+        let allowed = map.iter().filter(|(host, until)| **until > now && host_matches_domain(&key, host));
+        allowed.max_by_key(|(_, until)| **until).map(|(host, until)| (host.clone(), *until))
     }
 
-    /// See [`allowed_once`](Self::allowed_once).
+    /// See [`allowed_once`](Self::allowed_once). What was allowed here for longer stays.
     pub fn keep_allowed(&self, (host, until): (String, Instant)) {
-        self.temp_allowed.borrow_mut().insert(host, until);
+        let mut map = self.temp_allowed.borrow_mut();
+        let kept = map.entry(host).or_insert(until);
+        *kept = until.max(*kept);
     }
 
     /// Returns `true` if `url` (or bare host) is currently within a one-time
@@ -3315,6 +3318,21 @@ mod tests {
         let allowed = blocker.allowed_once("https://sub.ad.doubleclick.net/pixel").expect("the host is allowed");
         beside.keep_allowed(allowed);
         assert!(beside.is_temporarily_allowed(ad_url));
+        // The longest time counts, on both sides.
+        let (from, to) = (blocker.for_another_window(), blocker.for_another_window());
+        for (host, seconds) in [("ad.test", 30), ("b.ad.test", 50), ("a.b.ad.test", 20)] {
+            from.allow_once_host_for(host, Duration::from_secs(seconds));
+        }
+        let longest = from.allowed_once("https://a.b.ad.test/").expect("all three are about it");
+        assert_eq!(longest.0, "b.ad.test");
+        to.allow_once_host_for("b.ad.test", Duration::from_secs(90));
+        let before = to.allowed_once("https://b.ad.test/");
+        to.keep_allowed(longest.clone());
+        assert_eq!(to.allowed_once("https://b.ad.test/"), before, "it was allowed here for longer");
+        from.allow_once_host_for("b.ad.test", Duration::from_secs(120));
+        let longer = from.allowed_once("https://b.ad.test/").expect("just allowed");
+        to.keep_allowed(longer.clone());
+        assert_eq!(to.allowed_once("https://b.ad.test/"), Some(longer));
 
         // Short expiry prunes cleanly and resumes blocking.
         let b2 = AdBlocker::new(true, &[]);

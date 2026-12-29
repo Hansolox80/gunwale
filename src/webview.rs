@@ -232,6 +232,12 @@ pub struct WindowStart {
 /// The page of a tab on its way to another window.
 pub struct Page(TabView);
 
+/// The page of a tab that closed, for as long as the engine writes a file for it.
+struct Parked {
+    view: WebView,
+    owner: Owner,
+}
+
 /// The owner of a page that outlives its tab.
 const NO_TAB: TabId = TabId::MAX;
 
@@ -319,7 +325,7 @@ pub struct Views {
     tabs: HashMap<TabId, TabView>,
     /// Pages whose tab is gone, while the engine still writes a file that came from them: it says
     /// nothing more about it once the view ends.
-    parked: Vec<WebView>,
+    parked: Vec<Parked>,
     split: Option<SplitView>,
     overlay: Option<Overlay>,
     chrome: WebView,
@@ -850,6 +856,11 @@ impl Views {
         self.tabs.get(&id).is_some_and(|t| t.id == view)
     }
 
+    /// The tab that has this view.
+    pub fn tab_of(&self, view: ViewId) -> Option<TabId> {
+        self.tabs.iter().find(|(_, t)| t.id == view).map(|(&id, _)| id)
+    }
+
     pub fn view(&self, id: TabId) -> Option<&WebView> {
         self.tabs.get(&id).map(|t| &t.view)
     }
@@ -1132,7 +1143,7 @@ impl Views {
                 if let Err(e) = view.set_visible(false).and_then(|()| view.load_url("about:blank")) {
                     tracing::warn!("a page could not be put away for its download: {e}");
                 }
-                self.parked.push(view);
+                self.parked.push(Parked { view, owner });
             } else {
                 end(view);
             }
@@ -1147,42 +1158,41 @@ impl Views {
     /// Let the parked pages go whose files are whole.
     pub fn release_parked(&mut self) {
         let before = self.parked.len();
-        self.parked.retain(platform::has_downloads);
+        self.parked.retain(|page| platform::has_downloads(&page.view));
         if self.parked.len() != before {
             self.tidy_at = Some(Instant::now() + TIDY_AFTER_CLOSE);
         }
     }
 
-    /// The window closes and `to` stays: the pages for which the engine still writes files go there, parked. The
-    /// window with these `hooks` hears of them. Returns which downloads those are.
-    pub fn hand_over_files(&mut self, to: &mut Self, hooks: &DownloadHooks) -> Vec<u64> {
-        let mut files = Vec::new();
+    /// The window closes and `to`, the window of `reach`, stays: the pages for which the engine still writes
+    /// files go there, parked. So does what they still have to tell: one can be about to ask for its file.
+    pub fn park_with(&mut self, to: &mut Self, reach: &Rc<Reach>) {
         let with_files = self.tabs.extract_if(|_, page| platform::MOVES_PAGES && platform::has_downloads(&page.view));
-        let pages: Vec<WebView> = with_files
-            .map(|(_, page)| {
-                page.owner.tab.set(NO_TAB);
-                if let Err(e) = page.view.set_visible(false).and_then(|()| page.view.load_url("about:blank")) {
+        let pages: Vec<Parked> = with_files
+            .map(|(_, TabView { view, owner, .. })| {
+                owner.tab.set(NO_TAB);
+                if let Err(e) = view.set_visible(false).and_then(|()| view.load_url("about:blank")) {
                     tracing::warn!("a page could not be put away for its download: {e}");
                 }
-                page.view
+                Parked { view, owner }
             })
             .chain(self.parked.drain(..))
             .collect();
-        for view in pages {
-            if platform::move_page(&view, &to.window) {
-                files.extend(platform::move_downloads(&view, hooks));
-                to.parked.push(view);
+        for page in pages {
+            if platform::move_page(&page.view, &to.window) {
+                *page.owner.reach.borrow_mut() = Rc::clone(reach);
+                to.parked.push(page);
             } else {
-                self.parked.push(view);
+                self.parked.push(page);
             }
         }
-        files
     }
 
     /// The window closes: what the engine still writes for its pages, and for the list of the window (`hooks`),
     /// ends.
     pub fn end_downloads(&mut self, hooks: &DownloadHooks) {
-        let views: Vec<&WebView> = self.tabs.values().map(|t| &t.view).chain(&self.parked).collect();
+        let parked = self.parked.iter().map(|page| &page.view);
+        let views: Vec<&WebView> = self.tabs.values().map(|t| &t.view).chain(parked).collect();
         platform::end_downloads(&views, hooks);
         self.parked.clear();
     }
@@ -1214,10 +1224,11 @@ impl Views {
         is_there
     }
 
-    /// The page leaves this window, for the one that [`send_page`](Self::send_page) brought it to. `hooks` are
-    /// of that one: what the engine writes for the page goes along. Returns those downloads too.
-    pub fn take_page(&mut self, id: TabId, hooks: &DownloadHooks) -> (Option<Page>, Vec<u64>) {
-        let files = self.movable(id).map(|page| platform::move_downloads(&page.view, hooks));
+    /// The page leaves this window, for the one that [`send_page`](Self::send_page) brought it to. What the
+    /// engine writes for it goes along, from the list of this window (`from`) to that of the other (`to`).
+    /// Returns those downloads too.
+    pub fn take_page(&mut self, id: TabId, from: &DownloadHooks, to: &DownloadHooks) -> (Option<Page>, Vec<u64>) {
+        let files = self.movable(id).map(|page| platform::move_downloads(Some(&page.view), from, to));
         match files {
             Some(files) => (self.tabs.remove(&id).map(Page), files),
             None => (None, Vec::new()),
@@ -1584,9 +1595,9 @@ impl Views {
         let Some(t) = self.tabs.get(&id) else { return false };
         t.gestures.script.set(Some(Instant::now()));
         let proxy = self.proxy.clone();
-        let window_id = self.window_id;
+        let (window_id, view) = (self.window_id, t.id);
         let result = t.view.evaluate_script_with_callback(js, move |result| {
-            let _ = proxy.send_event(UserEvent::Script { window: window_id, tab: id, kind, result });
+            let _ = proxy.send_event(UserEvent::Script { window: window_id, tab: id, view, kind, result });
         });
         if let Err(e) = result {
             tracing::debug!("tab {id} script failed: {e}");

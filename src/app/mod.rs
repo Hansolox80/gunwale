@@ -343,6 +343,8 @@ pub enum UserEvent {
     Script {
         window: WindowId,
         tab: TabId,
+        /// The page that was asked: its tab can be in another window by the time it answers.
+        view: ViewId,
         kind: ScriptKind,
         result: String,
     },
@@ -744,11 +746,14 @@ impl UserEvent {
         }
     }
 
-    /// The window that this was for is gone.
+    /// The window that this was for is gone. The engine can still hold a file for it.
     pub fn let_go(self) {
-        if let Self::Download { notice: DownloadNotice::SaveChosen { request, .. }, .. } = self {
-            request.offer.into_iter().for_each(platform::drop_offer);
-        }
+        let request = match self {
+            Self::Download { notice: DownloadNotice::SaveChosen { request, .. }, .. } => request,
+            Self::Tab { signal: TabSignal::DownloadRequested(request), .. } => request,
+            _ => return,
+        };
+        request.offer.into_iter().for_each(platform::drop_offer);
     }
 }
 
