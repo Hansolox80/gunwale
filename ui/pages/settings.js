@@ -1069,6 +1069,7 @@
     home: "btnHome",
     zoom: "btnZoom",
     shield: "btnShield",
+    keepAwake: "btnKeepAwake",
     star: "btnStar",
     sidebar: "btnSidebar",
     tabCount: "btnTabCount",

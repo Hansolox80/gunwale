@@ -195,6 +195,8 @@ pub struct Tab {
     pub muted: bool,
     /// The person wrote something in the page that is open.
     pub typed: bool,
+    /// The person wants this page to go on as it is: it never sleeps, and it runs while it is hidden.
+    pub keep_awake: bool,
     /// The page had a reason not to sleep: it isn't asked again until then.
     pub stays_awake_until: Option<Instant>,
     /// Scroll position saved when the tab went to sleep, restored on wake.
@@ -482,6 +484,7 @@ impl TabManager {
             search_draft: None,
             load_pending: false,
             typed: false,
+            keep_awake: false,
             stays_awake_until: None,
         };
         let raw_index = match placement {

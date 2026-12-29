@@ -38,6 +38,7 @@
     shield: $("shield"),
     shieldCount: $("shield-count"),
     star: $("star"),
+    keepAwake: $("keep-awake"),
     tabSearch: $("tab-search"),
     downloads: $("downloads"),
     ring: document.querySelector("#downloads .ring-fill"),
@@ -399,6 +400,7 @@
       el.classList.toggle("active", active);
       el.classList.toggle("pinned", !!tab.pinned);
       el.classList.toggle("sleeping", tab.state === "sleeping");
+      el.classList.toggle("kept-awake", !!tab.keepAwake);
       el.classList.toggle("in-group", !!group);
       el.classList.toggle("group-first", isGroupFirst);
       el.classList.toggle("group-last", isGroupLast);
@@ -699,6 +701,15 @@
       var label = sh.active || shCount ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
       if (setTip(els.shield, label)) els.shield.setAttribute("aria-label", label);
     }
+
+    // The tab on screen stays awake: only for websites, the other pages come back as they were.
+    var shownTab = state.tabs.find(function (t) { return t.id === state.activeId; });
+    var kept = !!shownTab && !!shownTab.keepAwake;
+    els.keepAwake.hidden = tb.keepAwake === false || !shownTab || !(kept || /^https?:/i.test(shownTab.url));
+    els.keepAwake.classList.toggle("on", kept);
+    els.keepAwake.setAttribute("aria-pressed", String(kept));
+    var keptLabel = MB.t(kept ? "chrome.keptAwake" : "chrome.keepAwake");
+    if (setTip(els.keepAwake, keptLabel)) els.keepAwake.setAttribute("aria-label", keptLabel);
 
     // Star (always visible unless hidden by toolbar customization; subtle/disabled on non-bookmarkable pages).
     els.star.hidden = !showStarBtn;
@@ -1685,6 +1696,9 @@
     MB.send({ cmd: state && state.loading ? "stop" : "reload" });
   });
   els.home.addEventListener("click", function () { MB.send({ cmd: "home" }); });
+  els.keepAwake.addEventListener("click", function () {
+    MB.send({ cmd: "tabAction", id: state.activeId, action: "toggle-keep-awake" });
+  });
   els.newPrivate.addEventListener("click", function () { MB.send({ cmd: "newPrivateWindow" }); });
   els.splitSwap.addEventListener("click", function () { MB.send({ cmd: "swapSplitView" }); });
   els.splitClose.addEventListener("click", function () { MB.send({ cmd: "exitSplitView" }); });
@@ -1984,6 +1998,7 @@
     "home": "home",
     "shield": "shield",
     "star": "star",
+    "keep-awake": "keepAwake",
     "sleep-indicator": "sleepIndicator",
     "energy-indicator": "energyIndicator",
   };

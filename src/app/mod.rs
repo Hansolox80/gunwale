@@ -1962,16 +1962,20 @@ impl Browser {
 
     /// Take the view of a tab off the screen, for good when the tab was closed.
     fn put_away(&mut self, id: TabId) {
-        let Some(tab) = self.tabs.get(id) else {
+        if self.tabs.get(id).is_none() {
             self.views.close_tab_view(id);
             return;
-        };
+        }
         if self.tabs.active_id() == Some(id) || self.tabs.is_in_split(id) {
             return;
         }
-        // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
-        let can_suspend = !tab.playing_audio && !tab.loading && !is_new_tab(&tab.url);
-        self.views.set_tab_visible(id, false, can_suspend);
+        self.views.set_tab_visible(id, false, self.may_suspend(id));
+    }
+
+    /// Whether the page stands still while it is hidden: a finished one without sound that nobody keeps
+    /// awake. One that loads goes on until it is done.
+    fn may_suspend(&self, id: TabId) -> bool {
+        self.tabs.get(id).is_some_and(|t| !t.playing_audio && !t.loading && !t.keep_awake && !is_new_tab(&t.url))
     }
 
     /// The active tab is on screen: the ones it replaced can go.
@@ -2043,9 +2047,7 @@ impl Browser {
         if let Some(old) = old_split {
             for tid in [old.primary, old.secondary] {
                 if tid != primary && tid != secondary && self.tabs.active_id() != Some(tid) {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.views.set_tab_visible(tid, false, self.may_suspend(tid));
                 }
             }
         }
@@ -2068,9 +2070,7 @@ impl Browser {
             let active = self.tabs.active_id();
             for tid in [sv.primary, sv.secondary] {
                 if Some(tid) != active {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.views.set_tab_visible(tid, false, self.may_suspend(tid));
                 }
             }
         }
@@ -2200,9 +2200,7 @@ impl Browser {
                 let active = self.tabs.active_id();
                 for tid in [sv.primary, sv.secondary] {
                     if tid != id && Some(tid) != active {
-                        let can_suspend =
-                            self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                        self.views.set_tab_visible(tid, false, can_suspend);
+                        self.views.set_tab_visible(tid, false, self.may_suspend(tid));
                     }
                 }
                 self.relayout();
@@ -2235,7 +2233,7 @@ impl Browser {
 
     /// The person puts this tab to sleep. When it is on screen, another one takes its place first.
     fn sleep_on_request(&mut self, id: TabId) {
-        if self.tabs.get(id).is_none_or(|t| is_new_tab(&t.url)) {
+        if self.tabs.get(id).is_none_or(|t| t.keep_awake || is_new_tab(&t.url)) {
             return;
         }
         if self.tabs.is_in_split(id) {
@@ -2276,8 +2274,8 @@ impl Browser {
 
     fn finish_sleep(&mut self, id: TabId, probe: Option<SleepProbe>) {
         let Some(pending) = self.pending_sleep.remove(&id) else { return };
-        if self.tabs.is_in_split(id) {
-            // It came on screen before the page answered.
+        if self.tabs.is_in_split(id) || self.tabs.get(id).is_some_and(|t| t.keep_awake) {
+            // It came on screen, or is kept awake, since the page was asked.
             return;
         }
         let Some(tab) = self.tabs.get_mut(id) else { return };
@@ -2332,6 +2330,16 @@ impl Browser {
                 }
                 self.views.set_muted(id, muted);
                 self.chrome_dirty = true;
+            }
+            TabAction::ToggleKeepAwake => {
+                let keep = !tab.keep_awake;
+                if let Some(t) = self.tabs.get_mut(id) {
+                    t.keep_awake = keep;
+                }
+                if self.views.is_put_away(id) {
+                    self.views.let_run_hidden(id, !self.may_suspend(id));
+                }
+                self.mark_changed();
             }
             TabAction::Sleep => self.sleep_on_request(id),
             TabAction::Close => self.close_tab(id),
@@ -4639,8 +4647,11 @@ impl Browser {
         let Some(tab) = self.tabs.get(id) else { return };
         let lang = self.config.language.as_str();
         let is_active = self.tabs.active_id() == Some(id);
-        let can_sleep =
-            !is_active && tab.state == TabState::Background && !is_new_tab(&tab.url) && !self.tabs.is_in_split(id);
+        let can_sleep = !is_active
+            && !tab.keep_awake
+            && tab.state == TabState::Background
+            && !is_new_tab(&tab.url)
+            && !self.tabs.is_in_split(id);
         let has_others = !self.tabs.others_to_close(id).is_empty();
         let has_right = !self.tabs.tabs_to_right_to_close(id).is_empty();
         let has_web_view = self.views.kind(id) == Some(ViewKind::Web);
@@ -4653,6 +4664,7 @@ impl Browser {
         let tab_url = tab.url.clone();
         let tab_pinned = tab.pinned;
         let tab_muted = tab.muted;
+        let tab_kept = tab.keep_awake;
 
         let mut items: Vec<serde_json::Value> = Vec::new();
         items.push(serde_json::json!({
@@ -4721,6 +4733,12 @@ impl Browser {
             "label": i18n::t(lang, if tab_pinned { "contextMenu.unpinTab" } else { "contextMenu.pinTab" }),
             "action": "togglePin",
             "tabId": id,
+        }));
+        items.push(serde_json::json!({
+            "label": i18n::t(lang, if tab_kept { "contextMenu.letSleep" } else { "contextMenu.keepAwake" }),
+            "action": "toggleKeepAwake",
+            "tabId": id,
+            "disabled": !(tab_kept || is_web(&tab_url)),
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.sleepTab"),
@@ -5157,6 +5175,11 @@ impl Browser {
             "togglePin" => {
                 if let Some(id) = tab_id {
                     self.tab_action(id, TabAction::TogglePin);
+                }
+            }
+            "toggleKeepAwake" => {
+                if let Some(id) = tab_id {
+                    self.tab_action(id, TabAction::ToggleKeepAwake);
                 }
             }
             "sleepTab" => {
@@ -6051,7 +6074,7 @@ fn group_color_hex(color: TabGroupColor) -> &'static str {
     }
 }
 
-const TOOLBAR_MENU_BUTTONS: [(&str, &str); 16] = [
+const TOOLBAR_MENU_BUTTONS: [(&str, &str); 17] = [
     ("downloads", "settings.appearance.btnDownloads"),
     ("privateWindow", "settings.appearance.btnPrivate"),
     ("stats", "settings.appearance.btnStats"),
@@ -6059,6 +6082,7 @@ const TOOLBAR_MENU_BUTTONS: [(&str, &str); 16] = [
     ("tabSearch", "settings.appearance.tabSearchBtn"),
     ("shield", "settings.appearance.btnShield"),
     ("star", "settings.appearance.btnStar"),
+    ("keepAwake", "settings.appearance.btnKeepAwake"),
     ("sleepIndicator", "settings.appearance.btnSleep"),
     ("energyIndicator", "settings.appearance.energyIndicatorBtn"),
     ("bookmarks", "settings.appearance.btnBookmarks"),
@@ -6083,6 +6107,7 @@ fn toolbar_button_mut<'a>(tb: &'a mut ToolbarButtons, key: &str) -> Option<&'a m
         "tabSearch" => Some(&mut tb.tab_search),
         "shield" => Some(&mut tb.shield),
         "star" => Some(&mut tb.star),
+        "keepAwake" => Some(&mut tb.keep_awake),
         "sleepIndicator" => Some(&mut tb.sleep_indicator),
         "energyIndicator" => Some(&mut tb.energy_indicator),
         "bookmarks" => Some(&mut tb.bookmarks),
@@ -6220,6 +6245,7 @@ fn session_of(tabs: &TabManager, restart: bool, maximized: bool) -> Session {
                 url: session_address(&t.url),
                 title: t.title.clone(),
                 pinned: t.pinned,
+                keep_awake: t.keep_awake,
                 scroll: t.scroll.map(|(x, y)| [x, y]),
                 group: t.group_id.and_then(|id| groups.iter().position(|g| g.id == id)),
                 omnibox_draft: t.omnibox_draft.clone().filter(|_| restart),
@@ -6261,6 +6287,7 @@ fn reopen_tabs(tabs: &mut TabManager, session: &Session, now: Instant) -> Option
         let id = tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
         if let Some(tab) = tabs.get_mut(id) {
             tab.scroll = t.scroll.map(|[x, y]| (x, y));
+            tab.keep_awake = t.keep_awake;
         }
         tabs.set_draft(id, DraftField::Omnibox, t.omnibox_draft.as_deref());
         tabs.set_draft(id, DraftField::Search, t.search_draft.as_deref());
@@ -6366,6 +6393,7 @@ mod tests {
             .map(|url| tabs.open(url, "Title", Placement::End, false, false, now))
             .collect();
         tabs.set_pinned(ids[0], true);
+        tabs.get_mut(ids[1]).unwrap().keep_awake = true;
         let empty = tabs.create_group("Empty", TabGroupColor::Red, None, false);
         let work = tabs.create_group("Work", TabGroupColor::Teal, Some(ids[1]), true);
         tabs.set_tab_group(ids[2], Some(work));
@@ -6385,6 +6413,7 @@ mod tests {
         let urls = |t: &TabManager| t.tabs().iter().map(|t| t.url.clone()).collect::<Vec<_>>();
         assert_eq!(urls(&back), urls(&tabs));
         assert!(back.tabs()[0].pinned && back.tabs().iter().all(|t| !t.is_awake()));
+        assert_eq!(back.tabs().iter().map(|t| t.keep_awake).collect::<Vec<_>>(), [false, true, false, false]);
         let [group] = back.groups() else { panic!("one group with tabs") };
         assert_eq!((group.name.as_str(), group.color), ("Work", TabGroupColor::Teal));
         assert!(group.collapsed && group.pinned_to_bookmarks);

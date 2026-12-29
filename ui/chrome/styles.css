@@ -497,6 +497,20 @@ button.pill:hover {
   background: transparent;
 }
 
+/* A dot: this tab is kept awake. */
+.tab.kept-awake .tab-icon::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  right: -3px;
+  bottom: -3px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--strip-bg);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .tab-icon img {
   position: absolute;
   inset: 0;
@@ -1064,6 +1078,10 @@ button.pill:hover {
 
 #star.on .icon {
   fill: currentColor;
+}
+
+#keep-awake.on {
+  color: var(--accent-text);
 }
 
 /* A dot: this page has snapshots. */

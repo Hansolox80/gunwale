@@ -500,6 +500,8 @@ pub struct ToolbarButtons {
     pub private_window: bool,
     pub shield: bool,
     pub star: bool,
+    /// The button in the address bar that keeps a tab awake.
+    pub keep_awake: bool,
     pub downloads: bool,
     pub sleep_indicator: bool,
     pub energy_indicator: bool,
@@ -525,6 +527,7 @@ impl Default for ToolbarButtons {
             private_window: true,
             shield: true,
             star: true,
+            keep_awake: true,
             downloads: true,
             sleep_indicator: true,
             energy_indicator: true,
@@ -1478,6 +1481,9 @@ pub struct SessionTab {
     pub title: String,
     #[serde(deserialize_with = "known")]
     pub pinned: bool,
+    /// The person keeps it awake.
+    #[serde(deserialize_with = "known", skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
     /// Scroll position of a sleeping tab, restored when it wakes up.
     #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub scroll: Option<[f64; 2]>,
@@ -2528,6 +2534,7 @@ mod tests {
                     url: "https://a.com/".into(),
                     title: "A".into(),
                     pinned: true,
+                    keep_awake: true,
                     scroll: Some([0.0, 840.5]),
                     group: Some(0),
                     omnibox_draft: Some("half typed".into()),

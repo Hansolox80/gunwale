@@ -664,6 +664,26 @@ fn the_wheel_goes_to_the_next_tab_only_when_chosen() {
 }
 
 #[test]
+fn the_cup_keeps_the_tab_on_screen_awake() {
+    run(r#"
+        var cup = document.getElementById("keep-awake"), strip = document.getElementById("tabs");
+        function tabs(active, url, kept, buttons) {
+            show(active, url, { tabs: [1, 2].map(function (id) {
+                return { id: id, title: "Tab " + id, url: url, state: id === active ? "active" : "background", keepAwake: id === kept };
+            }), appearance: { layout: "standard", toolbarButtons: buttons || {} } });
+        }
+        var look = function () { return [cup.hidden, cup.classList.contains("on"), cup.getAttribute("aria-pressed")]; };
+        tabs(1, "https://a.example/"); same(look(), [false, false, "false"], "a website");
+        fire(cup, "click"); same(messages("tabAction").pop(), { cmd: "tabAction", id: 1, action: "toggle-keep-awake" }, "asked");
+        tabs(1, "https://a.example/", 1); same(look(), [false, true, "true"], "kept awake");
+        same([0, 1].map(function (i) { return strip.children[i].classList.contains("kept-awake"); }), [true, false], "and its tab says so");
+        tabs(2, "https://a.example/", 1); same(look(), [false, false, "false"], "the other tab");
+        tabs(1, "gunwale://settings"); same(cup.hidden, true, "not for our own pages");
+        tabs(1, "https://a.example/", 1, { keepAwake: false }); same(cup.hidden, true, "the button can be hidden");
+    "#);
+}
+
+#[test]
 fn a_double_click_on_a_tab_does_what_was_chosen() {
     run(&format!(
         r#"{STRIP}

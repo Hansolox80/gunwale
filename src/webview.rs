@@ -1133,6 +1133,15 @@ impl Views {
         }
     }
 
+    /// A hidden page goes on running, or stands still again.
+    pub fn let_run_hidden(&self, id: TabId, runs: bool) {
+        let Some(t) = self.tabs.get(&id) else { return };
+        if runs {
+            platform::set_background(&t.view, false, false);
+        }
+        platform::set_background(&t.view, true, !runs);
+    }
+
     /// Whether the view of a tab is out of sight already.
     pub fn is_put_away(&self, id: TabId) -> bool {
         self.tabs.get(&id).is_some_and(|t| !t.shown.get())
