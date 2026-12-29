@@ -3869,6 +3869,12 @@ impl Browser {
                     None => self.open_new_tab(place),
                 };
             }
+            IpcMessage::OpenDropped { text } => {
+                if let Some(url) = navigation::resolve_dropped(&text, &self.config.search) {
+                    let place = self.new_tab_place();
+                    self.open_tab(&url, place);
+                }
+            }
             IpcMessage::OpenLink { url, shift } => {
                 let target = navigation::resolve_input(&url, &self.config.search);
                 if let Some(target) = target {

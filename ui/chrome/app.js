@@ -1643,6 +1643,39 @@
     e.preventDefault();
   }, { passive: false });
 
+  // Text or a link that is dropped on the tabs opens in a new one. What this page drags itself, the
+  // quick links, can only be moved.
+  function takesDrop(e) {
+    var data = e.dataTransfer;
+    if (!data || !state || state.app || data.effectAllowed === "move") return false;
+    var types = Array.from(data.types);
+    return types.indexOf("text/uri-list") >= 0 || types.indexOf("text/plain") >= 0;
+  }
+
+  function droppedText(data) {
+    var link = (data.getData("text/uri-list") || "").split(/[\r\n]+/).find(function (line) { return line && line[0] !== "#"; });
+    return (link || data.getData("text/plain") || "").trim();
+  }
+
+  [els.sidebar, els.tabRow].forEach(function (zone) {
+    zone.addEventListener("dragover", function (e) {
+      if (!takesDrop(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      zone.classList.add("takes-drop");
+    });
+    zone.addEventListener("dragleave", function (e) {
+      if (!zone.contains(e.relatedTarget)) zone.classList.remove("takes-drop");
+    });
+    zone.addEventListener("drop", function (e) {
+      zone.classList.remove("takes-drop");
+      if (!takesDrop(e)) return;
+      e.preventDefault();
+      var text = droppedText(e.dataTransfer);
+      if (text) MB.send({ cmd: "openDropped", text: text.slice(0, 16384) });
+    });
+  });
+
   // Frameless titlebar drag & double-click maximize on empty bar / spacer area.
   function isInteractiveTarget(target) {
     return !!(target && target.closest && target.closest(

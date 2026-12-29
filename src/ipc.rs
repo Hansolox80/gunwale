@@ -223,6 +223,10 @@ pub enum IpcMessage {
         #[serde(default)]
         url: Option<String>,
     },
+    /// Text or a link that was dropped on the tabs.
+    OpenDropped {
+        text: String,
+    },
     /// A bookmark or a link of the New Tab page, in a tab of its own.
     OpenLink {
         url: String,
@@ -1047,6 +1051,7 @@ impl IpcMessage {
             // The window, its tabs and its panels.
             Self::Ready
             | Self::NewTab { .. }
+            | Self::OpenDropped { .. }
             | Self::OpenLink { .. }
             | Self::LinkClicked { .. }
             | Self::ActivateTab { .. }
@@ -1261,6 +1266,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
             msg,
             M::Ready
                 | M::NewTab { .. }
+                | M::OpenDropped { .. }
                 | M::OpenLink { .. }
                 | M::NewPrivateWindow
                 | M::ShowUpdate
@@ -1609,6 +1615,7 @@ mod tests {
         for body in [
             r#"{"cmd":"saveConfig","config":{}}"#,
             r#"{"cmd":"newTab"}"#,
+            r#"{"cmd":"openDropped","text":"x"}"#,
             r#"{"cmd":"closeTab","id":1}"#,
             r#"{"cmd":"getState"}"#,
             r#"{"cmd":"navigate","input":"x"}"#,

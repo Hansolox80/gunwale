@@ -148,6 +148,20 @@ pub fn resolve_input(input: &str, search: &Search) -> Option<OmniboxTarget> {
     Some(OmniboxTarget::Search(search_url(search, text)))
 }
 
+/// Longest text that is searched when it is dropped on the tabs (bytes). A site can select a whole page.
+const DROPPED_LIMIT: usize = 2048;
+
+/// What to open for text dropped on the tabs. The page it comes from chooses what is dragged, so only
+/// a website opens by itself: files, our own pages and everything else are words to search for.
+pub fn resolve_dropped(text: &str, search: &Search) -> Option<String> {
+    let text = &unbroken(text);
+    if text.is_empty() {
+        return None;
+    }
+    let site = normalize_url(text).filter(|url| url.starts_with("http") && may_open_window(url));
+    Some(site.unwrap_or_else(|| search_url(search, crate::tabs::cut(text, DROPPED_LIMIT))))
+}
+
 /// The input without line breaks and tabs. Text copied from a document or a terminal can break an
 /// address in two: the pieces are joined when they make one address, and are words otherwise.
 fn unbroken(input: &str) -> Cow<'_, str> {
@@ -780,6 +794,29 @@ mod tests {
             resolve_input("rust lang", &google),
             Some(OmniboxTarget::Search("https://www.google.com/search?q=rust+lang".into()))
         );
+    }
+
+    #[test]
+    fn dropped_text_opens_a_website_or_a_search() {
+        let google = Search { engine: SearchEngine::Google, ..Default::default() };
+        let opens = |text: &str| resolve_dropped(text, &google);
+        assert_eq!(opens(" \n "), None);
+        assert_eq!(opens("rust\n  lang ").as_deref(), Some("https://www.google.com/search?q=rust+lang"));
+        assert_eq!(opens("https://example.com/a?b=c").as_deref(), Some("https://example.com/a?b=c"));
+        assert_eq!(opens("example.com").as_deref(), Some("https://example.com/"));
+        for text in [
+            "file:///C:/Windows/win.ini",
+            "file://server/share",
+            "gunwale://settings",
+            "https://gunwale.settings/",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about:blank",
+            "yt rust",
+        ] {
+            assert!(opens(text).unwrap().starts_with("https://www.google.com/search?q="), "{text}");
+        }
+        assert!(opens(&"é".repeat(9000)).unwrap().len() < 7000, "a whole page");
     }
 
     #[test]
