@@ -735,6 +735,8 @@ pub enum IpcMessage {
     AnswerImport { number: u64, accept: bool },
     /// Save themes, layout, New Tab page, search engines and shortcuts as a file (see `customization`).
     ExportCustomization,
+    DeviceSync { action: String, #[serde(default)] code: String },
+    Extensions { action: String, #[serde(default)] id: String },
     /// Themes, layout and toolbar as they came. The rest of the customization stays.
     ResetAppearance,
     /// Load per-site userscript & custom CSS rules.
@@ -1013,6 +1015,8 @@ impl IpcMessage {
             | Self::PreviewImport { .. }
             | Self::AnswerImport { .. }
             | Self::ExportCustomization
+            | Self::DeviceSync { .. }
+            | Self::Extensions { .. }
             | Self::ResetAppearance
             | Self::ImportFromBrowser { .. }
             | Self::UndoImportBatch { .. }
@@ -1388,6 +1392,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::PreviewImport { .. }
                 | M::AnswerImport { .. }
                 | M::ExportCustomization
+                | M::DeviceSync { .. }
+                | M::Extensions { .. }
                 | M::ResetAppearance
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
@@ -1697,6 +1703,8 @@ mod tests {
     #[test]
     fn a_private_window_never_touches_the_normal_profile() {
         for body in [
+            r#"{"cmd":"deviceSync","action":"now"}"#,
+            r#"{"cmd":"extensions","action":"add"}"#,
             r#"{"cmd":"resetConfig"}"#,
             r#"{"cmd":"clearBrowsingData"}"#,
             r#"{"cmd":"clearBrowsingData","cookies":true,"sitePrefs":true}"#,

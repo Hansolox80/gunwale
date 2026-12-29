@@ -18,6 +18,7 @@
 //! * `timemachine.rs` — snapshots of pages and sessions;
 //! * `windows.rs` — what several normal windows have in common.
 
+mod devices;
 mod lists;
 mod overlay;
 mod pages;
@@ -296,6 +297,11 @@ pub struct MigrationPayload {
 /// thread, updater, migration worker, and menus.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
+    DeviceResult {
+        window: WindowId,
+        reply: Option<(TabId, Capability)>,
+        value: serde_json::Value,
+    },
     Ipc {
         window: WindowId,
         source: Source,
@@ -619,6 +625,7 @@ pub struct Browser {
     pub(super) cards: pictures::Cards,
     /// What their processes take, while a person looks at a card.
     pub(super) measured: memory::Measured,
+    next_sync: Option<Instant>,
     next_power_check: Instant,
     /// OS dark mode preference (queried once at startup and when switching to System mode).
     system_dark: bool,
@@ -1138,6 +1145,7 @@ impl Browser {
             drawer: Drawer::default(),
             cards: pictures::Cards::default(),
             measured: memory::Measured::default(),
+            next_sync: None,
             next_power_check: now + POWER_CHECK_INTERVAL,
             system_dark,
             vault: None,
@@ -1199,6 +1207,9 @@ impl Browser {
         browser.start_updates();
         browser.start_lists();
         if !is_private {
+            if crate::device_sync::file(&browser.paths).is_file() {
+                browser.next_sync = Some(now + Duration::from_secs(5));
+            }
             browser.query(QueryTarget::Startup, Query::ZoomLevels);
             browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
             browser.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
@@ -2946,6 +2957,19 @@ impl Browser {
                     self.overlay.card_changed(tab);
                 }
             }
+            UserEvent::DeviceResult { reply, value, .. } => {
+                if value["type"] == "syncResult" {
+                    if crate::device_sync::file(&self.paths).is_file() {
+                        self.next_sync = Some(Instant::now() + Duration::from_secs(120));
+                    }
+                    if value["added"].as_u64().unwrap_or(0) > 0 {
+                        self.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
+                    }
+                }
+                if let Some((tab, cap)) = reply {
+                    self.send_to_page(tab, cap, &value);
+                }
+            }
             UserEvent::WallpaperSoftened { task, blur, picture, .. } => {
                 if task == self.wallpaper_task {
                     let file = self.paths.wallpaper().file(blur);
@@ -4418,6 +4442,19 @@ impl Browser {
                     self.answer_import(id, cap, number, accept);
                 }
             }
+            IpcMessage::DeviceSync { action, code } => {
+                if let Some(tab) = source_tab {
+                    self.sync_action(tab, cap, &action, code);
+                }
+            }
+            IpcMessage::Extensions { action, id } => {
+                #[cfg(windows)]
+                if let Some(tab) = source_tab {
+                    self.extension_action(tab, cap, action, id);
+                }
+                #[cfg(not(windows))]
+                let _ = (action, id);
+            }
             IpcMessage::ExportCustomization => {
                 if let Some(id) = source_tab {
                     self.export_customization(id, cap);
@@ -5767,6 +5804,16 @@ impl Browser {
             });
         };
 
+        if let Some(due) = self.next_sync {
+            if now >= due {
+                self.next_sync = None;
+                if crate::device_sync::file(&self.paths).is_file() {
+                    self.start_sync(None, None);
+                }
+            } else {
+                push_deadline(due);
+            }
+        }
         if !platform::POWER_EVENTS && self.power_watch.is_some() && self.power_status.has_battery {
             if now >= self.next_power_check {
                 self.refresh_power_status();

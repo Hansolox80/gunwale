@@ -623,6 +623,11 @@ impl Views {
                     .with_navigation_handler(|url| protocol::page_of(&url) == Some(InternalPage::Chrome))
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
                 let mut builder = platform::configure_builder(builder, options);
+                #[cfg(windows)]
+                if !is_private {
+                    use wry::WebViewBuilderExtWindows;
+                    builder = builder.with_browser_extensions_enabled(crate::device_sync::extension_runtime(paths));
+                }
                 if let Some(other) = beside {
                     builder = platform::share_engine(builder, &other.chrome);
                 }

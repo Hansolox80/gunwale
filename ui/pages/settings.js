@@ -2704,6 +2704,53 @@
   // ------------------------------------------------------------------
 
   SECTIONS.userscripts = function () {
+    if ($("extension-switch") && !state.isPrivate) {
+      var switchButton = $("extension-switch");
+      var list = $("extension-items");
+      var status = $("extension-status");
+      function label(key) { return MB.t("settings.devices." + key); }
+      function request(action, id) { MB.send({ cmd: "extensions", action: action, id: id || "" }); }
+      handlers.extensionStatus = function (msg) {
+        switchButton.disabled = false;
+        switchButton.textContent = label(msg.enabled ? "disable" : "enable");
+        switchButton.onclick = function () { request(msg.enabled ? "off" : "on"); };
+        var ready = msg.enabled && msg.runtime;
+        $("extension-install").hidden = !ready;
+        list.replaceChildren();
+        setStatus(status, !msg.ok ? label("error") : msg.enabled !== msg.runtime ? label("restart") : "", msg.ok ? "" : "error");
+        if (ready && msg.ok) request("list");
+      };
+      handlers.extensionReply = function (msg) {
+        if (!msg.ok) return setStatus(status, label("error"), "error");
+        setStatus(status, "");
+        if (!msg.items) return request("list");
+        list.replaceChildren();
+        msg.items.forEach(function (item) {
+          var row = el("div", "setting");
+          var text = el("div", "text");
+          text.append(el("div", "label", item.name), el("div", "hint", item.id));
+          var buttons = el("div", "btn-row");
+          [item.enabled ? "disable" : "enable", "remove"].forEach(function (action) {
+            var button = el("button", "btn", label(action));
+            button.type = "button";
+            button.onclick = function () {
+              if (action !== "remove") return request(action, item.id);
+              confirmAction({ title: label(action), desc: item.name, confirmLabel: label(action),
+                onConfirm: function () { request(action, item.id); } });
+            };
+            buttons.appendChild(button);
+          });
+          row.append(text, buttons);
+          list.appendChild(row);
+        });
+      };
+      onClick("extension-add", function () {
+        confirmAction({ title: label("add"), desc: label("warning"), confirmLabel: label("add"),
+          onConfirm: function () { request("add"); } });
+      });
+      request("status");
+    }
+
     var rules = [];
     var editing = null; // the rule being edited; null for a new one
     var editor = $("script-editor");
@@ -2822,6 +2869,35 @@
   // ------------------------------------------------------------------
 
   SECTIONS.migration = function () {
+    if (!state.isPrivate) {
+      var keyInput = $("sync-code");
+      function syncText(key) { return MB.t("settings.devices." + key); }
+      function syncRequest(action) {
+        var code = action === "pair" ? keyInput.value.trim() : "";
+        if (action === "pair" && !/^[A-Za-z0-9_-]{43}$/.test(code)) {
+          return setStatus($("sync-status"), syncText("invalid"), "error");
+        }
+        MB.send({ cmd: "deviceSync", action: action, code: code });
+      }
+      handlers.syncResult = function (msg) {
+        $("sync-actions").hidden = !msg.active;
+        $("sync-setup").hidden = msg.active;
+        if (msg.active) keyInput.value = "";
+        var text = msg.active ? syncText("active") : "";
+        if (typeof msg.added === "number") text = syncText("added") + " " + msg.added;
+        setStatus($("sync-status"), msg.ok ? text : syncText("failed"), msg.ok ? "ok" : "error");
+      };
+      onClick("sync-generate", function () {
+        var bytes = crypto.getRandomValues(new Uint8Array(32));
+        keyInput.value = btoa(String.fromCharCode.apply(null, bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        keyInput.select();
+      });
+      onClick("sync-pair", function () { syncRequest("pair"); });
+      onClick("sync-now", function () { syncRequest("now"); });
+      onClick("sync-stop", function () { syncRequest("stop"); });
+      syncRequest("status");
+    }
+
     var browsers = [];
     var selectedId = "";
     var scanning = false;

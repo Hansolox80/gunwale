@@ -585,7 +585,8 @@ fn main() {
 
 fn event_window_id(event: &UserEvent) -> Option<WindowId> {
     match event {
-        UserEvent::Ipc { window, .. }
+        UserEvent::DeviceResult { window, .. }
+        | UserEvent::Ipc { window, .. }
         | UserEvent::TitleChanged { window, .. }
         | UserEvent::PageLoad { window, .. }
         | UserEvent::NewWindowRequested { window, .. }

@@ -12,6 +12,7 @@ pub mod branding;
 pub mod config;
 pub mod customization;
 pub mod downloader;
+mod device_sync;
 pub mod dialogs;
 pub mod downloads;
 pub mod drawer;

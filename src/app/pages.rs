@@ -1432,6 +1432,14 @@ impl Browser {
         if self.clearing.is_some() {
             return;
         }
+        if !crate::device_sync::disconnect(&self.paths) {
+            if let Some((tab, cap)) = reply {
+                self.send_to_page(tab, cap, &json!({ "type": "factoryResetDone", "ok": false }));
+            }
+            return;
+        }
+        self.next_sync = None;
+        let _ = std::fs::remove_file(crate::device_sync::extensions(&self.paths));
         self.bookmarks.clear();
         self.bookmark_urls.clear();
         self.zoom_levels.clear();

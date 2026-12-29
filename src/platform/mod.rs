@@ -105,6 +105,8 @@ pub use linux_engine_end::engine_ended;
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(windows)]
+pub(crate) mod extensions;
 #[cfg(target_os = "windows")]
 mod windows_downloads;
 #[cfg(target_os = "windows")]

@@ -942,6 +942,19 @@
           <button class="btn primary" id="add-script" type="button" data-i18n="settings.scripts.addButton"></button>
         </header>
 
+        <div class="group" data-os="windows" data-private="no" data-title="settings.devices.extensions">
+          <div class="card">
+            <div class="setting" data-label="settings.devices.extensions" data-hint="settings.devices.warning">
+              <button class="btn" type="button" id="extension-switch" disabled></button>
+            </div>
+            <div id="extension-items"></div>
+            <div class="setting" id="extension-install" hidden data-label="settings.devices.folder">
+              <button class="btn" type="button" id="extension-add" data-i18n="settings.devices.add"></button>
+            </div>
+          </div>
+          <p class="footnote" role="status" id="extension-status" hidden></p>
+        </div>
+
         <p class="private-note" id="scripts-private-notice" data-i18n="settings.scripts.privateNotice" hidden></p>
 
         <div class="card form" id="script-editor" hidden>
@@ -979,6 +992,27 @@
           <h2 data-i18n="settings.nav.migration"></h2>
           <p data-i18n="settings.migration.description"></p>
         </header>
+
+        <div class="group" data-private="no" data-title="settings.devices.sync">
+          <div class="card">
+            <div class="setting" data-label="settings.devices.sync" data-hint="settings.devices.hint">
+              <div class="btn-row" id="sync-actions" hidden>
+                <button type="button" class="btn" id="sync-now" data-i18n="settings.devices.now"></button>
+                <button type="button" class="btn" id="sync-stop" data-i18n="settings.devices.stop"></button>
+              </div>
+            </div>
+            <div id="sync-setup" hidden>
+              <div class="setting" data-label="settings.devices.key" data-hint="settings.devices.keyHint">
+                <button type="button" class="btn" id="sync-generate" data-i18n="settings.devices.generate"></button>
+              </div>
+              <div class="setting">
+                <input id="sync-code" type="text" autocomplete="off" spellcheck="false" maxlength="43" size="45" aria-label="Sync key">
+                <button type="button" class="btn primary" id="sync-pair" data-i18n="settings.devices.pair"></button>
+              </div>
+            </div>
+          </div>
+          <p class="footnote" role="status" id="sync-status" hidden></p>
+        </div>
 
         <div class="card" id="undo-import-bar" hidden>
           <div class="setting">
