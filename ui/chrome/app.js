@@ -1574,6 +1574,18 @@
     }
   });
 
+  // The engine scrolls a long sidebar with the middle button held, and then no click arrives.
+  els.sidebar.addEventListener("mousedown", function (e) {
+    if (e.button === 1) e.preventDefault();
+  });
+
+  // Middle click on the empty part of the sidebar opens a tab.
+  els.sidebar.addEventListener("auxclick", function (e) {
+    if (e.button !== 1 || e.target.closest(".tab, .tab-group-chip, button, #sidebar-resizer")) return;
+    e.preventDefault();
+    MB.send({ cmd: "newTab" });
+  });
+
   els.tabs.addEventListener("contextmenu", function (e) {
     cancelTabHover(true);
     var chip = e.target.closest && e.target.closest(".tab-group-chip");
