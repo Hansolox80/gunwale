@@ -5,13 +5,17 @@
 // `body` is a flat list: a text, [name, attributes] where an element starts, 0 where it ends. Three
 // names are ours: "#shadow" (a shadow root), "#css" (a style sheet, by its number) and "#hole" (a frame,
 // a video or a drawing: only its place is kept).
-(function () {
+//
+// `live`: the person wants to keep the scripts too. They are only named here, never read.
+(function (live) {
   "use strict";
   var MOST_NODES = 40000;
   var MOST_TEXT = 2000000;
   var MOST_CSS = 3000000;
   var MOST_REST = 8000000; // letters of attributes and of pictures that are in the page itself
   var MOST_IMAGES = 300;
+  var MOST_SCRIPTS = 200;
+  var MOST_RENDERED = 4000000;
   var LONGEST_LOOK = 30; // ms, for the pictures that style sheets show
 
   var OUT = { script: 1, noscript: 1, template: 1, link: 1, meta: 1, base: 1, title: 1, style: 1, source: 1, track: 1, param: 1 };
@@ -192,6 +196,34 @@
     return found;
   }
 
+  // The address that the page came from: scripts can have changed the one it has now.
+  function documentUrl() {
+    var loaded = performance.getEntriesByType("navigation")[0];
+    return (loaded ? loaded.name : location.href).split("#")[0];
+  }
+
+  // The engine forgets the text of a page whose scripts gave it another address, as most apps do. This
+  // is the page as it is now, without what the person wrote in it.
+  function rendered() {
+    var copy = document.documentElement.cloneNode(true);
+    copy.querySelectorAll('textarea, [contenteditable]:not([contenteditable="false"])').forEach(function (e) { e.textContent = ""; });
+    // Some scripts write what is typed into the attribute too.
+    copy.querySelectorAll("input:not([type=button i], [type=submit i], [type=reset i], [type=checkbox i], [type=radio i])")
+      .forEach(function (e) { e.removeAttribute("value"); });
+    var text = copy.outerHTML;
+    return text.length > MOST_RENDERED ? "" : text;
+  }
+
+  function scripts() {
+    var found = new Set();
+    Array.prototype.forEach.call(document.scripts, function (s) { if (s.src) found.add(s.src); });
+    // The ones that other scripts loaded, modules too.
+    performance.getEntriesByType("resource").forEach(function (r) {
+      if (r.initiatorType === "script" || /\.m?js(\?|$)/i.test(r.name)) found.add(r.name);
+    });
+    return Array.from(found).filter(function (url) { return url.length < 4000; }).slice(0, MOST_SCRIPTS);
+  }
+
   if (!document.body || !/html/.test(document.contentType)) return JSON.stringify({ kind: "none", url: location.href });
   var order = sheetsOf(document);
   var fonts = [];
@@ -220,5 +252,8 @@
     backgrounds: form ? [] : backgrounds(),
     fonts: fonts,
     cut: cut,
+    document: live && !form ? documentUrl() : "",
+    scripts: live && !form ? scripts() : [],
+    rendered: live && !form ? rendered() : "",
   });
-})()
+})

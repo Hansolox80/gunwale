@@ -80,6 +80,9 @@ pub const DRAWS_WHEN_MINIMIZED: bool = false;
 pub const CAN_RAISE: bool = false;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = false;
+/// Whether pages that were saved with their scripts can run. The frame of a message is known here, but
+/// nobody has tried the sandbox and its policy in WebKit yet.
+pub const RUNS_SAVED_SCRIPTS: bool = false;
 /// Whether [`page_files`] gives everything the page has, whatever it is asked for.
 pub const FILES_AT_ONCE: bool = true;
 pub const NEW_VIEW_MIXES_KEYS: bool = false;

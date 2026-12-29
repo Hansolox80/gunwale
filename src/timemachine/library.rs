@@ -12,6 +12,7 @@ use rusqlite::ErrorCode;
 
 use super::address::{self, Refusal};
 use super::files::PageFiles;
+use super::live::Keep;
 use super::page::{Capture, Hash};
 use super::store::{Commit, Kind, Saved, Snapshot, Store};
 
@@ -117,6 +118,7 @@ pub struct Request {
     /// The address of the tab, clean.
     pub url: String,
     pub kind: Kind,
+    pub keep: Keep,
     pub never: Vec<String>,
 }
 
@@ -186,7 +188,9 @@ impl Library {
             return Step::Refused(refusal);
         }
         let content = capture.content();
-        match self.ask(|store| store.unchanged(&request.url, &content, now)) {
+        // The same page without its scripts isn't what was asked for: they are added to it.
+        let enough = |same: &Snapshot| request.keep == Keep::Look || same.live;
+        match self.ask(|store| store.unchanged(&request.url, &content, now)).filter(enough) {
             Some(same) => Step::Same(Box::new(same)),
             None => {
                 self.tickets += 1;
@@ -209,6 +213,7 @@ impl Library {
     pub fn finish(&mut self, ticket: u64, limit: i64, now: i64) -> Option<Saved> {
         let Pending { capture, request, content, files } = self.pending.remove(&ticket)?;
         let page = capture.build(&files);
+        let live = if request.keep == Keep::Scripts { capture.live(&files) } else { Vec::new() };
         drop(files);
         let title: String = capture.title.split_whitespace().collect::<Vec<_>>().join(" ");
         let domain = address::domain_of(&request.url)?;
@@ -223,8 +228,16 @@ impl Library {
             width: capture.width.clamp(0.0, 20_000.0) as i64,
             page: &page,
         };
-        let saved = store.save(&commit).map_err(|e| tracing::warn!("no snapshot: {e}")).ok()?;
-        if let Saved::New(snapshot) = &saved
+        let mut saved = store.save(&commit).map_err(|e| tracing::warn!("no snapshot: {e}")).ok()?;
+        let grew = matches!(saved, Saved::New(_)) || !live.is_empty();
+        let (Saved::New(snapshot) | Saved::Same(snapshot)) = &mut saved;
+        if !live.is_empty() {
+            match store.keep_live(snapshot.id, &live) {
+                Ok(with_scripts) => *snapshot = with_scripts,
+                Err(e) => tracing::warn!("a page was saved without its scripts: {e}"),
+            }
+        }
+        if grew
             && let Err(e) = store.keep_under(limit, Some(snapshot.id))
         {
             tracing::warn!("the Time Machine could not make room: {e}");
@@ -294,7 +307,7 @@ mod tests {
     }
 
     fn request(url: &str) -> Request {
-        Request { url: address::clean(url), kind: Kind::Auto, never: vec!["bank.example".into()] }
+        Request { url: address::clean(url), kind: Kind::Auto, keep: Keep::Look, never: vec!["bank.example".into()] }
     }
 
     #[test]
@@ -318,6 +331,37 @@ mod tests {
         assert!(library.is_due("https://a.example/x", 3600, 5), "the clock of the computer was set back");
         assert!(matches!(library.consider(&answer(url, "one", ""), request(url), 9000), Step::Same(s) if s.id == saved.id));
         assert!(matches!(library.consider(&answer(url, "two", ""), request(url), 9000), Step::Wanted { .. }));
+    }
+
+    #[test]
+    fn scripts_are_added_to_a_page_that_is_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::new(&dir.path().join("t.sqlite3"));
+        let url = "https://a.example/x";
+        let read = |scripts: bool| {
+            let mut page: serde_json::Value = serde_json::from_str(&answer(url, "one", "")).unwrap();
+            if scripts {
+                page["document"] = url.into();
+                page["scripts"] = json!(["https://a.example/app.js"]);
+            }
+            page.to_string()
+        };
+        let scripts = || Request { keep: Keep::Scripts, ..request(url) };
+        let Step::Wanted { ticket, .. } = library.consider(&read(false), request(url), 1) else { panic!() };
+        let Some(Saved::New(first)) = library.finish(ticket, 1 << 30, 1) else { panic!() };
+        assert!(!first.live);
+
+        // The engine no longer has the page: nothing is lost, and nothing pretends to be there.
+        let Step::Wanted { ticket, .. } = library.consider(&read(true), scripts(), 2) else { panic!("only a look is there") };
+        assert!(matches!(library.finish(ticket, 1 << 30, 2), Some(Saved::Same(s)) if s.id == first.id && !s.live));
+
+        let Step::Wanted { ticket, files } = library.consider(&read(true), scripts(), 3) else { panic!() };
+        assert_eq!(files[..2], [url, "https://a.example/app.js"]);
+        let sent = files[..2].iter().map(|u| (u.clone(), json!({ "base64Encoded": false, "content": "run()" }).to_string())).collect();
+        library.take_files(ticket, PageFiles::Answers(sent), &files);
+        let Some(Saved::Same(live)) = library.finish(ticket, 1 << 30, 3) else { panic!() };
+        assert!(live.live && live.id == first.id);
+        assert!(matches!(library.consider(&read(true), scripts(), 4), Step::Same(s) if s.live));
     }
 
     #[test]

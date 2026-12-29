@@ -15,6 +15,8 @@ use crate::assets::Packed;
 use crate::branding::PROTOCOL_SCHEME;
 use crate::i18n;
 use crate::packed;
+use crate::platform;
+use crate::timemachine::live::{self, Place, Role, Served};
 
 /// Pages served by the internal protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -144,7 +146,7 @@ fn load_url_for(host: &str, path: &str) -> String {
 
 /// Every host that we serve: the pages and the ones that only have files.
 pub fn known_hosts() -> impl Iterator<Item = &'static str> {
-    InternalPage::ALL.into_iter().map(InternalPage::host).chain([FAVICON_HOST, ASSETS_HOST, WALLPAPER_HOST])
+    InternalPage::ALL.into_iter().map(InternalPage::host).chain([FAVICON_HOST, ASSETS_HOST, WALLPAPER_HOST, SAVED_HOST])
 }
 
 /// Ending of the WebView2 form of a host that we don't serve. It is reserved (RFC 2606), so
@@ -199,6 +201,10 @@ pub const ASSETS_HOST: &str = "assets";
 /// Host serving the optional local New Tab wallpaper image.
 pub const WALLPAPER_HOST: &str = "wallpaper";
 
+/// Host of pages that were saved with their scripts, while they run: `<scheme>://saved/<hash>/https/…`
+/// ([`Place`]). It is no page of ours, so nothing there has any right.
+pub const SAVED_HOST: &str = "saved";
+
 /// URL of a cached favicon for the UI.
 pub fn favicon_url(key: &str) -> String {
     load_url_for(FAVICON_HOST, &format!("/{key}"))
@@ -226,7 +232,7 @@ pub fn loads_in_internal_view(url: &str) -> bool {
     is_internal(url)
         && !matches!(page_of(url), Some(InternalPage::Chrome | InternalPage::Overlay | InternalPage::NewTab))
         && split_internal(url)
-            .is_some_and(|(host, _)| host != FAVICON_HOST && host != WALLPAPER_HOST && host != ASSETS_HOST)
+            .is_some_and(|(host, _)| ![FAVICON_HOST, WALLPAPER_HOST, ASSETS_HOST, SAVED_HOST].contains(&host.as_str()))
 }
 
 /// Which internal page (if any) a URL points to, in either form.
@@ -304,6 +310,7 @@ const TIME_MACHINE_HTML: Packed = packed!("ui/pages/timemachine.html");
 const TIME_MACHINE_CSS: Packed = packed!("ui/pages/timemachine.css");
 const TIME_MACHINE_JS: Packed = packed!("ui/pages/timemachine.js");
 const TIME_MACHINE_DIFF_JS: Packed = packed!("ui/pages/timemachine_compare.js");
+const TIME_MACHINE_RUN_JS: Packed = packed!("ui/pages/timemachine_run.js");
 
 const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -354,7 +361,14 @@ fn respond_immutable_asset(
 /// Images may also come from the favicon host (random-key cached icons) and
 /// the local New Tab wallpaper host. Only the Time Machine has frames: the pages it saved.
 pub fn csp(page: Option<InternalPage>) -> String {
-    let frames = if page == Some(InternalPage::TimeMachine) { "frame-src 'self'; " } else { "" };
+    let frames = match page {
+        // Also what keeps a page that runs there from going anywhere else.
+        Some(InternalPage::TimeMachine) if platform::RUNS_SAVED_SCRIPTS => {
+            format!("frame-src 'self' {}; ", load_url_for(SAVED_HOST, ""))
+        }
+        Some(InternalPage::TimeMachine) => "frame-src 'self'; ".to_string(),
+        _ => String::new(),
+    };
     format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: {} {}; font-src 'self' data:; connect-src 'self'; {frames}base-uri 'none'; form-action 'none'; \
@@ -392,6 +406,76 @@ fn saved_page_csp() -> String {
     "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; \
 form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
         .to_string()
+}
+
+/// What a page that was saved with its scripts may do: run them, and load the files that were saved with
+/// it. It has no origin, no storage, no network, no windows and no downloads. `webrtc` needs its own
+/// word, and WebView2 159 doesn't keep to it: `NO_WEBRTC` in `webview.rs` is what stops it.
+fn saved_run_csp() -> String {
+    let files = load_url_for(SAVED_HOST, "");
+    let around = load_url_for(InternalPage::TimeMachine.host(), "");
+    format!(
+        "default-src 'none'; script-src {files} 'unsafe-inline' 'unsafe-eval'; style-src {files} 'unsafe-inline'; \
+img-src {files} data: blob:; font-src {files} data:; media-src data: blob:; base-uri 'none'; form-action 'none'; \
+frame-ancestors {around}; webrtc 'block'; sandbox allow-scripts allow-forms"
+    )
+}
+
+/// What a page asks for while it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedRun {
+    /// Our script that puts it together.
+    Loader,
+    File(Place),
+    /// No address of a saved file.
+    Nothing,
+}
+
+/// The file of a running page that `url` names. `None` for every other address.
+pub fn saved_run_of(url: &str) -> Option<SavedRun> {
+    let (host, path) = split_internal(url)?;
+    (host == SAVED_HOST).then(|| match path.as_str() {
+        "/run.js" => SavedRun::Loader,
+        path => Place::parse(path).map_or(SavedRun::Nothing, SavedRun::File),
+    })
+}
+
+/// Where a page runs that was saved with its scripts.
+pub fn saved_run_url(place: &Place) -> String {
+    load_url_for(SAVED_HOST, &place.path())
+}
+
+pub fn saved_run_loader() -> Response<Cow<'static, [u8]>> {
+    respond_to_run(StatusCode::OK, Role::Script.served_as(""), TIME_MACHINE_RUN_JS.text().into_owned().into_bytes())
+}
+
+/// The answer to a running page. `None` when there is no such file.
+pub fn saved_run_response(place: &Place, found: Option<Served>) -> Response<Cow<'static, [u8]>> {
+    let Some(Served { role, mime, bytes }) = found else {
+        return respond_to_run(StatusCode::NOT_FOUND, "text/plain", Vec::new());
+    };
+    let bytes = match role {
+        Role::Document => live::document(&String::from_utf8_lossy(&bytes)).into_bytes(),
+        Role::Style => live::style(&String::from_utf8_lossy(&bytes), place).into_bytes(),
+        Role::Script | Role::Picture | Role::Font => bytes,
+    };
+    respond_to_run(StatusCode::OK, role.served_as(&mime), bytes)
+}
+
+/// Every answer has the policy, also the ones that are no page: a frame can open a drawing too.
+fn respond_to_run(status: StatusCode, mime: &str, bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        // The person may have edited it since.
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Referrer-Policy", "no-referrer")
+        // A page without an origin asks for its modules and fonts as another site does.
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Content-Security-Policy", saved_run_csp())
+        .body(Cow::Owned(bytes))
+        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&b""[..])))
 }
 
 /// A saved page or a file of one, with its kind. `None` when it is gone.
@@ -862,5 +946,43 @@ mod tests {
                 assert!(body[i..tag_end].contains("src="), "inline <script> would be blocked by the CSP");
             }
         }
+    }
+
+    #[test]
+    fn a_saved_page_runs_shut_in() {
+        let place = Place::new([7; 32], "https://a.example/app/?v=1").unwrap();
+        let url = saved_run_url(&place);
+        assert_eq!(saved_run_of(&url), Some(SavedRun::File(place.clone())));
+        assert_eq!(saved_run_of(&load_url_for(SAVED_HOST, "/run.js")), Some(SavedRun::Loader));
+        assert_eq!(saved_run_of(&load_url_for(SAVED_HOST, "/view/1")), Some(SavedRun::Nothing));
+        for other in [InternalPage::TimeMachine.load_url(), "https://a.example/run.js".into()] {
+            assert_eq!(saved_run_of(&other), None, "{other}");
+        }
+        // It is an address of ours that is no page: no website can go there, and no tab can show it.
+        assert!(is_internal(&url) && !loads_in_internal_view(&url) && page_of(&url).is_none() && saved_page_of(&url).is_none());
+
+        let served = |role, bytes: &[u8]| Some(Served { role, mime: "text/plain".into(), bytes: bytes.to_vec() });
+        for res in [
+            saved_run_loader(),
+            saved_run_response(&place, None),
+            saved_run_response(&place, served(Role::Document, b"<p>x")),
+            saved_run_response(&place, served(Role::Script, b"run()")),
+            saved_run_response(&place, served(Role::Style, b"a{}")),
+            saved_run_response(&place, served(Role::Picture, b"<svg/>")),
+        ] {
+            let policy = res.headers()["Content-Security-Policy"].to_str().unwrap();
+            let sandbox = policy.split(';').map(str::trim).find(|part| part.starts_with("sandbox")).unwrap();
+            assert_eq!(sandbox, "sandbox allow-scripts allow-forms", "never with an origin, windows or downloads");
+            for word in ["default-src 'none'", "webrtc 'block'", "form-action 'none'", "base-uri 'none'"] {
+                assert!(policy.contains(word), "{word} in {policy}");
+            }
+            assert!(!policy.contains("connect-src") && !policy.contains('*') && !policy.contains("'self'"), "{policy}");
+            let ours = policy.split([' ', ';']).filter(|word| word.contains("//"));
+            assert!(ours.clone().count() > 0 && ours.clone().all(is_internal), "{policy}");
+            assert_eq!(res.headers()["X-Content-Type-Options"], "nosniff");
+        }
+        // Only the page around it may show one, and that page still runs only our own scripts.
+        assert!(csp(Some(InternalPage::TimeMachine)).contains("script-src 'self';"));
+        assert!(!csp(Some(InternalPage::Settings)).contains("frame-src"));
     }
 }

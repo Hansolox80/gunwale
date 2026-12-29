@@ -1707,6 +1707,7 @@
     "tabs": {
       "compare": "Comparar",
       "preview": "Página salva",
+      "scripts": "Scripts",
       "recover": "Recuperar",
       "details": "Detalhes"
     },
@@ -1772,6 +1773,21 @@
     "image": "Imagem",
     "imageNotSaved": "Não salva",
     "divider": "Linha entre antes e depois",
+    "scripts": {
+      "run": "Executar",
+      "again": "Executar de novo",
+      "note": "A página com seus scripts: {when}. Ela roda isolada, sem internet, e não alcança o navegador. O que precisa da internet não funciona.",
+      "idle": "Nada é executado até você escolher Executar.",
+      "edit": "Editar um arquivo…",
+      "document": "Página",
+      "script": "Script",
+      "style": "Estilo",
+      "edited": "editado",
+      "restore": "Restaurar original",
+      "saved": "Salvo. Execute a página de novo para ver.",
+      "restored": "O original voltou.",
+      "tooLong": "Este arquivo é longo demais para ser editado aqui."
+    },
     "previewNote": "A página como estava: {when}. Ela está offline e não executa scripts.",
     "openNow": "Abrir ao vivo",
     "recover": {
@@ -1863,6 +1879,10 @@
     "refusedSensitive": "Páginas de login e de pagamento nunca são salvas",
     "panelTitle": "Máquina do Tempo",
     "saveNow": "Salvar agora",
+    "saveScripts": "Salvar com scripts",
+    "saveScriptsNote": "Para usar e editar a página depois. Ela pode conter dados privados que a página tinha.",
+    "savedScripts": "Salva com os scripts",
+    "noScripts": "Salva, mas sem os scripts. Recarregue a página e tente de novo.",
     "last": "Últimos snapshots desta página",
     "none": "Nenhum snapshot desta página ainda.",
     "compareLast": "Comparar com o último",

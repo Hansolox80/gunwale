@@ -136,6 +136,9 @@ pub const DRAWS_WHEN_MINIMIZED: bool = true;
 pub const CAN_RAISE: bool = true;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = true;
+/// Whether pages that were saved with their scripts can run. WebView2 tells the messages of a frame apart
+/// from those of the page around it (`add_WebMessageReceived` never gets them).
+pub const RUNS_SAVED_SCRIPTS: bool = true;
 /// Whether [`page_files`] gives everything the page has, whatever it is asked for.
 pub const FILES_AT_ONCE: bool = false;
 /// Letters that a program types all at once can arrive swapped while a web view is created.

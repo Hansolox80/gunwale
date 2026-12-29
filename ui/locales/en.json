@@ -1707,6 +1707,7 @@
     "tabs": {
       "compare": "Compare",
       "preview": "Saved page",
+      "scripts": "Scripts",
       "recover": "Recover",
       "details": "Details"
     },
@@ -1772,6 +1773,21 @@
     "image": "Image",
     "imageNotSaved": "Not saved",
     "divider": "Line between before and after",
+    "scripts": {
+      "run": "Run",
+      "again": "Run again",
+      "note": "The page with its scripts: {when}. It runs closed off, without internet, and can't reach your browser. What needs the internet doesn't work.",
+      "idle": "Nothing runs until you choose Run.",
+      "edit": "Edit a file…",
+      "document": "Page",
+      "script": "Script",
+      "style": "Style",
+      "edited": "edited",
+      "restore": "Restore original",
+      "saved": "Saved. Run the page again to see it.",
+      "restored": "The original is back.",
+      "tooLong": "This file is too long to be edited here."
+    },
     "previewNote": "The page as it was: {when}. It is offline and runs no scripts.",
     "openNow": "Open the page now",
     "recover": {
@@ -1863,6 +1879,10 @@
     "refusedSensitive": "Sign-in and payment pages are never saved",
     "panelTitle": "Time Machine",
     "saveNow": "Save this page now",
+    "saveScripts": "Save with scripts",
+    "saveScriptsNote": "So that you can use and edit the page later. It can hold private data that the page had.",
+    "savedScripts": "Saved with its scripts",
+    "noScripts": "Saved, but without its scripts. Reload the page and try again.",
     "last": "Last snapshots of this page",
     "none": "No snapshots of this page yet.",
     "compareLast": "Compare with the last one",

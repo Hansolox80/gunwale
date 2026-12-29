@@ -159,7 +159,8 @@ fn closed_port() -> String {
 /// What the Time Machine has to keep of a page, and what it must not.
 const SAVED_PAGE: &str = "<!doctype html><title>app</title><link rel=stylesheet href=/s.css><h1>A lighthouse</h1>
 <img src=/p.svg style='width:60px;height:60px' alt='The boat'><a href=/tides>Tides</a>
-<input id=typed><script>document.getElementById('typed').value = 'SECRET'</script>";
+<input id=typed><textarea></textarea><script>typed.value = 'SECRET'; typed.setAttribute('value', 'SECRET');
+document.querySelector('textarea').textContent = 'SECRET'</script>";
 
 /// The address of a page on a server of this computer. A page without one can't change it.
 fn app_page() -> String {
@@ -297,6 +298,8 @@ fn main() {
                     tab_card(&page, &mut check);
                     drawer(&window, &page, &mut check);
                     later_script(&page, &mut check);
+                    #[cfg(windows)]
+                    saved_scripts(&host, &window, &mut context, options, &mut check);
                     drop(page);
                     ads(|hooks| page_of_a_tab(&engine, &host, &window, &mut context, options, hooks), &mut check);
                     #[cfg(windows)]
@@ -724,11 +727,89 @@ fn tab_card(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     check("and the page has a small picture", &size, "small");
 }
 
+/// A page that was saved with its scripts runs in our page, and nothing of it gets out: no message, no
+/// look at the page around it, no request and, what its policy alone doesn't stop, no WebRTC.
+#[cfg(windows)]
+fn saved_scripts(
+    host: &WebViewHost,
+    window: &Window,
+    context: &mut WebContext,
+    options: EngineOptions,
+    check: &mut dyn FnMut(&str, &str, &str) -> i32,
+) {
+    use gunwale::protocol::{InternalPage, SavedRun, saved_run_loader, saved_run_of, saved_run_response, saved_run_url};
+    use gunwale::timemachine::live::{Place, Role, Served};
+    const APP: &str = r##"<!doctype html><p id=log>page</p><script src="/app.js"></script><script>
+(async () => {
+  const out = [log.textContent, origin];
+  const attempt = async (name, run) => { try { out.push(name + ' ' + await run()); } catch (_) { out.push(name + ' no'); } };
+  localStorage.setItem('a', 'kept');
+  out.push(localStorage.getItem('a'));
+  await attempt('parent', () => parent.document.title);
+  await attempt('fetch', () => fetch('SERVER').then(() => 'sent'));
+  const call = (w) => {
+    const p = new w.RTCPeerConnection({ iceServers: [{ urls: 'stun:PEER' }] });
+    p.createDataChannel('x');
+    return p.createOffer().then((o) => p.setLocalDescription(o)).then(() => 'made');
+  };
+  await attempt('call', () => call(window));
+  await attempt('frame', () => { const f = document.createElement('iframe'); document.body.append(f); return call(f.contentWindow); });
+  if (window.ipc) window.ipc.postMessage('from the frame');
+  parent.postMessage(out.join(', '), '*');
+})();
+</script>"##;
+    let peer = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
+    peer.set_nonblocking(true).expect("a socket that doesn't wait");
+    let app = APP.replace("PEER", &peer.local_addr().expect("its address").to_string()).replace("SERVER", &closed_port());
+    let place = Place::new([7; 32], "https://a.example/app").expect("an address");
+    let around = format!(
+        r#"<!doctype html><script>onmessage = (e) => {{ document.title = e.data; }}</script>
+<iframe sandbox="allow-scripts allow-forms" src="{}"></iframe>"#,
+        saved_run_url(&place)
+    );
+    let messages = Rc::new(RefCell::new(0));
+    let heard = Rc::clone(&messages);
+    let builder = WebViewBuilder::new_with_web_context(context)
+        .with_initialization_script(gunwale::webview::NO_WEBRTC)
+        .with_ipc_handler(move |_| *heard.borrow_mut() += 1)
+        .with_custom_protocol(gunwale::branding::PROTOCOL_SCHEME.to_string(), move |_, request| {
+            let text = |role, text: &str| Some(Served { role, mime: "text/plain".into(), bytes: text.into() });
+            match saved_run_of(&request.uri().to_string()) {
+                Some(SavedRun::Loader) => saved_run_loader(),
+                Some(SavedRun::File(place)) if place.url.ends_with("/app") => saved_run_response(&place, text(Role::Document, &app)),
+                Some(SavedRun::File(place)) if place.url.ends_with("/app.js") => {
+                    saved_run_response(&place, text(Role::Script, "log.textContent = 'script'"))
+                }
+                Some(SavedRun::File(place)) => saved_run_response(&place, None),
+                _ => wry::http::Response::builder()
+                    .header("Content-Type", "text/html")
+                    .body(around.clone().into_bytes().into())
+                    .expect("a response"),
+            }
+        })
+        .with_url(InternalPage::TimeMachine.load_url());
+    let page = host.build(window, platform::configure_builder(builder, options)).expect("the page around it");
+    let (tell, told) = std::sync::mpsc::channel();
+    let mut said = String::new();
+    wait_for(Duration::from_secs(10), || {
+        let tell = tell.clone();
+        page.evaluate_script_with_callback("document.title", move |title| drop(tell.send(title))).expect("the page runs scripts");
+        said = told.try_iter().find(|title| title.contains("frame")).unwrap_or_default();
+        !said.is_empty()
+    });
+    check("a page saved with its scripts runs, shut in", &said, "\"script, null, kept, parent no, fetch no, call no, frame no\"");
+    // Time for a packet to come.
+    let soon = Instant::now() + Duration::from_millis(1500);
+    wait_for(Duration::from_secs(2), || Instant::now() > soon);
+    let packets = peer.recv(&mut [0; 64]).is_ok();
+    check("and nothing gets out of it", &format!("messages {}, packets {packets}", messages.borrow()), "messages 0, packets false");
+}
+
 /// The Time Machine reads a page and the files that the engine has of it, and leaves out what was
 /// typed. Each engine gives them in a form of its own.
 fn snapshot(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     use gunwale::timemachine::files::PageFiles;
-    use gunwale::timemachine::{CAPTURE, page::Capture};
+    use gunwale::timemachine::{CAPTURE, CAPTURE_LIVE, page::Capture};
     // The page may still be loading its files.
     let (tell, told) = std::sync::mpsc::channel();
     view.evaluate_script_with_callback("document.readyState", move |_| tell.send(()).unwrap_or_default()).expect("the page runs scripts");
@@ -736,14 +817,24 @@ fn snapshot(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     let soon = Instant::now() + Duration::from_millis(700);
     wait_for(Duration::from_secs(1), || Instant::now() > soon);
 
-    let (tell, told) = std::sync::mpsc::channel();
-    platform::read_page(view, CAPTURE, Box::new(move |answer| drop(tell.send(answer))));
-    let mut answer: Option<Option<String>> = None;
-    wait_for(Duration::from_secs(10), || {
-        answer = answer.take().or(told.try_recv().ok());
-        answer.is_some()
-    });
-    let answer = answer.flatten().unwrap_or_default();
+    let read = |script: &'static str| {
+        let (tell, told) = std::sync::mpsc::channel();
+        platform::read_page(view, script, Box::new(move |answer| drop(tell.send(answer))));
+        let mut answer: Option<Option<String>> = None;
+        wait_for(Duration::from_secs(10), || {
+            answer = answer.take().or(told.try_recv().ok());
+            answer.is_some()
+        });
+        answer.flatten().unwrap_or_default()
+    };
+    // The page's own script names the word: only what it wrote into the fields counts.
+    // The engine gave none of its files: this is the page as it was when it was read.
+    let files = Capture::parse(&read(CAPTURE_LIVE)).map(|page| page.live(&Default::default())).unwrap_or_default();
+    let with_scripts = files.first().map(|page| String::from_utf8_lossy(&page.bytes).into_owned()).unwrap_or_default();
+    let typed = ["value=\"SECRET", ">SECRET<"].iter().any(|what| with_scripts.contains(what));
+    let seen = format!("page {}, typed {typed}", with_scripts.contains("A lighthouse</h1>"));
+    check("a page is read with its scripts, without what was typed", &seen, "page true, typed false");
+    let answer = read(CAPTURE);
     check("a page is read for the Time Machine", if answer.contains("SECRET") { "with what was typed" } else { "" }, "");
     let Some(capture) = Capture::parse(&answer) else {
         check("and understood", &answer.chars().take(200).collect::<String>(), "a page");

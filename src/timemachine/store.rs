@@ -7,11 +7,14 @@ use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use aes_gcm::aead::OsRng;
+use aes_gcm::aead::rand_core::RngCore;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::diff::{self, Change};
+use super::live::{Listed, LiveFile, MOST_EDITED, Place, Role, Served, key_of};
 use super::page::{Block, Hash, Image, Link, Page, hash_of, hex};
 use crate::config::Session;
 
@@ -86,6 +89,8 @@ pub struct Snapshot {
     pub links: i64,
     pub images: i64,
     pub width: i64,
+    /// It was saved with its scripts.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -177,7 +182,7 @@ type Answer<T> = rusqlite::Result<T>;
 
 const SNAPSHOT: &str = "SELECT s.id, s.hash, s.page, p.domain, p.url, s.title, s.taken_at, s.seen_at, s.kind, s.note, s.pinned,
     s.added, s.removed, s.links_added, s.links_removed, s.images_added, s.images_removed, s.size, s.raw, s.fresh, s.lines, s.links,
-    s.images, s.width FROM snapshots s JOIN pages p ON p.id = s.page";
+    s.images, s.width, EXISTS(SELECT 1 FROM live WHERE snapshot = s.id) FROM snapshots s JOIN pages p ON p.id = s.page";
 const SESSION: &str = "SELECT id, hash, saved_at, manual, name, pinned, tabs, groups, windows, opened, closed, length(data) FROM sessions";
 
 fn snapshot_of(row: &Row) -> Answer<Snapshot> {
@@ -214,6 +219,7 @@ fn snapshot_of(row: &Row) -> Answer<Snapshot> {
         links: row.get(21)?,
         images: row.get(22)?,
         width: row.get(23)?,
+        live: row.get(24)?,
     })
 }
 
@@ -278,6 +284,10 @@ impl Store {
             CREATE TABLE IF NOT EXISTS uses(snapshot INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
                 blob INTEGER NOT NULL REFERENCES blobs(id), PRIMARY KEY(snapshot, blob)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS uses_blob ON uses(blob);
+            CREATE INDEX IF NOT EXISTS snapshots_hash ON snapshots(hash);
+            CREATE TABLE IF NOT EXISTS live(snapshot INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+                n INTEGER NOT NULL, key BLOB NOT NULL, url TEXT NOT NULL, role INTEGER NOT NULL,
+                blob INTEGER NOT NULL REFERENCES blobs(id), edited BLOB, PRIMARY KEY(snapshot, n)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, hash BLOB NOT NULL, saved_at INTEGER NOT NULL,
                 manual INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, content BLOB NOT NULL,
                 tabs INTEGER NOT NULL, groups INTEGER NOT NULL, windows INTEGER NOT NULL, opened INTEGER, closed INTEGER,
@@ -339,6 +349,10 @@ impl Store {
         hash.update(commit.now.to_le_bytes());
         hash.update(commit.content);
         hash.update(before.map(|(_, hash)| hash).unwrap_or_default());
+        // A page that runs with its scripts must not work out the name of another one, and with it its files.
+        let mut unknown = [0; 16];
+        OsRng.fill_bytes(&mut unknown);
+        hash.update(unknown);
         let hash: Hash = hash.finalize().into();
 
         let mut used = Vec::with_capacity(page.files.len() + 4);
@@ -401,6 +415,86 @@ impl Store {
         }
         tx.commit()?;
         self.snapshot(snapshot).map(Saved::New)
+    }
+
+    /// The files of a page that was saved with its scripts, next to its snapshot. They are there once: what
+    /// the person edited is never written over.
+    pub fn keep_live(&mut self, id: i64, files: &[LiveFile]) -> Answer<Snapshot> {
+        let before = self.snapshot(id)?;
+        if before.live || files.is_empty() {
+            return Ok(before);
+        }
+        let tx = self.conn.transaction()?;
+        let (mut size, mut raw, mut fresh) = (0, 0, 0);
+        for (n, file) in files.iter().enumerate() {
+            let Some(key) = key_of(&file.url) else { continue };
+            let blob = keep(&tx, &hash_of(&file.bytes), file.mime, &file.bytes)?;
+            // Named in `uses` like every other part, so an older version drops it with its snapshot too.
+            if tx.execute("INSERT OR IGNORE INTO uses(snapshot, blob) VALUES(?1, ?2)", [id, blob.id])? > 0 {
+                size += blob.size;
+                raw += blob.raw;
+                fresh += if blob.new { blob.size } else { 0 };
+            }
+            tx.execute(
+                "INSERT INTO live(snapshot, n, key, url, role, blob) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, n as i64, key, super::address::clean(&file.url), file.role.number(), blob.id],
+            )?;
+        }
+        tx.execute(
+            "UPDATE snapshots SET size = size + ?1, raw = raw + ?2, fresh = fresh + ?3 WHERE id = ?4",
+            [size, raw, fresh, id],
+        )?;
+        tx.commit()?;
+        self.snapshot(id)
+    }
+
+    /// The files of a page that was saved with its scripts, the page itself first.
+    pub fn live_files(&self, id: i64) -> Answer<Vec<Listed>> {
+        let mut found = self.conn.prepare(
+            "SELECT l.n, l.url, l.role, b.raw, l.edited IS NOT NULL FROM live l JOIN blobs b ON b.id = l.blob WHERE l.snapshot = ?1 ORDER BY l.n",
+        )?;
+        let file = |row: &Row| {
+            let (n, url, size, edited) = (row.get(0)?, row.get(1)?, row.get(3)?, row.get(4)?);
+            Ok(Role::of(row.get(2)?).map(|role| Listed { n, url, role, size, edited }))
+        };
+        found.query_map([id], file)?.filter_map(Answer::transpose).collect()
+    }
+
+    /// A text of it as it is now. `None` for a picture, or when it is too long to be edited.
+    pub fn live_text(&self, id: i64, n: i64) -> Answer<Option<String>> {
+        let found = self.live_file("l.snapshot = ?1 AND l.n = ?2", params![id, n])?;
+        let text = found.filter(|file| file.role.is_text() && file.bytes.len() <= MOST_EDITED);
+        Ok(text.map(|file| String::from_utf8_lossy(&file.bytes).into_owned()))
+    }
+
+    /// Write what the person made of a text, or go back to the one that was saved. False when it can't be.
+    pub fn edit_live(&self, id: i64, n: i64, text: Option<&str>) -> Answer<bool> {
+        if text.is_some_and(|text| text.len() > MOST_EDITED) || self.live_text(id, n)?.is_none() {
+            return Ok(false);
+        }
+        let edited = text.map(|text| pack(text.as_bytes()));
+        Ok(self.conn.execute("UPDATE live SET edited = ?1 WHERE snapshot = ?2 AND n = ?3", params![edited, id, n])? > 0)
+    }
+
+    /// The file that a running page asks for. Only one of its own snapshot.
+    pub fn live_at(&self, place: &Place) -> Answer<Option<Served>> {
+        self.live_file("s.hash = ?1 AND l.key = ?2", params![place.snapshot, place.key()])
+    }
+
+    fn live_file(&self, which: &str, values: impl rusqlite::Params) -> Answer<Option<Served>> {
+        let sql = format!(
+            "SELECT l.role, b.mime, b.packed, b.data, l.edited FROM snapshots s JOIN live l ON l.snapshot = s.id
+             JOIN blobs b ON b.id = l.blob WHERE {which}"
+        );
+        let file = |row: &Row| {
+            let Some(role) = Role::of(row.get(0)?) else { return Ok(None) };
+            let bytes = match row.get(4)? {
+                Some(edited) => unpacked(true, edited),
+                None => unpacked(row.get(2)?, row.get(3)?),
+            };
+            Ok(Some(Served { role, mime: row.get(1)?, bytes }))
+        };
+        self.conn.query_row(&sql, values, file).optional().map(Option::flatten)
     }
 
     pub fn snapshot(&self, id: i64) -> Answer<Snapshot> {
@@ -1044,6 +1138,61 @@ mod tests {
         assert!(store.file(&[0; 32]).unwrap().is_none());
         assert_eq!(from_hex(&hex(&[7; 32])), Some([7; 32]));
         assert_eq!(from_hex("é"), None);
+    }
+
+    #[test]
+    fn the_name_of_a_snapshot_can_not_be_worked_out() {
+        let name = || {
+            let mut store = Store::open_in_memory().unwrap();
+            new(commit(&mut store, "https://a.example/", 1, &page(&["one"], &[], b"logo"))).hash
+        };
+        assert_ne!(name(), name(), "the same page at the same time");
+    }
+
+    #[test]
+    fn a_page_with_its_scripts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let a = new(commit(&mut store, "https://a.example/", 1, &page(&["one"], &[], b"logo")));
+        let b = new(commit(&mut store, "https://b.example/", 2, &page(&["two"], &[], b"logo")));
+        assert!(!a.live && store.keep_live(a.id, &[]).unwrap() == a);
+        let files = [
+            LiveFile::text("https://a.example/", Role::Document, b"<p>one?".to_vec()),
+            LiveFile::text("https://a.example/app.js?token=secret", Role::Script, b"run()".to_vec()),
+            LiveFile { url: "https://a.example/i.png".into(), role: Role::Picture, mime: "image/png", bytes: b"logo".to_vec() },
+        ];
+        let live = store.keep_live(a.id, &files).unwrap();
+        assert!(live.live && live.raw == a.raw + 12, "the logo was there already: {live:?}");
+        let listed = store.live_files(a.id).unwrap();
+        assert_eq!(listed.iter().map(|f| (f.role, f.size, f.edited)).collect::<Vec<_>>(), [(Role::Document, 7, false), (Role::Script, 5, false), (Role::Picture, 4, false)]);
+        assert_eq!(listed[1].url, "https://a.example/app.js", "without its key");
+
+        let run = |store: &Store, snapshot: &Snapshot, url: &str| {
+            let place = Place::new(from_hex(&snapshot.hash).unwrap(), url).unwrap();
+            store.live_at(&place).unwrap().map(|file| String::from_utf8(file.bytes).unwrap())
+        };
+        assert_eq!(run(&store, &a, "https://a.example/").as_deref(), Some("<p>one?"));
+        assert_eq!(run(&store, &a, "https://a.example/app.js?token=secret").as_deref(), Some("run()"));
+        assert_eq!(run(&store, &a, "https://a.example/other.js"), None);
+        assert_eq!(run(&store, &b, "https://a.example/app.js?token=secret"), None, "of another page");
+        // At the address of the files that a saved page only shows, a script is no script.
+        assert_eq!(store.file(&hash_of(b"run()")).unwrap().unwrap().0, "text/plain");
+
+        assert!(store.edit_live(a.id, 1, Some("ação()")).unwrap());
+        assert_eq!(store.live_text(a.id, 1).unwrap().as_deref(), Some("ação()"));
+        assert_eq!(run(&store, &a, "https://a.example/app.js?token=secret").as_deref(), Some("ação()"));
+        assert!(store.keep_live(a.id, &files).unwrap().live);
+        assert!(store.live_files(a.id).unwrap()[1].edited, "saving it again keeps what was edited");
+        assert!(store.edit_live(a.id, 1, None).unwrap());
+        assert_eq!(store.live_text(a.id, 1).unwrap().as_deref(), Some("run()"));
+        assert!(!store.edit_live(a.id, 2, Some("x")).unwrap(), "a picture");
+        assert!(!store.edit_live(a.id, 9, Some("x")).unwrap() && !store.edit_live(b.id, 1, Some("x")).unwrap());
+        assert!(!store.edit_live(a.id, 1, Some(&"x".repeat(MOST_EDITED + 1))).unwrap());
+
+        store.delete(a.id).unwrap();
+        assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM live", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert!(store.file(&hash_of(b"run()")).unwrap().is_none());
+        store.delete(b.id).unwrap();
+        assert_eq!(blobs(&store), 0);
     }
 
     #[test]

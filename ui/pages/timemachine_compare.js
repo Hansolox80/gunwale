@@ -40,22 +40,8 @@
   // The page as wide as it was when it was saved, made smaller to fit. The frame runs no script:
   // whatever happens in it is done from here.
   function frame(snapshot, onOpen) {
-    var box = el("div", "tm-frame");
-    var view = document.createElement("iframe");
-    var wide = Math.max(320, snapshot.width || 1280);
-    view.setAttribute("sandbox", "allow-same-origin");
-    view.title = snapshot.title || snapshot.url;
-    view.style.width = wide + "px";
-    view.src = "/view/" + snapshot.id;
-    box.appendChild(view);
-    var fit = new ResizeObserver(function () {
-      if (!box.isConnected) return fit.disconnect();
-      var scale = Math.min(1, box.clientWidth / wide);
-      view.style.transform = "scale(" + scale + ")";
-      view.style.height = box.clientHeight / scale + "px";
-      view.style.marginLeft = Math.max(0, (box.clientWidth - wide * scale) / 2) + "px";
-    });
-    fit.observe(box);
+    var box = framed(snapshot, "allow-same-origin", "/view/" + snapshot.id);
+    var view = box.firstChild;
     view.addEventListener("load", function () {
       var page = inside(view);
       if (!page) return;
@@ -70,6 +56,31 @@
     });
     return box;
   }
+
+  // `rights`: never `allow-scripts` together with `allow-same-origin`. A page with both can take its
+  // sandbox off.
+  function framed(snapshot, rights, address) {
+    var box = el("div", "tm-frame");
+    var view = document.createElement("iframe");
+    var wide = Math.max(320, snapshot.width || 1280);
+    view.setAttribute("sandbox", rights);
+    view.title = snapshot.title || snapshot.url;
+    view.style.width = wide + "px";
+    view.src = address;
+    box.appendChild(view);
+    var fit = new ResizeObserver(function () {
+      if (!box.isConnected) return fit.disconnect();
+      var scale = Math.min(1, box.clientWidth / wide);
+      view.style.transform = "scale(" + scale + ")";
+      view.style.height = box.clientHeight / scale + "px";
+      view.style.marginLeft = Math.max(0, (box.clientWidth - wide * scale) / 2) + "px";
+    });
+    fit.observe(box);
+    return box;
+  }
+
+  // The same page with its scripts. It has no origin: nothing here can look into it, nor it in here.
+  function running(snapshot, address) { return framed(snapshot, "allow-scripts allow-forms", address); }
 
   function inside(view) {
     try { return view.contentDocument; } catch (_) { return null; }
@@ -458,5 +469,5 @@
     load();
   }
 
-  window.MBCompare = { compare: compare, frame: frame, inParts: inParts, picture: picture, nameOf: nameOf, choice: choice };
+  window.MBCompare = { compare: compare, frame: frame, running: running, inParts: inParts, picture: picture, nameOf: nameOf, choice: choice };
 })();

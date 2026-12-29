@@ -1707,6 +1707,7 @@
     "tabs": {
       "compare": "Comparer",
       "preview": "Page enregistrée",
+      "scripts": "Scripts",
       "recover": "Récupérer",
       "details": "Détails"
     },
@@ -1772,6 +1773,21 @@
     "image": "Image",
     "imageNotSaved": "Non enregistrée",
     "divider": "Ligne entre avant et après",
+    "scripts": {
+      "run": "Exécuter",
+      "again": "Exécuter à nouveau",
+      "note": "La page avec ses scripts : {when}. Elle s’exécute isolée, sans Internet, et ne peut pas atteindre le navigateur. Ce qui a besoin d’Internet ne fonctionne pas.",
+      "idle": "Rien ne s’exécute avant que vous choisissiez Exécuter.",
+      "edit": "Modifier un fichier…",
+      "document": "Page",
+      "script": "Script",
+      "style": "Style",
+      "edited": "modifié",
+      "restore": "Rétablir l’original",
+      "saved": "Enregistré. Exécutez à nouveau la page pour voir le résultat.",
+      "restored": "L’original est rétabli.",
+      "tooLong": "Ce fichier est trop long pour être modifié ici."
+    },
     "previewNote": "La page telle qu’elle était : {when}. Hors ligne et sans scripts.",
     "openNow": "Ouvrir la page actuelle",
     "recover": {
@@ -1863,6 +1879,10 @@
     "refusedSensitive": "Les pages de connexion et de paiement ne sont jamais enregistrées",
     "panelTitle": "Machine à remonter le temps",
     "saveNow": "Enregistrer la page",
+    "saveScripts": "Enregistrer avec les scripts",
+    "saveScriptsNote": "Pour utiliser et modifier la page plus tard. Elle peut contenir des données privées présentes sur la page.",
+    "savedScripts": "Enregistrée avec ses scripts",
+    "noScripts": "Enregistrée, mais sans ses scripts. Rechargez la page et réessayez.",
     "last": "Dernières captures de cette page",
     "none": "Aucune capture de cette page.",
     "compareLast": "Comparer à la dernière",

@@ -18,6 +18,7 @@ use crate::navigation::SearchEngine;
 use crate::protocol::{self, InternalPage};
 use crate::tabs::{DraftField, SplitOrientation, TabGroupColor, TabGroupId, TabId};
 use crate::timemachine::ask::Ask;
+use crate::timemachine::live::MOST_EDITED;
 use crate::updater::UpdateChannel;
 use crate::userscripts::UserScriptRule;
 use crate::vault::{ContactProfile, DocumentEntry, PasswordEntry, PaymentMethod, SecretKind};
@@ -1202,6 +1203,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
         // Quotes and line ends take two bytes each in a message.
         Capability::Settings | Capability::Passwords if is_import(body) => 2 * IMPORT_LIMIT,
         Capability::Settings | Capability::Welcome | Capability::Passwords => 4 * 1024 * 1024,
+        // A script that was edited.
+        Capability::TimeMachine if body.contains("\"what\":\"editScript\"") => 2 * MOST_EDITED,
         // A block of text to copy.
         Capability::TimeMachine => 1024 * 1024,
         // The New Tab page takes pictures of up to 8 MB, a third more as text.
@@ -1570,6 +1573,10 @@ mod tests {
         assert_eq!(Capability::of(Source::Overlay, &internal("chrome")), Capability::Web);
         assert_eq!(Capability::of(Source::Overlay, "https://evil.com/"), Capability::Web);
         assert_eq!(Capability::of(Source::Tab(1), "https://example.com/"), Capability::Web);
+        // A page that was saved with its scripts.
+        let place = crate::timemachine::live::Place::new([7; 32], "https://a.example/timemachine").unwrap();
+        let saved = protocol::saved_run_url(&place);
+        assert_eq!(Capability::of(Source::Tab(1), &saved), Capability::Web);
         assert_eq!(
             Capability::of(Source::Tab(1), &format!("https://example.com/{PROTOCOL_SCHEME}://settings")),
             Capability::Web

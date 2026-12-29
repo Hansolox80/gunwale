@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use super::CaptureMode;
+use super::live::Keep;
 use crate::ipc::Capability;
 
 /// Longest note, and longest name of a session (letters).
@@ -75,7 +76,16 @@ pub enum Ask {
     Never { domain: String, on: bool },
 
     /// Save the page of the active tab (the panel of the toolbar button).
-    SaveTab,
+    SaveTab {
+        #[serde(default)]
+        keep: Keep,
+    },
+    /// The files of a page that was saved with its scripts, and where it runs.
+    Scripts { id: i64 },
+    /// One text of it.
+    Script { id: i64, n: i64 },
+    /// What the person made of it. Without a text: the one that was saved again.
+    EditScript { id: i64, n: i64, #[serde(default)] text: Option<String> },
     /// Save the page of this snapshot as it is now, to compare the two.
     CompareNow { id: i64 },
     /// Open the page of the Time Machine at a snapshot.
@@ -114,8 +124,8 @@ impl Ask {
     /// Who may ask this. The page of the Time Machine may ask everything but what the panel is for.
     pub fn is_allowed(&self, cap: Capability) -> bool {
         match cap {
-            Capability::TimeMachine => !matches!(self, Self::SaveTab),
-            Capability::Overlay => matches!(self, Self::SaveTab | Self::Show { .. }),
+            Capability::TimeMachine => !matches!(self, Self::SaveTab { .. }),
+            Capability::Overlay => matches!(self, Self::SaveTab { .. } | Self::Show { .. }),
             Capability::Settings => matches!(self, Self::Usage | Self::DeleteUnpinned),
             _ => false,
         }
@@ -133,6 +143,8 @@ impl Ask {
                 | Self::Text { .. }
                 | Self::Links { .. }
                 | Self::Images { .. }
+                | Self::Scripts { .. }
+                | Self::Script { .. }
                 | Self::Compare { .. }
                 | Self::Icons { .. }
                 | Self::Sessions
@@ -166,7 +178,14 @@ mod tests {
     #[test]
     fn who_may_ask_what() {
         use Capability as C;
-        let save = Ask::SaveTab;
+        let save = ask(r#"{"what":"saveTab"}"#);
+        assert_eq!(save, Ask::SaveTab { keep: Keep::Look }, "scripts only when somebody says so");
+        assert_eq!(ask(r#"{"what":"saveTab","keep":"scripts"}"#), Ask::SaveTab { keep: Keep::Scripts });
+        for scripts in [r#"{"what":"scripts","id":1}"#, r#"{"what":"script","id":1,"n":0}"#, r#"{"what":"editScript","id":1,"n":0,"text":"x"}"#] {
+            let scripts = ask(scripts);
+            assert!(scripts.is_allowed(C::TimeMachine) && !scripts.is_allowed(C::Overlay) && !scripts.is_allowed(C::Settings));
+            assert_eq!(scripts.is_action(), matches!(scripts, Ask::EditScript { .. }));
+        }
         let delete = Ask::DeleteDomain { domain: "a".into() };
         assert!(save.is_allowed(C::Overlay) && !save.is_allowed(C::TimeMachine) && !save.is_allowed(C::Settings));
         assert!(delete.is_allowed(C::TimeMachine) && !delete.is_allowed(C::Overlay) && !delete.is_allowed(C::Settings));

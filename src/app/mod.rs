@@ -87,6 +87,7 @@ use crate::uninstaller::UninstallError;
 use crate::update_install;
 use crate::updater::{self, UpdateOutcome};
 use crate::timemachine::library::Handle;
+use crate::timemachine::live::Keep;
 use crate::userscripts::UserScriptStore;
 use crate::vault::{PasswordEntry, Vault};
 use crate::video_ads;
@@ -2736,7 +2737,7 @@ impl Browser {
             Shortcut::OpenPasswords => self.open_internal(InternalPage::Passwords),
             Shortcut::OpenTimeMachine => self.open_internal(InternalPage::TimeMachine),
             Shortcut::OpenWorkspaces => self.show_workspaces(false),
-            Shortcut::SaveSnapshot => self.save_active_tab(true),
+            Shortcut::SaveSnapshot => self.save_active_tab(true, Keep::Look),
             Shortcut::SearchSettings => self.search_settings(),
             Shortcut::Home => self.go_home(),
             Shortcut::DuplicateTab => self.active_tab_action(TabAction::Duplicate),
@@ -5102,7 +5103,7 @@ impl Browser {
         // The menu had the keyboard: give it back before the action, which may move it elsewhere.
         self.focus_active();
         match action {
-            "saveSnapshot" => self.save_active_tab(true),
+            "saveSnapshot" => self.save_active_tab(true, Keep::Look),
             "showSnapshots" => self.show_in_machine(None, false),
             "workspaces" => self.show_workspaces(false),
             "webApps" => {

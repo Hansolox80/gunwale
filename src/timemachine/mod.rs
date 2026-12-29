@@ -4,6 +4,7 @@
 //! * [`page`] writes it again without scripts and without the internet ([`css`], [`images`],
 //!   [`address`]), and takes its text, links and pictures out of it;
 //! * [`store`] keeps every part once, under the hash of its content;
+//! * [`live`] is a page that was saved with its scripts, only when the person asked for that;
 //! * [`library`] is the thread that does all of that; [`diff`] and [`report`] compare.
 //!
 //! What starts a snapshot, and what the person sees, is in `app/timemachine.rs`.
@@ -15,6 +16,7 @@ pub mod diff;
 pub mod files;
 pub mod images;
 pub mod library;
+pub mod live;
 pub mod page;
 pub mod report;
 pub mod store;
@@ -22,7 +24,9 @@ pub mod store;
 use serde::{Deserialize, Serialize};
 
 /// Reads a page (see `platform::read_page`).
-pub const CAPTURE: &str = include_str!("capture.js");
+pub const CAPTURE: &str = concat!(include_str!("capture.js"), "(false)");
+/// The same, and it also names the scripts of the page.
+pub const CAPTURE_LIVE: &str = concat!(include_str!("capture.js"), "(true)");
 
 /// When pages are saved without being asked to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

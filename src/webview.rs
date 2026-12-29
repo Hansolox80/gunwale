@@ -49,7 +49,7 @@ use crate::platform::{
     self, ClearKinds, DownloadHooks, Engine, EngineOptions, EngineSwitches, Gesture, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
     WebViewHost, WindowThemeColors,
 };
-use crate::protocol::{self, InternalPage, SavedPage};
+use crate::protocol::{self, InternalPage, SavedPage, SavedRun};
 use crate::storage::{Job, StorageHandle, unix_now};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
 use crate::timemachine::library::Handle;
@@ -139,6 +139,11 @@ impl Layout {
         }
     }
 }
+
+/// Takes WebRTC out of every frame of our own pages before a script of the frame runs. They have no use
+/// for it, and a saved page that runs in one could reach a server with it: `webrtc 'block'` in the
+/// policy didn't stop WebView2 159.
+pub const NO_WEBRTC: &str = "for(const name of Object.getOwnPropertyNames(self))if(name.includes('RTC'))delete self[name];";
 
 /// What a tab's web view may load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -947,6 +952,7 @@ impl Views {
 
         builder = match kind {
             ViewKind::Internal => {
+                builder = builder.with_initialization_script(NO_WEBRTC);
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
                     .with_initialization_script_for_main_only(shortcuts, true)
@@ -1751,6 +1757,16 @@ fn with_protocol<'a>(
                 responder.respond(protocol::saved_page_response(found));
             });
             return;
+        }
+        if let Some(wanted) = protocol::saved_run_of(&uri).filter(|_| platform::RUNS_SAVED_SCRIPTS) {
+            return match (wanted, &time_machine) {
+                (SavedRun::Loader, _) => responder.respond(protocol::saved_run_loader()),
+                (SavedRun::File(place), Some(library)) => library.run(move |library| {
+                    let found = library.ask(|store| store.live_at(&place));
+                    responder.respond(protocol::saved_run_response(&place, found));
+                }),
+                (SavedRun::File(_) | SavedRun::Nothing, _) => responder.respond(protocol::saved_page_response(None)),
+            };
         }
         let lang = language.read().map(|g| g.clone()).unwrap_or_else(|_| "en".to_string());
         responder.respond(protocol::handle(&request, &lang));

@@ -49,7 +49,7 @@ src/
   dialogs.rs       pure rule for repeated page messages (alert, confirm, prompt): when to offer to stop them
   drawer.rs        the narrow sidebar that opens over the page: when, how far and how fast
   import_preview.rs what a file with settings would change, shown before the person accepts it
-  timemachine/     copies of pages: `capture.js` (reads once), `page.rs` + `css.rs` (writes the page again), `store.rs` (its SQLite file), `diff.rs`, `report.rs`, `library.rs` (its thread), `address.rs` (what is never saved), `ask.rs` (what its page may ask)
+  timemachine/     copies of pages: `capture.js` (reads once), `page.rs` + `css.rs` (writes the page again), `store.rs` (its SQLite file), `diff.rs`, `report.rs`, `library.rs` (its thread), `address.rs` (what is never saved), `ask.rs` (what its page may ask), `live.rs` (a page with its scripts, only when asked)
   downloader.rs    multi-part parallel HTTP Range download engine (no probe: the first `GET` with `Range: bytes=0-` is worker 0, work-stealing, manual CDN redirects, same-origin cookie isolation, fixed 64 KB buffers, pause/resume/cancel, transparent fallback)
   energy.rs        Energy Saver policy (what each system says about battery and charger, the four modes, sleep cap, UI motion suppression)
   pictures.rs      picture of a page: the tab card and "save a picture"
@@ -65,7 +65,7 @@ src/
   public_suffix.rs registrable-domain lookup over a compact table built from filters/public_suffixes.txt
   protocol.rs      internal scheme: embedded minified assets, CSP, immutable vector SVG & Quick Link assets, favicon/wallpaper routes, error/stats/welcome/https-warning
   ipc.rs           typed messages (camelCase) + capability-based authorisation (incl. ErrorPageAction, Stats, TabGroupContextMenu, NewTabContextMenu, ToolbarContextMenu, ContextMenuAction, ToggleOpenWhenDone, RetryDownload, OpenDownloadsFolder, PauseAllDownloads, LoginEvent, PasswordPrompt, UninstallApp)
-  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,753 keys), {app} placeholder
+  i18n.rs          partitioned, compressed locale loading (`en`, `pt-BR`, `fr`, `ru`; only the language in use stays in memory), live locale metadata, 100% key-parity tests of every file (1,771 keys), {app} placeholder
   adblock.rs       ContentFilter trait + `adblock` engine (public list tiers compact/balanced/full, `balanced` is written `standard` in the settings: Peter Lowe, EasyList, EasyPrivacy, uBlock Filters, EasyList Cookie, Fanboy Annoyances; same-site guard, MBAB/MBAC snapshots, cosmetic CSS, ad-redirect clean target extractor)
   fullscreen.rs    full screen: who asked for it (the person or a page), and when it ends
   filter_lists.rs  the public lists: address, tag and copy of each one by itself, what counts as a list, when to ask again
@@ -425,6 +425,8 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **The saved page** is served from `/view/<id>` with its own CSP (`sandbox allow-same-origin`, no scripts, nothing from the network) in a frame. Links there have `data-to`: the page opens them.
 - **One file, one thread.** `timemachine.sqlite3` doesn't exist before the first snapshot. All of it runs on the thread of `library.rs`, which gives way to the others (`platform::give_way`) and ends when nothing is asked. A part (SHA-256) is kept once. `secure_delete` is on, and clearing removes the file.
 - **Comparing with the page now** always loads it again in a muted tab behind, which closes by itself: an open tab can be hours old.
+- **A page with its scripts (`live.rs`, `timemachine_run.js`).** Only with *Save with scripts*, never by itself, and it runs only after a click. It has a host of its own (`SAVED_HOST`) and no origin: **never give a frame `allow-scripts` together with `allow-same-origin`**, and never serve a script from the host of the Time Machine (they are kept as `text/plain`, so `nosniff` stops them there). The policy doesn't stop WebRTC: with `webrtc 'block'` packets still left WebView2 159. So `NO_WEBRTC` takes it out of every frame of our own pages before their scripts, and the loader runs nothing when it is still there. What is left: Chromium opens an empty connection before it refuses a `preconnect` or a navigation of the frame, so a script can make it look up a name. No request follows.
+- **Windows only** (`RUNS_SAVED_SCRIPTS`): in WebKitGTK every frame has our message channel and `wry` reports the address of the page around it, so a saved script would have the rights of the Time Machine.
 
 ### Corrections from people's reports
 

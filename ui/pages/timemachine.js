@@ -468,7 +468,7 @@
 
   // ---------- One snapshot ----------
 
-  var TABS = ["compare", "preview", "recover", "details"];
+  function tabsOf(s) { return ["compare", "preview"].concat(s.live ? "scripts" : [], "recover", "details"); }
 
   function showSnapshot() {
     var s = shown();
@@ -507,7 +507,9 @@
     );
     $("snap").append(text, buttons);
 
-    TABS.forEach(function (name) {
+    var names = tabsOf(s);
+    if (names.indexOf(S.tab) === -1) S.tab = "preview";
+    names.forEach(function (name) {
       var b = L.button("tm-tab", t("tabs." + name), function () { S.tab = name; showTab(s); });
       b.setAttribute("role", "tab");
       b.dataset.tab = name;
@@ -522,7 +524,8 @@
     var by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (!by) return;
     e.preventDefault();
-    var next = TABS[(TABS.indexOf(S.tab) + by + TABS.length) % TABS.length];
+    var names = tabsOf(shown());
+    var next = names[(names.indexOf(S.tab) + by + names.length) % names.length];
     $("tabs").querySelector('[data-tab="' + next + '"]').click();
     $("tabs").querySelector('[data-tab="' + next + '"]').focus();
   });
@@ -560,7 +563,7 @@
       b.setAttribute("aria-selected", String(here));
       b.tabIndex = here ? 0 : -1;
     });
-    ({ compare: showCompare, preview: showPreview, recover: showRecover, details: showDetails })[S.tab](stage, s);
+    ({ compare: showCompare, preview: showPreview, scripts: showScripts, recover: showRecover, details: showDetails })[S.tab](stage, s);
   }
 
   // Ask for something of this snapshot. An answer that comes after another one was chosen is dropped.
@@ -621,6 +624,80 @@
       now
     );
     stage.append(note, C.frame(s, open));
+  }
+
+  // ---------- The page with its scripts ----------
+
+  // Nothing runs before the click on "Run", and it ends when the frame leaves the page.
+  function showScripts(stage, s) {
+    askOf(s, "scripts", stage, function (data) {
+      var note = el("div", "tm-note");
+      var body = el("div", "tm-live");
+      var texts = data.files.filter(function (f) { return f.role === "document" || f.role === "script" || f.role === "style"; });
+      var open = "";
+      var run = L.button("btn primary", t("scripts.run"), function () {
+        // Asked again: the answer comes after a text that is being saved right now.
+        askOf(s, "scripts", stage, function (now) {
+          pick.value = open = "";
+          body.textContent = "";
+          body.appendChild(C.running(s, now.run));
+          run.textContent = t("scripts.again");
+        });
+      });
+      var pick = el("select", "field");
+      pick.setAttribute("aria-label", t("scripts.edit"));
+      var none = el("option", null, t("scripts.edit"));
+      none.value = "";
+      pick.appendChild(none);
+      texts.forEach(function (f) {
+        var o = el("option", null, named(f));
+        o.value = f.n;
+        pick.appendChild(o);
+      });
+      function named(f) {
+        return t("scripts." + f.role) + ": " + C.nameOf(f.url) + (f.edited ? " (" + t("scripts.edited") + ")" : "");
+      }
+
+      pick.addEventListener("change", function () {
+        open = pick.value;
+        var file = texts.find(function (f) { return String(f.n) === open; });
+        body.textContent = "";
+        if (file) edit(file);
+      });
+
+      function edit(file) {
+        ask("script", { id: s.id, n: file.n }, function (answer) {
+          if (open !== String(file.n) || !body.isConnected) return;
+          if (!answer) return body.appendChild(el("p", "list-empty", t("scripts.tooLong")));
+          var text = el("textarea", "field tm-code tm-mono");
+          text.spellcheck = false;
+          text.wrap = "off";
+          text.value = answer.text;
+          text.setAttribute("aria-label", named(file));
+          function write(value) {
+            ask("editScript", { id: s.id, n: file.n, text: value }, function (done) {
+              if (!done) return toast(t("failed"));
+              file.edited = value !== null;
+              back.disabled = !file.edited;
+              pick.querySelector('option[value="' + file.n + '"]').textContent = named(file);
+              if (value === null && open === String(file.n)) { body.textContent = ""; edit(file); }
+              toast(t(value === null ? "scripts.restored" : "scripts.saved"));
+            });
+          }
+          var back = L.button("btn", t("scripts.restore"), function () { write(null); });
+          back.disabled = !file.edited;
+          // Saved when the person leaves the text, however that happens. The original can always come back.
+          text.addEventListener("change", function () { write(text.value); });
+          var bar = el("div", "tm-tools");
+          bar.append(back, el("span", "row-detail tm-mono", file.url));
+          body.append(bar, text);
+        });
+      }
+
+      note.append(el("p", null, t("scripts.note", { when: when(s.takenAt) })), pick, run);
+      body.appendChild(el("p", "list-empty", t("scripts.idle")));
+      stage.append(note, body);
+    });
   }
 
   // ---------- Texts, pictures and links ----------

@@ -1474,6 +1474,13 @@
       save.disabled = state === "saving" || refused;
       save.dataset.keep = "save";
       body.appendChild(save);
+      if (content.scripts) {
+        var live = button("btn", MB.t("machine.saveScripts"), function () { askMachine({ what: "saveTab", keep: "scripts" }); });
+        live.title = MB.t("machine.saveScriptsNote");
+        live.disabled = save.disabled;
+        live.dataset.keep = "scripts";
+        body.appendChild(live);
+      }
     }
     if (state && state !== "saving") {
       var note = el("p", "note", MB.t("machine." + state));

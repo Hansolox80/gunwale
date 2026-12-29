@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use super::live::{self, LiveFile, Role};
 use super::{address, css, images};
 
 pub type Hash = [u8; 32];
@@ -116,6 +117,11 @@ pub struct Capture {
     fonts: Vec<String>,
     /// The page was longer than what is read of one.
     pub cut: bool,
+    /// Only when it is saved with its scripts: where the page came from, and its scripts.
+    document: String,
+    scripts: Vec<String>,
+    /// The page as it was then, for when the engine no longer has the one that came.
+    rendered: String,
 }
 
 /// One line of the text of a page. `kind`: `1` to `6` (a heading), `p`, `l` (an item of a list), `r` (a
@@ -184,7 +190,9 @@ impl Capture {
         // One without a size wasn't loaded: it waits for the page to scroll there.
         let images = self.best_images().into_iter().map(|i| &self.images[i]).filter(|i| i.w > 0).map(|i| i.u.clone());
         let mut seen = HashSet::new();
-        let all = sheets.chain(images).chain(self.backgrounds.iter().cloned());
+        // Without these there is no page to run, so they come first.
+        let live = std::iter::once(self.document.clone()).chain(self.scripts.iter().cloned());
+        let all = live.chain(sheets).chain(images).chain(self.backgrounds.iter().cloned());
         all.filter(|url| url.starts_with("http") && seen.insert(url.clone())).collect()
     }
 
@@ -243,8 +251,50 @@ impl Capture {
         all.finalize().into()
     }
 
-    /// The parts of the snapshot. `found` are the files that the engine had.
-    pub fn build(&self, found: &HashMap<String, Vec<u8>>) -> Page {
+    /// The files of the page as it came from its server, for [`live`]. Empty when the engine no longer had
+    /// the page itself, or when it wasn't asked for.
+    pub fn live(&self, found: &HashMap<String, Vec<u8>>) -> Vec<LiveFile> {
+        let rendered = || (!self.rendered.is_empty()).then(|| self.rendered.clone().into_bytes());
+        let Some(document) = found.get(&self.document).cloned().or_else(rendered) else { return Vec::new() };
+        // The page asks for itself at the address that the list shows, so it has no keys in it.
+        let mut files = vec![LiveFile::text(&address::clean(&self.document), Role::Document, document)];
+        for url in &self.scripts {
+            if let Some(script) = found.get(url) {
+                files.push(LiveFile::text(url, Role::Script, script.clone()));
+            }
+        }
+        for sheet in &self.sheets {
+            if let (Some(url), Some((text, base))) = (&sheet.u, self.text_of(sheet, found)) {
+                // The look it was saved in stays, and its addresses are whole.
+                let text = css::clean(&text, &base, self.dark, &|url| Some(url.to_string()));
+                files.push(LiveFile::text(url, Role::Style, text.into_bytes()));
+            }
+        }
+        let mut left = live::MOST_TEXT;
+        files.retain(|file| {
+            let fits = file.bytes.len() <= left;
+            left -= if fits { file.bytes.len() } else { 0 };
+            fits
+        });
+        let Kept { files: kept, known, .. } = self.kept(found);
+        let kept: HashMap<Hash, File> = kept.into_iter().map(|file| (file.hash, file)).collect();
+        for (url, hash) in known {
+            if let Some(file) = kept.get(&hash).filter(|_| url.starts_with("http")) {
+                let role = if file.mime.starts_with("font/") { Role::Font } else { Role::Picture };
+                files.push(LiveFile { url, role, mime: file.mime, bytes: file.bytes.clone() });
+            }
+        }
+        let mut seen = HashSet::new();
+        files.retain(|file| seen.insert(live::key_of(&file.url)));
+        // The page itself was too large: its scripts alone are no page.
+        if files.first().is_none_or(|file| file.role != Role::Document) {
+            files.clear();
+        }
+        files
+    }
+
+    /// The pictures and fonts that are kept.
+    fn kept(&self, found: &HashMap<String, Vec<u8>>) -> Kept {
         let mut kept = Kept { files: Vec::new(), known: HashMap::new(), bytes: 0 };
         for url in self.best_images().into_iter().map(|i| &self.images[i].u) {
             kept.image(url, found);
@@ -255,6 +305,12 @@ impl Capture {
         for url in self.wanted_fonts(found) {
             kept.font(&url, found);
         }
+        kept
+    }
+
+    /// The parts of the snapshot. `found` are the files that the engine had.
+    pub fn build(&self, found: &HashMap<String, Vec<u8>>) -> Page {
+        let mut kept = self.kept(found);
         let sheets: Vec<Option<(String, String)>> = self
             .sheets
             .iter()
@@ -826,6 +882,43 @@ mod tests {
         assert!(page.html.contains("<title>T &lt;b&gt;</title>"), "{}", page.html);
         let image = &page.images[0];
         assert_eq!((image.url.as_str(), image.alt.as_str(), image.file), ("https://a.example/i.svg", "A boat", Some(hash_of(&svg))));
+    }
+
+    #[test]
+    fn scripts_are_kept_only_when_asked() {
+        let found: HashMap<String, Vec<u8>> = [
+            ("https://a.example/x?1", "<script src=app.js></script>"),
+            ("https://a.example/app.js", "run()"),
+            ("https://a.example/m.css", "a{background:url(i.png)}"),
+        ]
+        .map(|(url, text)| (url.to_string(), text.as_bytes().to_vec()))
+        .into();
+        let mut capture = capture(json!([["p", {}], "x", 0]));
+        assert!(capture.live(&found).is_empty(), "nobody asked");
+        assert!(!capture.wanted().iter().any(|url| url.ends_with(".js")));
+        capture.document = "https://a.example/x?1".into();
+        capture.scripts = ["app.js", "app.js#again", "gone.js"].map(|name| format!("https://a.example/{name}")).to_vec();
+        assert_eq!(capture.wanted()[..2], ["https://a.example/x?1", "https://a.example/app.js"], "the page itself first");
+        let files = capture.live(&found);
+        let shown: Vec<_> = files.iter().map(|f| (f.role, f.url.as_str(), f.mime)).collect();
+        assert_eq!(
+            shown,
+            [
+                (Role::Document, "https://a.example/x?1", "text/plain"),
+                (Role::Script, "https://a.example/app.js", "text/plain"),
+                (Role::Style, "https://a.example/m.css", "text/plain"),
+            ]
+        );
+        assert!(String::from_utf8_lossy(&files[2].bytes).contains("https://a.example/i.png"));
+        // The copy that is only looked at has no script in either case.
+        assert!(!capture.build(&found).html.contains("<script"));
+        assert!(capture.live(&HashMap::new()).is_empty(), "the engine has nothing");
+        capture.rendered = "<p>now".into();
+        assert_eq!(capture.live(&found)[0].bytes, found["https://a.example/x?1"], "what the server sent is better");
+        let now = &capture.live(&HashMap::new())[0];
+        assert_eq!((now.url.as_str(), now.bytes.as_slice()), ("https://a.example/x?1", b"<p>now".as_slice()));
+        let large = HashMap::from([("https://a.example/x?1".to_string(), vec![b'x'; live::MOST_TEXT + 1]), ("https://a.example/app.js".to_string(), vec![b'x'])]);
+        assert!(capture.live(&large).is_empty(), "too large, and its scripts alone are no page");
     }
 
     #[test]

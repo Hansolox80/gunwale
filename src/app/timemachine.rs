@@ -23,6 +23,7 @@ use crate::tabs::{Placement, TabId, TabState};
 use crate::timemachine::address::{self, Refusal};
 use crate::timemachine::ask::{Ask, Format, NAME_LIMIT, NOTE_LIMIT, Pick, RestoreTo};
 use crate::timemachine::library::{Handle, Library, Request, Step};
+use crate::timemachine::live::{Keep, Place};
 use crate::timemachine::store::{Kind, Saved, Snapshot, Store, Usage, from_hex};
 use crate::timemachine::{self, CaptureMode, report};
 use crate::webview::ViewKind;
@@ -95,6 +96,7 @@ struct Look {
     /// The clean address.
     url: String,
     purpose: Purpose,
+    keep: Keep,
     ticket: Option<u64>,
     /// While files come: a snapshot without some of them is better than none.
     enough: Option<platform::Enough>,
@@ -136,6 +138,8 @@ struct Panel {
     saved: Option<Snapshot>,
     /// Only the result: the person used the keys or the menu of the page.
     brief: bool,
+    /// Whether pages can be saved with their scripts here.
+    scripts: bool,
 }
 
 /// The part of a window that belongs to the Time Machine. A private window has none of it.
@@ -343,7 +347,7 @@ impl Browser {
             && !self.engine_errors.contains(&tab)
     }
 
-    fn look_at(&mut self, tab: TabId, kind: Kind, purpose: Purpose) -> bool {
+    fn look_at(&mut self, tab: TabId, kind: Kind, purpose: Purpose, keep: Keep) -> bool {
         self.machine.due.remove(&tab);
         let Some(library) = self.machine.library.clone().filter(|_| self.can_look_at(tab)) else { return false };
         let Some(url) = self.tabs.get(tab).map(|t| address::clean(&t.url)) else { return false };
@@ -351,10 +355,10 @@ impl Browser {
         self.machine.number += 1;
         let look = self.machine.number;
         let until = Instant::now() + LOOK_LIMIT;
-        self.machine.looks.insert(tab, Look { number: look, url: url.clone(), purpose, ticket: None, enough: None, until });
+        self.machine.looks.insert(tab, Look { number: look, url: url.clone(), purpose, keep, ticket: None, enough: None, until });
         let Some(view) = self.views.view(tab) else { return false };
         let send = sender(self);
-        let request = Request { url, kind, never: self.config.time_machine.never.clone() };
+        let request = Request { url, kind, keep, never: self.config.time_machine.never.clone() };
         let done = move |answer: Option<String>| {
             let Some(answer) = answer else {
                 return send(MachineEvent::Ended { tab, look, end: End::Failed });
@@ -371,7 +375,11 @@ impl Browser {
                 send(MachineEvent::Ended { tab, look, end });
             });
         };
-        platform::read_page(view, timemachine::CAPTURE, Box::new(done));
+        let script = match keep {
+            Keep::Look => timemachine::CAPTURE,
+            Keep::Scripts => timemachine::CAPTURE_LIVE,
+        };
+        platform::read_page(view, script, Box::new(done));
         true
     }
 
@@ -423,7 +431,7 @@ impl Browser {
         if self.machine.looks.get(&tab).is_none_or(|l| l.number != look) {
             return;
         }
-        let Some(Look { url, purpose, .. }) = self.machine.looks.remove(&tab) else { return };
+        let Some(Look { url, purpose, keep, .. }) = self.machine.looks.remove(&tab) else { return };
         match &end {
             End::Refused(why) => tracing::debug!("a page was not saved: {why:?}"),
             End::Failed => tracing::debug!("a page could not be saved"),
@@ -442,6 +450,9 @@ impl Browser {
             Purpose::Asked => {
                 let panel = &mut self.machine.panel;
                 (panel.state, panel.saved) = match &end {
+                    End::Saved(s) | End::Same(s) if keep == Keep::Scripts => {
+                        (if s.live { "savedScripts" } else { "noScripts" }, Some((**s).clone()))
+                    }
                     End::Saved(snapshot) => ("saved", Some((**snapshot).clone())),
                     End::Same(snapshot) => ("same", Some((**snapshot).clone())),
                     End::Refused(why) => (why.key(), None),
@@ -461,7 +472,7 @@ impl Browser {
                 self.close_after_comparing(tab);
             }
         }
-        if matches!(end, End::Saved(_)) {
+        if matches!(end, End::Saved(_)) || keep == Keep::Scripts {
             self.tell_pages();
         }
     }
@@ -505,7 +516,7 @@ impl Browser {
         let ready: Vec<TabId> = self.machine.loading.iter().filter(|(_, l)| now >= l.until).map(|(&tab, _)| tab).collect();
         for tab in ready {
             let Some(Loading { page, n, .. }) = self.machine.loading.remove(&tab) else { continue };
-            if !self.look_at(tab, Kind::Manual, Purpose::Compare { page, n }) {
+            if !self.look_at(tab, Kind::Manual, Purpose::Compare { page, n }, Keep::Look) {
                 self.reply(page, Capability::TimeMachine, n, None);
                 self.close_after_comparing(tab);
             }
@@ -534,7 +545,7 @@ impl Browser {
             self.machine.due.insert(tab, Due { at: now + TRY_AGAIN, ..due });
             return;
         }
-        self.look_at(tab, kind, Purpose::Auto);
+        self.look_at(tab, kind, Purpose::Auto, Keep::Look);
     }
 
     pub(super) fn on_machine(&mut self, event: MachineEvent) {
@@ -634,7 +645,7 @@ impl Browser {
         let Some(page) = tab else {
             // The panel.
             match ask {
-                Ask::SaveTab => self.save_active_tab(false),
+                Ask::SaveTab { keep } => self.save_active_tab(false, keep),
                 Ask::Show { id, compare } => self.show_in_machine(id, compare),
                 _ => {}
             }
@@ -728,7 +739,22 @@ impl Browser {
                 });
             }
 
-            Ask::SaveTab => {}
+            Ask::SaveTab { .. } => {}
+            Ask::Scripts { id } => self.ask_library(page, cap, n, false, move |lib| {
+                lib.ask(|store| {
+                    let files = store.live_files(id)?;
+                    let snapshot = store.snapshot(id)?;
+                    let place = files.first().filter(|_| platform::RUNS_SAVED_SCRIPTS);
+                    let place = place.and_then(|file| Place::new(from_hex(&snapshot.hash)?, &file.url));
+                    Ok(place.map(|place| json!({ "files": files, "run": protocol::saved_run_url(&place) })))
+                })
+            }),
+            Ask::Script { id, n: file } => self.ask_library(page, cap, n, false, move |lib| {
+                lib.ask(|store| Ok(store.live_text(id, file)?.map(|text| json!({ "text": text }))))
+            }),
+            Ask::EditScript { id, n: file, text } => self.ask_library(page, cap, n, false, move |lib| {
+                lib.ask(|store| Ok(store.edit_live(id, file, text.as_deref())?.then(|| json!({}))))
+            }),
             Ask::CompareNow { id } => {
                 let Some(library) = &self.machine.library else { return self.reply(page, cap, n, None) };
                 let send = sender(self);
@@ -866,13 +892,13 @@ impl Browser {
 
     /// The person wants to save the page in front. `brief`: with the keys or the menu of the page, so a
     /// small panel tells how it went.
-    pub(super) fn save_active_tab(&mut self, brief: bool) {
+    pub(super) fn save_active_tab(&mut self, brief: bool, keep: Keep) {
         let Some(tab) = self.tabs.active_id().filter(|_| self.machine.library.is_some()) else { return };
         if brief {
             self.fill_panel(true);
         }
         self.machine.panel.state = "saving";
-        if !self.look_at(tab, Kind::Manual, Purpose::Asked) {
+        if !self.look_at(tab, Kind::Manual, Purpose::Asked, if platform::RUNS_SAVED_SCRIPTS { keep } else { Keep::Look }) {
             self.machine.panel.state = Refusal::NotWeb.key();
         }
         if brief {
@@ -895,6 +921,7 @@ impl Browser {
             state: if is_page { refused.map_or("", Refusal::key) } else { Refusal::NotWeb.key() },
             url: url.clone(),
             brief,
+            scripts: platform::RUNS_SAVED_SCRIPTS,
             ..Panel::default()
         };
         if is_page {
@@ -1130,6 +1157,7 @@ mod tests {
             links: 0,
             images: 0,
             width: 0,
+            live: false,
         };
         let name = export_name(&snapshot("News: a/b?"), ".md");
         assert!(name.starts_with("News  a b") && name.ends_with(".md") && !name.contains(['/', ':', '?']), "{name}");

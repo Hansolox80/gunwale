@@ -167,6 +167,7 @@ mod asset_minify {
         "ui/pages/stats.js",
         "ui/pages/timemachine.js",
         "ui/pages/timemachine_compare.js",
+        "ui/pages/timemachine_run.js",
     ];
 
     const HTML_FILES: &[&str] = &[
