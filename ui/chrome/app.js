@@ -336,7 +336,41 @@
     input.select();
   }
 
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function animateTab(el, entering) {
+    var name = entering ? "mb-tab-enter" : "mb-tab-exit";
+    function finish(event) {
+      if (event && (event.target !== el || event.animationName !== name)) return;
+      clearTimeout(fallback);
+      el.removeEventListener("animationend", finish);
+      el.removeEventListener("animationcancel", finish);
+      el.classList.remove(name);
+      if (!entering) {
+        el.remove();
+        scheduleTitlebarMetrics();
+      }
+    }
+    el.classList.add(name);
+    el.addEventListener("animationend", finish);
+    el.addEventListener("animationcancel", finish);
+    // Hidden views may never start the animation.
+    var fallback = setTimeout(finish, 250);
+  }
+
+  // Keep a closing tab in its old slot until it fades, outside the live tab order.
+  function nextLive(prev) {
+    var node = prev ? prev.nextSibling : els.tabs.firstChild;
+    while (node && node.inert) node = node.nextSibling;
+    return node;
+  }
+
   function renderTabs() {
+    var look = document.documentElement.dataset;
+    var motion = !reduceMotion.matches && look.energySaver !== "true" &&
+      (look.motion === "smooth" || look.motion === "snappy");
+    var difference = state.tabs.length - tabEls.size;
+    var enter = motion && tabEls.size > 0 && difference === 1;
     var seen = new Set();
     var seenGroups = new Set();
     var groupsById = new Map();
@@ -347,11 +381,23 @@
       }
     }
     for (var ti = 0; ti < state.tabs.length; ti++) {
+      seen.add(state.tabs[ti].id);
       var tgid = state.tabs[ti].groupId;
       if (tgid != null && groupsById.has(tgid)) {
         memberCounts.set(tgid, (memberCounts.get(tgid) || 0) + 1);
       }
     }
+    tabEls.forEach(function (el, id) {
+      if (seen.has(id)) return;
+      tabEls.delete(id);
+      if (motion && difference === -1 && !el.hidden) {
+        el.inert = true;
+        el.classList.remove("mb-tab-enter");
+        animateTab(el, false);
+      } else {
+        el.remove();
+      }
+    });
     var split = state.split || null;
     var hoverCard = state.appearance && state.appearance.hoverCard;
     var hasCard = !!(hoverCard && hoverCard.enabled);
@@ -378,13 +424,13 @@
         if (group.collapsed) chip._count.textContent = String(cnt);
         var gTooltip = group.collapsed ? (gName + " (" + cnt + ")") : gName;
         setTip(chip, gTooltip);
-        var expectedChip = prev ? prev.nextSibling : els.tabs.firstChild;
+        var expectedChip = nextLive(prev);
         if (expectedChip !== chip) els.tabs.insertBefore(chip, expectedChip);
         prev = chip;
       }
 
-      seen.add(tab.id);
       var el = tabEls.get(tab.id);
+      var opening = !el && enter;
       if (!el) {
         el = createTabEl(tab.id);
         tabEls.set(tab.id, el);
@@ -417,15 +463,10 @@
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
       // Keep DOM order in sync without rebuilding.
-      var expectedNext = prev ? prev.nextSibling : els.tabs.firstChild;
+      var expectedNext = nextLive(prev);
       if (expectedNext !== el) els.tabs.insertBefore(el, expectedNext);
+      if (opening && !el.hidden) animateTab(el, true);
       prev = el;
-    });
-    tabEls.forEach(function (el, id) {
-      if (!seen.has(id)) {
-        el.remove();
-        tabEls.delete(id);
-      }
     });
     groupChipEls.forEach(function (chip, gid) {
       if (!seenGroups.has(gid)) {
