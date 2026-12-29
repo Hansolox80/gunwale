@@ -391,7 +391,7 @@ mod tests {
         let mut png = Vec::new();
         image::RgbImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let page = capture.build(&HashMap::from([("https://a.example/p.png".to_string(), png)]));
-        let commit = Commit { url: "https://a.example/", domain: "a.example", title: "T", kind: Kind::Auto, now: 1, content: capture.content(), width: 800, page: &page };
+        let commit = Commit { url: "https://a.example/", domain: "a.example", title: "T", kind: Kind::Auto, now: 1, content: capture.content(), width: 800, page: &page, scripts: false };
         let Saved::New(snapshot) = store.save(&commit).unwrap() else { panic!() };
 
         let file = html(&store, snapshot.id).unwrap();

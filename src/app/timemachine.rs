@@ -752,9 +752,16 @@ impl Browser {
             Ask::Script { id, n: file } => self.ask_library(page, cap, n, false, move |lib| {
                 lib.ask(|store| Ok(store.live_text(id, file)?.map(|text| json!({ "text": text }))))
             }),
-            Ask::EditScript { id, n: file, text } => self.ask_library(page, cap, n, false, move |lib| {
-                lib.ask(|store| Ok(store.edit_live(id, file, text.as_deref())?.then(|| json!({}))))
-            }),
+            Ask::EditScript { id, n: file, text } => {
+                let limit = self.config.time_machine.limit_bytes();
+                self.ask_library(page, cap, n, false, move |lib| {
+                    let done = lib.ask(|store| store.edit_live(id, file, text.as_deref()));
+                    if done {
+                        lib.ask(|store| store.keep_under(limit, Some(id)));
+                    }
+                    done.then(|| json!({}))
+                });
+            }
             Ask::CompareNow { id } => {
                 let Some(library) = &self.machine.library else { return self.reply(page, cap, n, None) };
                 let send = sender(self);

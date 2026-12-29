@@ -176,7 +176,11 @@ pub fn key_of(url: &str) -> Option<Hash> {
 
 /// The style sheet with the addresses that its files have here. One that wasn't saved leads nowhere.
 pub fn style(text: &str, place: &Place) -> String {
-    css::clean(text, &place.url, false, &|url| Some(Place::new(place.snapshot, url)?.path()))
+    css::clean(text, &place.url, false, &|url| {
+        // The part of a drawing that is meant is no part of the place.
+        let part = url.find('#').and_then(|at| url.get(at..)).unwrap_or_default();
+        Some(Place::new(place.snapshot, url)?.path() + part)
+    })
 }
 
 /// The page that puts the saved one together: `timemachine_run.js` reads the text and writes it again
@@ -249,10 +253,11 @@ mod tests {
     #[test]
     fn a_style_asks_only_for_saved_files() {
         let place = Place::new([1; 32], "https://a.example/css/x.css").unwrap();
-        let text = style("@import 'y.css';a{background:url(/i.png)}b{src:url(https://cdn.example/f.woff2?a=1)}", &place);
+        let text = style("@import 'y.css';a{background:url(/i.png)}b{src:url(https://cdn.example/f.woff2?a=1)}i{mask:url(/s.svg#sail)}", &place);
         let root = format!("/{}/https", hex(&[1; 32]));
         assert!(text.contains(&format!("url(\"{root}/a.example/i.png\")")), "{text}");
         assert!(text.contains(&format!("url(\"{root}/cdn.example/f.woff2?a=1\")")), "{text}");
+        assert!(text.contains(&format!("url(\"{root}/a.example/s.svg#sail\")")), "{text}");
         assert!(!text.contains("import") && !text.contains("://"), "{text}");
     }
 }

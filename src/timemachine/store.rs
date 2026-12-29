@@ -172,6 +172,8 @@ pub struct Commit<'a> {
     pub content: Hash,
     pub width: i64,
     pub page: &'a Page,
+    /// Its scripts come with it.
+    pub scripts: bool,
 }
 
 pub struct Store {
@@ -325,7 +327,8 @@ impl Store {
     }
 
     pub fn save(&mut self, commit: &Commit) -> Answer<Saved> {
-        if let Some(same) = self.unchanged(commit.url, &commit.content, commit.now)? {
+        // Scripts of today don't go into a snapshot of another day: clearing the last hour would leave them.
+        if let Some(same) = self.unchanged(commit.url, &commit.content, commit.now)?.filter(|same| same.live || !commit.scripts) {
             return Ok(Saved::Same(same));
         }
         let page = commit.page;
@@ -1087,7 +1090,7 @@ mod tests {
     fn commit(store: &mut Store, url: &str, now: i64, page: &Page) -> Saved {
         let content = hash_of(write_blocks(&page.blocks).as_bytes());
         let domain = super::super::address::domain_of(url).unwrap();
-        store.save(&Commit { url, domain: &domain, title: "Título", kind: Kind::Auto, now, content, width: 1200, page }).unwrap()
+        store.save(&Commit { url, domain: &domain, title: "Título", kind: Kind::Auto, now, content, width: 1200, page, scripts: false }).unwrap()
     }
 
     fn new(saved: Saved) -> Snapshot {

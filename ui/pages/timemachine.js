@@ -554,8 +554,12 @@
     document.querySelectorAll("details.tm-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
   });
 
+  // Goes up with each tab that is shown: the stage stays the same element.
+  var turn = 0;
+
   function showTab(s) {
     var stage = $("stage");
+    turn++;
     stage.textContent = "";
     stage.className = "tm-stage " + S.tab;
     $("tabs").querySelectorAll(".tm-tab").forEach(function (b) {
@@ -568,8 +572,9 @@
 
   // Ask for something of this snapshot. An answer that comes after another one was chosen is dropped.
   function askOf(s, what, stage, done) {
+    var mine = turn;
     ask(what, { id: s.id }, function (data) {
-      if (S.id !== s.id || !stage.isConnected) return;
+      if (S.id !== s.id || mine !== turn || !stage.isConnected) return;
       if (data) done(data);
       else stage.appendChild(el("p", "list-empty", MB.t("pages.readFailed")));
     });
@@ -634,12 +639,14 @@
       var note = el("div", "tm-note");
       var body = el("div", "tm-live");
       var texts = data.files.filter(function (f) { return f.role === "document" || f.role === "script" || f.role === "style"; });
-      var open = "";
+      // Goes up with each thing that is shown below, so that a late answer isn't added to it.
+      var shows = 0;
+      function clear() { shows++; body.textContent = ""; }
       var run = L.button("btn primary", t("scripts.run"), function () {
         // Asked again: the answer comes after a text that is being saved right now.
         askOf(s, "scripts", stage, function (now) {
-          pick.value = open = "";
-          body.textContent = "";
+          pick.value = "";
+          clear();
           body.appendChild(C.running(s, now.run));
           run.textContent = t("scripts.again");
         });
@@ -659,15 +666,15 @@
       }
 
       pick.addEventListener("change", function () {
-        open = pick.value;
-        var file = texts.find(function (f) { return String(f.n) === open; });
-        body.textContent = "";
+        var file = texts.find(function (f) { return String(f.n) === pick.value; });
+        clear();
         if (file) edit(file);
       });
 
       function edit(file) {
+        var mine = shows;
         ask("script", { id: s.id, n: file.n }, function (answer) {
-          if (open !== String(file.n) || !body.isConnected) return;
+          if (mine !== shows || !body.isConnected) return;
           if (!answer) return body.appendChild(el("p", "list-empty", t("scripts.tooLong")));
           var text = el("textarea", "field tm-code tm-mono");
           text.spellcheck = false;
@@ -675,12 +682,14 @@
           text.value = answer.text;
           text.setAttribute("aria-label", named(file));
           function write(value) {
+            // Rust says no to more than 2 MB, but a message that is far longer never reaches it.
+            if (value && value.length > 2 * 1024 * 1024) return toast(t("scripts.tooLong"));
             ask("editScript", { id: s.id, n: file.n, text: value }, function (done) {
               if (!done) return toast(t("failed"));
               file.edited = value !== null;
               back.disabled = !file.edited;
               pick.querySelector('option[value="' + file.n + '"]').textContent = named(file);
-              if (value === null && open === String(file.n)) { body.textContent = ""; edit(file); }
+              if (value === null && mine === shows) { clear(); edit(file); }
               toast(t(value === null ? "scripts.restored" : "scripts.saved"));
             });
           }

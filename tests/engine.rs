@@ -156,6 +156,29 @@ fn closed_port() -> String {
     format!("http://{}/", listener.local_addr().expect("its address"))
 }
 
+/// A server that tells which addresses it was asked for. An engine may open a connection and ask nothing.
+#[cfg(windows)]
+fn listening() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = format!("http://{}/", listener.local_addr().expect("its address"));
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let tell = tell.clone();
+            std::thread::spawn(move || {
+                let mut asked = [0; 4096];
+                let read = stream.read(&mut asked).unwrap_or_default();
+                if let Some(path) = String::from_utf8_lossy(&asked[..read]).split(' ').nth(1) {
+                    let _ = tell.send(path.to_string());
+                }
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            });
+        }
+    });
+    (address, told)
+}
+
 /// What the Time Machine has to keep of a page, and what it must not.
 const SAVED_PAGE: &str = "<!doctype html><title>app</title><link rel=stylesheet href=/s.css><h1>A lighthouse</h1>
 <img src=/p.svg style='width:60px;height:60px' alt='The boat'><a href=/tides>Tides</a>
@@ -739,9 +762,18 @@ fn saved_scripts(
 ) {
     use gunwale::protocol::{InternalPage, SavedRun, saved_run_loader, saved_run_of, saved_run_response, saved_run_url};
     use gunwale::timemachine::live::{Place, Role, Served};
-    const APP: &str = r##"<!doctype html><p id=log>page</p><script src="/app.js"></script><script>
+    // Its files name each other in every way that a page can: from its `<base>`, whole, and from the root of
+    // their own host.
+    const APP: &str = r##"<!doctype html><base href="https://cdn.example/assets/"><script type=importmap>{"imports":{"boat":"/boat.js"}}</script>
+<p id=log>page</p><script src="https://a.example/app.js"></script><script type=module src="main.js"></script><script>
 (async () => {
-  const out = [log.textContent, origin];
+  const late = document.createElement('script');
+  const loaded = new Promise((done) => { late.onload = late.onerror = done; });
+  late.src = 'late.js';
+  document.head.append(late);
+  await loaded;
+  await new Promise((done) => { if (document.readyState === 'complete') done(); else window.onload = done; });
+  const out = [log.textContent, document.compatMode, origin];
   const attempt = async (name, run) => { try { out.push(name + ' ' + await run()); } catch (_) { out.push(name + ' no'); } };
   localStorage.setItem('a', 'kept');
   out.push(localStorage.getItem('a'));
@@ -760,10 +792,25 @@ fn saved_scripts(
 </script>"##;
     let peer = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
     peer.set_nonblocking(true).expect("a socket that doesn't wait");
-    let app = APP.replace("PEER", &peer.local_addr().expect("its address").to_string()).replace("SERVER", &closed_port());
+    let (server, asked) = listening();
+    let app = APP.replace("PEER", &peer.local_addr().expect("its address").to_string()).replace("SERVER", &server);
+    let files: &'static [(&str, &str)] = &[
+        ("https://a.example/app.js", "log.textContent = 'script'"),
+        ("https://cdn.example/assets/late.js", "log.textContent += ' late'"),
+        (
+            "https://cdn.example/assets/main.js",
+            "import near from './near.js'; import root from '/root.js'; import far from 'https://a.example/far.js'; import boat from 'boat';
+             log.textContent += ' ' + [near, root, far, boat].join(' ')",
+        ),
+        ("https://cdn.example/assets/near.js", "export default 'near'"),
+        ("https://cdn.example/root.js", "export default 'root'"),
+        ("https://a.example/far.js", "import x from '/x.js'; export default 'far' + x"),
+        ("https://a.example/x.js", "export default '+x'"),
+        ("https://cdn.example/boat.js", "export default 'boat'"),
+    ];
     let place = Place::new([7; 32], "https://a.example/app").expect("an address");
     let around = format!(
-        r#"<!doctype html><script>onmessage = (e) => {{ document.title = e.data; }}</script>
+        r#"<!doctype html><script>onmessage = (e) => {{ document.title = e.data; }}; fetch('{server}control').catch(() => {{}});</script>
 <iframe sandbox="allow-scripts allow-forms" src="{}"></iframe>"#,
         saved_run_url(&place)
     );
@@ -777,10 +824,10 @@ fn saved_scripts(
             match saved_run_of(&request.uri().to_string()) {
                 Some(SavedRun::Loader) => saved_run_loader(),
                 Some(SavedRun::File(place)) if place.url.ends_with("/app") => saved_run_response(&place, text(Role::Document, &app)),
-                Some(SavedRun::File(place)) if place.url.ends_with("/app.js") => {
-                    saved_run_response(&place, text(Role::Script, "log.textContent = 'script'"))
+                Some(SavedRun::File(place)) => {
+                    let file = files.iter().find(|(url, _)| *url == place.url);
+                    saved_run_response(&place, file.and_then(|(_, script)| text(Role::Script, script)))
                 }
-                Some(SavedRun::File(place)) => saved_run_response(&place, None),
                 _ => wry::http::Response::builder()
                     .header("Content-Type", "text/html")
                     .body(around.clone().into_bytes().into())
@@ -797,12 +844,16 @@ fn saved_scripts(
         said = told.try_iter().find(|title| title.contains("frame")).unwrap_or_default();
         !said.is_empty()
     });
-    check("a page saved with its scripts runs, shut in", &said, "\"script, null, kept, parent no, fetch no, call no, frame no\"");
+    let whole = "\"script late near root far+x boat, CSS1Compat, null, kept, parent no, fetch no, call no, frame no\"";
+    check("a page saved with its scripts runs, shut in", &said, whole);
     // Time for a packet to come.
     let soon = Instant::now() + Duration::from_millis(1500);
     wait_for(Duration::from_secs(2), || Instant::now() > soon);
     let packets = peer.recv(&mut [0; 64]).is_ok();
-    check("and nothing gets out of it", &format!("messages {}, packets {packets}", messages.borrow()), "messages 0, packets false");
+    // The page around it may ask: that shows that the server hears what is sent.
+    let requests = asked.try_iter().collect::<Vec<_>>().join(" ");
+    let got = format!("messages {}, packets {packets}, requests {requests}", messages.borrow());
+    check("and nothing gets out of it", &got, "messages 0, packets false, requests /control");
 }
 
 /// The Time Machine reads a page and the files that the engine has of it, and leaves out what was
@@ -832,7 +883,7 @@ fn snapshot(view: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
     let files = Capture::parse(&read(CAPTURE_LIVE)).map(|page| page.live(&Default::default())).unwrap_or_default();
     let with_scripts = files.first().map(|page| String::from_utf8_lossy(&page.bytes).into_owned()).unwrap_or_default();
     let typed = ["value=\"SECRET", ">SECRET<"].iter().any(|what| with_scripts.contains(what));
-    let seen = format!("page {}, typed {typed}", with_scripts.contains("A lighthouse</h1>"));
+    let seen = format!("page {}, typed {typed}", with_scripts.starts_with("<!DOCTYPE html>") && with_scripts.contains("A lighthouse</h1>"));
     check("a page is read with its scripts, without what was typed", &seen, "page true, typed false");
     let answer = read(CAPTURE);
     check("a page is read for the Time Machine", if answer.contains("SECRET") { "with what was typed" } else { "" }, "");

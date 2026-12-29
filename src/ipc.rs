@@ -1203,8 +1203,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
         // Quotes and line ends take two bytes each in a message.
         Capability::Settings | Capability::Passwords if is_import(body) => 2 * IMPORT_LIMIT,
         Capability::Settings | Capability::Welcome | Capability::Passwords => 4 * 1024 * 1024,
-        // A script that was edited.
-        Capability::TimeMachine if body.contains("\"what\":\"editScript\"") => 2 * MOST_EDITED,
+        // A script that was edited: some letters take six bytes each in a message.
+        Capability::TimeMachine if body.contains("\"what\":\"editScript\"") => 6 * MOST_EDITED + 1024,
         // A block of text to copy.
         Capability::TimeMachine => 1024 * 1024,
         // The New Tab page takes pictures of up to 8 MB, a third more as text.

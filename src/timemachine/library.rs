@@ -188,7 +188,7 @@ impl Library {
             return Step::Refused(refusal);
         }
         let content = capture.content();
-        // The same page without its scripts isn't what was asked for: they are added to it.
+        // The same page without its scripts isn't what was asked for.
         let enough = |same: &Snapshot| request.keep == Keep::Look || same.live;
         match self.ask(|store| store.unchanged(&request.url, &content, now)).filter(enough) {
             Some(same) => Step::Same(Box::new(same)),
@@ -227,9 +227,10 @@ impl Library {
             content,
             width: capture.width.clamp(0.0, 20_000.0) as i64,
             page: &page,
+            scripts: !live.is_empty(),
         };
         let mut saved = store.save(&commit).map_err(|e| tracing::warn!("no snapshot: {e}")).ok()?;
-        let grew = matches!(saved, Saved::New(_)) || !live.is_empty();
+        let grew = matches!(saved, Saved::New(_));
         let (Saved::New(snapshot) | Saved::Same(snapshot)) = &mut saved;
         if !live.is_empty() {
             match store.keep_live(snapshot.id, &live) {
@@ -334,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_added_to_a_page_that_is_the_same() {
+    fn scripts_make_a_snapshot_of_their_own() {
         let dir = tempfile::tempdir().unwrap();
         let mut library = Library::new(&dir.path().join("t.sqlite3"));
         let url = "https://a.example/x";
@@ -359,9 +360,14 @@ mod tests {
         assert_eq!(files[..2], [url, "https://a.example/app.js"]);
         let sent = files[..2].iter().map(|u| (u.clone(), json!({ "base64Encoded": false, "content": "run()" }).to_string())).collect();
         library.take_files(ticket, PageFiles::Answers(sent), &files);
-        let Some(Saved::Same(live)) = library.finish(ticket, 1 << 30, 3) else { panic!() };
-        assert!(live.live && live.id == first.id);
+        let Some(Saved::New(live)) = library.finish(ticket, 1 << 30, 3) else { panic!() };
+        assert!(live.live && live.id != first.id && live.taken_at == 3);
         assert!(matches!(library.consider(&read(true), scripts(), 4), Step::Same(s) if s.live));
+
+        // Clearing what came after the first one takes the scripts too, and leaves the first one alone.
+        library.ask(|store| store.delete_since(2));
+        assert_eq!(library.ask(|store| store.of_page(url, 9)).1.iter().map(|s| (s.id, s.live)).collect::<Vec<_>>(), [(first.id, false)]);
+        assert!(library.ask(|store| store.live_files(live.id)).is_empty());
     }
 
     #[test]

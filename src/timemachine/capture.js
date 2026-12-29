@@ -206,11 +206,20 @@
   // is the page as it is now, without what the person wrote in it.
   function rendered() {
     var copy = document.documentElement.cloneNode(true);
+    // What was loaded after the address changed is named from there, and not from where the page came from.
+    var loaded = new Set(performance.getEntriesByType("resource").map(function (r) { return r.name; }));
+    copy.querySelectorAll("script[src], img[src], input[src], link[href]").forEach(function (e) {
+      var name = e.localName === "link" ? "href" : "src";
+      try {
+        var now = new URL(e.getAttribute(name), document.baseURI).href;
+        if (loaded.has(now)) e.setAttribute(name, now);
+      } catch (_) { /* no address */ }
+    });
     copy.querySelectorAll('textarea, [contenteditable]:not([contenteditable="false"])').forEach(function (e) { e.textContent = ""; });
     // Some scripts write what is typed into the attribute too.
     copy.querySelectorAll("input:not([type=button i], [type=submit i], [type=reset i], [type=checkbox i], [type=radio i])")
       .forEach(function (e) { e.removeAttribute("value"); });
-    var text = copy.outerHTML;
+    var text = (document.compatMode === "BackCompat" ? "" : "<!DOCTYPE html>") + copy.outerHTML;
     return text.length > MOST_RENDERED ? "" : text;
   }
 

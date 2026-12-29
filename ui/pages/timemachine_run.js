@@ -10,26 +10,59 @@
   var root = location.origin + parts[1];
   var here = parts[2] + "://" + parts[3] + location.pathname.slice(parts[0].length) + location.search;
   var html = JSON.parse(saved.textContent);
+  // What the addresses in the page start from. Its `<base>` changes it.
+  var base = here;
+  var hosts = {};
 
   // The place here of an address on the internet, or of one that is written without its host.
-  function local(address, base) {
+  function local(address) {
     var url;
     try { url = new URL(address, base); } catch (_) { return address; }
     if (url.href.indexOf(root) === 0 || !/^https?:$/.test(url.protocol)) return address;
     var host = url.origin === location.origin ? parts[2] + "/" + parts[3] : url.protocol.slice(0, -1) + "/" + url.host;
+    hosts[host] = true;
     return root + host + url.pathname + url.search + url.hash;
   }
 
-  function styled(text, base) {
+  function styled(text) {
     return text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, function (all, quote, address) {
-      return /^(data:|#)/i.test(address) ? all : 'url("' + local(address, base) + '")';
+      return /^(data:|#)/i.test(address) ? all : 'url("' + local(address) + '")';
     });
+  }
+
+  // Modules name each other as `/x.js` or `https://host/x.js`. This map leads those names to the saved
+  // files, as `local` does for the page, and keeps what a map of the page itself says.
+  // shortcut: `/x.js` inside a module of a host that the page doesn't name is looked for at the page's
+  // own host; list the hosts of all saved files here if real pages need it.
+  function modules(page) {
+    var map = { imports: {}, scopes: {} };
+    map.imports[root] = root;
+    map.imports[location.origin + "/"] = root + parts[2] + "/" + parts[3] + "/";
+    map.imports["https://"] = root + "https/";
+    map.imports["http://"] = root + "http/";
+    function add(to, names) {
+      Object.keys(names || {}).forEach(function (name) { to[name] = names[name] && local(names[name]); });
+    }
+    page.querySelectorAll('script[type="importmap" i]').forEach(function (e) {
+      e.remove();
+      try {
+        var own = JSON.parse(e.textContent);
+        add(map.imports, own.imports);
+        Object.keys(own.scopes || {}).forEach(function (scope) { add(map.scopes[local(scope)] = {}, own.scopes[scope]); });
+      } catch (_) { /* the page itself couldn't use it */ }
+    });
+    delete hosts[parts[2] + "/" + parts[3]];
+    Object.keys(hosts).forEach(function (host) {
+      var there = map.scopes[root + host + "/"] = map.scopes[root + host + "/"] || {};
+      there[root] = root;
+      there[location.origin + "/"] = root + host + "/";
+    });
+    return map;
   }
 
   function read() {
     var page = new DOMParser().parseFromString(html, "text/html");
     var first = page.querySelector("base[href]");
-    var base = here;
     if (first) try { base = new URL(first.getAttribute("href"), here).href; } catch (_) { /* as without it */ }
     page.querySelectorAll('base, meta[http-equiv="refresh" i], meta[http-equiv="content-security-policy" i], link[rel~="preconnect" i], ' +
       'link[rel~="dns-prefetch" i], link[rel~="prefetch" i], link[rel~="preload" i], link[rel~="manifest" i], link[rel~="icon" i]')
@@ -42,10 +75,14 @@
     page.querySelectorAll("[integrity]").forEach(function (e) { e.removeAttribute("integrity"); });
     page.querySelectorAll("script[src], img[src], input[src], link[href]").forEach(function (e) {
       var name = e.localName === "link" ? "href" : "src";
-      e.setAttribute(name, local(e.getAttribute(name), base));
+      e.setAttribute(name, local(e.getAttribute(name)));
     });
-    page.querySelectorAll("style").forEach(function (e) { e.textContent = styled(e.textContent, base); });
-    page.querySelectorAll("[style]").forEach(function (e) { e.setAttribute("style", styled(e.getAttribute("style"), base)); });
+    page.querySelectorAll("style").forEach(function (e) { e.textContent = styled(e.textContent); });
+    page.querySelectorAll("[style]").forEach(function (e) { e.setAttribute("style", styled(e.getAttribute("style"))); });
+    var map = page.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify(modules(page)).replace(/</g, "\\u003c");
+    page.head.prepend(map);
     return (page.compatMode === "BackCompat" ? "" : "<!DOCTYPE html>") + page.documentElement.outerHTML;
   }
 
@@ -57,10 +94,10 @@
       configurable: true,
       enumerable: true,
       get: own.get,
-      set: function (value) { own.set.call(this, local(String(value), document.baseURI)); },
+      set: function (value) { own.set.call(this, local(String(value))); },
     });
     type.prototype.setAttribute = function (key, value) {
-      return set.call(this, key, String(key).toLowerCase() === name ? local(String(value), document.baseURI) : value);
+      return set.call(this, key, String(key).toLowerCase() === name ? local(String(value)) : value);
     };
   }
 
