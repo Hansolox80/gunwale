@@ -8,8 +8,9 @@
 //!   format (`adblock::NativeFilter`), compiled and cached lazily via
 //!   `WKContentRuleListStore::defaultStore()`, and attached/detached on each
 //!   tab's `WKUserContentController` (respecting per-site pauses).
-//! * **Private windows**: `with_incognito(true)` uses a non-persistent
-//!   `WKWebsiteDataStore`.
+//! * **Private windows**: the chrome view starts with `with_incognito(true)` and a non-persistent
+//!   `WKWebsiteDataStore`; every tab of that window shares its store, and each private window has
+//!   its own.
 //! * **Page menu**: WebKit's own, plus "Copy image address", which only its GTK port has.
 //! * Popups open as tabs and downloads use wry's portable handlers; mute and
 //!   audio state need private WebKit API and are not available.
@@ -42,11 +43,11 @@ use objc2_foundation::{
 use objc2_quartz_core::{CAGradientLayer, CATransaction};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKSnapshotConfiguration, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebsiteDataStore,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
 use tao::window::{Window, WindowBuilder};
-use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtMacos, WebViewExtMacOS, WryWebView};
 
 use super::{
     ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, MemoryDone, NativeFilterFn, PageText, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
@@ -453,8 +454,19 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
-pub fn share_engine<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
-    builder
+/// Every view in a window shares the window's website data store, so the tabs of a private window
+/// see the same cookies and logins. A fresh configuration keeps its own user content controller and
+/// protocol handlers; only the store is shared. Each private window's chrome has a non-persistent
+/// store of its own, so separate private windows stay apart, while normal windows use the default one.
+pub fn share_engine<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
+    let Some(mtm) = MainThreadMarker::new() else { return builder };
+    // SAFETY: live WebKit objects on the main thread. The new configuration owns only its own
+    // controller and handlers, and points at the store of the window's chrome view.
+    let store = unsafe { chrome.webview().configuration().websiteDataStore() };
+    let config = unsafe { WKWebViewConfiguration::new(mtm) };
+    // SAFETY: the store is a live WebKit object on the main thread.
+    unsafe { config.setWebsiteDataStore(&store) };
+    builder.with_webview_configuration(config)
 }
 
 /// The engine drops the tooltip together with the `title` it came from.
