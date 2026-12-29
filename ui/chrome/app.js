@@ -1653,6 +1653,11 @@
   els.bar.addEventListener("mousedown", function (e) {
     if (e.button !== 0 || e.detail !== 1) return;
     if (isInteractiveTarget(e.target)) return;
+    // AppKit drags only from the mouse-down event itself, so macOS starts right here.
+    if (MB.isMac) {
+      MB.send({ cmd: "windowDrag" });
+      return;
+    }
     winDrag = { x: e.clientX, y: e.clientY };
   });
 

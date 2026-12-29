@@ -593,6 +593,7 @@ impl Views {
             let give_up = Instant::now() + PROFILE_BUSY_LIMIT;
             loop {
                 let ipc_proxy = proxy.clone();
+                let drag = platform::DragHandle::new(&window);
                 let mut context = context.borrow_mut();
                 let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
                 let builder = WebViewBuilder::new_with_web_context(&mut context);
@@ -612,6 +613,9 @@ impl Views {
                     .with_hotkeys_zoom(false)
                     .with_clipboard(true)
                     .with_ipc_handler(move |req| {
+                        if drag.as_ref().is_some_and(|drag| drag.on_ipc(req.body())) {
+                            return;
+                        }
                         let _ = ipc_proxy.send_event(UserEvent::Ipc {
                             window: window_id,
                             source: Source::Chrome,

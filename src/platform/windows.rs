@@ -961,6 +961,20 @@ pub fn start_drag_window(window: &Window) {
     }
 }
 
+/// Windows starts the drag from the event loop, after the motion threshold of the top bar.
+#[derive(Clone)]
+pub struct DragHandle;
+
+impl DragHandle {
+    pub fn new(_window: &Window) -> Option<Self> {
+        None
+    }
+
+    pub fn on_ipc(&self, _body: &str) -> bool {
+        false
+    }
+}
+
 pub fn is_window_maximized(window: &Window) -> bool {
     let hwnd = HWND(window.hwnd() as _);
     // SAFETY: `hwnd` is our live top-level window.

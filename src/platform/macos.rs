@@ -29,10 +29,11 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
-    NSBitmapImageRep, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSMenu,
-    NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString,
-    NSSavePanel, NSUserInterfaceItemIdentification, NSView, NSWindow,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+    NSImage, NSMenu, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardContentsOptions,
+    NSPasteboardTypeString, NSSavePanel, NSScreen, NSUserInterfaceItemIdentification, NSView, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
@@ -306,8 +307,19 @@ fn keys_pressed(event: &NSEvent) -> Option<keys::Pressed> {
 /// A window and who gets to know about its keys.
 type Listener = (Weak<NSWindow>, Rc<dyn Fn(WindowEventSignal)>);
 
+/// The left press that may become a window drag. The page arms it when the press lands on a drag
+/// region; until then the press is the page's.
+#[derive(Clone, Copy)]
+struct DragPress {
+    window: isize,
+    dx: f64,
+    dy: f64,
+    armed: bool,
+}
+
 thread_local! {
     static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
+    static DRAG_PRESS: Cell<Option<DragPress>> = const { Cell::new(None) };
 }
 
 /// Watches the keys of the window for the shortcuts, before the page sees them, and when it is used.
@@ -346,16 +358,62 @@ fn watch_input(mtm: MainThreadMarker) {
             None => event.as_ptr(),
         }
     });
-    let on_mouse = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+    let on_mouse = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         super::note_input();
+        // SAFETY: AppKit passes a live event for the duration of the block.
+        let event_ref = unsafe { event.as_ref() };
+        match event_ref.r#type() {
+            NSEventType::LeftMouseDown => {
+                let press = event_ref.window(mtm).map(|window| {
+                    let at = event_ref.locationInWindow();
+                    DragPress { window: window.windowNumber(), dx: at.x, dy: at.y, armed: false }
+                });
+                DRAG_PRESS.set(press);
+            }
+            NSEventType::LeftMouseDragged => follow_drag(mtm, event_ref),
+            NSEventType::LeftMouseUp => DRAG_PRESS.set(None),
+            _ => {}
+        }
         event.as_ptr()
     });
     let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
-    let mouse = clicks | NSEventMask::ScrollWheel;
+    let mouse = clicks | NSEventMask::ScrollWheel | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
     // SAFETY: the blocks return the event they got, or null.
     unsafe {
         let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &on_mouse);
         let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &on_key);
+    }
+}
+
+/// Moves an armed window with the pointer. Since macOS 27.2 AppKit's
+/// `performWindowDragWithEvent:` logs "Window move completed without beginning" and leaves the
+/// window where it was, so the press moves the window here instead.
+fn follow_drag(mtm: MainThreadMarker, event: &NSEvent) {
+    let Some(press) = DRAG_PRESS.get().filter(|press| press.armed) else { return };
+    let Some(window) = event.window(mtm).filter(|window| window.windowNumber() == press.window) else { return };
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    let mouse = NSEvent::mouseLocation();
+    let frame = window.frame();
+    let mut origin = NSPoint::new(mouse.x - press.dx, mouse.y - press.dy);
+    // Keep the top edge below the menu bar, as a native title-bar drag does.
+    let screen = NSScreen::screens(mtm).iter().find(|screen| {
+        let frame = screen.frame();
+        mouse.x >= frame.origin.x
+            && mouse.x < frame.origin.x + frame.size.width
+            && mouse.y >= frame.origin.y
+            && mouse.y < frame.origin.y + frame.size.height
+    });
+    if let Some(screen) = screen {
+        let visible = screen.visibleFrame();
+        let top = visible.origin.y + visible.size.height;
+        if origin.y + frame.size.height > top {
+            origin.y = top - frame.size.height;
+        }
+    }
+    if origin.x != frame.origin.x || origin.y != frame.origin.y {
+        window.setFrameOrigin(origin);
     }
 }
 
@@ -383,6 +441,48 @@ pub fn close_window(window: &Window) {
 
 pub fn start_drag_window(window: &Window) {
     let _ = window.drag_window();
+}
+
+/// Arms a window drag from the mouse-down message itself. The message goes straight from WebKit
+/// while the mouse-down is still current; a message that went through the event loop would arrive
+/// after the press was dispatched.
+#[derive(Clone)]
+pub struct DragHandle(Retained<NSWindow>);
+
+impl DragHandle {
+    pub fn new(window: &Window) -> Option<Self> {
+        let ptr = window.ns_window() as *const NSWindow;
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `ns_window()` is the live NSWindow of `window` on the main thread. Retaining it
+        // keeps it alive while the view that owns the handler lives.
+        unsafe { Retained::retain(ptr.cast_mut()) }.map(Self)
+    }
+
+    /// True when the message asks for a window drag. Arms the press that the mouse monitor saw.
+    pub fn on_ipc(&self, body: &str) -> bool {
+        if body != r#"{"cmd":"windowDrag"}"# {
+            return false;
+        }
+        let Some(mtm) = MainThreadMarker::new() else { return true };
+        let current = NSApplication::sharedApplication(mtm).currentEvent();
+        let Some(current) = current.filter(|event| event.r#type() == NSEventType::LeftMouseDown) else {
+            return true;
+        };
+        if current.windowNumber() != self.0.windowNumber() {
+            return true;
+        }
+        DRAG_PRESS.with(|cell| {
+            if let Some(mut press) = cell.get()
+                && press.window == self.0.windowNumber()
+            {
+                press.armed = true;
+                cell.set(Some(press));
+            }
+        });
+        true
+    }
 }
 
 pub fn is_window_maximized(window: &Window) -> bool {
