@@ -9,34 +9,85 @@ pub use windows_pipe::*;
 
 #[cfg(unix)]
 mod unix {
-    use std::fs;
-    use std::io;
-    use std::os::unix::fs::PermissionsExt;
-    use std::io::{Read, Write};
+    use std::fs::{self, DirBuilder};
+    use std::io::{self, Read, Write};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    const SOCKET_FILE: &str = "instance.sock";
     /// Socket paths are limited to about 100 bytes, less than a path may have.
     const MAX_SOCKET_PATH: usize = 100;
 
     pub struct InstanceListener(UnixListener);
 
-    fn socket_path(profile: &Path) -> PathBuf {
-        let path = profile.join(SOCKET_FILE);
-        match std::env::var_os("XDG_RUNTIME_DIR") {
-            Some(dir) if path.as_os_str().len() > MAX_SOCKET_PATH => {
-                Path::new(&dir).join(super::channel_name(profile)).with_extension("sock")
+    fn current_uid() -> u32 {
+        // SAFETY: `geteuid` has no preconditions and only reads the process credentials.
+        unsafe { libc::geteuid() }
+    }
+
+    /// A folder that belongs to this person alone, so nobody else can take the socket's name or connect to it.
+    fn private_dir(path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.file_type().is_dir()
+                && meta.uid() == current_uid()
+                && (meta.mode() & 0o077) == 0
+        })
+    }
+
+    /// Short folder for the socket of this account. The folder of a profile can be longer than a
+    /// Unix socket path allows, so the socket never lives inside it.
+    fn short_runtime_dir() -> io::Result<PathBuf> {
+        let dir = Path::new("/tmp").join(format!("{}-{}", crate::branding::APP_ID, current_uid()));
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        // Never follow a link or use a folder that belongs to somebody else.
+        let meta = fs::symlink_metadata(&dir)?;
+        if !meta.file_type().is_dir() || meta.uid() != current_uid() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the runtime folder of the instance socket belongs to another account",
+            ));
+        }
+        if meta.mode() & 0o077 != 0 {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(dir)
+    }
+
+    fn fits(path: &Path) -> bool {
+        path.as_os_str().len() <= MAX_SOCKET_PATH
+    }
+
+    /// `XDG_RUNTIME_DIR` when it is private and the socket path fits there, otherwise the short
+    /// per-user folder. The file name keeps the hash of the whole profile, so two profiles never
+    /// share a socket.
+    fn socket_path(profile: &Path) -> io::Result<PathBuf> {
+        let name = format!("{}.sock", super::channel_name(profile));
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+            let dir = Path::new(&dir);
+            let path = dir.join(&name);
+            if fits(&path) && private_dir(dir) {
+                return Ok(path);
             }
-            _ => path,
+        }
+        let path = short_runtime_dir()?.join(&name);
+        if fits(&path) {
+            Ok(path)
+        } else {
+            Err(io::Error::new(io::ErrorKind::InvalidInput, "path of the instance socket is too long"))
         }
     }
 
     impl InstanceListener {
         /// Call only while holding the profile lock: a socket left by a crash is replaced.
         pub fn bind(profile: &Path) -> io::Result<Self> {
-            let path = socket_path(profile);
+            let path = socket_path(profile)?;
             let _ = fs::remove_file(&path);
             let listener = UnixListener::bind(&path)?;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
@@ -79,7 +130,43 @@ mod unix {
     }
 
     pub fn connect_instance(profile: &Path) -> io::Result<InstanceStream> {
-        UnixStream::connect(socket_path(profile)).map(InstanceStream)
+        UnixStream::connect(socket_path(profile)?).map(InstanceStream)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_long_profile_path_still_has_a_short_private_socket() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut profile = dir.path().to_path_buf();
+            while profile.as_os_str().len() <= MAX_SOCKET_PATH + 80 {
+                profile.push("a-profile-folder-with-a-long-name");
+            }
+            let path = socket_path(&profile).unwrap();
+            assert!(fits(&path), "{} bytes: {}", path.as_os_str().len(), path.display());
+            assert!(private_dir(path.parent().unwrap()));
+            assert!(path.file_name().unwrap().to_string_lossy().ends_with(".sock"));
+            assert!(path.file_name().unwrap().to_string_lossy().contains("-"));
+
+            let _listener = InstanceListener::bind(&profile).unwrap();
+            assert!(UnixStream::connect(&path).is_ok());
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        }
+
+        #[test]
+        fn two_profiles_get_two_sockets() {
+            let dir = tempfile::tempdir().unwrap();
+            let one = dir.path().join("profile-one");
+            let two = dir.path().join("profile-two");
+            assert_ne!(socket_path(&one).unwrap(), socket_path(&two).unwrap());
+            let first = InstanceListener::bind(&one).unwrap();
+            let second = InstanceListener::bind(&two).unwrap();
+            assert!(connect_instance(&one).is_ok());
+            assert!(connect_instance(&two).is_ok());
+            drop((first, second));
+        }
     }
 }
 
