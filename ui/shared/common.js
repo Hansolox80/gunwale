@@ -43,10 +43,12 @@
     return t(key + (one ? "One" : "Other"), all);
   }
 
-  // "80%", or "80 %" where the language has a space there. The engine can write this too, but
-  // it loads 2 to 4 MB for it and keeps them.
+  // "80%", "80 %" where the language has a space there, or "%80" in Turkish. The engine can write
+  // this too, but it loads 2 to 4 MB for it and keeps them.
   function percent(value) {
-    return Math.round(value) + (/^(fr|ru)$/.test(META.language) ? "\u00a0%" : "%");
+    var number = Math.round(value);
+    if (META.language === "tr") return "%" + number;
+    return number + (/^(fr|ru)$/.test(META.language) ? "\u00a0%" : "%");
   }
 
   // For a button that takes its row away: the second click of a double click would hit the next row,

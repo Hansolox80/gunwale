@@ -45,8 +45,8 @@ if grep -q GLIBC_ "${OUT}/bare.log"; then
   echo "result: this system is too old for the file"
   exit "${FAILED}"
 fi
-for language in en_US pt_BR fr_FR ru_RU; do LANG="${language}.UTF-8" "${RUN}" 2>&1 | head -n 1; done | tee "${OUT}/languages.log"
-check "in four languages" test "$(sort -u "${OUT}/languages.log" | wc -l)" = 4
+for language in en_US pt_BR fr_FR ru_RU tr_TR; do LANG="${language}.UTF-8" "${RUN}" 2>&1 | head -n 1; done | tee "${OUT}/languages.log"
+check "in five languages" test "$(sort -u "${OUT}/languages.log" | wc -l)" = 5
 COMMAND="$(sed -n 's/^    sudo //p' "${OUT}/bare.log")"
 check "it says what to run" test -n "${COMMAND}"
 

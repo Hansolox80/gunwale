@@ -137,6 +137,7 @@
       { code: "pt-BR", name: "Português (Brasil)" },
       { code: "fr", name: "Français" },
       { code: "ru", name: "Русский" },
+      { code: "tr", name: "Türkçe" },
     ];
   }
 
@@ -188,6 +189,17 @@
         stroke: "#ffffff",
         "stroke-width": "0.85",
         "stroke-linecap": "round",
+      }));
+      return svg;
+    }
+
+    if (code === "tr") {
+      svg.appendChild(svgEl("rect", { x: 0, y: 0, width: 20, height: 14, rx: 2, fill: "#d63b47" }));
+      svg.appendChild(svgEl("circle", { cx: 7, cy: 7, r: 3.5, fill: "#f4f6fa" }));
+      svg.appendChild(svgEl("circle", { cx: 7.9, cy: 7, r: 2.8, fill: "#d63b47" }));
+      svg.appendChild(svgEl("polygon", {
+        points: "10.15,7 11.36,6.61 11.36,5.34 12.11,6.36 13.32,5.97 12.57,7 13.32,8.03 12.11,7.64 11.36,8.66 11.36,7.39",
+        fill: "#f4f6fa",
       }));
       return svg;
     }

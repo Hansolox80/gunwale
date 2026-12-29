@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(label("Mod+Shift+T", "fr", true), "⇧⌘T");
         assert_eq!(label("Ctrl+Mod+F", "en", true), "⌃⌘F");
         assert_eq!(label("Shift+F11", "pt-BR", false), "Shift+F11");
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for lang in ["en", "pt-BR", "fr", "ru", "tr"] {
             for (name, _) in NAMED {
                 let text = label(&format!("Mod+{name}"), lang, false);
                 assert!(!text.contains("keys."), "{lang}: {text}");

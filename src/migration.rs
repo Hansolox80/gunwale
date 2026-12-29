@@ -2778,7 +2778,7 @@ mod tests {
 
     #[test]
     fn the_page_tells_how_much_history_comes() {
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for lang in ["en", "pt-BR", "fr", "ru", "tr"] {
             let digits: String =
                 crate::i18n::t(lang, "settings.migration.historyLimit").chars().filter(char::is_ascii_digit).collect();
             assert_eq!(digits, MAX_IMPORT_HISTORY.to_string(), "{lang}");

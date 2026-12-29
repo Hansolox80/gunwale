@@ -6,10 +6,12 @@ GenericName=Web Browser
 GenericName[pt_BR]=Navegador Web
 GenericName[fr]=Navigateur Web
 GenericName[ru]=Веб-браузер
+GenericName[tr]=Web Tarayıcısı
 Comment=A lightweight, minimalist desktop web browser
 Comment[pt_BR]=Um navegador web leve e minimalista
 Comment[fr]=Un navigateur Web léger et minimaliste
 Comment[ru]=Лёгкий и минималистичный веб-браузер
+Comment[tr]=Hafif ve sade bir web tarayıcısı
 Keywords=web;browser;internet;http;https;private;tabs;
 Exec=gunwale %U
 Icon=gunwale
@@ -25,6 +27,7 @@ Name=New Window
 Name[pt_BR]=Nova Janela
 Name[fr]=Nouvelle fenêtre
 Name[ru]=Новое окно
+Name[tr]=Yeni Pencere
 Exec=gunwale
 
 [Desktop Action new-private-window]
@@ -32,4 +35,5 @@ Name=New Private Window
 Name[pt_BR]=Nova Janela Privativa
 Name[fr]=Nouvelle fenêtre privée
 Name[ru]=Новое приватное окно
+Name[tr]=Yeni Gizli Pencere
 Exec=gunwale --private

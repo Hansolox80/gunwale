@@ -1936,7 +1936,7 @@ mod tests {
         let unsafe_address = say(&format!("other: {UNSAFE}in the local network"));
         assert!(unsafe_address != lost && !unsafe_address.contains(UNSAFE), "{unsafe_address}");
         let error = format!("{NO_FOLDER}D:\\Fotos: 2026");
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for lang in ["en", "pt-BR", "fr", "ru", "tr"] {
             let text = reason_text(lang, &error);
             assert!(text.contains("D:\\Fotos: 2026") && !text.contains(NO_FOLDER), "{text}");
         }

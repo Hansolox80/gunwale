@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b8 — Keel**), `ui/shared/tokens.css` (tokens & 18 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json`, `pt-BR.json`, `fr.json` and `ru.json` (all text, 1,753 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b8 — Keel**), `ui/shared/tokens.css` (tokens & 18 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json`, `pt-BR.json`, `fr.json`, `ru.json` and `tr.json` (all text, 1,753 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -112,7 +112,7 @@ Settings change the UI by **setting CSS variables and data attributes on `<html>
 | `tabStyle`, `tabWidth`, `closeButtonMode` | `data-tab-style`, `data-tab-width`, `data-close-mode` | Floating Pills / Classic / Minimal Underline; Dynamic / Compact / Wide; Always / Hover / Active |
 | `omniboxStyle`, `omniboxAlign` | `data-omnibox-style`, `data-omnibox-align` | Full Width / Centered Compact; Left / Centered when unfocused |
 | `uiFont`, `uiScale`, `motion` | `data-font`, `data-ui-scale`, `data-motion` | System/Sans/Geometric/Mono; 90–120%; Smooth / Snappy / Reduced / Off |
-| `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`, `fr`, `ru`) with no restart |
+| `language` | `MB.setLocale(strings, meta)` + `/i18n.js` | Live UI translation (`en`, `pt-BR`, `fr`, `ru`, `tr`) with no restart |
 | `toolbarButtons`, `bookmarksBarMode`, `showMemoryIndicator` | Rust pushes state; JS toggles `hidden` | Modular toolbar buttons & bookmarks bar (`always` / `newTab` / `never`) |
 | `newTab` (`NewTabPrefs`) | CSS vars + drawer toggles | Solid, 4 CSS gradients, 4 patterns, local wallpaper + dim, blur and position, clock 12/24h, seconds and date, greeting, search, summary, links 4/5/6/8 with shape, size and color, notes; or a blank page or any address |
 | `shortcuts`, `search` | `MB.meta.keys`, `data-keys` | Keyboard shortcuts in every tooltip and menu, search engines with a keyword |
@@ -232,10 +232,11 @@ Address-bar suggestions, find in page, the bookmark editor, the blocker shield a
 
 ## 6. Writing (copy)
 
-- All user-visible text lives in `ui/locales/` (`en`, `pt-BR`, `fr`, `ru`; 100% key parity enforced by `cargo test` and the CI). Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title` in HTML, `MB.t()` in JS and `i18n::t()` in Rust. Never type text directly in HTML, JS or Rust.
+- All user-visible text lives in `ui/locales/` (`en`, `pt-BR`, `fr`, `ru`, `tr`; 100% key parity enforced by `cargo test` and the CI). Use `data-i18n`, `data-i18n-placeholder`, `data-i18n-title` in HTML, `MB.t()` in JS and `i18n::t()` in Rust. Never type text directly in HTML, JS or Rust.
 - Use `{app}` instead of the product name (see `src/branding.rs`).
 - Plurals use `...One` and `...Other` keys with `MB.plural()`. French uses the first for 0 too. Russian has more than two forms, so its `...Other` text must read well with any number ("Загрузок: 3").
 - French and Russian run up to 40% longer than English: a label must wrap or its row must stack, never be cut.
+- Turkish puts endings on words, and which one depends on the sounds before it. A placeholder never gets one: "{app} tarayıcısını kaldır", not "{app}'i kaldır". Percent signs come first ("%80").
 - Style: sentence case everywhere: titles, headings, buttons, menu items ("Performance & memory", "Close tab"). Only product feature names keep capitals (Memory Saver, Energy Saver, New Tab).
 - Hints are one short sentence in plain language. Explain the benefit, not the mechanism ("Uses your graphics card to draw pages faster", not "enables GPU compositing").
 - Buttons are verbs that name the result: "Sleep now", "Clear data", "Reset statistics". The confirmation button repeats the verb of the action, never "OK" or "Yes".
@@ -288,6 +289,6 @@ The next step is a signature that no server can make:
 
 ## 10. Known gaps
 
-- More languages than `en`, `pt-BR`, `fr` and `ru` can be added by dropping a new `ui/locales/<lang>.json` and adding one entry to `i18n::LOCALES`.
+- More languages than `en`, `pt-BR`, `fr`, `ru` and `tr` can be added by dropping a new `ui/locales/<lang>.json` and adding one entry to `i18n::LOCALES`.
 - `overlay.css` repeats some component styles from `pages.css` because the overlay is a separate view with tighter sizes. A shared stylesheet would remove the duplication.
 - Settings has no designs yet for per-site permissions or a full list of paused blocker sites beyond the chips in Privacy. Reuse `.card`, `.setting` and the list rows above.

@@ -948,5 +948,6 @@ fn numbers_follow_the_forms_of_each_language() {
         same(texts("pt-BR"), ["0 things", "1 thing", "2 things", "33%"], "Portuguese");
         same(texts("fr"), ["0 thing", "1 thing", "2 things", "33\u00a0%"], "French has one form for 0 and 1");
         same(texts("ru"), ["0 things", "1 thing", "2 things", "33\u00a0%"], "Russian");
+        same(texts("tr"), ["0 things", "1 thing", "2 things", "%33"], "Turkish has the sign in front");
     "#);
 }

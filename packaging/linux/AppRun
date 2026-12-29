@@ -68,6 +68,15 @@ case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
     missing="Не хватает:"
     old="Этому файлу нужен Linux новее, чем на этом компьютере:"
     ;;
+  tr*)
+    title="Gunwale henüz açılamıyor"
+    engine="Gunwale web sitelerini sisteminizin web motoru olan WebKitGTK 4.1 ile gösterir ve bu motor bu bilgisayarda kurulu değil."
+    library="Gunwale bu bilgisayarda kurulu olmayan kitaplıklar kullanıyor."
+    with_command="Eksikleri bu komutla kurun, ardından Gunwale'i yeniden açın:"
+    with_any="Sisteminizin eksikleri içeren paketlerini kurun, ardından Gunwale'i yeniden açın."
+    missing="Eksik:"
+    old="Bu dosya, bu bilgisayardakinden daha yeni bir Linux gerektiriyor:"
+    ;;
   *)
     title="Gunwale can't open yet"
     engine="Gunwale shows websites with the web engine of your system, WebKitGTK 4.1, and it isn't installed on this computer."

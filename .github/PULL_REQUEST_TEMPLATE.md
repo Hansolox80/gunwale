@@ -26,7 +26,7 @@
 - [ ] `cargo clippy --all-targets -- -D warnings`
 - [ ] `cargo test`
 - [ ] On Windows, both again with `--features store`, if the change touches updates, installing or `cfg(feature = "store")`
-- [ ] Every new text is in `en`, `pt-BR`, `fr` and `ru`, or there is no new text
+- [ ] Every new text is in `en`, `pt-BR`, `fr`, `ru` and `tr`, or there is no new text
 - [ ] A new command for a page is in the narrowest group of `src/ipc.rs`, with a test, or there is none
 - [ ] `design.md` and `README.md` still say the truth
 
