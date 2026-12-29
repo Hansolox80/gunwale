@@ -140,6 +140,24 @@ pub fn icon_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ico"))
 }
 
+/// The same picture as a PNG: the bar and the taskbar button of its window read it.
+pub fn preview_file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.png"))
+}
+
+/// The picture of an installed app as PNG: its preview, or the `.ico` of an older install turned
+/// into one.
+pub fn icon_png(dir: &Path, id: &str) -> Option<Vec<u8>> {
+    if let Ok(png) = std::fs::read(preview_file(dir, id)) {
+        return Some(png);
+    }
+    let bytes = std::fs::read(icon_file(dir, id)).ok()?;
+    let picture = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let mut out = Vec::new();
+    picture.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
+}
+
 /// The commands that make sense in a window with one page and no address bar.
 pub fn has_command(command: Shortcut) -> bool {
     use Shortcut as S;
@@ -180,7 +198,9 @@ mod tests {
         for url in ["https://mail.test/", "http://localhost:8080/", "http://127.0.0.1/"] {
             assert!(can_install(url), "{url}");
         }
-        for url in ["http://mail.test/", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "", "https://"] {
+        for url in
+            ["http://mail.test/", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "", "https://"]
+        {
             assert!(!can_install(url), "{url}");
         }
         assert!(!can_install(&crate::branding::internal_url("settings")));
@@ -249,7 +269,8 @@ mod tests {
         for file in [&link, &other] {
             std::fs::write(file, "x").unwrap();
         }
-        WebApp { shortcuts: vec![link.clone(), other.clone(), "b.lnk".into()], ..Default::default() }.remove_shortcuts();
+        WebApp { shortcuts: vec![link.clone(), other.clone(), "b.lnk".into()], ..Default::default() }
+            .remove_shortcuts();
         assert!(!link.exists() && other.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -260,5 +281,24 @@ mod tests {
         for command in [Shortcut::ToggleSidebar, Shortcut::FocusAddressBar, Shortcut::Home, Shortcut::ReopenClosedTab] {
             assert!(!has_command(command), "{command:?}");
         }
+    }
+
+    #[test]
+    fn an_older_app_icon_is_still_its_picture() {
+        let dir = std::env::temp_dir().join(format!("icons-{}", crate::favicons::new_key()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "00000000000000ab";
+        let picture = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(icon_png(&dir, id).is_none());
+        std::fs::write(icon_file(&dir, id), crate::favicons::to_ico(&png).unwrap()).unwrap();
+        let from_ico = icon_png(&dir, id).unwrap();
+        assert_eq!(image::load_from_memory(&from_ico).unwrap().width(), 4);
+        std::fs::write(preview_file(&dir, id), &png).unwrap();
+        assert_eq!(icon_png(&dir, id).unwrap(), png);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

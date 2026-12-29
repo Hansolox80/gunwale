@@ -659,6 +659,8 @@ pub struct Browser {
     workspace: Option<String>,
     /// The site that this window is for.
     app: Option<WebApp>,
+    /// The picture of that site for its bar, as a data URL (read once when the window opens).
+    app_icon: Option<String>,
     full_screen: FullScreen,
     maximized: bool,
     chrome_ready: bool,
@@ -1069,6 +1071,10 @@ impl Browser {
         let switches = beside.map_or_else(|| config.engine_switches(), |b| b.engine_switches);
         // A restart for an update shows the window as it was.
         let maximized = session.restart && session.maximized;
+        // The picture of an installed site, read once here: its bar and its window carry it.
+        let app_icon_png = app.as_ref().and_then(|a| crate::webapps::icon_png(&paths.app_icons_dir(), &a.id));
+        let app_icon_data = app_icon_png.as_deref().map(webapps::data_url);
+        let app_window_icon = app_icon_png.as_deref().and_then(crate::webview::decode_window_icon);
         let mut views = Views::new(
             target,
             proxy.clone(),
@@ -1079,6 +1085,7 @@ impl Browser {
             is_private,
             maximized,
             theme_colors,
+            app_window_icon,
             &title,
             &config.language,
             favicons,
@@ -1188,6 +1195,7 @@ impl Browser {
             pending_clipboard_clear: None,
             workspace: None,
             app,
+            app_icon: app_icon_data,
             full_screen: FullScreen::default(),
             maximized,
             chrome_ready: false,
@@ -3242,6 +3250,13 @@ impl Browser {
             {
                 self.views.set_tab_visible(tab, false, true);
             }
+        }
+        // The Installed Sites panel stays open over a page that moved on: what it read is of the old
+        // page, and the new one is read again when the person is still looking at it.
+        if finished && self.tabs.active_id() == Some(tab) && self.overlay.panel == Some(overlay::PanelKind::WebApps) {
+            self.overlay.site_manifest = None;
+            self.overlay.manifest_asked = None;
+            self.show_web_apps(false);
         }
         self.mark_changed();
     }

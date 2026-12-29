@@ -402,6 +402,12 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_decorations(true)
 }
 
+/// The big picture of the window: Windows draws the button on the taskbar and Alt+Tab with it.
+/// The builder sets only the small one.
+pub fn set_taskbar_icon(window: &Window, icon: Option<tao::window::Icon>) {
+    window.set_taskbar_icon(icon);
+}
+
 type WindowSignalCb = Rc<dyn Fn(WindowEventSignal)>;
 
 #[derive(Default)]

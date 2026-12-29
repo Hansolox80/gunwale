@@ -1586,6 +1586,82 @@
   // Installed sites
   // ------------------------------------------------------------------
 
+  // The picture of a site or an installed app: its own square picture, else the icon of the page
+  // (when there is one), else the letter.
+  function siteLogo(logo, favicon, name, site, className) {
+    var wrap = el("span", className);
+    function fallback() {
+      return favicon ? siteIcon(favicon, monogram(name, site)) : monogram(name, site);
+    }
+    if (logo && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(logo)) {
+      var img = new Image();
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("error", function () { wrap.replaceChildren(fallback()); }, { once: true });
+      img.src = logo;
+      wrap.appendChild(img);
+    } else {
+      wrap.appendChild(fallback());
+    }
+    return wrap;
+  }
+
+  function infoLine(glyph, value, cls) {
+    var line = el("div", cls || "web-app-line");
+    line.appendChild(icon(glyph));
+    if (typeof value === "string") line.appendChild(el("span", "", value));
+    else line.appendChild(value);
+    return line;
+  }
+
+  function webAppTheme(theme) {
+    var row = el("span", "web-app-theme");
+    var swatch = el("span", "web-app-swatch");
+    var label = /^#[0-9a-f]{6}$/i.test(String(theme || "")) ? theme.toLowerCase() : "";
+    if (label) {
+      swatch.style.background = label;
+      swatch.title = MB.t("webApps.themeColor");
+    } else {
+      swatch.classList.add("is-auto");
+    }
+    row.append(swatch, el("span", "web-app-value", label || MB.t("webApps.themeAuto")));
+    return row;
+  }
+
+  function webAppPreview(content) {
+    var shown = content.name || content.title || content.host || "";
+    var preview = el("div", "web-app-preview");
+    var info = el("div", "web-app-info");
+    var address = displayUrl(content.site);
+    var site = infoLine("link", address, "web-app-line");
+    site.title = address;
+    site.setAttribute("aria-label", MB.t("webApps.website") + ": " + address);
+    info.append(
+      el("div", "web-app-heading", shown),
+      site,
+      infoLine("palette", webAppTheme(content.theme), "web-app-line")
+    );
+    preview.append(siteLogo(content.icon, content.favicon, shown, content.site, "web-app-logo"), info);
+    return preview;
+  }
+
+  function webAppFacts() {
+    var box = el("div", "web-app-facts");
+    box.append(
+      el("div", "section-title", MB.t("webApps.facts")),
+      infoLine("window", MB.t("webApps.window"), "web-app-fact"),
+      infoLine("pin", MB.t("webApps.pinTitle"), "web-app-fact"),
+      el("p", "note", MB.t("webApps.pinHint"))
+    );
+    return box;
+  }
+
+  // While the person writes the name, the preview says it too.
+  function setWebAppHeading(preview, text) {
+    var heading = preview && preview.querySelector(".web-app-heading");
+    if (heading) heading.textContent = text;
+  }
+
   function renderWebApps(content) {
     var items = Array.isArray(content.items) ? content.items : [];
     function act(what, site, name) { MB.send({ cmd: "webApp", act: what, site: site, name: name || "" }); }
@@ -1594,9 +1670,12 @@
     var input = null;
     var check = null;
     var error = null;
+    var preview = null;
     if (content.site) {
+      preview = webAppPreview(content);
       // The name that the site's manifest gave, or the title of the page, until the person writes another.
       input = textField(content.name == null ? content.title : content.name);
+      input.id = "webapp-name";
       input.maxLength = content.limit;
       input.placeholder = MB.t("webApps.name");
       input.setAttribute("aria-label", MB.t("webApps.name"));
@@ -1607,51 +1686,73 @@
       }
       check = function () { install.disabled = !input.value.trim(); };
       input.addEventListener("input", check);
-      input.addEventListener("input", function () { if (refs) refs.edited = true; });
+      input.addEventListener("input", function () {
+        if (refs) refs.edited = true;
+        if (refs) setWebAppHeading(refs.preview, input.value.trim() || content.host || "");
+      });
       onEnter(input, function (e) { if (!e.repeat) send(); });
       check();
+      var label = el("label", "field-label", MB.t("webApps.name"));
+      label.htmlFor = "webapp-name";
       var form = el("div", "workspace-form");
       form.append(input, install);
+      var field = el("div", "web-app-field");
+      field.append(label, form);
       error = el("p", "field-error", content.failed ? MB.t("webApps.failed") : "");
       error.setAttribute("role", "alert");
-      body.append(form, error, el("p", "note", MB.t("webApps.about", { site: content.host })));
+      body.append(preview, field, error, el("p", "note", MB.t("webApps.about", { site: content.host })), webAppFacts());
     } else {
       body.appendChild(el("p", "note", MB.t("webApps.cannot")));
     }
     panel.append(head(icon("window"), MB.t("webApps.title")), body);
 
     if (items.length) {
+      var installed = el("div", "web-app-installed");
+      installed.appendChild(el("div", "section-title", MB.t("webApps.installed")));
       var list = el("div", "workspaces");
       items.forEach(function (app) {
         var row = el("div", "workspace");
         var open = button("row", null, MB.single(function () { act("open", app.id); }));
-        open.append(el("span", "row-title", app.name), el("span", "row-detail", app.host));
+        open.append(
+          siteLogo(app.icon, null, app.name, app.host, "row-logo"),
+          el("span", "row-title", app.name),
+          el("span", "row-detail", app.host)
+        );
         open.title = app.name;
         row.append(open, removeButton("webApps.remove", function () { act("remove", app.id); }));
         list.appendChild(row);
       });
-      panel.appendChild(list);
+      installed.appendChild(list);
+      panel.appendChild(installed);
     }
     refs = {
       input: input,
       selectAll: true,
-      edited: false,
+      edited: !!content.edited,
       check: check,
       error: error,
-      snapshot: function () { return input ? { name: input.value } : {}; },
+      preview: preview,
+      snapshot: function () { return input ? { name: input.value, edited: !!refs.edited } : {}; },
     };
   }
 
-  // The manifest arrived after the panel opened: its name fills the field only while nothing was typed.
+  // The manifest arrived after the panel opened: its name fills the field only while nothing was typed,
+  // and its picture and colour replace what the page's icon and the settings showed.
   // A failed try only says so in the line below the field, so the typed name stays.
   function patchWebApps(content) {
     if (!refs || !current || current.site !== content.site) return false;
     var name = content.name == null ? content.title : content.name;
+    if (refs.preview && refs.preview.parentNode && content.site) {
+      var next = webAppPreview(content);
+      refs.preview.replaceWith(next);
+      refs.preview = next;
+      if (refs.input && refs.edited) setWebAppHeading(next, refs.input.value.trim() || content.host || "");
+    }
     if (refs.input && !refs.edited && name && refs.input.value !== name) {
       refs.input.value = name;
       if (refs.check) refs.check();
     }
-    if (content.failed && !current.failed && refs.error) refs.error.textContent = MB.t("webApps.failed");
+    if (refs.error) refs.error.textContent = content.failed ? MB.t("webApps.failed") : "";
     return true;
   }
 
@@ -1792,8 +1893,8 @@
         return;
       }
       // The panel of installed sites comes again when a try fails or an app goes: the name the
-      // person typed stays in the field.
-      if (again && content.panel === "webApps" && refs && refs.snapshot) {
+      // person typed stays in the field for the same site. Another page starts with its own name.
+      if (again && content.panel === "webApps" && refs && refs.snapshot && current && current.site === content.site) {
         content = Object.assign({}, content, refs.snapshot());
       }
       render(content);
