@@ -1015,7 +1015,7 @@
     scheduleTitlebarMetrics();
     if (window.mbNtp) {
       if (state.newTab) {
-        window.mbNtp.render(state.newTab, state.activeId, state.searchDraft);
+        window.mbNtp.render(state.newTab, state.activeId, state.searchDraft, state.appearance.inlineCompletion !== false);
         // Back where the person was writing.
         if (tabChanged && state.searchDraft && draft === null) window.mbNtp.focusSearch();
       } else if (newTabShown !== null) {
@@ -1794,18 +1794,11 @@
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width, inline: mayComplete });
   }
 
-  // Letters are compared without case, except in the path of an address.
-  function continues(full, typed) {
-    var start = full.slice(0, typed.length);
-    return full.length > typed.length &&
-      (start === typed || (start.toLowerCase() === typed.toLowerCase() && !/[^:/]\//.test(typed)));
-  }
-
   // Show the completed address, its new part selected: the next key replaces it.
   function showGhost() {
     var typed = draft || "";
     ghost = null;
-    if (!completion || !mayComplete || composing || !continues(completion.text, typed)) return;
+    if (!completion || !mayComplete || composing || !MB.continues(completion.text, typed)) return;
     if (els.address.value !== typed || els.address.selectionStart !== typed.length) return;
     ghost = { text: typed + completion.text.slice(typed.length), url: completion.url };
     els.address.value = ghost.text;
@@ -1840,7 +1833,7 @@
     ghost = null;
     setDraft(els.address.value);
     // The answer for "gi" also continues "git": no flicker until the next one is here.
-    if (completion && !continues(completion.text, els.address.value)) completion = null;
+    if (completion && !MB.continues(completion.text, els.address.value)) completion = null;
     showGhost();
     requestSuggestions();
   }
@@ -2070,6 +2063,7 @@
       syncAddress();
     },
     blurAddress: function () {
+      if (window.mbNtp) window.mbNtp.suggestionsClosed();
       suggestions = [];
       selected = -1;
       completion = null;
@@ -2078,6 +2072,7 @@
     },
     // The answer for the text `asked`. `found` is the address to complete in the bar, if any: { text, url }.
     setSuggestions: function (items, found, asked) {
+      if (window.mbNtp && window.mbNtp.setSuggestions(items, found, asked)) return;
       if (!hasKeyboard()) {
         closeSuggestions();
         return;
@@ -2095,6 +2090,7 @@
       showGhost();
     },
     suggestionsClosed: function () {
+      if (window.mbNtp) window.mbNtp.suggestionsClosed();
       if (selected > 0) setDraft(els.address.value); // what the bar shows is what Enter opens
       suggestions = [];
       selected = -1;

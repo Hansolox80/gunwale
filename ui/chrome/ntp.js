@@ -221,10 +221,97 @@
   // Search box
   // ------------------------------------------------------------------
 
+  // Suggestions work as in the address bar (app.js): Rust owns the list and answers in `setSuggestions`.
+  var SUGGEST_LIMIT = 512;
+  var typed = ""; // the text of the person, without the completed part
+  var suggestions = [];
+  var selected = -1;
+  var listAsked = false;
+  var completion = null; // the answer for the text in the box, `ghost` the same while the box shows it
+  var ghost = null;
+  var completes = true; // the setting
+  var mayComplete = false; // the last change was a typed character
+  var composing = false;
+  var blurTimer = null;
+
+  function forgetSuggestions() {
+    suggestions = [];
+    selected = -1;
+    completion = ghost = null;
+  }
+
   // The clear button takes the place of the shortcut hint while there is text.
   function setSearch(text) {
-    queryEl.value = text;
+    forgetSuggestions();
+    queryEl.value = typed = text;
     syncSearchClear();
+  }
+
+  function saveSearch() {
+    MB.sendDraft(searchTab, "search", typed || null);
+  }
+
+  function showTyped() {
+    ghost = null;
+    if (queryEl.value === typed) return;
+    queryEl.value = typed;
+    if (document.activeElement === queryEl) queryEl.setSelectionRange(typed.length, typed.length);
+  }
+
+  // Show the completed address, its new part selected: the next key replaces it.
+  function showGhost() {
+    ghost = null;
+    if (!completion || !mayComplete || composing || !MB.continues(completion.text, typed)) return;
+    if (queryEl.value !== typed || queryEl.selectionStart !== typed.length) return;
+    ghost = { text: typed + completion.text.slice(typed.length), url: completion.url };
+    queryEl.value = ghost.text;
+    queryEl.setSelectionRange(typed.length, ghost.text.length);
+  }
+
+  // The completed address becomes what was typed.
+  function acceptGhost() {
+    ghost = completion = null;
+    mayComplete = false;
+    typed = queryEl.value;
+    saveSearch();
+  }
+
+  function askSuggestions() {
+    var text = typed.length > SUGGEST_LIMIT ? "" : typed;
+    if (!text.trim() && !listAsked) return; // nothing to close
+    listAsked = !!text.trim();
+    var r = searchEl.getBoundingClientRect();
+    MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width, inline: mayComplete });
+  }
+
+  function closeSuggestions() {
+    // Asking for nothing closes the list, also one that is still on its way.
+    if (listAsked) MB.send({ cmd: "suggest", text: "", x: 0, y: 0, width: 0, inline: false });
+    listAsked = false;
+    showTyped();
+    forgetSuggestions();
+  }
+
+  function moveSelection(delta) {
+    selected = (selected + delta + suggestions.length) % suggestions.length;
+    showTyped();
+    if (selected > 0) queryEl.value = suggestions[selected].url;
+    else showGhost();
+    MB.send({ cmd: "suggestSelect", index: selected });
+  }
+
+  function onSearchInput(e) {
+    typed = queryEl.value;
+    selected = -1;
+    ghost = null;
+    // Only typing is completed: not what Backspace, Delete, Undo or a paste leaves.
+    mayComplete = !composing && completes &&
+      (!e || /^insert(Text|CompositionText|FromComposition)$/.test(e.inputType));
+    syncSearchClear();
+    saveSearch();
+    if (completion && !MB.continues(completion.text, typed)) completion = null;
+    showGhost();
+    askSuggestions();
   }
 
   function syncSearchClear() {
@@ -237,20 +324,50 @@
   }
 
   function clearSearch() {
+    closeSuggestions();
     setSearch("");
-    MB.sendDraft(searchTab, "search", null);
+    saveSearch();
   }
 
-  queryEl.addEventListener("input", function () {
-    syncSearchClear();
-    MB.sendDraft(searchTab, "search", queryEl.value || null);
+  queryEl.addEventListener("input", onSearchInput);
+  queryEl.addEventListener("compositionstart", function () { composing = true; });
+  queryEl.addEventListener("compositionend", function () {
+    composing = false;
+    if (queryEl.value) onSearchInput(null);
+  });
+
+  // A click puts the caret in the completed address. The list comes with the first letter.
+  queryEl.addEventListener("mousedown", function () {
+    if (ghost) acceptGhost();
+    MB.send({ cmd: "prepareOverlay" });
+  });
+
+  queryEl.addEventListener("focus", function () { clearTimeout(blurTimer); });
+  queryEl.addEventListener("blur", function () {
+    // A click on a suggestion moves focus to the list first; give it time.
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(function () {
+      if (document.activeElement !== queryEl || !document.hasFocus()) closeSuggestions();
+    }, 220);
   });
 
   queryEl.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || !queryEl.value) return;
-    e.preventDefault();
-    e.stopPropagation();
-    clearSearch();
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && suggestions.length) {
+      e.preventDefault();
+      moveSelection(e.key === "ArrowDown" ? 1 : -1);
+    } else if (ghost && !composing && /^(Arrow(Left|Right)|Home|End)$/.test(e.key)) {
+      acceptGhost();
+      if (e.shiftKey || !/^(ArrowRight|End)$/.test(e.key)) return; // the caret goes where the key says
+      e.preventDefault();
+      queryEl.setSelectionRange(typed.length, typed.length);
+      askSuggestions();
+    } else if (e.key === "Escape" && queryEl.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      mayComplete = false;
+      if (suggestions.length || ghost) closeSuggestions();
+      else clearSearch();
+    }
   });
 
   clearEl.addEventListener("click", function () {
@@ -263,6 +380,8 @@
   searchEl.addEventListener("submit", function (e) {
     e.preventDefault();
     var q = queryEl.value.trim();
+    if (selected > 0 && suggestions[selected]) q = suggestions[selected].url;
+    else if (ghost) q = ghost.url;
     if (!q) return;
     clearSearch();
     MB.send({ cmd: "navigate", input: q });
@@ -841,6 +960,8 @@
 
   function leave() {
     searchTab = null;
+    listAsked = false;
+    forgetSuggestions();
     if (!shown) return;
     flushNotesSave();
     if (saveTimer !== null) sendPrefs();
@@ -861,8 +982,9 @@
   }
 
   window.mbNtp = {
-    // `searchDraft`: what was typed in the search box of tab `tabId` before leaving it.
-    render: function (info, tabId, searchDraft) {
+    // `searchDraft`: what was typed in the search box of tab `tabId` before leaving it. `mayInline`:
+    // addresses are completed while they are typed.
+    render: function (info, tabId, searchDraft, mayInline) {
       if (!info) {
         leave();
         return;
@@ -871,6 +993,7 @@
       var modeChanged = lastPrivate !== isPrivate;
       lastInfo = info;
       lastPrivate = isPrivate;
+      completes = mayInline;
       // What the person is still changing is newer.
       if (saveTimer === null) prefs = Object.assign({}, DEFAULT_PREFS, info.prefs);
       if (!shown) {
@@ -881,6 +1004,7 @@
       if (tabId !== searchTab) {
         searchTab = tabId;
         summary = null;
+        listAsked = false;
         setSearch(searchDraft || "");
       }
       if (modeChanged) {
@@ -917,6 +1041,30 @@
       queryEl.setSelectionRange(queryEl.value.length, queryEl.value.length);
     },
     dropSearch: function () { setSearch(""); },
+    // The answer for the text `asked`. False when it isn't for the search box.
+    setSuggestions: function (items, found, asked) {
+      if (!shown || document.activeElement !== queryEl) return false;
+      if (asked !== undefined && asked !== typed) return true; // the next answer is on its way
+      if (selected > 0) showTyped();
+      suggestions = Array.isArray(items) ? items : [];
+      selected = suggestions.length ? 0 : -1;
+      completion = found && mayComplete ? found : null;
+      if (ghost && completion && completion.text === ghost.text) {
+        ghost.url = completion.url;
+        return true;
+      }
+      if (ghost) showTyped();
+      showGhost();
+      return true;
+    },
+    suggestionsClosed: function () {
+      if (selected > 0) { // what the box shows is what Enter opens
+        typed = queryEl.value;
+        saveSearch();
+      }
+      suggestions = [];
+      selected = -1;
+    },
     openCustomize: function () {
       if (shown && !lastPrivate) openDrawer();
     },
