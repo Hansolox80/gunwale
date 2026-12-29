@@ -1962,16 +1962,24 @@ impl Browser {
 
     /// Take the view of a tab off the screen, for good when the tab was closed.
     fn put_away(&mut self, id: TabId) {
-        let Some(tab) = self.tabs.get(id) else {
+        if self.tabs.get(id).is_none() {
             self.views.close_tab_view(id);
             return;
-        };
+        }
         if self.tabs.active_id() == Some(id) || self.tabs.is_in_split(id) {
             return;
         }
         // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
-        let can_suspend = !tab.playing_audio && !tab.loading && !is_new_tab(&tab.url);
+        let can_suspend = self.may_suspend(id, Instant::now());
+        if can_suspend && let Some(t) = self.tabs.get_mut(id) {
+            t.sound_stopped_at = None;
+        }
         self.views.set_tab_visible(id, false, can_suspend);
+    }
+
+    /// Whether the view of a hidden tab may be suspended (see [`tabs::Tab::may_suspend`]).
+    fn may_suspend(&self, id: TabId, now: Instant) -> bool {
+        self.tabs.get(id).is_some_and(|t| !is_new_tab(&t.url) && t.may_suspend(now))
     }
 
     /// The active tab is on screen: the ones it replaced can go.
@@ -2043,9 +2051,7 @@ impl Browser {
         if let Some(old) = old_split {
             for tid in [old.primary, old.secondary] {
                 if tid != primary && tid != secondary && self.tabs.active_id() != Some(tid) {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.put_away(tid);
                 }
             }
         }
@@ -2068,9 +2074,7 @@ impl Browser {
             let active = self.tabs.active_id();
             for tid in [sv.primary, sv.secondary] {
                 if Some(tid) != active {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.put_away(tid);
                 }
             }
         }
@@ -2200,9 +2204,7 @@ impl Browser {
                 let active = self.tabs.active_id();
                 for tid in [sv.primary, sv.secondary] {
                     if tid != id && Some(tid) != active {
-                        let can_suspend =
-                            self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                        self.views.set_tab_visible(tid, false, can_suspend);
+                        self.put_away(tid);
                     }
                 }
                 self.relayout();
@@ -3137,6 +3139,7 @@ impl Browser {
         if !finished {
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
+                t.sound_stopped_at = None;
                 t.typed = false;
                 t.stays_awake_until = None;
             }
@@ -3203,9 +3206,10 @@ impl Browser {
             if self.tabs.active_id() != Some(tab)
                 && !self.tabs.is_in_split(tab)
                 && !self.leaving.is_warm(tab)
-                && self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !is_new_tab(&t.url))
+                && self.tabs.get(tab).is_some_and(|t| !is_new_tab(&t.url))
             {
-                self.views.set_tab_visible(tab, false, true);
+                let can_suspend = self.may_suspend(tab, Instant::now());
+                self.views.set_tab_visible(tab, false, can_suspend);
             }
         }
         self.mark_changed();
@@ -3239,14 +3243,19 @@ impl Browser {
         }
         match signal {
             TabSignal::PlayingAudio(playing) => {
+                let now = Instant::now();
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.playing_audio = playing;
+                    if playing {
+                        t.sound_stopped_at = None;
+                    } else if t.state == TabState::Background {
+                        // It goes once it stayed quiet for a while: a playlist is silent while
+                        // the next track starts.
+                        t.sound_stopped_at = Some(now);
+                        t.stays_awake_until = Some(now + ASK_AGAIN_AFTER);
+                    }
                 }
                 self.chrome_dirty = true;
-                if !playing && self.views.is_put_away(id) {
-                    // Its sound was the only reason to let it work on.
-                    self.put_away(id);
-                }
             }
             TabSignal::FullScreen(on) => self.on_page_full_screen(id, on),
             TabSignal::AddressChanged => {
@@ -5838,6 +5847,34 @@ impl Browser {
             self.put_away(id);
         }
         if let Some(at) = next {
+            push_deadline(at);
+        }
+
+        // A hidden tab whose sound stopped goes to rest once it stayed quiet for a while.
+        let mut quiet_at = None;
+        let mut due = Vec::new();
+        for tab in self.tabs.tabs() {
+            if tab.state != TabState::Background
+                || tab.playing_audio
+                || self.tabs.is_in_split(tab.id)
+                || !self.views.has_view(tab.id)
+            {
+                continue;
+            }
+            let Some(at) = tab.sound_stopped_at.map(|at| at + tabs::QUIET_FOR) else { continue };
+            if now >= at {
+                due.push(tab.id);
+            } else {
+                quiet_at = Some(quiet_at.map_or(at, |cur: Instant| cur.min(at)));
+            }
+        }
+        for id in due {
+            if let Some(t) = self.tabs.get_mut(id) {
+                t.sound_stopped_at = None;
+            }
+            self.put_away(id);
+        }
+        if let Some(at) = quiet_at {
             push_deadline(at);
         }
 

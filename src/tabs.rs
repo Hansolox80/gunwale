@@ -6,7 +6,7 @@
 //! which keeps the state machine fully unit-testable.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,10 @@ pub const CLOSED_STACK_LIMIT: usize = 25;
 
 /// Maximum entries kept in a tab's unified cross-view navigation stack.
 pub const TAB_HISTORY_LIMIT: usize = 100;
+
+/// How long a hidden tab whose sound stopped stays awake: a playlist is silent while the next
+/// track starts, and a suspended view never starts it.
+pub const QUIET_FOR: Duration = Duration::from_secs(30);
 
 /// Longest page title kept (bytes). A page can set a title of megabytes, and every title goes
 /// to the top bar with each update.
@@ -191,6 +195,8 @@ pub struct Tab {
     pub can_go_forward: bool,
     /// The page is playing sound right now (reported by the engine).
     pub playing_audio: bool,
+    /// When the sound stopped, while the tab was in the background. See [`QUIET_FOR`].
+    pub sound_stopped_at: Option<Instant>,
     /// The user muted this tab.
     pub muted: bool,
     /// The person wrote something in the page that is open.
@@ -228,6 +234,14 @@ pub struct Tab {
 impl Tab {
     pub fn is_awake(&self) -> bool {
         self.state != TabState::Sleeping
+    }
+
+    /// Whether the view of a hidden tab may be suspended now: not while it plays or loads, nor
+    /// while its sound just stopped.
+    pub fn may_suspend(&self, now: Instant) -> bool {
+        !self.playing_audio
+            && !self.loading
+            && self.sound_stopped_at.is_none_or(|at| now >= at + QUIET_FOR)
     }
 
     /// Record a navigation from `from` to `to` in the unified stack, clearing
@@ -468,6 +482,7 @@ impl TabManager {
             can_go_back: false,
             can_go_forward: false,
             playing_audio: false,
+            sound_stopped_at: None,
             muted: false,
             scroll: None,
             left_at: None,
@@ -698,6 +713,7 @@ impl TabManager {
                 tab.state = TabState::Sleeping;
                 tab.loading = false;
                 tab.playing_audio = false;
+                tab.sound_stopped_at = None;
                 tab.typed = false;
                 tab.stays_awake_until = None;
                 true
@@ -1495,6 +1511,26 @@ mod tests {
         m.get_mut(b).unwrap().playing_audio = false;
         assert!(m.set_sleeping(b));
         assert!(!m.get(b).unwrap().playing_audio);
+    }
+
+    #[test]
+    fn a_tab_stays_awake_for_a_while_after_its_sound_stopped() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let a = open(&mut m, "a", now);
+        let b = open(&mut m, "b", now);
+        m.activate(a, now);
+        let tab = m.get_mut(b).unwrap();
+        // Between two tracks of a playlist a page is silent for a moment.
+        tab.sound_stopped_at = Some(now);
+        assert!(!tab.may_suspend(now + Duration::from_secs(1)));
+        assert!(tab.may_suspend(now + QUIET_FOR));
+        // Playing again, or never quiet: the view may rest as soon as it is hidden.
+        tab.playing_audio = true;
+        tab.sound_stopped_at = None;
+        assert!(!tab.may_suspend(now + QUIET_FOR));
+        tab.playing_audio = false;
+        assert!(tab.may_suspend(now));
     }
 
     #[test]

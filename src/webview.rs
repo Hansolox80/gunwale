@@ -1133,11 +1133,6 @@ impl Views {
         }
     }
 
-    /// Whether the view of a tab is out of sight already.
-    pub fn is_put_away(&self, id: TabId) -> bool {
-        self.tabs.get(&id).is_some_and(|t| !t.shown.get())
-    }
-
     /// Stop drawing while the window is minimized, and go on when it is back. The views keep their
     /// size: ones that shrink to nothing with the window are drawn from the start again, and the
     /// window stays empty meanwhile. Returns whether the window is minimized.
