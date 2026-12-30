@@ -1643,6 +1643,45 @@
     e.preventDefault();
   }, { passive: false });
 
+  // Text or a link that is dropped on the tabs opens in a new one. What this page drags itself, the
+  // quick links, can only be moved.
+  function takesDrop(e) {
+    var data = e.dataTransfer;
+    if (!data || !state || state.app || data.effectAllowed === "move") return false;
+    var types = Array.from(data.types);
+    return types.indexOf("text/uri-list") >= 0 || types.indexOf("text/plain") >= 0;
+  }
+
+  function droppedText(data) {
+    var link = (data.getData("text/uri-list") || "").split(/[\r\n]+/).find(function (line) { return line && line[0] !== "#"; });
+    // The path of a file is not for a search engine. Chromium hides it: "about:blank#blocked".
+    if (/^(file:|about:blank#blocked$)/i.test(link || "")) return "";
+    return (link || data.getData("text/plain") || "").trim();
+  }
+
+  [els.sidebar, els.tabRow].forEach(function (zone) {
+    zone.addEventListener("dragover", function (e) {
+      if (!takesDrop(e)) return;
+      e.preventDefault();
+      // Nothing is dropped when the source doesn't allow the effect.
+      e.dataTransfer.dropEffect = /^link(Move)?$/.test(e.dataTransfer.effectAllowed) ? "link" : "copy";
+      zone.classList.add("takes-drop");
+    });
+    zone.addEventListener("dragleave", function (e) {
+      if (!zone.contains(e.relatedTarget)) zone.classList.remove("takes-drop");
+    });
+    zone.addEventListener("drop", function (e) {
+      zone.classList.remove("takes-drop");
+      if (!takesDrop(e)) return;
+      e.preventDefault();
+      var text = droppedText(e.dataTransfer);
+      if (!text) return;
+      // A message has room for 64 KB, and a character takes up to three bytes, or six when it is escaped.
+      var cut = JSON.stringify(text).length > 20000;
+      MB.send({ cmd: "openDropped", text: cut ? MB.cutText(text, 8192) : text, cut: cut });
+    });
+  });
+
   // Frameless titlebar drag & double-click maximize on empty bar / spacer area.
   function isInteractiveTarget(target) {
     return !!(target && target.closest && target.closest(
