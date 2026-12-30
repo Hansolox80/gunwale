@@ -665,7 +665,7 @@ fn the_wheel_goes_to_the_next_tab_only_when_chosen() {
 
 #[test]
 fn the_cup_keeps_the_tab_on_screen_awake() {
-    run(r#"
+    let scenario = r#"
         var cup = document.getElementById("keep-awake"), strip = document.getElementById("tabs");
         function tabs(active, url, kept, buttons) {
             show(active, url, { tabs: [1, 2].map(function (id) {
@@ -678,9 +678,10 @@ fn the_cup_keeps_the_tab_on_screen_awake() {
         tabs(1, "https://a.example/", 1); same(look(), [false, true, "true"], "kept awake");
         same([0, 1].map(function (i) { return strip.children[i].classList.contains("kept-awake"); }), [true, false], "and its tab says so");
         tabs(2, "https://a.example/", 1); same(look(), [false, false, "false"], "the other tab");
-        tabs(1, "gunwale://settings"); same(cup.hidden, true, "not for our own pages");
+        tabs(1, "SCHEME://settings"); same(cup.hidden, true, "not for our own pages");
         tabs(1, "https://a.example/", 1, { keepAwake: false }); same(cup.hidden, true, "the button can be hidden");
-    "#);
+    "#;
+    run(&scenario.replace("SCHEME", gunwale::branding::PROTOCOL_SCHEME));
 }
 
 #[test]

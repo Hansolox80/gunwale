@@ -3213,7 +3213,7 @@ impl Browser {
                 && !self.leaving.is_warm(tab)
                 && self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !is_new_tab(&t.url))
             {
-                self.views.set_tab_visible(tab, false, true);
+                self.views.set_tab_visible(tab, false, self.may_suspend(tab));
             }
         }
         self.mark_changed();
@@ -4665,6 +4665,8 @@ impl Browser {
         let tab_pinned = tab.pinned;
         let tab_muted = tab.muted;
         let tab_kept = tab.keep_awake;
+        // A sleeping tab has no page to keep: it is opened first.
+        let can_keep = tab_kept || (is_web(&tab.url) && tab.state != TabState::Sleeping);
 
         let mut items: Vec<serde_json::Value> = Vec::new();
         items.push(serde_json::json!({
@@ -4738,7 +4740,7 @@ impl Browser {
             "label": i18n::t(lang, if tab_kept { "contextMenu.letSleep" } else { "contextMenu.keepAwake" }),
             "action": "toggleKeepAwake",
             "tabId": id,
-            "disabled": !(tab_kept || is_web(&tab_url)),
+            "disabled": !can_keep,
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.sleepTab"),
