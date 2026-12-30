@@ -210,6 +210,7 @@ window.cancelAnimationFrame = clearTimeout;
 window.matchMedia = function () { return { matches: false, addEventListener: function () {} }; };
 window.getComputedStyle = function () { return { colorScheme: "dark", getPropertyValue: function () { return ""; } }; };
 window.navigator = { platform: "Linux" };
+window.onauxclick = null; // the engine sends `auxclick`
 window.innerWidth = 1280;
 window.innerHeight = 800;
 window.ipc = { postMessage: function (body) { sent.push(JSON.parse(body)); } };

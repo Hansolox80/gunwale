@@ -684,6 +684,33 @@ fn a_double_click_on_a_tab_does_what_was_chosen() {
 }
 
 #[test]
+fn a_middle_click_on_the_empty_sidebar_opens_a_tab() {
+    run(&format!(
+        r#"{STRIP}
+        bar(1, {{ appearance: {{ layout: "sidebarLeft" }} }});
+        var side = document.getElementById("sidebar"), empty = document.getElementById("sidebar-scroll");
+        var tab = strip.children[2], opened = function () {{ return messages("newTab").length; }};
+        tab.closest = function (q) {{ return q.split(", ").indexOf(".tab") < 0 ? null : tab; }};
+        function press(el, button) {{ return fire(side, "mousedown", {{ target: el, button: button }}).prevented; }}
+        function click(el, button, type) {{
+            if (el === tab) fire(strip, type || "auxclick", {{ target: el, button: button }}); // on its way up to the sidebar
+            return fire(side, type || "auxclick", {{ target: el, button: button }}).prevented;
+        }}
+        same([press(empty, 1), press(tab, 1)], [true, true], "the engine doesn't scroll instead");
+        same([press(empty, 0), press(empty, 2)], [false, false], "the other buttons stay as they were");
+        same([click(empty, 2), opened()], [false, 0], "the right button opens nothing");
+        same([click(empty, 1), opened()], [true, 1], "a tab opens");
+        same([click(tab, 1), opened()], [false, 1], "a click on a tab is for the tab");
+        same(messages("closeTab"), [{{ cmd: "closeTab", id: 3 }}], "which closes, once");
+        same([click(empty, 1, "mouseup"), opened()], [false, 1], "the release doesn't count twice");
+        delete window.onauxclick;
+        same([click(empty, 1, "mouseup"), opened()], [true, 2], "on an older WebKit it opens the tab");
+        same([click(tab, 1, "mouseup"), click(empty, 2, "mouseup"), opened()], [false, false, 2], "and nothing else does");
+    "#
+    ));
+}
+
+#[test]
 fn leaving_the_new_tab_page_shows_the_bar_at_rest_at_once() {
     run(r#"
         show(1, ""); ADDRESS.focus(); wait(1);
