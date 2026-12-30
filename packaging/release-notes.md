@@ -196,3 +196,13 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.8-windows-x64-setup.exe
 - **Настройка внешнего вида:** 18 тем, плотность, боковая панель под указателем, свои сочетания клавиш, поиск по ключевому слову и один файл со всеми настройками.
 - **Меньше памяти в покое и полный экран в Windows:** через 20 секунд после последнего использования браузер возвращает Windows память, которая ему сейчас не нужна, а видео в полноэкранном режиме занимает весь экран.
 -->
+
+<!-- cs
+**Gunwale 1.0-b8** si přizpůsobíte podle svého, od klávesových zkratek po stránku Nové karty. Ve Windows se instaluje a odinstalovává bez požadavku na práva správce. Opravuje také více než sto chyb, některé z nich důležité: přečtěte si část Opravy níže.
+
+- **Stroj času:** uchovává kopie navštívených stránek pouze ve vašem počítači, umožňuje porovnat dvě verze, číst offline a obnovit texty, obrázky a relace.
+- **Přizpůsobení:** 18 motivů, hustota, postranní panel, který se otevře pod ukazatelem, změnitelné klávesové zkratky, vyhledávače s klíčovým slovem a jeden soubor pro celé nastavení.
+- **Pracovní prostory a weby jako aplikace:** uložte karty a skupiny okna pod názvem a nainstalujte web jako aplikaci s vlastním oknem (Windows).
+- **Odkazy:** prostřední tlačítko, Ctrl+kliknutí a Otevřít odkaz na nové kartě otevírají stránku na pozadí a adresa odkazu se zobrazí v rohu.
+- **Méně RAM v klidu a celá obrazovka ve Windows:** 20 sekund po posledním použití prohlížeč vrátí Windows paměť, kterou právě nepotřebuje, a videa na celé obrazovce zaplní celou obrazovku.
+-->

@@ -191,6 +191,7 @@ mod asset_minify {
         "ui/locales/pt-BR.json",
         "ui/locales/fr.json",
         "ui/locales/ru.json",
+        "ui/locales/cs.json",
     ];
 
     pub fn build_all() {

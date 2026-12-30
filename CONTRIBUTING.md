@@ -17,7 +17,7 @@ Security problems never go in an issue or a pull request: see [SECURITY.md](SECU
 3. **A calm interface.** Plain HTML, CSS and JavaScript, built into the program. No Electron, Node.js,
    React, bundler, UI library or web font. Colours, spacing and motion come from
    `ui/shared/tokens.css` and follow [design.md](design.md).
-4. **Four languages in step.** Every text of the interface exists in `en`, `pt-BR`, `fr` and `ru`.
+4. **Every language in step.** Every text of the interface exists in `en`, `pt-BR`, `fr`, `ru` and `cs`.
 5. **Few dependencies.** Look first at what is already in `Cargo.toml`, and at what the system offers. Say in
    the pull request why a new crate is worth its size.
 
