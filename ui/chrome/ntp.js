@@ -343,19 +343,25 @@
   });
 
   queryEl.addEventListener("focus", function () { clearTimeout(blurTimer); });
-  queryEl.addEventListener("blur", function () {
-    // A click on a suggestion moves focus to the list first; give it time.
+  queryEl.addEventListener("blur", function (e) {
     clearTimeout(blurTimer);
+    // The address bar asks for a list of its own: closing this one later would close that one.
+    if (e.relatedTarget && e.relatedTarget.id === "address") {
+      closeSuggestions();
+      return;
+    }
+    // A click on a suggestion moves focus to the list first; give it time.
     blurTimer = setTimeout(function () {
       if (document.activeElement !== queryEl || !document.hasFocus()) closeSuggestions();
     }, 220);
   });
 
   queryEl.addEventListener("keydown", function (e) {
+    if (composing || e.isComposing) return; // the keys are for the input method
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && suggestions.length) {
       e.preventDefault();
       moveSelection(e.key === "ArrowDown" ? 1 : -1);
-    } else if (ghost && !composing && /^(Arrow(Left|Right)|Home|End)$/.test(e.key)) {
+    } else if (ghost && /^(Arrow(Left|Right)|Home|End)$/.test(e.key)) {
       acceptGhost();
       if (e.shiftKey || !/^(ArrowRight|End)$/.test(e.key)) return; // the caret goes where the key says
       e.preventDefault();

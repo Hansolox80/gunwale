@@ -113,7 +113,7 @@ Object.assign(Element.prototype, {
     var old = document.activeElement;
     if (old === this) return;
     document.activeElement = this;
-    if (old !== document.body && document.focused) fire(old, "blur");
+    if (old !== document.body && document.focused) fire(old, "blur", { relatedTarget: this });
     if (document.focused) { fire(this, "focus"); fire(this, "focusin"); }
   },
   blur: function () {

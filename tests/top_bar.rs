@@ -377,6 +377,40 @@ fn the_search_box_suggests_like_the_address_bar() {
 }
 
 #[test]
+fn the_two_fields_never_close_the_list_of_each_other() {
+    run(r#"
+        var asked = function () { return messages("suggest").map(function (m) { return m.text; }); };
+        show(1, ""); QUERY.focus(); type("a"); ADDRESS.focus(); type("b");
+        same(asked(), ["a", "", "b"], "the old list closes before the new one is asked for"); wait(500);
+        same(asked().length, 3, "and nothing closes the new one");
+        QUERY.focus(); type("c"); same(asked().slice(3), ["", "ac"], "also the other way"); wait(500);
+        same(asked().length, 5, "which stays too");
+        leave(); wait(100); same(asked().length, 5, "a click on the list has time"); wait(200);
+        same(asked().pop(), "", "then it closes");
+    "#);
+}
+
+#[test]
+fn the_arrows_belong_to_the_input_method_while_it_composes() {
+    run(r#"
+        var LIST = [{ url: "https://github.com/" }, { url: "https://gitlab.example/" }];
+        show(1, "");
+        [ADDRESS, QUERY].forEach(function (field) {
+            field.focus(); wait(1); fire(field, "compositionstart"); insert(field, "g", "insertCompositionText");
+            mb.setSuggestions(LIST, null, "g");
+            ["ArrowDown", "ArrowUp", "Escape"].forEach(function (key) {
+                same([press(key).prevented, field.value], [false, "g"], field.id + ": " + key);
+            });
+            same(messages("suggestSelect").length, 0, "nothing is chosen");
+            fire(field, "compositionend"); mb.setSuggestions(LIST, null, "g");
+            same([press("ArrowDown", { isComposing: true }).prevented, field.value], [false, "g"], "the event says so too");
+            same([press("ArrowDown").prevented, field.value], [true, LIST[1].url], "then they choose again");
+            sent.length = 0;
+        });
+    "#);
+}
+
+#[test]
 fn the_suggestion_list_follows_the_keyboard() {
     run(&format!(
         r#"{TWO}
