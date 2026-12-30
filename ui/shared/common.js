@@ -352,6 +352,34 @@
     applyAccentRoles(root, rgb);
   }
 
+  // The window of an installed site wears the colour that the site's manifest chose for its bar,
+  // with text and highlights that still read on it. No colour (or one that is not hex) puts the
+  // colours of the settings back.
+  function applyAppTint(hex) {
+    var root = document.documentElement;
+    var names = ["--app-strip-bg", "--app-text", "--app-text-soft", "--app-hover", "--app-active"];
+    var rgb = hexToRgb(hex);
+    if (!rgb) {
+      names.forEach(function (name) { root.style.removeProperty(name); });
+      delete root.dataset.appTint;
+      return;
+    }
+    var bg = rgbToHex(rgb);
+    var light = [238, 241, 246];
+    var dark = [20, 23, 31];
+    // Of the two texts, the one that reads better wins: a colour in the middle cannot hide the bar.
+    var isLight = contrastRatio(rgbToHex(light), bg) >= contrastRatio(rgbToHex(dark), bg);
+    var text = isLight ? light : dark;
+    var toward = isLight ? [255, 255, 255] : [0, 0, 0];
+    var soft = reachContrast(mixRgb(text, rgb, isLight ? 0.34 : 0.30), text, [bg], 4.5);
+    root.style.setProperty("--app-strip-bg", bg);
+    root.style.setProperty("--app-text", rgbToHex(text));
+    root.style.setProperty("--app-text-soft", soft);
+    root.style.setProperty("--app-hover", rgbToHex(mixRgb(rgb, toward, isLight ? 0.10 : 0.08)));
+    root.style.setProperty("--app-active", rgbToHex(mixRgb(rgb, toward, isLight ? 0.18 : 0.14)));
+    root.dataset.appTint = "";
+  }
+
   function syncRange(input) {
     if (!input || !input.style) return;
     var min = parseFloat(input.min);
@@ -522,6 +550,7 @@
     saver: saver,
     sendDraft: sendDraft,
     applyAppearance: applyAppearance,
+    applyAppTint: applyAppTint,
     THEMES: THEMES,
     THEME_PREVIEW: THEME_PREVIEW,
     ACCENTS: ACCENTS,

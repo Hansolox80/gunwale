@@ -210,16 +210,27 @@ pub fn choose_icon_url(page_url: &str, declared: &str) -> Option<String> {
     if declared.starts_with("data:image/") && declared.len() <= (MAX_DOWNLOAD as usize) * 2 {
         return Some(declared.to_string());
     }
-    if let Ok(mut icon) = Url::parse(declared)
-        && matches!(icon.scheme(), "http" | "https")
-        && (is_local(&page) || !is_local(&icon))
+    if let Ok(icon) = Url::parse(declared)
+        && let Some(icon) = safe_icon_url(&page, icon)
     {
-        if page.scheme() == "https" && !is_local(&icon) {
-            let _ = icon.set_scheme("https");
-        }
         return Some(icon.to_string());
     }
     page.join("/favicon.ico").ok().map(|u| u.to_string())
+}
+
+/// Where an icon may be asked for: on the web, never in the local network from a page outside it,
+/// and never in a weaker way than the page itself. A `data:` URL is not one that can be asked for.
+pub fn safe_icon_url(page: &Url, mut icon: Url) -> Option<Url> {
+    if !matches!(page.scheme(), "http" | "https") || !matches!(icon.scheme(), "http" | "https") {
+        return None;
+    }
+    if !(is_local(page) || !is_local(&icon)) {
+        return None;
+    }
+    if page.scheme() == "https" && !is_local(&icon) {
+        let _ = icon.set_scheme("https");
+    }
+    Some(icon)
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +246,9 @@ pub fn sanitize_svg(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let lower = std::str::from_utf8(bytes).ok()?.to_ascii_lowercase();
-    let safe = lower.contains("<svg") && runs_nothing(&lower) && (!lower.contains("&#") || runs_nothing(&with_letters(&lower)));
+    let safe = lower.contains("<svg")
+        && runs_nothing(&lower)
+        && (!lower.contains("&#") || runs_nothing(&with_letters(&lower)));
     safe.then(|| bytes.to_vec())
 }
 
@@ -280,9 +293,13 @@ fn runs_nothing(lower: &str) -> bool {
     // Attributes: handlers of events, what an animation makes one of, and addresses outside the drawing.
     for (at, _) in lower.match_indices('=') {
         let before = lower[..at].trim_end();
-        let name = before.rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '/')).next().unwrap_or_default();
+        let name = before
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '/'))
+            .next()
+            .unwrap_or_default();
         let value = lower[at + 1..].trim_start().trim_start_matches(['"', '\'']).trim_start();
-        let is_handler = |name: &str| name.len() > 2 && name.starts_with("on") && name.bytes().all(|b| b.is_ascii_alphabetic());
+        let is_handler =
+            |name: &str| name.len() > 2 && name.starts_with("on") && name.bytes().all(|b| b.is_ascii_alphabetic());
         let refused = match name.rsplit(':').next().unwrap_or_default() {
             "href" | "src" => !value.starts_with('#'),
             "attributename" => {
@@ -302,13 +319,15 @@ fn runs_nothing(lower: &str) -> bool {
 pub fn to_ico(png: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
     let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(std::io::Error::other)?;
-    picture.into_rgba8().write_to(&mut Cursor::new(&mut out), image::ImageFormat::Ico).map_err(std::io::Error::other)?;
+    picture
+        .into_rgba8()
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Ico)
+        .map_err(std::io::Error::other)?;
     Ok(out)
 }
 
-/// Decode a raster icon and return a PNG no larger than [`ICON_SIZE`].
-/// Small icons are re-encoded as-is (never upscaled).
-pub fn normalize_raster(bytes: &[u8]) -> Option<Vec<u8>> {
+/// Decode a raster icon, keeping its pixels. Other formats are refused by the limits.
+fn decode_raster(bytes: &[u8]) -> Option<image::RgbaImage> {
     let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
@@ -317,13 +336,29 @@ pub fn normalize_raster(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut reader = reader;
     reader.limits(limits);
     // One pixel format from here on: the resizer is compiled once, not once per format.
-    let mut img = reader.decode().ok()?.into_rgba8();
+    reader.decode().ok().map(image::DynamicImage::into_rgba8)
+}
+
+fn encode_icon(mut img: image::RgbaImage) -> Option<Vec<u8>> {
     if let Some((width, height)) = shrink_to_fit(img.dimensions(), (ICON_SIZE, ICON_SIZE)) {
         img = image::imageops::resize(&img, width, height, image::imageops::FilterType::Lanczos3);
     }
     let mut out = Vec::new();
     img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
     Some(out)
+}
+
+/// Decode a raster icon and return a PNG no larger than [`ICON_SIZE`].
+/// Small icons are re-encoded as-is (never upscaled).
+pub fn normalize_raster(bytes: &[u8]) -> Option<Vec<u8>> {
+    encode_icon(decode_raster(bytes)?)
+}
+
+/// Like [`normalize_raster`], but only a picture that is square: an app of the desktop draws its
+/// picture in a square and a wide one would be squeezed there.
+pub fn normalize_raster_square(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = decode_raster(bytes)?;
+    (img.width() == img.height()).then(|| encode_icon(img))?
 }
 
 /// Size that fits `(width, height)` inside `max` with the same proportions, or
@@ -343,12 +378,9 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
     text.trim_start().starts_with("<?xml") && text.contains("<svg") || text.trim_start().starts_with("<svg")
 }
 
-/// Validate the server's content type and turn the body into a stored icon:
-/// `(mime, bytes)`.
-pub fn process(content_type: &str, bytes: &[u8]) -> Option<(String, Vec<u8>)> {
-    if bytes.is_empty() || bytes.len() as u64 > MAX_DOWNLOAD {
-        return None;
-    }
+/// The media type of an icon is one that a picture can come with. An HTML error page served at
+/// `/favicon.ico` is not one.
+fn acceptable_icon_type(content_type: &str) -> Option<String> {
     let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     let acceptable = ct.is_empty()
         || ct.starts_with("image/")
@@ -357,13 +389,33 @@ pub fn process(content_type: &str, bytes: &[u8]) -> Option<(String, Vec<u8>)> {
         || ct == "text/plain"
         || ct == "application/xml"
         || ct == "text/xml";
-    if !acceptable {
-        return None; // e.g. an HTML error page served at /favicon.ico
+    acceptable.then_some(ct)
+}
+
+/// Validate the server's content type and turn the body into a stored icon:
+/// `(mime, bytes)`.
+pub fn process(content_type: &str, bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_DOWNLOAD {
+        return None;
     }
+    let ct = acceptable_icon_type(content_type)?;
     if ct.contains("svg") || looks_like_svg(bytes) {
         return sanitize_svg(bytes).map(|svg| ("image/svg+xml".to_string(), svg));
     }
     normalize_raster(bytes).map(|png| ("image/png".to_string(), png))
+}
+
+/// A raster picture for the icon of an installed site: a drawn (SVG) picture has no pixels that a
+/// shortcut or a taskbar button could show, and only a square one fits there.
+pub fn process_square_png(content_type: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_DOWNLOAD {
+        return None;
+    }
+    let ct = acceptable_icon_type(content_type)?;
+    if ct.contains("svg") || looks_like_svg(bytes) {
+        return None;
+    }
+    normalize_raster_square(bytes)
 }
 
 /// Decode a `data:image/...` URL into `(content type, bytes)`.
@@ -622,6 +674,20 @@ mod tests {
         assert!(process("image/png", &[]).is_none());
         let huge = vec![0u8; MAX_DOWNLOAD as usize + 1];
         assert!(process("image/png", &huge).is_none());
+    }
+
+    #[test]
+    fn an_app_icon_is_a_square_picture_not_a_drawing() {
+        assert_eq!(dims(&process_square_png("image/png", &png(180, 180)).unwrap()), (64, 64));
+        assert_eq!(dims(&process_square_png("image/png", &png(48, 48)).unwrap()), (48, 48));
+        assert!(process_square_png("image/png", &png(256, 128)).is_none(), "a wide picture is not an app icon");
+        assert!(process_square_png("text/html", &png(64, 64)).is_none());
+        let svg =
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#;
+        assert!(process_square_png("image/svg+xml", svg).is_none(), "a drawing has no pixels for a shortcut");
+        assert!(process_square_png("image/png", svg).is_none());
+        assert!(normalize_raster_square(&png(16, 16)).is_some());
+        assert!(normalize_raster_square(b"not a picture").is_none());
     }
 
     #[test]

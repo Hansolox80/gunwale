@@ -252,6 +252,9 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true)
 }
 
+/// The window itself carries its picture; there is no separate one for the dock.
+pub fn set_taskbar_icon(_window: &Window, _icon: Option<tao::window::Icon>) {}
+
 /// F1 to F20, by number.
 const FUNCTION_KEYS: [u16; 20] =
     [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90];

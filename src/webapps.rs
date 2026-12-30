@@ -34,6 +34,12 @@ pub struct WebApp {
     /// The files that open it, to remove them with it.
     #[serde(deserialize_with = "each_known")]
     pub shortcuts: Vec<PathBuf>,
+    /// The colour that the site's manifest chose for its bar (`#rrggbb`).
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
+    pub theme_color: Option<String>,
+    /// The colour behind the site before it draws (`#rrggbb`), from its manifest.
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
 }
 
 /// What `apps.json` has, in the order they were installed.
@@ -59,6 +65,15 @@ pub fn can_install(url: &str) -> bool {
 }
 
 impl WebApp {
+    /// The colour of the bar of its window: the one that the manifest chose for the bar, or the
+    /// one behind the page when there is none. Only `#rrggbb`, also in a file written by hand.
+    pub fn bar_color(&self) -> Option<&str> {
+        [self.theme_color.as_deref(), self.background_color.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|colour| crate::config::parse_hex_rgb(colour).is_some())
+    }
+
     /// The address that the window has to show: the page is not of the site that was installed, or did
     /// not come over a secure connection. The bar has no other sign of it.
     pub fn stranger(&self, url: &str) -> Option<String> {
@@ -110,7 +125,7 @@ impl WebApps {
         if name.is_empty() || !can_install(&url) || self.list.len() >= LIMIT || taken {
             return None;
         }
-        self.list.push(WebApp { id, name, url, shortcuts: Vec::new() });
+        self.list.push(WebApp { id, name, url, shortcuts: Vec::new(), ..Default::default() });
         self.list.last_mut()
     }
 
@@ -123,6 +138,24 @@ impl WebApps {
 /// Where the picture of its shortcuts is. The desktop reads it as long as they exist.
 pub fn icon_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ico"))
+}
+
+/// The same picture as a PNG: the bar and the taskbar button of its window read it.
+pub fn preview_file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.png"))
+}
+
+/// The picture of an installed app as PNG: its preview, or the `.ico` of an older install turned
+/// into one.
+pub fn icon_png(dir: &Path, id: &str) -> Option<Vec<u8>> {
+    if let Ok(png) = std::fs::read(preview_file(dir, id)) {
+        return Some(png);
+    }
+    let bytes = std::fs::read(icon_file(dir, id)).ok()?;
+    let picture = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let mut out = Vec::new();
+    picture.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
 }
 
 /// The commands that make sense in a window with one page and no address bar.
@@ -165,7 +198,9 @@ mod tests {
         for url in ["https://mail.test/", "http://localhost:8080/", "http://127.0.0.1/"] {
             assert!(can_install(url), "{url}");
         }
-        for url in ["http://mail.test/", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "", "https://"] {
+        for url in
+            ["http://mail.test/", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "", "https://"]
+        {
             assert!(!can_install(url), "{url}");
         }
         assert!(!can_install(&crate::branding::internal_url("settings")));
@@ -199,6 +234,22 @@ mod tests {
     }
 
     #[test]
+    fn colours_of_a_manifest_are_kept_and_old_files_still_open() {
+        let json = r##"{"list":[
+            {"id":"00000000000000ab","name":"x","url":"https://x.test/","themeColor":"#112233","backgroundColor":"#aabbcc"},
+            {"id":"00000000000000ac","name":"y","url":"https://y.test/"}]}"##;
+        let apps: WebApps = serde_json::from_str(json).unwrap();
+        let x = apps.find("00000000000000ab").unwrap();
+        assert_eq!((x.bar_color(), x.background_color.as_deref()), (Some("#112233"), Some("#aabbcc")));
+        let y = apps.find("00000000000000ac").unwrap();
+        assert_eq!((y.theme_color.as_deref(), y.background_color.as_deref(), y.bar_color()), (None, None, None));
+        let written = serde_json::to_value(y).unwrap();
+        assert!(written.get("themeColor").is_none() && written.get("backgroundColor").is_none());
+        let fallback = WebApp { background_color: Some("#aabbcc".into()), ..Default::default() };
+        assert_eq!(fallback.bar_color(), Some("#aabbcc"));
+    }
+
+    #[test]
     fn a_page_of_another_site_shows_its_address() {
         let mail = app("https://www.mail.test/inbox");
         assert_eq!(mail.stranger("https://mail.test/other?a=1"), None);
@@ -218,7 +269,8 @@ mod tests {
         for file in [&link, &other] {
             std::fs::write(file, "x").unwrap();
         }
-        WebApp { shortcuts: vec![link.clone(), other.clone(), "b.lnk".into()], ..Default::default() }.remove_shortcuts();
+        WebApp { shortcuts: vec![link.clone(), other.clone(), "b.lnk".into()], ..Default::default() }
+            .remove_shortcuts();
         assert!(!link.exists() && other.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -229,5 +281,24 @@ mod tests {
         for command in [Shortcut::ToggleSidebar, Shortcut::FocusAddressBar, Shortcut::Home, Shortcut::ReopenClosedTab] {
             assert!(!has_command(command), "{command:?}");
         }
+    }
+
+    #[test]
+    fn an_older_app_icon_is_still_its_picture() {
+        let dir = std::env::temp_dir().join(format!("icons-{}", crate::favicons::new_key()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "00000000000000ab";
+        let picture = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(icon_png(&dir, id).is_none());
+        std::fs::write(icon_file(&dir, id), crate::favicons::to_ico(&png).unwrap()).unwrap();
+        let from_ico = icon_png(&dir, id).unwrap();
+        assert_eq!(image::load_from_memory(&from_ico).unwrap().width(), 4);
+        std::fs::write(preview_file(&dir, id), &png).unwrap();
+        assert_eq!(icon_png(&dir, id).unwrap(), png);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

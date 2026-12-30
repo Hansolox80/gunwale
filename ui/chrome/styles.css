@@ -91,6 +91,19 @@ body {
   border-bottom-color: var(--private-border);
 }
 
+/* The window of a site wears the colour that its manifest chose for its bar (`applyAppTint`).
+   Not in the high contrast of Windows: there the colours of the system decide, like elsewhere. */
+@media not all and (forced-colors: active) {
+  :root[data-app-tint] #top {
+    background: var(--app-strip-bg);
+    color: var(--app-text);
+    --text-primary: var(--app-text);
+    --text-secondary: var(--app-text-soft);
+    --bg-hover: var(--app-hover);
+    --bg-active: var(--app-active);
+  }
+}
+
 #bar {
   flex: 1 1 auto;
   min-height: 0;
@@ -1269,17 +1282,51 @@ button.pill:hover {
   white-space: nowrap;
 }
 
-#app-title span {
+#app-title .app-name,
+#app-title .app-address {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 /* The end of an address says whose it is. */
-#app-title span:last-child {
+#app-title .app-address {
   flex: none;
   max-width: 70%;
   color: var(--text-secondary);
   direction: rtl;
+}
+
+#app-title .app-address[hidden] {
+  display: none;
+}
+
+#app-title .app-logo {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+#app-title .app-logo img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+#app-title .app-logo.is-letter {
+  background: hsl(var(--hue, 220) 18% 26%);
+  color: #eef1f6;
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  line-height: 18px;
+}
+
+:root[data-polarity="light"] #app-title .app-logo.is-letter {
+  background: hsl(var(--hue, 220) 32% 88%);
+  color: hsl(var(--hue, 220) 42% 28%);
 }
 
 #app-title .insecure {

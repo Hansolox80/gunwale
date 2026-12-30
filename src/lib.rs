@@ -26,6 +26,7 @@ pub mod keys;
 pub mod launch;
 pub mod link_preview;
 pub mod loads;
+pub mod manifest;
 pub mod memory;
 pub mod migration;
 pub mod navigation;

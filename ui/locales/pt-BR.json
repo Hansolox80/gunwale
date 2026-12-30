@@ -1874,10 +1874,13 @@
     "title": "Sites instalados",
     "name": "Nome do app",
     "install": "Instalar",
-    "about": "{site} ganha uma janela própria, sem abas, e um atalho na área de trabalho e no menu Iniciar. Nada fica rodando com a janela fechada.",
     "cannot": "Abra um site que use HTTPS para instalar.",
     "failed": "Não foi possível criar o atalho. Tente de novo.",
-    "remove": "Remover o app e os atalhos dele"
+    "remove": "Remover o app e os atalhos dele",
+    "website": "Site",
+    "themeColor": "Cor do tema",
+    "themeAuto": "Automática",
+    "installed": "Apps instalados"
   },
   "workspaces": {
     "title": "Espaços de trabalho",

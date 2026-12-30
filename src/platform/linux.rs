@@ -384,6 +384,9 @@ pub fn configure_window_builder(wb: WindowBuilder) -> WindowBuilder {
     wb.with_decorations(false)
 }
 
+/// The window itself carries its picture; there is no separate one for the dock.
+pub fn set_taskbar_icon(_window: &Window, _icon: Option<tao::window::Icon>) {}
+
 /// What the key with this number writes on an American keyboard.
 fn on_american_keyboard(code: u16) -> Option<char> {
     const ROWS: [(u16, &str); 4] = [(10, "1234567890-="), (24, "qwertyuiop[]"), (38, "asdfghjkl;'`"), (51, "\\zxcvbnm,./")];

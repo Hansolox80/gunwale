@@ -83,6 +83,13 @@ fn window_icon() -> Option<Icon> {
     cached.as_ref().and_then(|(rgba, w, h)| Icon::from_rgba(rgba.clone(), *w, *h).ok())
 }
 
+/// The picture of an installed site (PNG or ICO) as the icon of its window.
+pub fn decode_window_icon(bytes: &[u8]) -> Option<Icon> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
 /// Optional vertical tab sidebar side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SidebarSide {
@@ -529,6 +536,7 @@ impl Views {
         is_private: bool,
         maximized: bool,
         theme_colors: WindowThemeColors,
+        app_icon: Option<Icon>,
         title: &str,
         language: &str,
         favicons: SharedFavicons,
@@ -546,10 +554,12 @@ impl Views {
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
         wb = platform::configure_window_builder(wb);
-        if let Some(icon) = window_icon() {
+        let window_icon = app_icon.or_else(window_icon);
+        if let Some(icon) = window_icon.clone() {
             wb = wb.with_window_icon(Some(icon));
         }
         let window = wb.build(target).map_err(ViewError::Window)?;
+        platform::set_taskbar_icon(&window, window_icon);
         let window_id = window.id();
         platform::apply_window_theme(&window, theme_colors);
         {

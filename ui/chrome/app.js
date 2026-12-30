@@ -1033,20 +1033,58 @@
     newTabShown = shown;
   }
 
-  // The window of an installed site says its name, and the address of a page that isn't of the site.
-  // A page could write anything into its title, so that isn't shown.
+  // The window of an installed site shows its picture, its name, and the address of a page that
+  // isn't of the site. A page could write anything into its title, so that isn't shown.
   var appTitle = null;
+  var appLogo = null;
+  var appLogoKey = null;
   function renderApp(app) {
     if (!appTitle) {
       document.documentElement.dataset.app = "";
       appTitle = document.createElement("div");
       appTitle.id = "app-title";
-      appTitle.append(document.createElement("span"), document.createElement("span"));
+      appLogo = document.createElement("span");
+      appLogo.className = "app-logo";
+      var appName = document.createElement("span");
+      appName.className = "app-name";
+      var appAddress = document.createElement("span");
+      appAddress.className = "app-address";
+      appTitle.append(appLogo, appName, appAddress);
       els.spacer.replaceChildren(appTitle);
     }
-    setText(appTitle.firstChild, app.name);
-    setText(appTitle.lastChild, app.address || "");
-    appTitle.lastChild.classList.toggle("insecure", state.security === "insecure");
+    var icon = typeof app.icon === "string" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(app.icon) ? app.icon : "";
+    var logoKey = icon || "letter:" + (app.name || "");
+    function letter() {
+      appLogo.textContent = MB.monogram(app.name || "", "");
+      appLogo.style.setProperty("--hue", String(MB.hueFor(app.name || "")));
+      appLogo.classList.add("is-letter");
+    }
+    if (logoKey !== appLogoKey) {
+      appLogoKey = logoKey;
+      if (icon) {
+        var img = new Image();
+        img.alt = "";
+        img.decoding = "async";
+        img.addEventListener(
+          "error",
+          function () {
+            if (appLogoKey === logoKey) letter();
+          },
+          { once: true }
+        );
+        img.src = icon;
+        appLogo.replaceChildren(img);
+        appLogo.classList.remove("is-letter");
+      } else {
+        letter();
+      }
+    }
+    setText(appTitle.children[1], app.name);
+    var address = appTitle.children[2];
+    setText(address, app.address || "");
+    address.hidden = !app.address;
+    address.classList.toggle("insecure", state.security === "insecure");
+    MB.applyAppTint(app.themeColor || "");
   }
 
   function leaveNewTab() {
