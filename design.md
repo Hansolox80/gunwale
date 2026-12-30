@@ -149,7 +149,7 @@ Tab states, in order of visual weight:
 5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
 6. **Loading:** icon becomes a 12px accent spinner.
 
-While text or a link is dragged over the tabs, the sidebar or the tab row (`.takes-drop`) has a 1px `--accent` outline inside its edge: dropped there, it opens in a new tab. Nothing shows for files, for a quick link of the New Tab page (it can only be moved) or in the window of an app.
+While text or a link is dragged over the tabs, the sidebar or the tab row (`.takes-drop`) has a 1px `--accent` outline inside its edge: dropped there, it opens in a new tab. Nothing shows for a quick link of the New Tab page (it can only be moved), in the window of an app or for files, which never open. Only WebKitGTK can't tell a file from a link until it is dropped, and shows the outline.
 
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
 

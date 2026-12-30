@@ -226,6 +226,9 @@ pub enum IpcMessage {
     /// Text or a link that was dropped on the tabs.
     OpenDropped {
         text: String,
+        /// Only the start of it fitted.
+        #[serde(default)]
+        cut: bool,
     },
     /// A bookmark or a link of the New Tab page, in a tab of its own.
     OpenLink {

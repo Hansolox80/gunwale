@@ -3869,8 +3869,8 @@ impl Browser {
                     None => self.open_new_tab(place),
                 };
             }
-            IpcMessage::OpenDropped { text } => {
-                if let Some(url) = navigation::resolve_dropped(&text, &self.config.search) {
+            IpcMessage::OpenDropped { text, cut } => {
+                if let Some(url) = navigation::resolve_dropped(&text, cut, &self.config.search) {
                     let place = self.new_tab_place();
                     self.open_tab(&url, place);
                 }

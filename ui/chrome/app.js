@@ -1654,6 +1654,7 @@
 
   function droppedText(data) {
     var link = (data.getData("text/uri-list") || "").split(/[\r\n]+/).find(function (line) { return line && line[0] !== "#"; });
+    if (/^file:/i.test(link || "")) return ""; // the path of a file is not for a search engine
     return (link || data.getData("text/plain") || "").trim();
   }
 
@@ -1673,8 +1674,10 @@
       if (!takesDrop(e)) return;
       e.preventDefault();
       var text = droppedText(e.dataTransfer);
-      // 8192 characters fit in a message (64 KB) also when each takes six bytes, as control characters do.
-      if (text) MB.send({ cmd: "openDropped", text: MB.cutText(text, 8192) });
+      if (!text) return;
+      // A message has room for 64 KB, and a character takes up to three bytes, or six when it is escaped.
+      var cut = JSON.stringify(text).length > 20000;
+      MB.send({ cmd: "openDropped", text: cut ? MB.cutText(text, 8192) : text, cut: cut });
     });
   });
 

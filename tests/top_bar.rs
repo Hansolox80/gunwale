@@ -709,9 +709,14 @@ fn what_is_dropped_on_the_tabs_opens() {
         }}
         same(["uninitialized", "all", "copy", "copyLink", "copyMove"].map(effect), ["copy", "copy", "copy", "copy", "copy"], "a copy where it is allowed");
         same(["link", "linkMove", "move"].map(effect), ["link", "link", undefined], "or a link, never a move");
-        drop({{ "text/plain": "a".repeat(8191) + "😀" }}); same(opened().pop(), "a".repeat(8191), "never half an emoji");
-        drop({{ "text/plain": "a" + "\u0001".repeat(20000) + "a" }});
-        same(JSON.stringify(messages("openDropped").pop()).length < 65536, true, "it fits in a message");
+        var link = "https://a.example/" + "a".repeat(15000), last = function () {{ return messages("openDropped").pop(); }};
+        drop({{ "text/uri-list": link }}); same([last().text, last().cut], [link, false], "a long link stays whole");
+        drop({{ "text/plain": "a".repeat(8191) + "😀".repeat(9000) }}); same([last().text, last().cut], ["a".repeat(8191), true], "never half an emoji");
+        ["a" + "\u0001".repeat(20000) + "a", "漢".repeat(19000)].forEach(function (text) {{
+            drop({{ "text/plain": text }}); same(unescape(encodeURIComponent(JSON.stringify(last()))).length < 65536, true, "it fits in a message");
+        }});
+        var before = opened().length;
+        same([drop({{ "text/uri-list": "file:///home/me/tax.pdf", "text/plain": "/home/me/tax.pdf" }}), opened().length], [[true, true], before], "a file where it looks like a link");
 
         var over = function () {{ return side.classList.contains("takes-drop"); }}, text = drag({{ "text/plain": "tea" }});
         fire(side, "dragover", {{ dataTransfer: text }}); same(over(), true, "it shows where the text goes");

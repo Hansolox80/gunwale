@@ -152,13 +152,14 @@ pub fn resolve_input(input: &str, search: &Search) -> Option<OmniboxTarget> {
 const DROPPED_LIMIT: usize = 2048;
 
 /// What to open for text dropped on the tabs. The page it comes from chooses what is dragged, so only
-/// a website opens by itself: files, our own pages and everything else are words to search for.
-pub fn resolve_dropped(text: &str, search: &Search) -> Option<String> {
+/// a website opens by itself: files, our own pages and everything else are words to search for. So is
+/// the start of a text that was `cut`: it can look like an address that it isn't.
+pub fn resolve_dropped(text: &str, cut: bool, search: &Search) -> Option<String> {
     let text = &unbroken(text);
     if text.is_empty() {
         return None;
     }
-    let site = normalize_url(text).filter(|url| url.starts_with("http") && may_open_window(url));
+    let site = normalize_url(text).filter(|url| !cut && url.starts_with("http") && may_open_window(url));
     Some(site.unwrap_or_else(|| search_url(search, crate::tabs::cut(text, DROPPED_LIMIT))))
 }
 
@@ -799,11 +800,15 @@ mod tests {
     #[test]
     fn dropped_text_opens_a_website_or_a_search() {
         let google = Search { engine: SearchEngine::Google, ..Default::default() };
-        let opens = |text: &str| resolve_dropped(text, &google);
+        let opens = |text: &str| resolve_dropped(text, false, &google);
         assert_eq!(opens(" \n "), None);
         assert_eq!(opens("rust\n  lang ").as_deref(), Some("https://www.google.com/search?q=rust+lang"));
         assert_eq!(opens("https://example.com/a?b=c").as_deref(), Some("https://example.com/a?b=c"));
         assert_eq!(opens("example.com").as_deref(), Some("https://example.com/"));
+        let long = format!("https://example.com/{}", "a".repeat(15_000));
+        assert_eq!(opens(&long), Some(long.clone()));
+        let start = resolve_dropped(&long, true, &google).unwrap();
+        assert!(start.starts_with("https://www.google.com/search?q="), "another address");
         for text in [
             "file:///C:/Windows/win.ini",
             "file://server/share",
