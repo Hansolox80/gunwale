@@ -702,6 +702,17 @@ fn what_is_dropped_on_the_tabs_opens() {
         same([drop({{ "Files": "" }}), opened().length], [[false, false], 2], "a file");
         same([drop({{ "text/plain": "  " }}), opened().length], [[true, true], 2], "nothing to open");
 
+        function effect(allowed) {{
+            var data = drag({{ "text/uri-list": "https://a.example/" }}, allowed);
+            fire(side, "dragover", {{ dataTransfer: data }});
+            return data.dropEffect;
+        }}
+        same(["uninitialized", "all", "copy", "copyLink", "copyMove"].map(effect), ["copy", "copy", "copy", "copy", "copy"], "a copy where it is allowed");
+        same(["link", "linkMove", "move"].map(effect), ["link", "link", undefined], "or a link, never a move");
+        drop({{ "text/plain": "a".repeat(8191) + "😀" }}); same(opened().pop(), "a".repeat(8191), "never half an emoji");
+        drop({{ "text/plain": "a" + "\u0001".repeat(20000) + "a" }});
+        same(JSON.stringify(messages("openDropped").pop()).length < 65536, true, "it fits in a message");
+
         var over = function () {{ return side.classList.contains("takes-drop"); }}, text = drag({{ "text/plain": "tea" }});
         fire(side, "dragover", {{ dataTransfer: text }}); same(over(), true, "it shows where the text goes");
         side.appendChild(strip); fire(side, "dragleave", {{ relatedTarget: strip }}); same(over(), true, "still inside");

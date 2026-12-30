@@ -522,6 +522,7 @@
     saver: saver,
     sendDraft: sendDraft,
     applyAppearance: applyAppearance,
+    cutText: cutText,
     THEMES: THEMES,
     THEME_PREVIEW: THEME_PREVIEW,
     ACCENTS: ACCENTS,

@@ -807,8 +807,8 @@ mod tests {
         for text in [
             "file:///C:/Windows/win.ini",
             "file://server/share",
-            "gunwale://settings",
-            "https://gunwale.settings/",
+            &format!("{PROTOCOL_SCHEME}://settings"),
+            &format!("https://{PROTOCOL_SCHEME}.settings/"),
             "javascript:alert(1)",
             "data:text/html,x",
             "about:blank",

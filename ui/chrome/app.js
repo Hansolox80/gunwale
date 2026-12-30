@@ -1661,7 +1661,8 @@
     zone.addEventListener("dragover", function (e) {
       if (!takesDrop(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+      // Nothing is dropped when the source doesn't allow the effect.
+      e.dataTransfer.dropEffect = /^link(Move)?$/.test(e.dataTransfer.effectAllowed) ? "link" : "copy";
       zone.classList.add("takes-drop");
     });
     zone.addEventListener("dragleave", function (e) {
@@ -1672,7 +1673,8 @@
       if (!takesDrop(e)) return;
       e.preventDefault();
       var text = droppedText(e.dataTransfer);
-      if (text) MB.send({ cmd: "openDropped", text: text.slice(0, 16384) });
+      // 8192 characters fit in a message (64 KB) also when each takes six bytes, as control characters do.
+      if (text) MB.send({ cmd: "openDropped", text: MB.cutText(text, 8192) });
     });
   });
 

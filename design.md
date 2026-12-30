@@ -149,6 +149,8 @@ Tab states, in order of visual weight:
 5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
 6. **Loading:** icon becomes a 12px accent spinner.
 
+While text or a link is dragged over the tabs, the sidebar or the tab row (`.takes-drop`) has a 1px `--accent` outline inside its edge: dropped there, it opens in a new tab. Nothing shows for files, for a quick link of the New Tab page (it can only be moved) or in the window of an app.
+
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
 
 **Split View** leaves a 6px bar between the two pages (`split_gap` in `src/webview.rs`). Dragging it resizes them (25 to 75%), in every layout; the cursor changes over it.
