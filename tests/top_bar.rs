@@ -343,6 +343,74 @@ fn the_search_box_keeps_a_draft_for_each_tab() {
 }
 
 #[test]
+fn the_search_box_suggests_like_the_address_bar() {
+    run(r#"
+        var A = "https://github.com/", B = "https://gitlab.example/", found = { text: "github.com", url: A };
+        var box = function () { return [QUERY.value, QUERY.selected]; };
+        var asked = function () { return messages("suggest").map(function (m) { return m.text; }); };
+        var opened = function () { return messages("navigate").pop().input; };
+        var draft = function () { return messages("saveDraft").pop().text; };
+        function answer(text) { mb.setSuggestions([{ url: A }, { url: B }], found, text); }
+        show(1, ""); QUERY.focus(); type("gi");
+        same(messages("suggest").pop(), { cmd: "suggest", text: "gi", x: 0, y: 30, width: 100, inline: true }, "asked, under the box");
+        answer("g"); same(box(), ["gi", ""], "an older answer"); answer("gi");
+        same([box(), draft()], [["github.com", "thub.com"], "gi"], "completed, and the draft has only what was typed");
+        type("t"); same(box(), ["github.com", "hub.com"], "no flicker");
+        fire(document.getElementById("ntp-search"), "submit"); same([opened(), QUERY.value, asked().pop()], [A, "", ""], "Enter");
+
+        type("gi"); answer("gi"); press("ArrowDown"); same([QUERY.value, messages("suggestSelect").pop().index], [B, 1], "the arrows");
+        fire(document.getElementById("ntp-search"), "submit"); same(opened(), B, "open what they show");
+        type("gi"); answer("gi"); press("ArrowDown"); press("ArrowUp"); same(box(), ["github.com", "thub.com"], "back to the first");
+        press("Escape"); same([box(), asked().pop()], [["gi", ""], ""], "Escape closes the list");
+        press("Escape"); same([QUERY.value, draft()], ["", null], "and then empties the box");
+
+        type("gi"); answer("gi"); press("ArrowRight"); same([box(), draft()], [["github.com", ""], "github.com"], "accepted");
+        erase(); type("git"); answer("git"); backspace(); same([box(), messages("suggest").pop().inline], [["git", ""], false], "only the completed part goes");
+        answer("git"); same(box(), ["git", ""], "and does not come back");
+        type("h"); answer("gith"); leave(); wait(500); same([box()[0], asked().pop()], ["gith", ""], "another window closes the list");
+        enter(); erase(); type("gi"); answer("gi"); show(2, ""); same(QUERY.value, "", "nothing of the other tab");
+
+        show(3, "", { appearance: { layout: "standard", inlineCompletion: false } }); QUERY.focus(); type("gi"); answer("gi");
+        same([box(), messages("suggest").pop().inline], [["gi", ""], false], "turned off: only the list");
+        press("ArrowDown"); same(QUERY.value, B, "which works"); mb.suggestionsClosed(); same(draft(), B, "what was chosen stays");
+    "#);
+}
+
+#[test]
+fn the_two_fields_never_close_the_list_of_each_other() {
+    run(r#"
+        var asked = function () { return messages("suggest").map(function (m) { return m.text; }); };
+        show(1, ""); QUERY.focus(); type("a"); ADDRESS.focus(); type("b");
+        same(asked(), ["a", "", "b"], "the old list closes before the new one is asked for"); wait(500);
+        same(asked().length, 3, "and nothing closes the new one");
+        QUERY.focus(); type("c"); same(asked().slice(3), ["", "ac"], "also the other way"); wait(500);
+        same(asked().length, 5, "which stays too");
+        leave(); wait(100); same(asked().length, 5, "a click on the list has time"); wait(200);
+        same(asked().pop(), "", "then it closes");
+    "#);
+}
+
+#[test]
+fn the_arrows_belong_to_the_input_method_while_it_composes() {
+    run(r#"
+        var LIST = [{ url: "https://github.com/" }, { url: "https://gitlab.example/" }];
+        show(1, "");
+        [ADDRESS, QUERY].forEach(function (field) {
+            field.focus(); wait(1); fire(field, "compositionstart"); insert(field, "g", "insertCompositionText");
+            mb.setSuggestions(LIST, null, "g");
+            ["ArrowDown", "ArrowUp", "Escape"].forEach(function (key) {
+                same([press(key).prevented, field.value], [false, "g"], field.id + ": " + key);
+            });
+            same(messages("suggestSelect").length, 0, "nothing is chosen");
+            fire(field, "compositionend"); mb.setSuggestions(LIST, null, "g");
+            same([press("ArrowDown", { isComposing: true }).prevented, field.value], [false, "g"], "the event says so too");
+            same([press("ArrowDown").prevented, field.value], [true, LIST[1].url], "then they choose again");
+            sent.length = 0;
+        });
+    "#);
+}
+
+#[test]
 fn the_suggestion_list_follows_the_keyboard() {
     run(&format!(
         r#"{TWO}

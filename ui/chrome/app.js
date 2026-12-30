@@ -1015,7 +1015,7 @@
     scheduleTitlebarMetrics();
     if (window.mbNtp) {
       if (state.newTab) {
-        window.mbNtp.render(state.newTab, state.activeId, state.searchDraft);
+        window.mbNtp.render(state.newTab, state.activeId, state.searchDraft, state.appearance.inlineCompletion !== false);
         // Back where the person was writing.
         if (tabChanged && state.searchDraft && draft === null) window.mbNtp.focusSearch();
       } else if (newTabShown !== null) {
@@ -1794,18 +1794,11 @@
     MB.send({ cmd: "suggest", text: text, x: r.left, y: r.bottom, width: r.width, inline: mayComplete });
   }
 
-  // Letters are compared without case, except in the path of an address.
-  function continues(full, typed) {
-    var start = full.slice(0, typed.length);
-    return full.length > typed.length &&
-      (start === typed || (start.toLowerCase() === typed.toLowerCase() && !/[^:/]\//.test(typed)));
-  }
-
   // Show the completed address, its new part selected: the next key replaces it.
   function showGhost() {
     var typed = draft || "";
     ghost = null;
-    if (!completion || !mayComplete || composing || !continues(completion.text, typed)) return;
+    if (!completion || !mayComplete || composing || !MB.continues(completion.text, typed)) return;
     if (els.address.value !== typed || els.address.selectionStart !== typed.length) return;
     ghost = { text: typed + completion.text.slice(typed.length), url: completion.url };
     els.address.value = ghost.text;
@@ -1840,7 +1833,7 @@
     ghost = null;
     setDraft(els.address.value);
     // The answer for "gi" also continues "git": no flicker until the next one is here.
-    if (completion && !continues(completion.text, els.address.value)) completion = null;
+    if (completion && !MB.continues(completion.text, els.address.value)) completion = null;
     showGhost();
     requestSuggestions();
   }
@@ -1921,11 +1914,12 @@
   });
 
   els.address.addEventListener("keydown", function (e) {
+    if (composing || e.isComposing) return; // the keys are for the input method
     if (e.key === "ArrowDown") {
       if (moveSelection(1)) e.preventDefault();
     } else if (e.key === "ArrowUp") {
       if (moveSelection(-1)) e.preventDefault();
-    } else if (ghost && /^(Arrow(Left|Right)|Home|End)$/.test(e.key) && !composing) {
+    } else if (ghost && /^(Arrow(Left|Right)|Home|End)$/.test(e.key)) {
       var forward = (e.key === "ArrowRight" || e.key === "End") && !e.shiftKey;
       acceptGhost();
       if (!forward) return; // the caret goes where the key says
@@ -1948,15 +1942,18 @@
     }
   });
 
-  els.address.addEventListener("blur", function () {
-    // A click on a suggestion moves focus to the list first; give it time.
+  els.address.addEventListener("blur", function (e) {
     typing = false;
     clearTimeout(blurTimer);
-    blurTimer = setTimeout(function () {
+    function rest() {
       if (hasKeyboard()) return;
       closeSuggestions();
       syncAddress();
-    }, 220);
+    }
+    // The search box of the New Tab page asks for a list of its own: closing this one later would close
+    // that one. A click on a suggestion moves focus to the list first; give it time.
+    if (e.relatedTarget && e.relatedTarget.id === "ntp-query") rest();
+    else blurTimer = setTimeout(rest, 220);
   });
 
   // Escape closes a panel. Fields and the New Tab customize drawer have their own. The program sees
@@ -2070,6 +2067,7 @@
       syncAddress();
     },
     blurAddress: function () {
+      if (window.mbNtp) window.mbNtp.suggestionsClosed();
       suggestions = [];
       selected = -1;
       completion = null;
@@ -2078,6 +2076,7 @@
     },
     // The answer for the text `asked`. `found` is the address to complete in the bar, if any: { text, url }.
     setSuggestions: function (items, found, asked) {
+      if (window.mbNtp && window.mbNtp.setSuggestions(items, found, asked)) return;
       if (!hasKeyboard()) {
         closeSuggestions();
         return;
@@ -2095,6 +2094,7 @@
       showGhost();
     },
     suggestionsClosed: function () {
+      if (window.mbNtp) window.mbNtp.suggestionsClosed();
       if (selected > 0) setDraft(els.address.value); // what the bar shows is what Enter opens
       suggestions = [];
       selected = -1;

@@ -411,6 +411,14 @@
     return text.slice(0, last >= 0xd800 && last < 0xdc00 ? limit - 1 : limit); // never half an emoji
   }
 
+  // Whether the address `full` goes on after what was typed. Letters are compared without case, except
+  // in the path of an address.
+  function continues(full, typed) {
+    var start = full.slice(0, typed.length);
+    return full.length > typed.length &&
+      (start === typed || (start.toLowerCase() === typed.toLowerCase() && !/[^:/]\//.test(typed)));
+  }
+
   // Rust keeps up to 8 KB of an unfinished text for each tab (`tabs::DRAFT_LIMIT`).
   function sendDraft(tab, field, text) {
     send({ cmd: "saveDraft", id: tab, field: field, text: text === null ? null : cutText(text, 8192) });
@@ -520,6 +528,7 @@
     setLocale: setLocale,
     send: send,
     saver: saver,
+    continues: continues,
     sendDraft: sendDraft,
     applyAppearance: applyAppearance,
     THEMES: THEMES,
