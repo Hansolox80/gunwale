@@ -204,6 +204,7 @@ pub enum TabAction {
     Duplicate,
     TogglePin,
     ToggleMute,
+    ToggleKeepAwake,
     Sleep,
     Close,
     CloseOthers,

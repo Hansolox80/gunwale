@@ -142,11 +142,14 @@ impl SleepPolicy {
         self.after.is_some() || self.sooner_when_low
     }
 
-    /// A tab may sleep only if it is in the background, is not a pinned tab
-    /// the user wants kept awake, and is not playing sound (music or video
+    /// A tab may sleep only if it is in the background, is not one (or a pinned
+    /// one) the user wants kept awake, and is not playing sound (music or video
     /// would stop).
     fn may_sleep(&self, tab: &Tab) -> bool {
-        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake) && !tab.playing_audio
+        tab.state == TabState::Background
+            && !tab.keep_awake
+            && !(tab.pinned && self.keep_pinned_awake)
+            && !tab.playing_audio
     }
 
     /// As [`Self::may_sleep`], for tabs that nobody asked to sleep: a page that said no is left alone
@@ -350,6 +353,20 @@ mod tests {
         let mut both = due(&m, &p, t0 + 10 * MIN);
         both.sort();
         assert_eq!(both, vec![b, c]);
+    }
+
+    #[test]
+    fn a_tab_that_is_kept_awake_never_sleeps() {
+        let t0 = Instant::now();
+        let (mut m, _a, b, c) = setup(t0);
+        m.get_mut(b).unwrap().keep_awake = true;
+        let (p, later) = (policy(SleepAfter::Minutes5), t0 + 600 * MIN);
+        assert_eq!(due(&m, &p, later), vec![c]);
+        let low = SleepPolicy { sooner_when_low: true, ..p };
+        assert_eq!(tabs_due_for_sleep(m.tabs(), &low, Pressure::VeryLow, later), vec![c], "not even without memory");
+        let one = SleepPolicy { awake_limit: 1, ..p };
+        assert_eq!(tabs_over_limit(m.tabs(), &one, |_| true, |_| false, later).0, vec![c], "nor over the limit");
+        assert_eq!(tabs_to_sleep_now(m.tabs(), &p), vec![c], "nor with the others");
     }
 
     #[test]

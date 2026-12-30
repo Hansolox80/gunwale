@@ -2,7 +2,7 @@
 
 How to keep the browser's look and feel consistent as it changes. Everything here describes the current code. When you change the design, change the code and this file together.
 
-Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b8 — Keel**), `ui/shared/tokens.css` (tokens & 18 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json`, `pt-BR.json`, `fr.json` and `ru.json` (all text, 1,753 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
+Sources of truth: `VERSIONING.md` (channels **Harbor** / **Open Sea**, codenames — current **1.0-b8 — Keel**), `ui/shared/tokens.css` (tokens & 18 themes + custom), `ui/chrome/styles.css` (top bar), `ui/chrome/ntp.js` (New Tab page), `ui/pages/pages.css` (shared by every internal page) plus one page-only sheet each for `settings.css`, `stats.css`, `welcome.css` and `error.css`, `ui/pages/lists.js` (list pages & modals), `ui/overlay/overlay.css` (popovers, Downloads popover, native context menus, login popups, find bar, suggestions), `ui/locales/en.json`, `pt-BR.json`, `fr.json` and `ru.json` (all text, 1,758 keys, 100% key parity), `src/config.rs` (`Appearance`, `Theme`).
 
 ## 1. Principles
 
@@ -147,7 +147,8 @@ Tab states, in order of visual weight:
 3. **Playing sound:** a small speaker button (`.tab-audio`) appears; click to mute (`.muted`). Tabs that play sound never go to sleep.
 4. **Dragging:** the dragged tab (`.dragging`) follows the pointer while the others stay put (`#tabs.reordering`). Only `transform` and `opacity` may animate.
 5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
-6. **Loading:** icon becomes a 12px accent spinner.
+6. **Kept awake:** a 6px `--accent` dot on the icon (`.kept-awake`), where a sleeping tab has its own. Such a tab never sleeps, and its page goes on running while it is hidden.
+7. **Loading:** icon becomes a 12px accent spinner.
 
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
 
@@ -159,7 +160,7 @@ A click on the tab that is already open takes its page to the top. The next clic
 
 A bookmark on the bar has its own menu (right click, or the menu key on the focused bookmark), under it. **Edit bookmark** opens the popover of the star in the same place. The star and `Ctrl+D` never remove a bookmark: on a saved page they open that popover, and removing takes an explicit **Remove** (popover, this menu, or the × of the Bookmarks page). Unlike other browsers, and on purpose ([#14](https://github.com/Hansolox80/gunwale/issues/14)).
 
-Address bar: `--bg-input` field with a security icon on the left. On the right, small buttons appear only when relevant: **zoom badge** (when not 100%), **shield** (Ad & Tracker Blocker: the icon plus the blocked count in secondary text, `.paused` for a paused site; it is information, not an alert, so it never turns accent) and the **star** (bookmark). Lock is secondary text, the "not secure" icon is `--warning`, and internal pages use the same lock. The New Tab page shows an empty address bar with the placeholder. While typing, the rest of a known address appears in the field as selected text (the system's own selection, no second colour or label): Enter, End, Right or a click take it, any other key types over it, and Backspace or Delete remove only that part and stop completing until the next letter.
+Address bar: `--bg-input` field with a security icon on the left. On the right, small buttons appear only when relevant: **zoom badge** (when not 100%), **shield** (Ad & Tracker Blocker: the icon plus the blocked count in secondary text, `.paused` for a paused site; it is information, not an alert, so it never turns accent) the **cup** (only on websites: keeps this tab awake; accent and pressed while it does, and the menu of the tab has the same) and the **star** (bookmark). Lock is secondary text, the "not secure" icon is `--warning`, and internal pages use the same lock. The New Tab page shows an empty address bar with the placeholder. While typing, the rest of a known address appears in the field as selected text (the system's own selection, no second colour or label): Enter, End, Right or a click take it, any other key types over it, and Backspace or Delete remove only that part and stop completing until the next letter.
 
 ### Internal pages (`ui/pages/`)
 
