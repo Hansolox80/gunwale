@@ -401,8 +401,13 @@ pub fn open_default_apps_settings() -> bool {
     std::process::Command::new("/usr/bin/open").arg(pane).spawn().is_ok()
 }
 
-/// No-op on macOS (wry's WKWebView backend does not expose a canvas colour setter).
-pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
+/// Set the colour that WKWebView paints behind the page: the flash before it is painted and the
+/// band that a trackpad shows past the end of it (the overscroll area).
+pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
+    if let Err(e) = view.set_background_color(rgba) {
+        tracing::warn!("could not set the background of a view: {e}");
+    }
+}
 
 /// From now on `script` runs at the start of every document and frame of the view, after those that
 /// it has.
