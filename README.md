@@ -48,6 +48,7 @@ Gunwale is an open-source desktop browser written in Rust (`tao` + `wry`, editio
 - [Known limitations](#known-limitations)
 - [Versioning & roadmap](#versioning--roadmap)
 - [Contributing](#contributing)
+- [Support](#support)
 - [License](#license)
 
 ## Why Gunwale
@@ -569,6 +570,10 @@ Issues and pull requests are welcome. Before opening a PR, run `cargo clippy --a
 ### Contributors
 
 - [@itsvoltre](https://github.com/itsvoltre): proposed and first wrote several of the changes in 1.0-b7, in [#5](https://github.com/Hansolox80/gunwale/pull/5) and [#6](https://github.com/Hansolox80/gunwale/pull/6): SmartScreen and the mark of the Internet on downloads, videos in screen recordings, search in Settings, French, and the fix for the black maximized window. Also the first version of the links in the background and their address in a corner, in 1.0-b8 ([#7](https://github.com/Hansolox80/gunwale/pull/7)).
+
+## Support
+
+Gunwale is free and open source, and it stays that way: no account, no telemetry, and no paid browser features. If it saved your machine from a heavy browser, you can support development on [Patreon](https://patreon.com/gunwale). Support covers development tools, the domain, and installer signing, and supporters get updates, an optional name on the supporters page, and printable 3D models of the Gunwale ship in the higher tiers.
 
 ## License
 
