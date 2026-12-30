@@ -1654,7 +1654,8 @@
 
   function droppedText(data) {
     var link = (data.getData("text/uri-list") || "").split(/[\r\n]+/).find(function (line) { return line && line[0] !== "#"; });
-    if (/^file:/i.test(link || "")) return ""; // the path of a file is not for a search engine
+    // The path of a file is not for a search engine. Chromium hides it: "about:blank#blocked".
+    if (/^(file:|about:blank#blocked$)/i.test(link || "")) return "";
     return (link || data.getData("text/plain") || "").trim();
   }
 

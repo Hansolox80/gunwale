@@ -717,6 +717,7 @@ fn what_is_dropped_on_the_tabs_opens() {
         }});
         var before = opened().length;
         same([drop({{ "text/uri-list": "file:///home/me/tax.pdf", "text/plain": "/home/me/tax.pdf" }}), opened().length], [[true, true], before], "a file where it looks like a link");
+        same([drop({{ "text/uri-list": "about:blank#blocked" }}), opened().length], [[true, true], before], "or where its path is hidden");
 
         var over = function () {{ return side.classList.contains("takes-drop"); }}, text = drag({{ "text/plain": "tea" }});
         fire(side, "dragover", {{ dataTransfer: text }}); same(over(), true, "it shows where the text goes");
