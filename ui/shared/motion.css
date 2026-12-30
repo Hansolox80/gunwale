@@ -106,14 +106,9 @@
 }
 
 @keyframes mb-tab-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+  from { opacity: 0; transform: var(--tab-offset, translateX(-18px)) scale(0.68); }
+  65% { opacity: 1; transform: scale(1.04); }
+  to { opacity: 1; transform: none; }
 }
 
 .mb-pop-enter {
@@ -133,7 +128,7 @@
 }
 
 .mb-tab-enter {
-  animation: mb-tab-enter var(--dur-fast) var(--ease-out-expo) both;
+  animation: mb-tab-enter var(--tab-in, var(--dur-fast)) ease-out both;
 }
 
 /* Tactile press feedback on interactive buttons (never on :disabled) */

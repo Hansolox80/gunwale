@@ -615,6 +615,7 @@ pub struct Browser {
     theme_watch: Option<platform::ThemeWatch>,
     /// The narrow sidebar, which opens while the pointer is on it.
     drawer: Drawer,
+    sidebar_slide: Option<crate::drawer::ToggleSlide>,
     /// What the pages of tabs in the background look like, while the cards show it.
     pub(super) cards: pictures::Cards,
     /// What their processes take, while a person looks at a card.
@@ -1136,6 +1137,7 @@ impl Browser {
             power_watch: None,
             theme_watch: None,
             drawer: Drawer::default(),
+            sidebar_slide: None,
             cards: pictures::Cards::default(),
             measured: memory::Measured::default(),
             next_power_check: now + POWER_CHECK_INTERVAL,
@@ -1457,7 +1459,7 @@ impl Browser {
         Layout {
             chrome_height: look.chrome_height_for(expanded),
             sidebar_side: sidebar_side_for(look.layout),
-            sidebar_width: look.sidebar_width_px(),
+            sidebar_width: if self.sidebar_slide.is_some() { 48 } else { look.sidebar_width_px() },
             drawer: self.drawer_px(Instant::now()),
             fullscreen: self.full_screen.is_on(),
             alone: self.full_screen.page().is_some(),
@@ -1468,6 +1470,10 @@ impl Browser {
 
     /// How much the narrow sidebar is open now, in physical pixels.
     fn drawer_px(&self, now: Instant) -> u32 {
+        if let Some(slide) = self.sidebar_slide {
+            let extra = self.look().sidebar_width.clamp(160, 360) - 48;
+            return (f64::from(extra) * self.views.window.scale_factor() * slide.at(now)).round() as u32;
+        }
         let whole = f64::from(self.look().sidebar_peek_px()) * self.views.window.scale_factor();
         (whole * self.drawer.at(now)).round() as u32
     }
@@ -5633,6 +5639,10 @@ impl Browser {
         if next.appearance.follows_system() && !self.config.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
         }
+        let toggle = next.appearance.layout == self.config.appearance.layout
+            && next.appearance.layout.is_sidebar()
+            && next.appearance.sidebar_collapsed != self.config.appearance.sidebar_collapsed
+            && !self.full_screen.is_on() && self.app.is_none();
         let relayout = next.appearance.chrome_height() != self.config.appearance.chrome_height()
             || next.appearance.layout != self.config.appearance.layout
             || next.appearance.sidebar_width_px() != self.config.appearance.sidebar_width_px()
@@ -5735,6 +5745,22 @@ impl Browser {
             self.views.engine().refresh_filters();
         }
         if relayout {
+            let previous = self.sidebar_slide.take();
+            #[cfg(windows)]
+            if toggle && !self.energy_saver_active() && platform::client_animations_enabled() {
+                let a = &self.config.appearance;
+                self.sidebar_slide = crate::drawer::ToggleSlide::new(
+                    previous, !a.sidebar_collapsed, a.motion, Instant::now(),
+                );
+                if let Some(slide) = self.sidebar_slide {
+                    let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+                    platform::each_frame(&self.views.window, slide.duration, move || {
+                        proxy.send_event(UserEvent::DrawerMoves { window }).is_ok()
+                    });
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = (toggle, previous);
             self.hide_overlay();
             self.relayout();
         }
@@ -5767,6 +5793,14 @@ impl Browser {
             });
         };
 
+        if let Some(slide) = self.sidebar_slide {
+            if now >= slide.end() {
+                self.sidebar_slide = None;
+                self.relayout();
+            } else {
+                push_deadline(slide.end());
+            }
+        }
         if !platform::POWER_EVENTS && self.power_watch.is_some() && self.power_status.has_battery {
             if now >= self.next_power_check {
                 self.refresh_power_status();

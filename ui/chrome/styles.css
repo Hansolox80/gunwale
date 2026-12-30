@@ -186,6 +186,7 @@ body {
 }
 
 .win-icon {
+  transition: transform var(--dur-fast) var(--ease-standard);
   width: 12px;
   height: 12px;
   flex: none;
@@ -194,6 +195,18 @@ body {
   stroke-width: 1;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:is([data-motion="smooth"], [data-motion="snappy"]):not([data-energy-saver="true"])
+    :is(.win-btn, .icon-btn:not(:disabled)):active > svg {
+    transform: scale(0.82);
+    transition-duration: var(--dur-exit);
+  }
+}
+
+.icon-btn > svg {
+  transition: transform var(--dur-fast) var(--ease-out-expo);
 }
 
 #win-max .win-icon-restore {
@@ -445,6 +458,31 @@ button.pill:hover {
   border-radius: var(--radius);
   color: var(--text-secondary);
   transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+/* A vertical strip can be only one icon wide. Move along the strip. */
+.tab {
+  --tab-offset: translateX(-18px);
+  --tab-in: 300ms;
+  --tab-out: 200ms;
+}
+
+#sidebar .tab {
+  --tab-offset: translateY(-16px);
+}
+
+:root[data-motion="snappy"] .tab {
+  --tab-in: 155ms;
+  --tab-out: 110ms;
+}
+
+@keyframes mb-tab-exit {
+  to { opacity: 0; transform: var(--tab-offset) scale(0.62); }
+}
+
+.tab.mb-tab-exit {
+  pointer-events: none;
+  animation: mb-tab-exit var(--tab-out) ease-in both;
 }
 
 .tab:hover {
@@ -1335,6 +1373,10 @@ button.pill:hover {
   z-index: 5;
   user-select: none;
   -webkit-user-select: none;
+}
+
+:root[data-sidebar-sliding] #sidebar {
+  width: var(--slide-width);
 }
 
 :root[data-private] #sidebar {

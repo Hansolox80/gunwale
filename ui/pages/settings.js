@@ -3367,7 +3367,9 @@
     window.scrollTo(0, 0);
 
     var root = document.documentElement.dataset;
-    if (previous && root.motion !== "reduced" && root.energySaver !== "true") $(id).classList.add("mb-section-enter");
+    if ((root.motion === "smooth" || root.motion === "snappy") && root.energySaver !== "true") {
+      $(id).classList.add("mb-section-enter");
+    }
 
     document.querySelectorAll(".sidebar a").forEach(function (a) {
       if (a.hash === "#" + id) a.setAttribute("aria-current", "page");

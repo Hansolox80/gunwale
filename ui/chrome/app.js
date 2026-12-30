@@ -336,7 +336,59 @@
     input.select();
   }
 
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function motionEnabled() {
+    var look = document.documentElement.dataset;
+    return !reduceMotion.matches && look.energySaver !== "true" &&
+      (look.motion === "smooth" || look.motion === "snappy");
+  }
+
+  // A quick click often ends before :active gets its first paint.
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest(".icon-btn, .win-btn");
+    if (!button || button.disabled || !motionEnabled()) return;
+    var icon = button.querySelector("svg:not(.ring)");
+    if (!icon || !icon.animate) return;
+    if (button === els.winMax) icon = button.querySelector(document.documentElement.dataset.maximized ? ".win-icon-restore" : ".win-icon-max");
+    icon.animate([
+      { transform: "scale(0.72)" },
+      { transform: "scale(1.16)", offset: 0.55 },
+      { transform: "scale(1)" }
+    ], { duration: document.documentElement.dataset.motion === "smooth" ? 280 : 150, easing: "ease-out" });
+  }, true);
+
+  function animateTab(el, entering) {
+    var name = entering ? "mb-tab-enter" : "mb-tab-exit";
+    function finish(event) {
+      if (event && (event.target !== el || event.animationName !== name)) return;
+      clearTimeout(fallback);
+      el.removeEventListener("animationend", finish);
+      el.removeEventListener("animationcancel", finish);
+      el.classList.remove(name);
+      if (!entering) {
+        el.remove();
+        scheduleTitlebarMetrics();
+      }
+    }
+    el.classList.add(name);
+    el.addEventListener("animationend", finish);
+    el.addEventListener("animationcancel", finish);
+    // Hidden views may never start the animation.
+    var fallback = setTimeout(finish, entering ? 400 : 250);
+  }
+
+  // Keep a closing tab in its old slot until it fades, outside the live tab order.
+  function nextLive(prev) {
+    var node = prev ? prev.nextSibling : els.tabs.firstChild;
+    while (node && node.inert) node = node.nextSibling;
+    return node;
+  }
+
   function renderTabs() {
+    var motion = motionEnabled();
+    var difference = state.tabs.length - tabEls.size;
+    var enter = motion && tabEls.size > 0 && difference === 1;
     var seen = new Set();
     var seenGroups = new Set();
     var groupsById = new Map();
@@ -347,11 +399,23 @@
       }
     }
     for (var ti = 0; ti < state.tabs.length; ti++) {
+      seen.add(state.tabs[ti].id);
       var tgid = state.tabs[ti].groupId;
       if (tgid != null && groupsById.has(tgid)) {
         memberCounts.set(tgid, (memberCounts.get(tgid) || 0) + 1);
       }
     }
+    tabEls.forEach(function (el, id) {
+      if (seen.has(id)) return;
+      tabEls.delete(id);
+      if (motion && difference === -1 && !el.hidden) {
+        el.inert = true;
+        el.classList.remove("mb-tab-enter");
+        animateTab(el, false);
+      } else {
+        el.remove();
+      }
+    });
     var split = state.split || null;
     var hoverCard = state.appearance && state.appearance.hoverCard;
     var hasCard = !!(hoverCard && hoverCard.enabled);
@@ -378,13 +442,13 @@
         if (group.collapsed) chip._count.textContent = String(cnt);
         var gTooltip = group.collapsed ? (gName + " (" + cnt + ")") : gName;
         setTip(chip, gTooltip);
-        var expectedChip = prev ? prev.nextSibling : els.tabs.firstChild;
+        var expectedChip = nextLive(prev);
         if (expectedChip !== chip) els.tabs.insertBefore(chip, expectedChip);
         prev = chip;
       }
 
-      seen.add(tab.id);
       var el = tabEls.get(tab.id);
+      var opening = !el && enter;
       if (!el) {
         el = createTabEl(tab.id);
         tabEls.set(tab.id, el);
@@ -417,15 +481,19 @@
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
       renderAudio(el._audio, tab);
       // Keep DOM order in sync without rebuilding.
-      var expectedNext = prev ? prev.nextSibling : els.tabs.firstChild;
+      var expectedNext = nextLive(prev);
       if (expectedNext !== el) els.tabs.insertBefore(el, expectedNext);
-      prev = el;
-    });
-    tabEls.forEach(function (el, id) {
-      if (!seen.has(id)) {
-        el.remove();
-        tabEls.delete(id);
+      if (opening && !el.hidden) animateTab(el, true);
+      // Switching between existing tabs does not create a new tab element.
+      if (motion && active && lastActiveId !== null && lastActiveId !== tab.id &&
+          difference === 0 && !drag && el._icon.animate) {
+        el._icon.animate([
+          { transform: "translateY(5px) scale(0.76)", opacity: 0.45 },
+          { transform: "translateY(-2px) scale(1.1)", offset: 0.6 },
+          { transform: "none", opacity: 1 }
+        ], { duration: document.documentElement.dataset.motion === "smooth" ? 260 : 130, easing: "ease-out" });
       }
+      prev = el;
     });
     groupChipEls.forEach(function (chip, gid) {
       if (!seenGroups.has(gid)) {
@@ -507,12 +575,50 @@
     }, RAIL_LEAVE);
   }
 
+  var sidebarSlide = null;
+
+  // Keep the full row layout while the edge moves. Only the clipping boundary
+  // changes per frame, including on New Tab where there is no page above it.
+  function slideSidebar(root, expanded, from, to, duration) {
+    var side = state.appearance.layout;
+    function cut(width) {
+      var inset = Math.max(0, expanded - width) + "px";
+      return side === "sidebarRight" ? "inset(0 0 0 " + inset + ")" : "inset(0 " + inset + " 0 0)";
+    }
+    root.dataset.sidebarSliding = "";
+    root.style.setProperty("--slide-width", expanded + "px");
+    delete root.dataset.sidebarCollapsed;
+    var animation = els.sidebar.animate([{ clipPath: cut(from) }, { clipPath: cut(to) }],
+      { duration: duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" });
+    sidebarSlide = { animation: animation, from: from, to: to };
+    animation.onfinish = function () {
+      if (!sidebarSlide || sidebarSlide.animation !== animation) return;
+      sidebarSlide = null;
+      animation.cancel();
+      delete root.dataset.sidebarSliding;
+      root.style.removeProperty("--slide-width");
+      if (lastSidebarLook === "collapsed") root.dataset.sidebarCollapsed = "true";
+      scheduleTitlebarMetrics();
+    };
+  }
+
   function paintSidebar() {
     var root = document.documentElement;
     var a = state.appearance || {};
     var rail = opensOnHover();
     var look = rail ? "rail" : a.sidebarCollapsed ? "collapsed" : "";
-    if (look !== lastSidebarLook) {
+    var changed = look !== lastSidebarLook;
+    var previousWidth = lastSidebarWidth;
+    if (sidebarSlide && (changed || !motionEnabled() || !isSidebarLayout(a.layout) || sidebarDrag)) {
+      var progress = sidebarSlide.animation.effect.getComputedTiming().progress || 0;
+      previousWidth = sidebarSlide.from + (sidebarSlide.to - sidebarSlide.from) * progress;
+      sidebarSlide.animation.cancel();
+      sidebarSlide = null;
+      delete root.dataset.sidebarSliding;
+      root.style.removeProperty("--slide-width");
+      if (look === "collapsed") root.dataset.sidebarCollapsed = "true";
+    }
+    if (changed) {
       lastSidebarLook = look;
       if (look === "collapsed") root.dataset.sidebarCollapsed = "true";
       else delete root.dataset.sidebarCollapsed;
@@ -523,6 +629,9 @@
       }
     }
     if (rail) root.style.setProperty("--drawer-w", a.sidebarWidth + "px");
+    if (changed && previousWidth > 0 && state.sidebarSlideMs && motionEnabled() && els.sidebar.animate) {
+      slideSidebar(root, a.sidebarWidth, previousWidth, state.sidebarWidth, state.sidebarSlideMs);
+    }
     if (!sidebarDrag && typeof state.sidebarWidth === "number" && state.sidebarWidth !== lastSidebarWidth) {
       lastSidebarWidth = state.sidebarWidth;
       root.style.setProperty("--sidebar-w", state.sidebarWidth + "px");

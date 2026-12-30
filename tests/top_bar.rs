@@ -950,3 +950,40 @@ fn numbers_follow_the_forms_of_each_language() {
         same(texts("ru"), ["0 things", "1 thing", "2 things", "33\u00a0%"], "Russian");
     "#);
 }
+
+#[test]
+fn tab_motion_only_runs_for_live_changes_and_respects_preferences() {
+    run(r#"
+        var strip = document.getElementById("tabs");
+        function paint(ids, motion, saving) {
+            show(ids[0], "https://a.example/", {
+                appearance: { layout: "standard", motion: motion, energySaverActive: saving },
+                tabs: ids.map(function (id) { return { id: id, title: "Tab", url: "https://a.example/" }; })
+            });
+        }
+        paint([1, 2], "smooth");
+        same(strip.firstChild.classList.contains("mb-tab-enter"), false, "no session entrance");
+        paint([1, 3, 2], "smooth");
+        var middle = strip.children[1];
+        same(middle.classList.contains("mb-tab-enter"), true, "enter");
+        fire(middle, "animationend", { animationName: "mb-tab-enter" });
+        paint([1, 3, 2], "smooth");
+        same(middle.classList.contains("mb-tab-enter"), false, "no replay on updates");
+        paint([1, 2], "smooth");
+        same(middle.inert, true, "closing tab cannot be selected");
+        same(strip.children[1] === middle, true, "stay in place");
+        fire(middle, "animationend", { animationName: "mb-tab-exit" });
+        same(strip.children.length, 2, "remove after exit");
+        paint([1, 2, 3], "snappy");
+        paint([1, 2], "snappy");
+        wait(300);
+        same(strip.children.length, 2, "rapid close without animation events");
+        ["off", "reduced", "smooth"].forEach(function (mode) {
+            var saving = mode === "smooth";
+            paint([1, 2, 3], mode, saving);
+            same(strip.children[2].classList.contains("mb-tab-enter"), false, "skip entrance");
+            paint([1, 2], mode, saving);
+            same(strip.children.length, 2, "instant close");
+        });
+    "#);
+}

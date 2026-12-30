@@ -41,6 +41,21 @@ body::after {
   padding: 1px;
 }
 
+/* Translate without scaling so the height reported to the host stays exact.
+   The host measures the view while hidden, before it can present a frame. */
+@keyframes panel-enter {
+  from { opacity: 0; transform: translateY(-14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+#panel.panel-enter {
+  animation: panel-enter 260ms ease-out both;
+}
+
+:root[data-motion="snappy"] #panel.panel-enter {
+  animation-duration: 135ms;
+}
+
 /* ---------- Popover parts ---------- */
 
 .head {

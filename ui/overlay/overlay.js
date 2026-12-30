@@ -1404,12 +1404,12 @@
   var PANELS = {
     suggestions: { render: renderSuggestions, patch: patchSuggestions },
     find: { render: renderFind },
-    bookmark: { render: renderBookmark },
+    bookmark: { render: renderBookmark, fade: true },
     shield: { render: renderShield, patch: patchShield, fade: true },
     downloads: { render: renderDownloads, patch: patchDownloads, fade: true },
-    tabSearch: { render: renderTabSearch, patch: patchTabSearch },
+    tabSearch: { render: renderTabSearch, patch: patchTabSearch, fade: true },
     hoverCard: { render: renderHoverCard, patch: patchHoverCard },
-    contextMenu: { render: renderContextMenu },
+    contextMenu: { render: renderContextMenu, fade: true },
     passwordPrompt: { render: renderPasswordPrompt, fade: true },
     passwordAutofill: { render: renderPasswordAutofill, fade: true },
     closeQuestion: { render: renderCloseQuestion, fade: true },
@@ -1646,6 +1646,11 @@
     root.classList.remove("is-clipped");
   }
 
+  function syncPanelMotion() {
+    panel.style.animationPlayState = document.hidden ? "paused" : "running";
+  }
+  document.addEventListener("visibilitychange", syncPanelMotion);
+
   function render(content) {
     var kind = PANELS[content.panel];
     if (!kind) return;
@@ -1661,7 +1666,10 @@
     panel.dataset.panel = content.panel;
     kind.render(content);
     panel.hidden = false;
-    if (opening && kind.fade) panel.classList.add("mb-fade-enter");
+    if (opening && kind.fade) {
+      syncPanelMotion();
+      panel.classList.add("panel-enter");
+    }
     if (keep) {
       var same = panel.querySelector('[data-keep="' + keep + '"]');
       if (same) same.focus();
@@ -1670,8 +1678,8 @@
     report();
   }
 
-  panel.addEventListener("animationend", function () {
-    panel.classList.remove("mb-fade-enter");
+  panel.addEventListener("animationend", function (event) {
+    if (event.target === panel) panel.classList.remove("panel-enter");
   });
 
   function focusInput() {
