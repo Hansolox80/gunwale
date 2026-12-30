@@ -1579,11 +1579,15 @@
     if (e.button === 1) e.preventDefault();
   });
 
-  // Middle click on the empty part of the sidebar opens a tab.
-  els.sidebar.addEventListener("auxclick", function (e) {
-    if (e.button !== 1 || e.target.closest(".tab, .tab-group-chip, button, #sidebar-resizer")) return;
-    e.preventDefault();
-    MB.send({ cmd: "newTab" });
+  // Middle click on the empty part of the sidebar opens a tab. WebKit has no `auxclick` before Safari
+  // 18.2, so on an older macOS the release of the button counts.
+  ["auxclick", "mouseup"].forEach(function (type) {
+    els.sidebar.addEventListener(type, function (e) {
+      if (type === "mouseup" && "onauxclick" in window) return;
+      if (e.button !== 1 || e.target.closest(".tab, .tab-group-chip, button, #sidebar-resizer")) return;
+      e.preventDefault();
+      MB.send({ cmd: "newTab" });
+    });
   });
 
   els.tabs.addEventListener("contextmenu", function (e) {
