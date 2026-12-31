@@ -127,7 +127,7 @@ ui/
 - Clicking a sleeping tab recreates the view and reloads the saved URL.
 - The timer is the event loop itself (`ControlFlow::WaitUntil`), every 30 s. No threads.
 - Restored sessions start with every tab sleeping except the active one.
-- Hidden tabs also share a limit (`hidden_limit`, a tenth of the computer's memory, 1 to 4 GB; setting `limitHidden`). A tab is asked for its memory once, a minute after it was left. Over the limit, those left the longest sleep first, never within 2 minutes, and with the same questions to the page as any other sleep.
+- Hidden tabs also share a limit (`hidden_limit`, a tenth of the computer's memory, 1 to 4 GB; setting `limitHidden`). A tab is asked for its memory once, a minute after it was left; for half of a split view that is when it left the screen (`left_screen`). Over the limit, those left the longest sleep first, never within 2 minutes, and with the same questions to the page as any other sleep.
 - `typed_at`: after Back, Forward and a reload the engine puts the text back in a form, and the page doesn't tell that it is there. Without it the tab could sleep and lose the text. It goes by the address: a page that goes back by itself is no move of ours, and an address that the person opens is in the tab before the page is.
 
 ### Security model (critical)

@@ -217,11 +217,12 @@ pub fn has_settled(tab: &Tab, now: Instant) -> bool {
     tab.state == TabState::Background && !tab.loading && now.saturating_duration_since(tab.last_active_at) >= SETTLED
 }
 
-/// Hidden tabs whose memory isn't known yet. A hidden page rests, so asking once is enough. `has_page` is
-/// false for tabs without a page of their own, which would never get an answer.
-pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, has_page: impl Fn(TabId) -> bool, now: Instant) -> Vec<TabId> {
+/// Hidden tabs whose memory isn't known yet. A hidden page rests, so asking once is enough. `is_hidden` is
+/// false for tabs without a page of their own, which would never get an answer, and for both halves of a
+/// split view.
+pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, is_hidden: impl Fn(TabId) -> bool, now: Instant) -> Vec<TabId> {
     tabs.iter()
-        .filter(|t| policy.hidden_limit.is_some() && t.hidden_mb.is_none() && has_settled(t, now) && has_page(t.id))
+        .filter(|t| policy.hidden_limit.is_some() && t.hidden_mb.is_none() && has_settled(t, now) && is_hidden(t.id))
         .map(|t| t.id)
         .take(MOST_QUESTIONS)
         .collect()

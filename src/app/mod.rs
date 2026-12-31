@@ -358,6 +358,8 @@ pub enum UserEvent {
     TabMemory {
         window: WindowId,
         tab: TabId,
+        /// [`tabs::Tab::loads`] when it was asked.
+        loads: u32,
         memory: Option<memory::PageMemory>,
     },
     /// The next picture of the screen, while the sidebar opens or closes.
@@ -1822,6 +1824,7 @@ impl Browser {
             self.tabs.exit_split();
             self.views.set_split(None);
             previous.extend([sv.primary, sv.secondary]);
+            previous.iter().for_each(|&half| self.tabs.left_screen(half, Instant::now()));
         }
         previous.extend(act.previous.filter(|&prev| !(stay_in_split && self.tabs.is_in_split(prev))));
         previous.retain(|&t| t != act.current && self.views.has_view(t));
@@ -2047,6 +2050,7 @@ impl Browser {
         if let Some(old) = old_split {
             for tid in [old.primary, old.secondary] {
                 if tid != primary && tid != secondary && self.tabs.active_id() != Some(tid) {
+                    self.tabs.left_screen(tid, Instant::now());
                     let can_suspend =
                         self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
                     self.views.set_tab_visible(tid, false, can_suspend);
@@ -2072,6 +2076,7 @@ impl Browser {
             let active = self.tabs.active_id();
             for tid in [sv.primary, sv.secondary] {
                 if Some(tid) != active {
+                    self.tabs.left_screen(tid, Instant::now());
                     let can_suspend =
                         self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
                     self.views.set_tab_visible(tid, false, can_suspend);
@@ -2311,8 +2316,9 @@ impl Browser {
     /// The answer is a [`UserEvent::TabMemory`].
     pub(super) fn ask_memory(&self, id: TabId) {
         let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let loads = self.tabs.get(id).map_or(0, |t| t.loads);
         let answer = move |memory| {
-            let _ = proxy.send_event(UserEvent::TabMemory { window, tab: id, memory });
+            let _ = proxy.send_event(UserEvent::TabMemory { window, tab: id, loads, memory });
         };
         self.views.tab_memory(id, Box::new(answer));
     }
@@ -2949,9 +2955,11 @@ impl Browser {
             UserEvent::DrawerMoves { .. } => {
                 self.views.slide_drawer(self.layout());
             }
-            UserEvent::TabMemory { tab, memory, .. } => {
-                // A tab under the pointer is asked too, maybe a moment after it was left.
-                if let Some(t) = self.tabs.get_mut(tab).filter(|t| memory::has_settled(t, Instant::now())) {
+            UserEvent::TabMemory { tab, loads, memory, .. } => {
+                // A tab under the pointer is asked too, maybe a moment after it was left. And another page
+                // can be there by now.
+                let is_of_now = |t: &&mut tabs::Tab| t.loads == loads && memory::has_settled(t, Instant::now());
+                if let Some(t) = self.tabs.get_mut(tab).filter(is_of_now) {
                     // One process for several tabs only goes with the last of them (`TabManager::ask_again`).
                     t.hidden_mb = Some(memory.filter(|memory| !memory.shared).map_or(0.0, |memory| memory.mb));
                 }
@@ -3160,7 +3168,7 @@ impl Browser {
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
                 // Nobody tells when a page goes back by itself, so the address says it.
-                t.typed = t.typed_at.has(&display);
+                t.typed = t.typed_at.visit(&display);
                 t.stays_awake_until = None;
             }
             if self.config.tabs.link_preview {
@@ -5823,7 +5831,8 @@ impl Browser {
                         self.sleep_tab(id, false);
                     }
                 }
-                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, |id| self.views.has_view(id), now) {
+                let is_hidden = |id| self.views.has_view(id) && !self.tabs.is_in_split(id);
+                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, is_hidden, now) {
                     self.ask_memory(id);
                 }
                 self.flush();

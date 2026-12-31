@@ -48,17 +48,26 @@ impl TypedAt {
 
     pub fn note(&mut self, url: &str) {
         let number = Self::number(url);
-        if !self.0.contains(&number) {
-            // Back leads no further than the history of the tab.
-            if self.0.len() >= TAB_HISTORY_LIMIT {
-                self.0.remove(0);
-            }
-            self.0.push(number);
+        // The one used last goes last.
+        self.0.retain(|n| *n != number);
+        // Back leads no further than the history of the tab.
+        if self.0.len() >= TAB_HISTORY_LIMIT {
+            self.0.remove(0);
         }
+        self.0.push(number);
     }
 
     pub fn has(&self, url: &str) -> bool {
         !self.0.is_empty() && self.0.contains(&Self::number(url))
+    }
+
+    /// The page at `url` opens: whether somebody wrote in it before.
+    pub fn visit(&mut self, url: &str) -> bool {
+        let there = self.has(url);
+        if there {
+            self.note(url);
+        }
+        there
     }
 }
 
@@ -230,6 +239,8 @@ pub struct Tab {
     /// What the processes of the page take while the tab is hidden, in MB, once the engine was asked. 0 if
     /// that says nothing: another tab shares them, or there was no answer.
     pub hidden_mb: Option<f32>,
+    /// Goes up with every start and end of a load: an answer that was asked for before is of another page.
+    pub loads: u32,
     /// Scroll position saved when the tab went to sleep, restored on wake.
     pub scroll: Option<(f64, f64)>,
     /// See [`Tab::clicked_again`].
@@ -518,6 +529,7 @@ impl TabManager {
             typed_at: TypedAt::default(),
             stays_awake_until: None,
             hidden_mb: None,
+            loads: 0,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -728,6 +740,15 @@ impl TabManager {
         }
     }
 
+    /// Half of a split view is gone from the screen. Nobody may have clicked in it for long, but it was
+    /// seen until now.
+    pub fn left_screen(&mut self, id: TabId, now: Instant) {
+        if let Some(tab) = self.get_mut(id).filter(|t| t.state == TabState::Background) {
+            tab.last_active_at = now;
+            tab.hidden_mb = None;
+        }
+    }
+
     /// The process that a tab shared with the one that goes can be its own now.
     fn ask_again(&mut self) {
         self.tabs.iter_mut().filter(|t| t.hidden_mb == Some(0.0)).for_each(|t| t.hidden_mb = None);
@@ -832,6 +853,7 @@ impl TabManager {
             t.loading = loading;
             // Another page, or the same with more in it.
             t.hidden_mb = None;
+            t.loads = t.loads.wrapping_add(1);
         }
     }
 
@@ -1185,6 +1207,11 @@ mod tests {
         }
         assert_eq!(typed.0.len(), TAB_HISTORY_LIMIT);
         assert!(!typed.has("https://a.test/form") && typed.has("https://b.test/0"), "the oldest one goes");
+        typed.note("https://b.test/0");
+        assert!(typed.visit("https://b.test/1") && !typed.visit("https://a.test/form"));
+        typed.note("https://c.test/");
+        assert!(typed.has("https://b.test/0") && typed.has("https://b.test/1"), "but not one that was used again");
+        assert!(!typed.has("https://b.test/2"));
     }
 
     /// Whatever a person does with tabs, and however fast, the strip stays in order.
@@ -1293,6 +1320,21 @@ mod tests {
         assert_eq!((back.name.as_str(), back.color, back.collapsed), ("work", TabGroupColor::Teal, false));
         m.reopen_closed(now);
         assert_eq!(strip(&m), ".11.");
+    }
+
+    #[test]
+    fn half_of_a_split_view_is_hidden_from_when_it_leaves_the_screen() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(3600);
+        let mut m = TabManager::new();
+        let [a, b] = ["a", "b"].map(|url| open(&mut m, url, start));
+        m.activate(a, start);
+        m.enter_split(a, b, SplitOrientation::Horizontal);
+        m.get_mut(b).unwrap().hidden_mb = Some(300.0);
+        m.exit_split();
+        [a, b].iter().for_each(|&id| m.left_screen(id, later));
+        assert_eq!((m.get(b).unwrap().last_active_at, m.get(b).unwrap().hidden_mb), (later, None));
+        assert_eq!(m.get(a).unwrap().last_active_at, start, "the active one is still there");
     }
 
     #[test]
