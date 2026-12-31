@@ -2015,7 +2015,12 @@ impl Browser {
             for tid in [sv.primary, sv.secondary] {
                 if self.full_screen.page().is_some_and(|page| page != tid) {
                     // The other one has the whole window for now.
-                    self.views.set_tab_visible(tid, false, false);
+                    let sites = &self.config.performance.keep_playing_sites;
+                    if self.tabs.get(tid).is_some_and(|t| memory::keeps_playing(&t.url, sites)) {
+                        self.views.hide_running(tid);
+                    } else {
+                        self.views.set_tab_visible(tid, false, false);
+                    }
                     continue;
                 }
                 let Some(url) = self.tabs.get(tid).map(|t| t.url.clone()) else { continue };
