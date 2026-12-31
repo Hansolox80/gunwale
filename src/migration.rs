@@ -1048,24 +1048,38 @@ fn add_chromium_bookmarks(json: &str, tree: &mut BookmarkTree, seen: &mut HashSe
     let Some(roots) = root.get("roots").and_then(|v| v.as_object()) else {
         return Err("missing 'roots' object in Chromium bookmarks JSON".to_string());
     };
-    for (key, fallback_name, is_toolbar) in [
+    for (root_pos, (key, fallback_name, is_toolbar)) in [
         ("bookmark_bar", "Bookmarks bar", true),
         ("other", "Other bookmarks", false),
         ("synced", "Mobile bookmarks", false),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if let Some(node) = roots.get(key) {
-            walk_chromium_tree_node(node, None, Some(fallback_name), is_toolbar, 0, tree, seen);
+            walk_chromium_tree_node(
+                node,
+                None,
+                Some(fallback_name),
+                is_toolbar,
+                0,
+                root_pos as i64,
+                tree,
+                seen,
+            );
         }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_chromium_tree_node(
     node: &serde_json::Value,
     parent_index: Option<usize>,
     fallback_folder_name: Option<&str>,
     is_toolbar: bool,
     depth: usize,
+    position: i64,
     tree: &mut BookmarkTree,
     seen: &mut HashSet<String>,
 ) {
@@ -1090,6 +1104,7 @@ fn walk_chromium_tree_node(
                     title,
                     added_at: webkit_to_unix_secs(raw_ts),
                     folder_index: parent_index,
+                    position,
                 });
             }
         }
@@ -1115,12 +1130,26 @@ fn walk_chromium_tree_node(
         let same = |f: &ImportFolder| f.parent_index.is_none() && f.name == folder_name;
         let known = tree.folders.iter().position(same).filter(|_| depth == 0);
         Some(known.unwrap_or_else(|| {
-            tree.folders.push(ImportFolder { parent_index, name: folder_name.to_string(), is_toolbar });
+            tree.folders.push(ImportFolder {
+                parent_index,
+                name: folder_name.to_string(),
+                is_toolbar,
+                position,
+            });
             tree.folders.len() - 1
         }))
     };
-    for child in children {
-        walk_chromium_tree_node(child, this_folder_idx, None, false, depth + 1, tree, seen);
+    for (child_pos, child) in children.iter().enumerate() {
+        walk_chromium_tree_node(
+            child,
+            this_folder_idx,
+            None,
+            false,
+            depth + 1,
+            child_pos as i64,
+            tree,
+            seen,
+        );
     }
     // Truncate back if this subtree produced no new valid bookmarks.
     if tree.bookmarks.len() == bms_before {
@@ -1236,6 +1265,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
                         title: title.trim().to_string(),
                         added_at: prtime_to_unix_secs(date_added),
                         folder_index: None,
+                        position: tree.bookmarks.len() as i64,
                     });
                 }
             }
@@ -1364,7 +1394,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
             let bms_before = tree.bookmarks.len();
             let this_idx = if !name.is_empty() && f.guid != "root________" {
                 let idx = tree.folders.len();
-                tree.folders.push(ImportFolder { parent_index, name, is_toolbar });
+                tree.folders.push(ImportFolder { parent_index, name, is_toolbar, position: f.position });
                 Some(idx)
             } else {
                 parent_index
@@ -1378,6 +1408,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
                             title: bm.title.trim().to_string(),
                             added_at: prtime_to_unix_secs(bm.added_at),
                             folder_index: this_idx,
+                            position: bm.position,
                         });
                     }
                 }
@@ -1405,6 +1436,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
                         title: bm.title.trim().to_string(),
                         added_at: prtime_to_unix_secs(bm.added_at),
                         folder_index: None,
+                        position: bm.position,
                     });
                 }
             }
@@ -2057,6 +2089,13 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
     let mut seen = HashSet::new();
     let mut stack: Vec<Option<usize>> = Vec::new();
     let mut pending_folder: Option<(String, bool)> = None;
+    let mut positions: HashMap<Option<usize>, i64> = HashMap::new();
+    fn next_position(positions: &mut HashMap<Option<usize>, i64>, parent: Option<usize>) -> i64 {
+        let slot = positions.entry(parent).or_insert(0);
+        let pos = *slot;
+        *slot += 1;
+        pos
+    }
 
     let bytes = html.as_bytes();
     let mut i = 0;
@@ -2096,8 +2135,9 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
             if let Some((name, is_toolbar)) = pending_folder.take() {
                 if stack.len() <= MAX_BOOKMARK_DEPTH {
                     let parent_index = stack.iter().rev().find_map(|o| *o);
+                    let position = next_position(&mut positions, parent_index);
                     let idx = raw_folders.len();
-                    raw_folders.push(ImportFolder { parent_index, name, is_toolbar });
+                    raw_folders.push(ImportFolder { parent_index, name, is_toolbar, position });
                     stack.push(Some(idx));
                 } else {
                     stack.push(None);
@@ -2158,11 +2198,13 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
                 if is_http_url(url) && seen.insert(url.to_string()) {
                     let title = unescape_html(html[content_start..content_end].trim());
                     let folder_index = stack.iter().rev().find_map(|o| *o);
+                    let position = next_position(&mut positions, folder_index);
                     raw_bookmarks.push(ImportBookmark {
                         url: url.to_string(),
                         title,
                         added_at: add_date.max(0),
                         folder_index,
+                        position,
                     });
                 }
             }
@@ -2511,6 +2553,7 @@ mod tests {
                 title: "Rust Lang".into(),
                 added_at: 1_704_067_200,
                 folder_index: Some(0),
+                position: 0,
             }
         );
         assert_eq!(list[1].url, "https://docs.rs/");
@@ -2682,6 +2725,7 @@ mod tests {
                 title: "Mozilla Home".into(),
                 added_at: 1_704_067_200,
                 folder_index: None,
+                position: 0,
             }
         );
         assert_eq!(hist.len(), 2);
@@ -2815,7 +2859,7 @@ mod tests {
     #[test]
     fn an_exported_bookmark_has_no_password() {
         let url = "https://me:secret@a.test/x".to_string();
-        let mark = Bookmark { url, title: "A".into(), added_at: 0, favicon: None, folder_id: None };
+        let mark = Bookmark { url, title: "A".into(), added_at: 0, favicon: None, folder_id: None, position: 0 };
         let html = export_netscape_html_with_folders(&[mark], &[]);
         assert!(html.contains("https://a.test/x") && !html.contains("secret"), "{html}");
     }
@@ -2829,6 +2873,7 @@ mod tests {
                 added_at: 1_704_067_200,
                 favicon: None,
                 folder_id: None,
+                position: 0,
             },
             Bookmark {
                 url: "https://rust-lang.org/".into(),
@@ -2836,6 +2881,7 @@ mod tests {
                 added_at: 1_700_000_000,
                 favicon: None,
                 folder_id: None,
+                position: 0,
             },
         ];
 
@@ -3260,6 +3306,7 @@ mod tests {
                 added_at: 100,
                 favicon: None,
                 folder_id: None,
+                position: 0,
             },
             Bookmark {
                 url: "https://sub.example/".into(),
@@ -3267,6 +3314,7 @@ mod tests {
                 added_at: 200,
                 favicon: None,
                 folder_id: Some(2),
+                position: 0,
             },
         ];
 

@@ -371,6 +371,7 @@ impl Browser {
             },
             Answer::BookmarkFolders(folders) => {
                 self.bookmark_folders = folders.clone();
+                self.chrome_dirty = true;
                 if let Some(QueryTarget::Page(tab, cap)) = target {
                     self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));
                 }
@@ -1632,12 +1633,19 @@ impl Browser {
             return;
         }
         let tag = self.new_tag(QueryTarget::BookmarkCache);
-        self.storage.send(Job::CreateBookmarkFolder {
-            tag,
-            name: name.trim().to_string(),
-            parent_id,
-            is_toolbar,
-        });
+        // A folder of the bookmarks bar sits in the toolbar folder, as the folders that came from
+        // another browser do. Without one, the toolbar folder is made for it.
+        if is_toolbar {
+            let container_name = crate::i18n::t(&self.config.language, "bookmarks.toolbarFolder");
+            self.storage.send(Job::CreateBarFolder {
+                tag,
+                name: name.trim().to_string(),
+                container_name,
+            });
+            return;
+        }
+        self.storage
+            .send(Job::CreateBookmarkFolder { tag, name: name.trim().to_string(), parent_id, is_toolbar: false });
     }
 
     pub(super) fn rename_bookmark_folder(&mut self, id: i64, name: &str) {

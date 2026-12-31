@@ -1171,6 +1171,44 @@ button.pill:hover {
   font-size: 9px;
 }
 
+.bm-folder-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+}
+
+.bm-folder-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.bm-more {
+  height: calc(var(--bm-row-h) - 6px);
+  width: 28px;
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.bm-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.bm-more .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .bm-empty {
   color: var(--text-tertiary);
   font-size: var(--text-xs);

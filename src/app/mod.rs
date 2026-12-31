@@ -4129,6 +4129,8 @@ impl Browser {
             IpcMessage::NewTabContextMenu { x, y } => self.show_new_tab_menu(x, y),
             IpcMessage::ToolbarContextMenu { bookmark: Some(url), x, y, .. } => self.show_bookmark_menu(url, x, y),
             IpcMessage::ToolbarContextMenu { button, x, y, .. } => self.show_toolbar_menu(button.as_deref(), x, y),
+            IpcMessage::BookmarkFolderMenu { id, x, y } => self.show_bookmark_folder_menu(id, x, y),
+            IpcMessage::BookmarksBarMenu { from, x, y } => self.show_bookmarks_bar_menu(from, x, y),
             IpcMessage::ContextMenuAction { action, tab_id, group_id, value, url } => {
                 self.handle_context_menu_action(&action, tab_id, group_id, value, url);
             }
@@ -5249,6 +5251,12 @@ impl Browser {
             "openLinkNewTab" | "openImageNewTab" => {
                 if let (Some(target), Some(page)) = (url.filter(|u| is_web(u)), self.tabs.active_id()) {
                     self.open_link(Some(page), &target, Placement::After(page), Some(LinkClick { shift: false }));
+                }
+            }
+            "openBookmark" => {
+                if let Some(target) = url.filter(|u| is_web(u)) {
+                    let tab = self.tabs.active_id();
+                    self.navigate(tab, &target);
                 }
             }
             "openLinkPrivate" => {

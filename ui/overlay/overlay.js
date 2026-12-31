@@ -1067,6 +1067,7 @@
     groupRename: "edit",
     groupColor: "palette",
     openLinkNewTab: "plus",
+    openBookmark: "globe",
     openLinkPrivate: "private",
     openImageNewTab: "image",
     saveImageAs: "save",
@@ -1091,6 +1092,10 @@
 
   function menuIcon(item) {
     var slot = el("span", "menu-icon");
+    if (item.favicon && MB.isInternal(item.favicon)) {
+      slot.appendChild(siteIcon(item.favicon, icon(ACTION_ICONS[item.action] || "globe")));
+      return slot;
+    }
     var name = ICONS[item.icon] ? item.icon : ACTION_ICONS[item.action];
     if (item.color) slot.appendChild(colorDot(item.color));
     else if (!name && item.submenu && item.submenu[0]) name = item.submenu[0].action === "groupColor" ? "palette" : "folder";
@@ -1140,16 +1145,19 @@
 
   function renderContextMenu(content) {
     panel.setAttribute("role", "menu");
-    refs = { entries: [], focus: null, sub: null, acted: false };
+    refs = { entries: [], focus: null, acted: false };
     refs.entries = buildMenu(panel, Array.isArray(content.items) ? content.items : [], null);
   }
 
-  // Every row on screen, top to bottom, open submenu included.
+  // Every row on screen, top to bottom, open submenus included.
   function menuEntries() {
-    var list = refs.entries.slice();
-    if (refs.sub) {
-      list.splice.apply(list, [list.indexOf(refs.sub.parent) + 1, 0].concat(refs.sub.entries));
-    }
+    var list = [];
+    (function walk(entries) {
+      entries.forEach(function (entry) {
+        list.push(entry);
+        if (entry.sub) walk(entry.sub.entries);
+      });
+    })(refs.entries);
     return list;
   }
 
@@ -1180,32 +1188,47 @@
     focusEntry(list[next], true);
   }
 
-  function closeSubmenu() {
-    var sub = refs.sub;
+  // Closes the submenu of `entry`, and the submenus opened inside it.
+  function closeSub(entry) {
+    var sub = entry.sub;
     if (!sub) return;
-    if (refs.focus && refs.focus.parent) focusEntry(sub.parent);
-    refs.sub = null;
+    sub.entries.forEach(closeSub);
     sub.node.remove();
-    sub.parent.row.setAttribute("aria-expanded", "false");
+    delete entry.sub;
+    entry.row.setAttribute("aria-expanded", "false");
+  }
+
+  // Closes the deepest open submenu; the keyboard stays on the row that opened it.
+  function closeSubmenu(focusParent) {
+    var open = menuEntries().filter(function (e) { return !!e.sub; });
+    var last = open[open.length - 1];
+    if (!last) return;
+    closeSub(last);
+    if (focusParent) focusEntry(last, true);
   }
 
   // Submenus unfold in place, under their row.
   function openSubmenu(entry, byHover) {
-    if (!refs.sub || refs.sub.parent !== entry) {
-      closeSubmenu();
+    // An open submenu that doesn't hold this row closes: one branch is open at a time.
+    var keep = [entry];
+    for (var up = entry.parent; up; up = up.parent) keep.push(up);
+    menuEntries().forEach(function (e) {
+      if (e.sub && keep.indexOf(e) === -1) closeSub(e);
+    });
+    if (!entry.sub) {
       var node = el("div", "submenu");
       node.setAttribute("role", "menu");
       node.setAttribute("aria-label", entry.item.label || "");
-      refs.sub = { node: node, parent: entry, entries: buildMenu(node, entry.item.submenu, entry) };
+      entry.sub = { node: node, entries: buildMenu(node, entry.item.submenu, entry) };
       entry.row.after(node);
       entry.row.setAttribute("aria-expanded", "true");
     }
-    refs.sub.byHover = byHover;
+    entry.sub.byHover = byHover;
   }
 
   function enterSubmenu(entry) {
     openSubmenu(entry, false);
-    var first = refs.sub.entries.find(function (e) { return !e.item.disabled; });
+    var first = entry.sub.entries.find(function (e) { return !e.item.disabled; });
     if (first) focusEntry(first, true);
   }
 
@@ -1253,7 +1276,7 @@
     if (!entry || entry.item.disabled) return;
     clearTimeout(timer);
     if (!entry.item.submenu) runEntry(entry);
-    else if (refs.sub && refs.sub.parent === entry && !refs.sub.byHover) closeSubmenu();
+    else if (entry.sub && !entry.sub.byHover) closeSub(entry);
     else openSubmenu(entry, false);
   });
 
@@ -1271,7 +1294,7 @@
         if (entry && entry.item.submenu) enterSubmenu(entry);
         break;
       case "ArrowLeft":
-        closeSubmenu();
+        closeSubmenu(true);
         break;
       case "Enter":
       case " ":
@@ -1279,7 +1302,8 @@
         else if (entry) runEntry(entry);
         break;
       case "Escape":
-        if (refs.sub) closeSubmenu();
+        var hadSub = menuEntries().some(function (e) { return !!e.sub; });
+        if (hadSub) closeSubmenu(true);
         else close();
         break;
       default: return false;

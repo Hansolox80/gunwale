@@ -2,6 +2,8 @@
 //! per event-loop iteration.
 
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use super::{Browser, is_new_tab, is_web};
@@ -10,7 +12,7 @@ use crate::config::{NewTabPrefs, QuickLink, TabDoubleClick, Theme};
 use crate::energy::PowerStatus;
 use crate::navigation::{self, SearchEngine, Security};
 use crate::protocol;
-use crate::storage::DownloadState;
+use crate::storage::{Bookmark, BookmarkFolder, DownloadState};
 use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState, cut};
 use crate::zoom;
 
@@ -87,12 +89,60 @@ struct DownloadsInfo {
     progress: Option<f64>,
 }
 
+/// One entry of the bookmarks bar: a bookmark, or a folder whose bookmarks open from its menu.
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BarItem<'a> {
-    title: &'a str,
-    url: &'a str,
-    favicon: Option<String>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum BarItem<'a> {
+    Bookmark {
+        title: &'a str,
+        url: &'a str,
+        favicon: Option<String>,
+    },
+    Folder {
+        id: i64,
+        title: &'a str,
+    },
+}
+
+/// One entry of the bar before its icons are looked up.
+pub(super) enum BarEntry<'a> {
+    Bookmark(&'a Bookmark),
+    Folder(&'a BookmarkFolder),
+}
+
+/// Whether `folder` sits directly in a toolbar folder, so the bar shows it as a folder.
+pub(super) fn is_bar_folder(folders: &[BookmarkFolder], folder: &BookmarkFolder) -> bool {
+    folder.parent_id.is_some_and(|parent| {
+        folders.iter().any(|f| f.id == parent && f.is_toolbar && f.parent_id.is_none())
+    })
+}
+
+/// What the bar shows, in order. The bookmarks and folders directly in a toolbar folder keep the
+/// order they had there (their position among the children of the folder). Bookmarks with no
+/// folder follow them in their own order. A bookmark inside a folder never sits on the bar itself.
+pub(super) fn bar_entries<'a>(
+    bookmarks: &'a [Bookmark],
+    folders: &'a [BookmarkFolder],
+) -> Vec<BarEntry<'a>> {
+    let toolbar: HashSet<i64> =
+        folders.iter().filter(|f| f.is_toolbar && f.parent_id.is_none()).map(|f| f.id).collect();
+    let mut bar: Vec<(i64, u8, i64, BarEntry<'_>)> = Vec::new();
+    for b in bookmarks {
+        if b.folder_id.is_some_and(|id| toolbar.contains(&id)) {
+            bar.push((b.position, 0, 0, BarEntry::Bookmark(b)));
+        }
+    }
+    for f in folders {
+        if is_bar_folder(folders, f) {
+            bar.push((f.position, 1, f.id, BarEntry::Folder(f)));
+        }
+    }
+    bar.sort_by_key(|(position, kind, id, _)| (*position, *kind, *id));
+    let mut entries: Vec<BarEntry<'_>> = bar.into_iter().map(|(_, _, _, entry)| entry).collect();
+    let mut unfiled: Vec<&Bookmark> = bookmarks.iter().filter(|b| b.folder_id.is_none()).collect();
+    unfiled.sort_by_key(|b| b.position);
+    entries.extend(unfiled.into_iter().map(BarEntry::Bookmark));
+    entries
 }
 
 #[derive(Serialize)]
@@ -154,6 +204,8 @@ struct ChromeState<'a> {
     has_snapshots: bool,
     active_panel: Option<&'static str>,
     bookmarks_bar: Vec<BarItem<'a>>,
+    /// More entries exist than were sent (`BAR_ITEMS`).
+    bookmarks_bar_more: bool,
     update: Option<UpdatePill<'a>>,
 }
 
@@ -165,6 +217,14 @@ impl Browser {
                 crate::favicons::lookup_favicon_key(&self.favicon_keys, &link.url).map(protocol::favicon_url)
             });
         LinkInfo { title: &link.title, url: &link.url, favicon, color: link.color.as_deref() }
+    }
+
+    /// Address of the cached icon of a bookmark, if there is one.
+    pub(super) fn bookmark_favicon(&self, b: &Bookmark) -> Option<String> {
+        crate::favicons::origin_of(&b.url)
+            .and_then(|o| self.favicon_keys.get(&o))
+            .or(b.favicon.as_ref())
+            .map(|k| protocol::favicon_url(k))
     }
 
     fn engines(&self) -> Vec<EngineInfo<'_>> {
@@ -244,22 +304,24 @@ impl Browser {
             None => None,
         };
         let on_new_tab = is_new_tab(url);
-        let bar = if self.config.appearance.bookmarks_bar_visible(on_new_tab) && self.is_normal() {
-            self.bookmarks
-                .iter()
-                .take(BAR_ITEMS)
-                .map(|b| BarItem {
-                    title: &b.title,
-                    url: &b.url,
-                    favicon: crate::favicons::origin_of(&b.url)
-                        .and_then(|o| self.favicon_keys.get(&o))
-                        .or(b.favicon.as_ref())
-                        .map(|k| protocol::favicon_url(k)),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let (bar, bookmarks_bar_more) =
+            if self.config.appearance.bookmarks_bar_visible(on_new_tab) && self.is_normal() {
+                let entries = bar_entries(&self.bookmarks, &self.bookmark_folders);
+                let more = entries.len() > BAR_ITEMS;
+                let items = entries
+                    .into_iter()
+                    .take(BAR_ITEMS)
+                    .map(|entry| match entry {
+                        BarEntry::Bookmark(b) => {
+                            BarItem::Bookmark { title: &b.title, url: &b.url, favicon: self.bookmark_favicon(b) }
+                        }
+                        BarEntry::Folder(f) => BarItem::Folder { id: f.id, title: &f.name },
+                    })
+                    .collect();
+                (items, more)
+            } else {
+                (Vec::new(), false)
+            };
         let wallpaper_url = (on_new_tab && !is_private && self.config.new_tab.has_wallpaper)
             .then(|| protocol::wallpaper_url(self.wallpaper_version));
         let update = if !self.is_normal() {
@@ -357,7 +419,86 @@ impl Browser {
             has_snapshots: web && self.has_snapshots(),
             active_panel,
             bookmarks_bar: bar,
+            bookmarks_bar_more,
             update,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bookmark(url: &str, folder_id: Option<i64>) -> Bookmark {
+        Bookmark { url: url.to_string(), title: url.to_string(), added_at: 0, favicon: None, folder_id, position: 0 }
+    }
+
+    fn bookmark_at(url: &str, folder_id: Option<i64>, position: i64) -> Bookmark {
+        Bookmark { position, ..bookmark(url, folder_id) }
+    }
+
+    fn folder(id: i64, name: &str, parent_id: Option<i64>, position: i64, is_toolbar: bool) -> BookmarkFolder {
+        BookmarkFolder { id, name: name.to_string(), parent_id, position, is_toolbar }
+    }
+
+    #[test]
+    fn the_bar_shows_folders_and_keeps_the_bookmarks_inside_them() {
+        // A Firefox import: bookmarks and folders of the toolbar keep their shared sibling order,
+        // while the other root folders and the bookmarks inside a folder are not part of the bar.
+        let bookmarks = vec![
+            bookmark_at("https://top.test/", None, 1),
+            bookmark_at("https://unfiled2.test/", None, 2),
+            bookmark_at("https://gmail.test/", Some(3), 0),
+            bookmark_at("https://tutorial.test/", Some(4), 0),
+            bookmark_at("https://menu.test/", Some(1), 0),
+            bookmark_at("https://nested.test/", Some(5), 0),
+            bookmark_at("https://whatsapp.test/", Some(3), 3),
+            bookmark_at("https://late.test/", Some(3), 4),
+        ];
+        let folders = vec![
+            folder(1, "Bookmarks menu", None, 1, false),
+            folder(3, "Bookmarks bar", None, 2, true),
+            folder(4, "Tutorial", Some(3), 1, false),
+            folder(5, "Nested", Some(4), 0, false),
+            folder(6, "Entertainment", Some(3), 2, false),
+        ];
+        let got: Vec<String> = bar_entries(&bookmarks, &folders)
+            .into_iter()
+            .map(|entry| match entry {
+                BarEntry::Bookmark(b) => format!("bm:{}", b.url),
+                BarEntry::Folder(f) => format!("folder:{}", f.name),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "bm:https://gmail.test/",
+                "folder:Tutorial",
+                "folder:Entertainment",
+                "bm:https://whatsapp.test/",
+                "bm:https://late.test/",
+                "bm:https://top.test/",
+                "bm:https://unfiled2.test/",
+            ]
+        );
+        assert!(is_bar_folder(&folders, &folders[2]));
+        assert!(!is_bar_folder(&folders, &folders[3]), "a folder inside a folder stays in the menu");
+    }
+
+    #[test]
+    fn a_folder_created_on_the_bar_sits_in_the_toolbar_folder() {
+        let bookmarks = vec![bookmark("https://work.test/", Some(11))];
+        let folders = vec![
+            folder(10, "Bookmarks bar", None, 1, true),
+            folder(11, "Work", Some(10), 1, false),
+        ];
+        let got: Vec<String> = bar_entries(&bookmarks, &folders)
+            .into_iter()
+            .map(|entry| match entry {
+                BarEntry::Bookmark(b) => format!("bm:{}", b.url),
+                BarEntry::Folder(f) => format!("folder:{}", f.name),
+            })
+            .collect();
+        assert_eq!(got, ["folder:Work"]);
     }
 }

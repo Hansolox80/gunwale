@@ -184,6 +184,7 @@
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
+  var ICON_FOLDER = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.8a1 1 0 0 1 1-1h2.7l1.3 1.4h5a1 1 0 0 1 1 1v5.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z"/></svg>';
   var RING = 62.9; // circumference of .ring-fill
 
   MB.applyI18n();
@@ -446,6 +447,7 @@
     resizeTimer = setTimeout(function () {
       revealActiveTab();
       scheduleTitlebarMetrics();
+      layoutBookmarksBar();
     }, 80);
   });
 
@@ -815,60 +817,115 @@
     els.bookmarksBar.hidden = !show;
     if (!show) return;
     var pinnedGroups = Array.isArray(state.pinnedTabGroups) ? state.pinnedTabGroups : [];
-    var key = JSON.stringify({ bm: state.bookmarksBar, pg: pinnedGroups });
-    if (key === barKey) return;
-    barKey = key;
+    var key = JSON.stringify({ bm: state.bookmarksBar, pg: pinnedGroups, more: !!state.bookmarksBarMore });
+    if (key !== barKey) {
+      barKey = key;
+      var bar = els.bookmarksBar;
+      bar.textContent = "";
+      if (!pinnedGroups.length && !state.bookmarksBar.length) {
+        var empty = document.createElement("span");
+        empty.className = "bm-empty";
+        empty.textContent = MB.t("chrome.bookmarksEmpty");
+        bar.appendChild(empty);
+        return;
+      }
+      pinnedGroups.forEach(function (g) {
+        var btn = document.createElement("button");
+        btn.className = "bm-group-pill";
+        btn.type = "button";
+        btn.dataset.groupId = String(g.id);
+        btn.dataset.groupColor = g.color || "blue";
+        var gName = (g.name && g.name.trim()) ? g.name : MB.t("tabs.groupDefaultName");
+        btn.title = gName;
+        var dot = document.createElement("span");
+        dot.className = "tab-group-dot";
+        dot.setAttribute("aria-hidden", "true");
+        var label = document.createElement("span");
+        label.className = "bm-group-name";
+        label.textContent = gName;
+        btn.appendChild(dot);
+        btn.appendChild(label);
+        bar.appendChild(btn);
+      });
+      if (pinnedGroups.length && state.bookmarksBar.length) {
+        var sep = document.createElement("span");
+        sep.className = "bm-sep";
+        sep.setAttribute("aria-hidden", "true");
+        bar.appendChild(sep);
+      }
+      state.bookmarksBar.forEach(function (b, index) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.barIndex = String(index);
+        if (b.kind === "folder") {
+          btn.className = "bm bm-folder";
+          btn.title = b.title;
+          btn.dataset.folderId = String(b.id);
+          btn.setAttribute("aria-haspopup", "menu");
+          var folderIcon = document.createElement("span");
+          folderIcon.className = "bm-folder-icon";
+          folderIcon.innerHTML = ICON_FOLDER;
+          var folderLabel = document.createElement("span");
+          folderLabel.textContent = b.title;
+          btn.appendChild(folderIcon);
+          btn.appendChild(folderLabel);
+          bar.appendChild(btn);
+          return;
+        }
+        btn.className = "bm";
+        btn.title = b.title + "\n" + b.url;
+        btn.dataset.url = b.url;
+        var icon = document.createElement("span");
+        icon.className = "tab-icon";
+        renderIcon(icon, b, false);
+        var label = document.createElement("span");
+        label.textContent = b.title || MB.hostOf(b.url) || b.url;
+        btn.appendChild(icon);
+        btn.appendChild(label);
+        bar.appendChild(btn);
+      });
+      var more = document.createElement("button");
+      more.type = "button";
+      more.className = "bm-more";
+      more.hidden = true;
+      more.title = MB.t("chrome.bookmarksMore");
+      more.setAttribute("aria-label", more.title);
+      more.setAttribute("aria-haspopup", "menu");
+      more.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
+      bar.appendChild(more);
+    }
+    layoutBookmarksBar();
+  }
+
+  // Hides the last entries that don't fit behind the button at the right end of the bar.
+  function layoutBookmarksBar() {
     var bar = els.bookmarksBar;
-    bar.textContent = "";
-    if (!pinnedGroups.length && !state.bookmarksBar.length) {
-      var empty = document.createElement("span");
-      empty.className = "bm-empty";
-      empty.textContent = MB.t("chrome.bookmarksEmpty");
-      bar.appendChild(empty);
-      return;
+    if (bar.hidden || !state) return;
+    var more = bar.querySelector(".bm-more");
+    var items = Array.prototype.slice.call(bar.querySelectorAll(".bm[data-bar-index]"));
+    if (!more || !items.length) return;
+    items.forEach(function (el) { el.hidden = false; });
+    more.hidden = true;
+    var extra = !!state.bookmarksBarMore;
+    if (bar.scrollWidth <= bar.clientWidth && !extra) return;
+    more.hidden = false;
+    var index = items.length - 1;
+    while (index >= 0 && bar.scrollWidth > bar.clientWidth) {
+      items[index].hidden = true;
+      index -= 1;
     }
-    pinnedGroups.forEach(function (g) {
-      var btn = document.createElement("button");
-      btn.className = "bm-group-pill";
-      btn.type = "button";
-      btn.dataset.groupId = String(g.id);
-      btn.dataset.groupColor = g.color || "blue";
-      var gName = (g.name && g.name.trim()) ? g.name : MB.t("tabs.groupDefaultName");
-      btn.title = gName;
-      var dot = document.createElement("span");
-      dot.className = "tab-group-dot";
-      dot.setAttribute("aria-hidden", "true");
-      var label = document.createElement("span");
-      label.className = "bm-group-name";
-      label.textContent = gName;
-      btn.appendChild(dot);
-      btn.appendChild(label);
-      bar.appendChild(btn);
-    });
-    if (pinnedGroups.length && state.bookmarksBar.length) {
-      var sep = document.createElement("span");
-      sep.className = "bm-sep";
-      sep.setAttribute("aria-hidden", "true");
-      bar.appendChild(sep);
-    }
-    state.bookmarksBar.forEach(function (b) {
-      var btn = document.createElement("button");
-      btn.className = "bm";
-      btn.type = "button";
-      btn.title = b.title + "\n" + b.url;
-      btn.dataset.url = b.url;
-      var icon = document.createElement("span");
-      icon.className = "tab-icon";
-      renderIcon(icon, b, false);
-      var label = document.createElement("span");
-      label.textContent = b.title || MB.hostOf(b.url) || b.url;
-      btn.appendChild(icon);
-      btn.appendChild(label);
-      bar.appendChild(btn);
-    });
+    var firstHidden = index + 1;
+    var from = firstHidden < state.bookmarksBar.length ? firstHidden : state.bookmarksBar.length;
+    more.dataset.from = String(from);
   }
 
   els.bookmarksBar.addEventListener("click", function (e) {
+    var more = e.target.closest(".bm-more");
+    if (more) {
+      var mr = more.getBoundingClientRect();
+      MB.send({ cmd: "bookmarksBarMenu", from: Number(more.dataset.from || 0), x: mr.left, y: mr.bottom });
+      return;
+    }
     var gp = e.target.closest(".bm-group-pill");
     if (gp && state) {
       var gid = Number(gp.dataset.groupId);
@@ -900,14 +957,27 @@
       }
       return;
     }
+    var folder = e.target.closest(".bm-folder");
+    if (folder) {
+      var fr = folder.getBoundingClientRect();
+      MB.send({ cmd: "bookmarkFolderMenu", id: Number(folder.dataset.folderId), x: fr.left, y: fr.bottom });
+      return;
+    }
     var b = e.target.closest(".bm");
     if (b) MB.openLink(e, b.dataset.url);
   });
   els.bookmarksBar.addEventListener("auxclick", function (e) {
-    var b = e.target.closest(".bm");
+    var b = e.target.closest(".bm:not(.bm-folder)");
     if (b && e.button === 1) MB.openLink(e, b.dataset.url);
   });
   function openBookmarkMenu(e) {
+    var folder = e.target.closest(".bm-folder");
+    if (folder) {
+      e.preventDefault();
+      var fr = folder.getBoundingClientRect();
+      MB.send({ cmd: "bookmarkFolderMenu", id: Number(folder.dataset.folderId), x: fr.left, y: fr.bottom });
+      return;
+    }
     var b = e.target.closest(".bm");
     if (!b) return;
     e.preventDefault();
