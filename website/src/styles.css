@@ -1,0 +1,415 @@
+@import "tailwindcss";
+@import "./styles/fonts.css";
+
+/* Colours. Every pair of text and background here has at least 4.5:1. */
+:root {
+  color-scheme: dark;
+  --page: #0b0e14;
+  --band: #11161f;
+  --surface: #161c27;
+  --hover: rgb(255 255 255 / 0.05);
+  --line: rgb(255 255 255 / 0.08);
+  --line-strong: rgb(255 255 255 / 0.18);
+  --ink: #f3f6fa;
+  --soft: #9ba6b8;
+  --faint: #8693a7;
+  --accent: #4f8bff;
+  --link: #7aa6ff;
+  --cta: #3569db;
+  --cta-hover: #2f62cf;
+  --gray-mark: #6b7a91;
+  --notice: #e8b45a;
+  --good: #4cc38a;
+  --window-shadow: 0 1rem 2.5rem -1.25rem rgb(0 0 0 / 0.7);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #f8fafc;
+  --band: #eef2f7;
+  --surface: #ffffff;
+  --hover: rgb(15 23 42 / 0.045);
+  --line: rgb(15 23 42 / 0.1);
+  --line-strong: rgb(15 23 42 / 0.22);
+  --ink: #0f172a;
+  --soft: #475569;
+  --faint: #5b677a;
+  --accent: #2563eb;
+  --link: #1d4ed8;
+  --cta: #2563eb;
+  --cta-hover: #1d4ed8;
+  --gray-mark: #7c8ba1;
+  --notice: #8a5a12;
+  --good: #1e7c51;
+  --window-shadow: 0 1rem 2.5rem -1.25rem rgb(15 23 42 / 0.3);
+}
+
+@theme {
+  --breakpoint-*: initial;
+  --breakpoint-xs: 30rem;
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+
+  --text-*: initial;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.6;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6;
+  --text-lead: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+  --text-lead--line-height: 1.55;
+  --text-h3: clamp(1.125rem, 1.06rem + 0.3vw, 1.3125rem);
+  --text-h3--line-height: 1.3;
+  --text-h2: clamp(1.625rem, 1.2rem + 1.6vw, 2.5rem);
+  --text-h2--line-height: 1.12;
+  --text-h1: clamp(2.125rem, 1.2rem + 3.9vw, 4.25rem);
+  --text-h1--line-height: 1.04;
+
+  --radius-*: initial;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: ease;
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-page: var(--page);
+  --color-band: var(--band);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-link: var(--link);
+  --color-notice: var(--notice);
+  --color-good: var(--good);
+
+  --font-sans: "Inter", "Inter Fallback", system-ui, sans-serif;
+  --font-display: "Inter Display", "Inter Display Fallback", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    /* The whole site grows a little on very wide screens: 16 px up to 1600 px, 18 px from 2400 px. */
+    font-size: clamp(1rem, 0.75rem + 0.25vw, 1.125rem);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html[data-smooth] {
+      scroll-behavior: smooth;
+    }
+  }
+
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  /*
+    Room for the header above whatever a link or the Tab key brings into view.
+    With scroll-padding on <html> the header's own buttons would count as
+    hidden, and the page would move each time one of them gets the focus.
+  */
+  main,
+  :is(main, footer) :is([id], [tabindex], a, button, summary) {
+    scroll-margin-top: 5rem;
+  }
+
+  /*
+    The browser is on its way to the page in the visitor's language
+    (src/boot.js). This one waits so that it doesn't flash, but only for a
+    moment: on a slow connection it is better than an empty window.
+  */
+  html[data-moving] body {
+    animation: appear 0s 0.4s backwards;
+  }
+
+  @keyframes appear {
+    from {
+      visibility: hidden;
+    }
+  }
+
+  body {
+    background: var(--page);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    text-wrap: balance;
+  }
+
+  h1 {
+    letter-spacing: -0.028em;
+  }
+
+  h2 {
+    letter-spacing: -0.022em;
+  }
+
+  h3 {
+    letter-spacing: -0.012em;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  p.text-lead {
+    text-wrap: balance;
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+  }
+
+  button,
+  summary {
+    cursor: pointer;
+  }
+
+  summary {
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* With the high contrast of the system: the drawings, whose colours are the information, keep theirs. */
+@media (forced-colors: active) {
+  .app,
+  .draught-bar,
+  .key::before,
+  .theme-dot {
+    forced-color-adjust: none;
+  }
+
+  .channel:has(:checked) {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* The change between the dark and the light theme (src/lib/system.ts). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+
+@layer components {
+  .wrap {
+    width: min(100% - 2 * clamp(1rem, 4vw, 2.5rem), 72rem);
+    margin-inline: auto;
+  }
+
+  @media (width >= 112.5rem) {
+    .wrap {
+      width: 80rem;
+    }
+  }
+
+  .section {
+    padding-block: clamp(4rem, 2.5rem + 5.5vw, 7.5rem);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.875rem;
+    padding: 0.5rem 1.125rem;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease;
+  }
+
+  .btn-primary {
+    background: var(--cta);
+    color: #ffffff;
+  }
+
+  .btn-primary:hover {
+    background: var(--cta-hover);
+  }
+
+  .btn-quiet {
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+
+  .btn-quiet:hover {
+    border-color: var(--faint);
+    background: var(--hover);
+  }
+
+  .link {
+    color: var(--link);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 0.2em;
+    transition: text-decoration-color 150ms ease;
+  }
+
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* A list of the browser itself, closed until its button is pressed. Under the buttons at the right end of the header. */
+  .languages {
+    position: fixed;
+    inset: 3.25rem max(clamp(1rem, 4vw, 2.5rem), calc(50% - 36rem)) auto auto;
+    min-width: 12.5rem;
+    margin: 0;
+    padding: 0.375rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--window-shadow);
+  }
+
+  @media (width >= 112.5rem) {
+    .languages {
+      right: calc(50% - 40rem);
+    }
+  }
+
+  /* A browser that doesn't know such lists would show it all the time. */
+  @supports not selector(:popover-open) {
+    .languages {
+      display: none;
+    }
+  }
+
+  .select {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.5rem 2.25rem 0.5rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--page);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    text-overflow: ellipsis;
+    appearance: none;
+  }
+
+  /* One of the two versions on offer, the stable one or the beta. */
+  .channel {
+    position: relative;
+    display: grid;
+    gap: 0.125rem;
+    min-height: 2.75rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 150ms ease;
+  }
+
+  .channel:hover {
+    border-color: var(--faint);
+  }
+
+  .channel:has(:checked) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .channel:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* What only some systems, processors and themes see. src/boot.js wrote them on <html> before the first paint. */
+  html[data-os="windows"] [data-for-os]:not([data-for-os~="windows"]),
+  html[data-os="linux"] [data-for-os]:not([data-for-os~="linux"]),
+  html[data-os="macos"] [data-for-os]:not([data-for-os~="macos"]),
+  html[data-os="other"] [data-for-os]:not([data-for-os~="other"]),
+  html[data-arch="arm"] [data-for-arch]:not([data-for-arch~="arm"]),
+  html[data-arch="x64"] [data-for-arch]:not([data-for-arch~="x64"]),
+  html[data-arch="unknown"] [data-for-arch]:not([data-for-arch~="unknown"]),
+  html[data-theme="light"] [data-for-theme="dark"],
+  html[data-theme="dark"] [data-for-theme="light"] {
+    display: none !important;
+  }
+
+  /* What does nothing without React: it is there while React is on its way or running (data-live). */
+  html:not([data-live]) [data-when="live"] {
+    display: none !important;
+  }
+
+  /* Until React folds the downloads into tabs, the list of the visitor's system. Phones get the one of Windows. */
+  html[data-live]:is([data-os="windows"], [data-os="other"]) [data-panel]:not([data-panel="windows"]),
+  html[data-live][data-os="linux"] [data-panel]:not([data-panel="linux"]),
+  html[data-live][data-os="macos"] [data-panel]:not([data-panel="macos"]) {
+    display: none;
+  }
+
+  /* The tab says the name of the list. Without tabs the list says it. */
+  html[data-live] .panel-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  html:not([data-live]) [data-panel] {
+    padding-top: 2.5rem;
+  }
+}

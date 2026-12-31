@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "title": "Politique de confidentialité de Gunwale",
+    "description": "Ce que Gunwale garde sur votre ordinateur, à qui il se connecte et pourquoi. Sans télémétrie, sans compte et sans vente de données."
+  },
+  "privacy": {
+    "title": "Politique de confidentialité",
+    "effective": "En vigueur depuis le <date>28 décembre 2026</date>",
+    "summary": "Gunwale ne collecte aucune télémétrie, n’utilise pas de traqueurs, n’exige pas de compte et ne vend ni n’envoie vos données de navigation. Il n’existe aucun serveur de Gunwale pour les recevoir.",
+    "contents": "Sur cette page",
+    "commitment": {
+      "title": "Notre engagement",
+      "text": [
+        "Le navigateur fait tout son travail sur votre ordinateur. Nous ne savons pas qui utilise Gunwale, quels sites vous ouvrez ni combien de fois vous le lancez.",
+        "Cette politique s’applique au navigateur Gunwale sous Windows, Linux et macOS, y compris à la version du Microsoft Store, ainsi qu’au site gunwale.site."
+      ]
+    },
+    "device": {
+      "title": "Ce qui reste sur votre appareil",
+      "intro": "Gunwale garde ces données dans le dossier de votre profil, sur votre ordinateur :",
+      "items": [
+        "l’historique, les favoris, les onglets ouverts, les groupes d’onglets, les espaces de travail et les sites installés comme applications ;",
+        "les copies de pages et les listes d’onglets ouverts enregistrées par la machine à remonter le temps ;",
+        "les paramètres, les thèmes et les exceptions par site ;",
+        "la liste des téléchargements et les statistiques d’utilisation, que vous seul voyez ;",
+        "les cookies, le cache et les données des sites, conservés par le moteur Web ;",
+        "les mots de passe, cartes, adresses et documents enregistrés dans le coffre, toujours chiffrés (<nowrap>AES-256-GCM</nowrap>)."
+      ],
+      "text": [
+        "Le système protège la clé du coffre : DPAPI sous Windows et le trousseau (Keyring) sous Linux. Sous macOS, et sous Linux sans trousseau, elle se trouve dans un fichier que seul votre compte peut lire.",
+        "La machine à remonter le temps est activée par défaut : elle enregistre toute seule des pages que vous visitez, quand elles changent, et de temps en temps la liste des onglets ouverts, jusqu’à 250 Mo au départ. Elle n’enregistre jamais ce que vous écrivez dans les formulaires, les pages de connexion et de paiement, ni les fenêtres privées. Dans <strong>Paramètres → Machine à remonter le temps</strong>, vous pouvez n’enregistrer que les sites que vous suivez, ou seulement à votre demande, et indiquer des sites à ne jamais enregistrer. Vous pouvez supprimer les copies à tout moment.",
+        "Vous pouvez voir et effacer ces données à tout moment, et exporter vos favoris et vos mots de passe. Dans <strong>Paramètres → Confidentialité et sécurité</strong>, effacez l’historique, les cookies et le cache, ou le profil entier. Quand vous désinstallez depuis le navigateur, vous choisissez si vos données sont effacées aussi.",
+        "Une fenêtre privée utilise un profil temporaire. Son historique, ses cookies et son cache sont effacés quand vous la fermez. Les fichiers que vous avez téléchargés restent sur l’ordinateur."
+      ]
+    },
+    "network": {
+      "title": "Connexions réseau",
+      "intro": "Gunwale n’utilise Internet que pour ce qui figure dans cette liste. Le destinataire de chaque connexion voit votre adresse IP, comme pour tout ce que vous faites en ligne.",
+      "items": [
+        {
+          "title": "Sites et recherche",
+          "text": "Les sites que vous ouvrez et le moteur de recherche que vous avez choisi (DuckDuckGo par défaut) reçoivent ce que vous leur demandez. Les suggestions de la barre d’adresse viennent uniquement de votre historique et de vos favoris."
+        },
+        {
+          "title": "Mises à jour",
+          "text": "Le navigateur demande à GitHub s’il existe une nouvelle version et télécharge le fichier depuis ce site. La demande contient la version de Gunwale et rien qui vous identifie. Pour la désactiver, ouvrez <strong>Paramètres → À propos</strong> et désactivez « Rechercher les mises à jour automatiquement ». Dans la version du Microsoft Store, c’est le Store qui gère les mises à jour."
+        },
+        {
+          "title": "Listes du bloqueur",
+          "text": "Quand le bloqueur est actif, les listes publiques (EasyList, EasyPrivacy, uBlock Origin, Peter Lowe et Fanboy) sont téléchargées de temps en temps depuis les serveurs de ceux qui les tiennent à jour. Vous pouvez désactiver la mise à jour automatique dans <strong>Paramètres → Confidentialité et sécurité</strong>."
+        },
+        {
+          "title": "Icônes des sites",
+          "text": "Les icônes des onglets et des favoris sont téléchargées depuis l’adresse qu’indique chaque site visité, sans envoyer de cookies."
+        },
+        {
+          "title": "Microsoft SmartScreen, sous Windows",
+          "text": "Désactivé par défaut. Si vous l’activez dans <strong>Paramètres → Confidentialité et sécurité</strong>, les adresses que vous ouvrez et des détails sur votre appareil peuvent être envoyés à Microsoft pour vérification, selon la <microsoft>déclaration de confidentialité de Microsoft</microsoft>. Il n’est jamais utilisé dans les fenêtres privées."
+        },
+        {
+          "title": "Préchargement des pages",
+          "text": "Désactivé par défaut. Si vous l’activez dans <strong>Paramètres → Performances et mémoire</strong>, le navigateur peut contacter un site quand vous pointez son lien, avant le clic."
+        }
+      ],
+      "engineTitle": "Le moteur Web est celui de votre système",
+      "engine": "Le moteur qui affiche les pages est maintenu par Microsoft, Apple ou votre distribution Linux. Sous Windows, c’est Microsoft Edge WebView2, et Microsoft peut collecter des données de diagnostic de ce composant, selon l’option « Données de diagnostic » des paramètres de confidentialité de Windows. Gunwale ne reçoit pas ces données. <webview>Lire l’explication de Microsoft</webview>."
+    },
+    "files": {
+      "title": "Téléchargements et fichiers locaux",
+      "text": "Sous Windows, chaque fichier téléchargé reçoit la marque habituelle des fichiers venus d’Internet (<code>ZoneId=3</code>), pour que Windows et Office puissent vous avertir avant de l’ouvrir. Gunwale n’y inscrit pas l’adresse d’où vient le fichier : le champ indique <code>HostUrl=about:internet</code>."
+    },
+    "website": {
+      "title": "Ce site",
+      "text": [
+        "gunwale.site n’utilise ni cookies de pistage ni outil de mesure d’audience.",
+        "Votre navigateur demande à l’API publique de GitHub les fichiers de la dernière version : GitHub voit donc votre adresse IP. La réponse est gardée dans votre navigateur, et le site ne repose la question qu’après trois heures.",
+        "À la première visite, la page choisit la langue d’après celle de votre navigateur et le fuseau horaire de votre ordinateur, puis s’ouvre à l’adresse de cette langue. Pour proposer le bon fichier, elle regarde aussi votre système et le type de votre processeur. Tout cela est lu sur votre appareil et n’est envoyé nulle part.",
+        "Si vous choisissez une langue ou un thème, ce choix est enregistré dans votre navigateur et nulle part ailleurs. Le service qui héberge ces pages peut enregistrer l’adresse IP des visites, pour des raisons de sécurité."
+      ]
+    },
+    "contact": {
+      "title": "Contact et modifications de cette politique",
+      "text": [
+        "Pour toute question ou demande sur la confidentialité, ouvrez une issue sur <issues>github.com/Hansolox80/gunwale/issues</issues>. Les issues sont publiques : n’y mettez pas de données personnelles.",
+        "Si cette politique change, le nouveau texte paraît sur cette page avec une nouvelle date."
+      ]
+    }
+  }
+}

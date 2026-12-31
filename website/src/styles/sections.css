@@ -1,0 +1,526 @@
+@layer components {
+  /* ---------- Text tabs ---------- */
+  .tabs {
+    display: flex;
+    gap: 0 1.75rem;
+  }
+
+  .tabs button {
+    position: relative;
+    min-height: 2.75rem;
+    color: var(--soft);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: left;
+    transition: color 150ms ease;
+  }
+
+  .tabs button:hover,
+  .tabs button[aria-selected="true"] {
+    color: var(--ink);
+  }
+
+  .tabs button::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .tabs button[aria-selected="true"]::after {
+    opacity: 1;
+  }
+
+  /* ---------- Hero: the window floats on the waterline, a third of it under water ---------- */
+  .scene {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 2fr 1fr auto auto;
+  }
+
+  .scene > * {
+    grid-column: 1;
+  }
+
+  .scene > .wrap {
+    justify-self: center;
+    margin-inline: 0;
+  }
+
+  .scene-tabs {
+    grid-row: 1;
+    margin-bottom: 0.875rem;
+  }
+
+  .scene-sea {
+    grid-row: 3 / -1;
+    border-block: 1px solid var(--line);
+    background: var(--band);
+  }
+
+  .scene-window {
+    grid-row: 2 / 4;
+    border-radius: 10px;
+  }
+
+  .scene-caption {
+    grid-row: 4;
+    min-height: 3.5rem;
+    padding-top: 1rem;
+  }
+
+  .scene-proof {
+    grid-row: 5;
+    display: grid;
+    margin-top: 1.25rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .scene-proof li {
+    display: grid;
+    grid-template-columns: 8.25rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 1rem;
+    padding-block: 0.875rem;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (width < 40rem) {
+    .scene-tabs .tabs {
+      display: grid;
+      grid-template-columns: 2fr 3fr;
+      gap: 0 1rem;
+    }
+
+    .scene-tabs button {
+      font-size: 0.875rem;
+    }
+
+    .scene-tabs button::after {
+      bottom: 0;
+    }
+  }
+
+  @media (width >= 30rem) {
+    .scene-proof {
+      grid-template-columns: 1fr 1fr;
+      column-gap: 2rem;
+    }
+
+    .scene-proof li {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      gap: 0.25rem;
+      padding-block: 1.125rem;
+    }
+  }
+
+  @media (width >= 64rem) {
+    .scene-proof {
+      grid-template-columns: repeat(4, 1fr);
+      column-gap: 0;
+      margin-top: 1.75rem;
+      padding-bottom: 3rem;
+    }
+
+    .scene-proof li {
+      padding: 0.25rem 1.5rem;
+      border-top: 0;
+      border-left: 1px solid var(--line);
+    }
+
+    .scene-proof li:first-child {
+      padding-left: 0;
+      border-left: 0;
+    }
+  }
+
+  /* ---------- What each browser installs, on the waterline ---------- */
+  .hulls {
+    --hulls-columns: 6.5rem minmax(0, 1fr) minmax(0, 1fr);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .hulls-above,
+  .hulls-below {
+    display: grid;
+    grid-template-columns: var(--hulls-columns);
+    gap: 0 1rem;
+  }
+
+  .hulls-above {
+    align-items: end;
+    border-bottom: 1px solid var(--faint);
+  }
+
+  .hulls-below {
+    align-items: start;
+    padding: 2px 0 1.25rem;
+  }
+
+  .hulls-side {
+    color: var(--soft);
+    font-size: 0.8125rem;
+  }
+
+  .hulls-above .hulls-side {
+    padding-bottom: 0.625rem;
+  }
+
+  .hulls-below .hulls-side {
+    padding-top: 0.625rem;
+  }
+
+  .hulls-name {
+    margin-bottom: 0.625rem;
+    font-weight: 600;
+  }
+
+  .hulls-block {
+    display: grid;
+    align-content: center;
+    min-height: 3.75rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+  }
+
+  .hulls-block small {
+    color: var(--soft);
+    font-size: 0.8125rem;
+  }
+
+  .hulls-stack .hulls-block + .hulls-block {
+    margin-top: 2px;
+  }
+
+  .hulls-stack .hulls-block:last-child {
+    border-bottom: 0;
+  }
+
+  .hulls-stack .hulls-name + .hulls-block {
+    border-radius: 7px 7px 0 0;
+  }
+
+  .hulls-engine {
+    min-height: 13rem;
+    border-color: var(--gray-mark);
+    background: color-mix(in srgb, var(--gray-mark) 26%, var(--page));
+  }
+
+  .hulls-ours,
+  .hulls-used {
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 15%, var(--page));
+  }
+
+  .hulls-below .hulls-block {
+    min-height: 5.5rem;
+    border-top: 0;
+    border-radius: 0 0 7px 7px;
+  }
+
+  .hulls-unused {
+    border-style: dashed;
+    background: none;
+    color: var(--soft);
+  }
+
+  @media (width < 40rem) {
+    .hulls {
+      --hulls-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .hulls-above,
+    .hulls-below {
+      column-gap: 0.75rem;
+    }
+
+    .hulls-side {
+      grid-column: 1 / -1;
+    }
+
+    .hulls-below .hulls-side {
+      order: 1;
+    }
+
+    .hulls-block {
+      padding-inline: 0.75rem;
+    }
+  }
+
+  /* ---------- Memory chart: the bars hang from the waterline ---------- */
+  .key {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .key::before {
+    content: "";
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 0 0 3px 3px;
+    background: var(--gray-mark);
+  }
+
+  .key-accent::before {
+    background: var(--accent);
+  }
+
+  .draught {
+    --draught-columns: 3.75rem minmax(0, 1fr) minmax(0, 1fr);
+    margin-top: 2rem;
+  }
+
+  .draught-names,
+  .draught-plot {
+    display: grid;
+    grid-template-columns: var(--draught-columns);
+  }
+
+  .draught-names p {
+    padding-bottom: 0.5rem;
+    font-weight: 600;
+  }
+
+  .draught-names p:first-child {
+    grid-column: 2;
+  }
+
+  .draught-sea {
+    border-top: 1px solid var(--faint);
+    background: var(--band);
+    padding-bottom: 2.5rem;
+  }
+
+  .draught-plot {
+    position: relative;
+    height: clamp(16rem, 12rem + 9vw, 21rem);
+  }
+
+  .draught-marks {
+    color: var(--soft);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+
+  .draught-marks li {
+    position: absolute;
+    left: 0;
+    width: 0.75rem;
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .draught-marks li:first-child {
+    border: 0;
+  }
+
+  .draught-marks li:nth-child(odd):not(:first-child) {
+    width: 100%;
+    border-color: var(--line);
+  }
+
+  .draught-marks span {
+    position: absolute;
+    bottom: 0.3125rem;
+    left: 0;
+  }
+
+  .draught-group {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .draught-bar {
+    position: relative;
+    width: 24px;
+    flex: none;
+    border-radius: 0 0 4px 4px;
+    background: var(--gray-mark);
+  }
+
+  .draught-bar[data-accent] {
+    background: var(--accent);
+  }
+
+  /* The pointer finds a bar more easily than its 24 px. */
+  .draught-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -1.75rem -0.75rem;
+  }
+
+  .draught-bar[data-accent]::before {
+    inset: 0 -0.75rem -1.75rem 0;
+  }
+
+  .draught-value {
+    position: absolute;
+    top: calc(100% + 0.375rem);
+    left: 50%;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    translate: -50% 0;
+  }
+
+  /* The longest one ends near a line of the scale. */
+  .draught-bar:not([data-accent]) .draught-value {
+    padding-inline: 0.1875rem;
+    background: var(--band);
+  }
+
+  .draught-tip {
+    position: absolute;
+    z-index: 1;
+    top: 1rem;
+    left: calc(100% + 0.75rem);
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--soft);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+    white-space: nowrap;
+  }
+
+  .draught-tip strong {
+    display: block;
+    color: var(--ink);
+  }
+
+  .draught-bar:hover .draught-tip {
+    opacity: 1;
+  }
+
+  .draught-change {
+    margin: 1rem 0 0 1rem;
+    color: var(--soft);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .draught-change strong {
+    display: block;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: clamp(1.25rem, 1rem + 1.4vw, 2.125rem);
+    font-weight: 500;
+    letter-spacing: -0.04em;
+    line-height: 1.15;
+  }
+
+  @media (width < 40rem) {
+    .draught {
+      --draught-columns: 2.875rem minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .draught-change {
+      margin-left: 0.625rem;
+      font-size: 0.8125rem;
+    }
+
+    .draught-group:last-child .draught-tip {
+      right: calc(100% + 0.75rem);
+      left: auto;
+    }
+  }
+
+  /* ---------- Commands: a long one fades out where it goes on ---------- */
+  .command {
+    mask-image: linear-gradient(to left, transparent, #000 1.5rem);
+    scrollbar-width: thin;
+  }
+
+  /* ---------- Theme buttons on the last feature card ---------- */
+  .theme-dot {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 2.75rem;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    cursor: pointer;
+  }
+
+  .theme-dot input {
+    position: absolute;
+    opacity: 0;
+  }
+
+  .theme-dot i {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+  }
+
+  .theme-dot:has(input:checked) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .theme-dot:has(input:focus-visible) {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+  }
+
+  /* ---------- Menu on narrow screens ---------- */
+  .drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(20rem, 100% - 2.5rem);
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    overflow-y: auto;
+    border-left: 1px solid var(--line);
+    background: var(--page);
+    color: var(--ink);
+    transition:
+      translate 200ms ease,
+      overlay 200ms allow-discrete,
+      display 200ms allow-discrete;
+    translate: 100% 0;
+  }
+
+  .drawer::backdrop {
+    background: rgb(0 0 0 / 0.55);
+    opacity: 0;
+    transition:
+      opacity 200ms ease,
+      overlay 200ms allow-discrete,
+      display 200ms allow-discrete;
+  }
+
+  .drawer[open] {
+    translate: 0 0;
+  }
+
+  .drawer[open]::backdrop {
+    opacity: 1;
+  }
+
+  @starting-style {
+    .drawer[open] {
+      translate: 100% 0;
+    }
+
+    .drawer[open]::backdrop {
+      opacity: 0;
+    }
+  }
+}

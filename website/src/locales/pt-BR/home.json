@@ -1,0 +1,472 @@
+{
+  "meta": {
+    "title": "Gunwale: navegador leve e privado, escrito em Rust",
+    "description": "Navegador de código aberto para Windows, Linux e macOS. Usa o motor do próprio sistema, já bloqueia anúncios e não tem telemetria."
+  },
+  "hero": {
+    "titleTop": "Um navegador rápido em Rust.",
+    "titleBottom": "Sem peso, sem rastreamento.",
+    "subtitle": "O Gunwale usa o motor nativo do seu sistema para gastar pouca RAM, já bloqueia anúncios e guarda seus dados só no seu computador.",
+    "releaseNotes": "Notas da versão",
+    "sizeOf": " de {size}",
+    "all": "Todos os downloads",
+    "github": "Ver no GitHub",
+    "details": {
+      "windows": "Versão <version>{version}</version>, instalador .exe{size} para Windows 10 e 11",
+      "windowsArm": "No Windows 11 para ARM ele roda por emulação, o que ainda não testamos.",
+      "linux": "Versão <version>{version}</version>, .deb{size} para Debian e Ubuntu, ou <alternative>AppImage</alternative>",
+      "linuxArm": "Versão <version>{version}</version>, .deb{size} para Debian e Ubuntu em ARM64, ou <alternative>AppImage</alternative>",
+      "macos": "Versão <version>{version}</version>, .dmg{size}, experimental",
+      "macWhich": "Não sabe qual é o seu? No menu Apple, abra Sobre Este Mac: “Chip” quer dizer Apple Silicon e “Processador” quer dizer Intel.",
+      "other": "Para computadores com Windows, Linux ou macOS"
+    }
+  },
+  "showcase": {
+    "label": "Telas do Gunwale",
+    "newTab": {
+      "name": "Nova aba",
+      "caption": "Abrir uma Nova aba não cria nenhum processo: quem a desenha é a própria barra do navegador.",
+      "alt": "Janela do Gunwale com uma Nova aba: o navio e o nome do navegador, o campo de busca e quatro atalhos."
+    },
+    "settings": {
+      "name": "Configurações e busca",
+      "caption": "Aperte <keys>Ctrl+F</keys> ou <code>/</code> nas Configurações e digite. Acentos e maiúsculas não fazem diferença.",
+      "alt": "Configurações do Gunwale com a palavra “tema” na busca: a lista de resultados à esquerda e os dezoito temas prontos à direita."
+    },
+    "split": {
+      "name": "Split View",
+      "caption": "Duas páginas lado a lado na mesma janela, com <keys>Ctrl+Alt+S</keys>. Arraste a divisória para mudar o tamanho.",
+      "alt": "Janela do Gunwale dividida em duas: um glossário náutico à esquerda e uma tábua de marés à direita."
+    },
+    "shield": {
+      "name": "Privacidade e escudo",
+      "caption": "O escudo mostra o que foi bloqueado na página e pausa a proteção só naquele site.",
+      "alt": "Painel do escudo aberto sobre uma página: 14 anúncios e rastreadores bloqueados, com botões para pausar neste site e recarregar sem proteção."
+    }
+  },
+  "proof": {
+    "label": "Números do Gunwale",
+    "memory": {
+      "value": "70 MB",
+      "text": "de RAM ou menos em repouso no Windows, com uma Nova aba ou uma página leve aberta"
+    },
+    "saver": {
+      "value": "até −86%",
+      "text": "de memória com 50 abas leves suspensas no Windows"
+    },
+    "telemetry": {
+      "value": "0",
+      "text": "telemetria, conta obrigatória ou coleta de dados"
+    },
+    "languages": {
+      "value": "4 idiomas",
+      "text": "inglês, português (BR), francês e russo"
+    }
+  },
+  "why": {
+    "title": "Por que o Gunwale é diferente",
+    "intro": "Muitos navegadores instalam um motor web inteiro só para eles. O Gunwale usa o que o seu sistema já tem. Por isso, o instalador para Windows tem menos de 3 MB.",
+    "steps": [
+      {
+        "title": "O sistema traz o motor",
+        "text": "WebView2 no Windows, WebKitGTK no Linux e WKWebView no macOS. As correções de segurança do motor chegam pelas atualizações de cada plataforma."
+      },
+      {
+        "title": "O Rust faz o navegador",
+        "text": "Abas, bloqueador, downloads, cofre e atualizações ficam em um único programa nativo, sem Electron e sem Node.js."
+      },
+      {
+        "title": "As abas dividem o motor",
+        "text": "Todas usam a mesma rede, o mesmo cache e os mesmos cookies. Uma aba suspensa libera a memória e guarda só o endereço e o título."
+      }
+    ],
+    "diagram": {
+      "alt": "Comparação do que cada navegador instala. Um navegador com motor próprio instala a interface e um motor inteiro. O Gunwale instala só a interface e os recursos, e usa o motor que já está no sistema.",
+      "bundled": "Navegador com motor próprio",
+      "interface": "Interface e recursos",
+      "engine": "Motor web inteiro",
+      "engineNote": "Chromium, por exemplo",
+      "rust": "Interface e recursos em Rust",
+      "installed": "O que você instala",
+      "present": "O que já está no sistema",
+      "engines": "WebView2, WebKitGTK ou WKWebView",
+      "unused": "sem uso",
+      "used": "em uso"
+    }
+  },
+  "performance": {
+    "title": "Quanta memória ele usa",
+    "text": "Medimos a versão <nowrap>1.0-b8</nowrap>. Em repouso e em uso, os números do navegador são diferentes. Por isso, mostramos os dois.",
+    "idle": {
+      "title": "Em repouso, com uma Nova aba aberta",
+      "windows": [
+        ["~23 MB", "de RAM, 30 segundos depois de abrir (conjunto de trabalho privado)"],
+        [
+          "~156 MB",
+          "de memória reservada (bytes privados), que conta também o que o Windows pode ter passado para o disco"
+        ],
+        ["0% de GPU", "e menos de 1% de um núcleo do processador"]
+      ],
+      "linux": [
+        ["~157 MB", "com a parte dele nas bibliotecas do sistema (PSS)"],
+        ["~42 MB", "que só ele usa (memória privada)"]
+      ]
+    },
+    "chart": {
+      "title": "50 abas suspensas ocupam menos memória que 10 acordadas",
+      "subtitle": "Bytes privados do navegador e das páginas no Windows, em MB. Quanto mais fundo, mais memória.",
+      "awake": "Abas acordadas",
+      "asleep": "Abas suspensas",
+      "tabs": "{count} abas",
+      "less": "de memória",
+      "table": "Ver os números em uma tabela",
+      "columnTabs": "Abas",
+      "columnAwake": "Acordadas",
+      "columnAsleep": "Suspensas",
+      "columnChange": "Diferença"
+    },
+    "method": {
+      "title": "Como medimos",
+      "text": "No Windows, somamos todos os processos, com perfil limpo e páginas leves de teste, um site por aba: medianas de três rodadas em um notebook com <nowrap>Core i7-11800H</nowrap>. As abas suspensas foram lidas 25 segundos depois de “Suspender agora”. No Linux, somamos o navegador e o motor em máquinas virtuais sem placa de vídeo.",
+      "limits": "20 segundos depois do último uso, o Gunwale devolve ao Windows a RAM de que não precisa naquele momento e volta a pegá-la com o uso: quatro sites reais ocuparam cerca de 150 MB em repouso e 390 MB enquanto passávamos por eles e rolávamos as páginas. Os números do Windows não se comparam com os do Linux.",
+      "link": "Ver os scripts de medição no GitHub",
+      "raw": "Todas as medições, no README"
+    }
+  },
+  "features": {
+    "title": "O que já vem no Gunwale",
+    "intro": "Tudo isto já faz parte do navegador, sem extensões para instalar.",
+    "blocker": {
+      "title": "Bloqueador de anúncios nativo",
+      "text": "Três níveis de lista, regras suas e exceções por site. Ele também tira os anúncios dos vídeos do YouTube, o que testamos no Windows.",
+      "group": "Listas do bloqueador",
+      "tiers": [
+        {
+          "name": "Compacta",
+          "text": "Os anúncios e rastreadores mais comuns (Peter Lowe). Usa menos memória."
+        },
+        {
+          "name": "Equilibrada",
+          "text": "Adiciona EasyList, EasyPrivacy e filtros do uBlock. Recomendada."
+        },
+        {
+          "name": "Completa",
+          "text": "Também adiciona listas para banners de cookies e outros incômodos."
+        }
+      ],
+      "own": [
+        ["Suas próprias regras", "||ads.example^"],
+        ["Sites permitidos", "jornal.example"]
+      ]
+    },
+    "privacy": {
+      "title": "Privacidade que não depende de promessa",
+      "text": "Sem telemetria e sem conta. Janelas privadas ficam isoladas e são apagadas ao fechar. No Windows, os downloads recebem o Mark of the Web, sem gravar de onde vieram.",
+      "group": "Nível de privacidade",
+      "standard": "Padrão",
+      "strict": "Rigoroso",
+      "items": {
+        "https": "Usar só conexões criptografadas (HTTPS)",
+        "gpc": "Pedir que os sites não vendam seus dados (GPC)",
+        "dnt": "Enviar Do Not Track",
+        "smartscreen": "Microsoft SmartScreen"
+      },
+      "on": "ligado",
+      "off": "desligado",
+      "note": "O SmartScreen só liga se você quiser: ele envia à Microsoft os endereços que você abre."
+    },
+    "work": {
+      "title": "Feito para trabalhar rápido",
+      "text": "Split View, barra lateral, grupos de abas e endereços que se completam enquanto você digita, com 47 comandos cujos atalhos você pode mudar. No Windows, a Netflix toca, e os vídeos aparecem nas gravações do OBS e do Discord.",
+      "address": {
+        "typed": "gloss",
+        "completed": "ario-nautico.example"
+      },
+      "keys": [
+        {
+          "name": "Ir para a barra de endereço",
+          "keys": "Ctrl+L"
+        },
+        {
+          "name": "Dividir a tela",
+          "keys": "Ctrl+Alt+S"
+        },
+        {
+          "name": "Barra lateral vertical",
+          "keys": "Ctrl+B"
+        },
+        {
+          "name": "Buscar nas Configurações",
+          "keys": "Ctrl+F"
+        },
+        {
+          "name": "Pesquisar abas",
+          "keys": "Ctrl+Shift+A"
+        }
+      ]
+    },
+    "vault": {
+      "title": "Cofre de senhas 100% local",
+      "text": "As senhas são criptografadas no seu computador, com a chave protegida pelo sistema: DPAPI no Windows, Keyring no Linux. O cofre fecha depois de 5 minutos sem uso, e nenhuma senha é enviada para fora.",
+      "shop": {
+        "host": "loja.example",
+        "address": "loja.example/pedidos",
+        "name": "Loja náutica",
+        "orders": "Seus pedidos",
+        "rows": [
+          ["Cabo de amarração, 10 m", "Entregue"],
+          ["Luz de proa", "A caminho"],
+          ["Defensa de borracha", "Entregue"]
+        ]
+      },
+      "popup": {
+        "title": "Salvar senha para {host}?",
+        "user": "Usuário",
+        "userValue": "marina@correio.example",
+        "password": "Senha",
+        "never": "Nunca neste site",
+        "later": "Agora não",
+        "save": "Salvar"
+      }
+    },
+    "saver": {
+      "title": "Economia de memória e bateria",
+      "text": "Abas paradas são suspensas sozinhas, menos as que tocam som, e costumam voltar em cerca de um segundo. O modo de energia pode ligar assim que o notebook sai da tomada.",
+      "tabs": ["Correio", "Planilha", "Receitas", "Rádio"],
+      "asleep": "<count>3</count> abas suspensas",
+      "group": "Economia de energia",
+      "choices": ["Com a bateria abaixo de 20%", "Sempre que estiver fora da tomada"]
+    },
+    "themes": {
+      "title": "Personalização sem pesar",
+      "text": "Dezoito temas prontos, com um para o claro e outro para o escuro se você quiser, e um editor para criar o seu, que você exporta e importa em JSON.",
+      "group": "Experimente um tema"
+    },
+    "spaces": {
+      "title": "Abas por assunto, sites como apps",
+      "text": "Salve as abas e os grupos de uma janela como um espaço de trabalho. Eles voltam suspensos e carregam quando você clica. No Windows, um site também pode virar um app, com janela e atalhos próprios.",
+      "names": ["Trabalho", "Viagem", "Curso"],
+      "counts": [8, 5, 12],
+      "app": "Tábua de marés",
+      "appNote": "Em uma janela própria, sem abas",
+      "tabs": "{count} abas",
+      "group": "Espaços de trabalho"
+    },
+    "machine": {
+      "title": "Uma Máquina do Tempo para páginas",
+      "text": "O Gunwale guarda cópias das páginas que você visita quando elas mudam, só no seu computador. Compare duas delas, leia uma offline ou traga de volta as abas de outro dia. Você escolhe o que é salvo, até o limite que definir.",
+      "before": "Balsa às 9h, 24 lugares",
+      "after": "Balsa às 10h30, 24 lugares",
+      "same": "Sai do píer 2",
+      "site": "balsa.example",
+      "when": ["Segunda", "Hoje"],
+      "note": "O que você digita, páginas de login e de pagamento e janelas privadas nunca são salvos.",
+      "removed": "Antes",
+      "added": "Agora"
+    }
+  },
+  "downloads": {
+    "title": "Baixar o Gunwale",
+    "intro": "Versão <version>{version}</version>, gratuita e de código aberto sob a licença MIT.",
+    "beta": "É uma versão beta do canal Open Sea. Se algo falhar, <issues>conte para nós</issues>.",
+    "channel": "Versão",
+    "channels": {
+      "stable": "Harbor (estável)",
+      "beta": "Open Sea (pré-lançamentos)"
+    },
+    "platforms": "Sistema operacional",
+    "requirement": {
+      "windows": "Precisa de Windows 10 ou 11 de 64 bits com WebView2, que já vem no Windows 11.",
+      "linux": "Precisa de WebKitGTK 4.1 e OpenSSL 3, em x86_64 ou ARM64. Os arquivos ARM64 precisam do Ubuntu 24.04, do Debian 13 ou de um sistema tão novo quanto esses.",
+      "macos": "Precisa do macOS 11 ou mais recente."
+    },
+    "recommended": "Recomendado",
+    "download": "Baixar",
+    "files": {
+      "winSetup": {
+        "name": "Instalador",
+        "text": "Instala só para o seu usuário, sem pedir administrador."
+      },
+      "winPortable": {
+        "name": "Portátil",
+        "text": "Descompacte em qualquer pasta e abra."
+      },
+      "winExe": {
+        "name": "Executável avulso",
+        "text": "Só o programa, em um único arquivo."
+      },
+      "deb": {
+        "name": "Pacote .deb",
+        "text": "Para Debian, Ubuntu e derivados. Instala as dependências."
+      },
+      "appImage": {
+        "name": "AppImage",
+        "text": "Para outras distribuições. Marque como executável e abra."
+      },
+      "linuxTar": {
+        "name": "Arquivo .tar.gz",
+        "text": "Programa, ícones e atalho para o menu."
+      },
+      "linuxExe": {
+        "name": "Executável avulso",
+        "text": "Só o programa, em um único arquivo."
+      },
+      "armDeb": {
+        "name": "Pacote .deb, ARM64",
+        "text": "Para Debian e Ubuntu em computadores ARM."
+      },
+      "armAppImage": {
+        "name": "AppImage, ARM64",
+        "text": "Para outras distribuições em computadores ARM."
+      },
+      "armTar": {
+        "name": "Arquivo .tar.gz, ARM64",
+        "text": "Programa, ícones e atalho para o menu."
+      },
+      "macArmDmg": {
+        "name": "Apple Silicon, .dmg",
+        "text": "Para Macs com chip M1 ou mais novo."
+      },
+      "macArmZip": {
+        "name": "Apple Silicon, .zip",
+        "text": "O mesmo aplicativo, sem a imagem de disco."
+      },
+      "macIntelDmg": {
+        "name": "Intel, .dmg",
+        "text": "Para Macs com processador Intel."
+      },
+      "macIntelZip": {
+        "name": "Intel, .zip",
+        "text": "O mesmo aplicativo, sem a imagem de disco."
+      }
+    },
+    "store": {
+      "name": "Microsoft Store",
+      "text": "Terá assinatura da Microsoft e atualizações pela própria Store.",
+      "soon": "Em breve"
+    },
+    "linuxTip": "Para tocar vídeos MP4, instale também o <code>gstreamer1.0-libav</code> (no Fedora, <code>gstreamer1-plugin-libav</code>). O pacote .deb já cuida disso. Para os outros arquivos, <needs>um comando instala o que eles precisam</needs>.",
+    "updates": "<strong>O Gunwale cuida das próprias atualizações</strong>, também na versão portátil e no AppImage, desde que possa gravar na pasta dele. Ele confere o SHA-256 de cada versão nova antes de trocar a antiga. Se a nova não abrir, a anterior volta sozinha. No Linux para ARM64, por enquanto você instala as versões novas à mão.",
+    "macNotice": {
+      "title": "O macOS ainda é experimental",
+      "text": "Estes arquivos compilam e passam nos testes automáticos, mas ainda não foram testados à mão em um Mac de verdade."
+    },
+    "olderVersion": "Os arquivos para este sistema ainda são da versão <version>{version}</version>.",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "copyLabel": "Copiar o comando: {command}",
+    "verify": {
+      "title": "Verifique a autenticidade do download",
+      "file": "Arquivo a verificar",
+      "windows": "O Gunwale ainda não tem assinatura comercial, então o Windows pode mostrar a tela “O Windows protegeu o computador” na primeira vez. Escolha Mais informações e depois Executar assim mesmo. A versão da Microsoft Store, já enviada para análise, será assinada pela Microsoft.",
+      "macos": "O Gunwale ainda não tem assinatura comercial, então o macOS pode se recusar a abri-lo na primeira vez. Mova o aplicativo para Aplicativos e rode este comando uma vez:",
+      "origin": {
+        "title": "Confirme de onde o arquivo veio",
+        "text": "Todo arquivo publicado tem uma <attestation>Artifact Attestation</attestation> do GitHub, que registra em qual código e em qual execução ele foi gerado. Com a <cli>GitHub CLI</cli> conectada à sua conta, rode:"
+      },
+      "whole": {
+        "title": "Confirme que o arquivo chegou inteiro",
+        "text": "Baixe o <sums>SHA256SUMS.txt</sums> para a mesma pasta do arquivo e rode:",
+        "powershell": "Compare o resultado com a linha do arquivo em SHA256SUMS.txt."
+      },
+      "scans": {
+        "title": "Veja o que os antivírus dizem",
+        "text": "O VirusTotal analisou cada arquivo da 1.0-b8 com cerca de 60 antivírus ou mais. Dois acusaram o instalador e o executável avulso do Windows, e um acusou o .dmg para Apple Silicon. Acreditamos que são alarmes falsos, comuns em programas sem assinatura, mas ninguém confirmou isso ainda. <scans>Veja a análise de cada arquivo</scans>."
+      }
+    },
+    "unchecked": "O GitHub não respondeu, então pode haver uma versão mais nova que esta. <releases>Veja todas as versões</releases>."
+  },
+  "app": {
+    "newTab": "Nova aba",
+    "address": "Pesquisar ou digitar endereço",
+    "noBookmarks": "Os favoritos adicionados pela estrela aparecem aqui",
+    "search": "Pesquise na web ou digite um endereço",
+    "quickLinks": "Atalhos",
+    "edit": "Editar",
+    "addShortcut": "Adicionar atalho",
+    "settings": "Configurações",
+    "query": "tema",
+    "results": [
+      ["Tema e cores", "Aparência"],
+      ["Tema", "Aparência"],
+      ["Tema personalizado", "Aparência"],
+      ["Modo", "Aparência"],
+      ["Fonte", "Aparência"],
+      ["Configurações (JSON)", "Importar e exportar"],
+      ["Atualizar automaticamente ao abrir o Gunwale", "Sobre"]
+    ],
+    "appearance": "Aparência",
+    "themeGroup": "Tema e cores",
+    "mode": "Modo",
+    "modes": ["Escuro", "Claro", "Seguir sistema"],
+    "theme": "Tema",
+    "themes": {
+      "default-dark": "Escuro Padrão",
+      "oled-black": "OLED Preto Puro",
+      "graphite": "Grafite",
+      "midnight": "Meia-Noite",
+      "nord-dark": "Nord Escuro",
+      "clean-light": "Claro Limpo",
+      "catppuccin-mocha": "Catppuccin Mocha",
+      "tokyo-night": "Tokyo Night",
+      "rose-pine": "Rosé Pine",
+      "warm-charcoal": "Carvão Quente",
+      "gruvbox-dark": "Gruvbox Escuro",
+      "everforest-dark": "Everforest Escuro",
+      "dracula": "Dracula",
+      "high-contrast-dark": "Contraste Escuro",
+      "catppuccin-latte": "Catppuccin Latte",
+      "rose-pine-dawn": "Rosé Pine Dawn",
+      "solarized-light": "Solarized Claro",
+      "high-contrast-light": "Contraste Claro"
+    },
+    "custom": "Personalizado",
+    "accent": "Cor de destaque",
+    "accentHint": "Usada em itens selecionados, contornos de foco e na barra de carregamento.",
+    "corners": "Cantos",
+    "cornerChoices": ["Retos", "Equilibrados", "Arredondados"],
+    "borders": "Bordas",
+    "borderChoices": ["Nenhuma", "Sutis", "Nítidas"],
+    "glossary": {
+      "host": "glossario-nautico.example",
+      "tab": "Gunwale | Glossário náutico",
+      "site": "Glossário náutico",
+      "word": "gunwale",
+      "kind": "substantivo, do inglês",
+      "definition": "A borda superior do costado de um barco, onde o casco termina. Em português, alcatrate ou apenas borda.",
+      "origin": "O nome junta gun (canhão) e wale (a viga que reforça o casco): nos navios de guerra, era a madeira que sustentava os canhões. A pronúncia é parecida com “gânel”.",
+      "figure": "Corte do casco de um barco pequeno",
+      "keel": "quilha",
+      "next": "Verbetes próximos: quilha, bombordo, calado"
+    },
+    "tides": {
+      "host": "tabua-de-mares.example",
+      "tab": "Tábua de marés",
+      "site": "Tábua de marés",
+      "nav": "Portos",
+      "place": "Porto de exemplo",
+      "today": "Marés de hoje",
+      "rows": [
+        ["Preamar", "03:42", "2,1 m"],
+        ["Baixa-mar", "09:57", "0,4 m"],
+        ["Preamar", "16:08", "2,3 m"],
+        ["Baixa-mar", "22:31", "0,3 m"]
+      ]
+    },
+    "shield": {
+      "count": "14",
+      "title": "Bloqueador de anúncios e rastreadores",
+      "on": "Ativado em {host}",
+      "blocked": "14 anúncios e rastreadores bloqueados nesta página",
+      "rows": [
+        ["Bloqueados antes de carregar", "11"],
+        ["Ocultados na página", "3"],
+        ["Bloqueados nesta sessão", "2.802"]
+      ],
+      "pause": "Pausar neste site",
+      "reload": "Recarregar sem proteção",
+      "also": "Também ativo aqui: proteção do endereço na rede local e remoção de rastreadores dos links.",
+      "settings": "Configurações do bloqueador"
+    }
+  }
+}

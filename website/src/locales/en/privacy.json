@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "title": "Gunwale privacy policy",
+    "description": "What Gunwale keeps on your computer, who it connects to and why. No telemetry, no account and no selling of data."
+  },
+  "privacy": {
+    "title": "Privacy policy",
+    "effective": "In effect since <date>December 28, 2026</date>",
+    "summary": "Gunwale collects no telemetry, uses no trackers, needs no account, and doesn't sell or send your browsing data. There is no Gunwale server to receive it.",
+    "contents": "On this page",
+    "commitment": {
+      "title": "Our commitment",
+      "text": [
+        "The browser does all its work on your computer. We don't know who uses Gunwale, which sites you open or how often you start it.",
+        "This policy covers the Gunwale browser on Windows, Linux and macOS, including the Microsoft Store version, and the website gunwale.site."
+      ]
+    },
+    "device": {
+      "title": "What stays on your device",
+      "intro": "Gunwale keeps this data in your profile folder, on your computer:",
+      "items": [
+        "history, bookmarks, open tabs, tab groups, workspaces and sites installed as apps;",
+        "copies of pages and lists of open tabs saved by the Time Machine;",
+        "settings, themes and exceptions for each site;",
+        "the list of downloads and the usage statistics, which only you see;",
+        "cookies, cache and site data, held by the web engine;",
+        "passwords, cards, addresses and documents saved in the vault, always encrypted (<nowrap>AES-256-GCM</nowrap>)."
+      ],
+      "text": [
+        "The system protects the key of the vault: DPAPI on Windows and Keyring on Linux. On macOS, and on Linux without a keyring, it is in a file that only your user can read.",
+        "The Time Machine comes turned on: it saves by itself pages that you visit, when they change, and now and then the list of open tabs, up to 250 MB at first. It never saves what you type in forms, sign-in and payment pages, or private windows. In <strong>Settings → Time Machine</strong> you can save only the sites you watch, or only when you ask, and list sites that are never saved. You can delete the copies at any time.",
+        "You can see and delete this data at any time, and export your bookmarks and passwords. In <strong>Settings → Privacy & security</strong>, clear the history, cookies and cache, or erase the whole profile. When you uninstall from inside the browser, you choose whether your data goes too.",
+        "A private window uses a temporary profile. Its history, cookies and cache are erased when you close it. Files that you downloaded stay on the computer."
+      ]
+    },
+    "network": {
+      "title": "Network connections",
+      "intro": "Gunwale uses the internet only for what is on this list. Whoever receives a connection sees your IP address, as with anything you do online.",
+      "items": [
+        {
+          "title": "Sites and search",
+          "text": "The sites you open and the search engine you chose (DuckDuckGo by default) receive what you ask them for. Suggestions in the address bar come only from your own history and bookmarks."
+        },
+        {
+          "title": "Updates",
+          "text": "The browser asks GitHub whether there is a new version and downloads the file from there. The request carries the version of Gunwale and nothing that identifies you. To turn it off, open <strong>Settings → About</strong> and switch off “Check for updates automatically”. In the Microsoft Store version, the Store itself manages updates."
+        },
+        {
+          "title": "Ad blocker lists",
+          "text": "While the blocker is on, the public lists (EasyList, EasyPrivacy, uBlock Origin, Peter Lowe and Fanboy) are downloaded from time to time from the servers of the people who maintain them. You can turn off automatic updates in <strong>Settings → Privacy & security</strong>."
+        },
+        {
+          "title": "Site icons",
+          "text": "The icons in tabs and bookmarks are downloaded from the address that each site you visit gives, without sending cookies."
+        },
+        {
+          "title": "Microsoft SmartScreen, on Windows",
+          "text": "Off by default. If you turn it on in <strong>Settings → Privacy & security</strong>, the addresses you open and details about your device may be sent to Microsoft to be checked, under the <microsoft>Microsoft Privacy Statement</microsoft>. It is never used in private windows."
+        },
+        {
+          "title": "Page preloading",
+          "text": "Off by default. If you turn it on in <strong>Settings → Performance & memory</strong>, the browser may contact a site when you point at its link, before you click."
+        }
+      ],
+      "engineTitle": "The web engine belongs to your system",
+      "engine": "The engine that draws the pages is maintained by Microsoft, Apple or your Linux distribution. On Windows it is Microsoft Edge WebView2, and Microsoft may collect diagnostic data from that component, following the “Diagnostic data” option in the privacy settings of Windows. Gunwale doesn't receive that data. <webview>Read Microsoft's explanation</webview>."
+    },
+    "files": {
+      "title": "Downloads and local files",
+      "text": "On Windows, every downloaded file gets the standard mark of files from the internet (<code>ZoneId=3</code>), so that Windows and Office can warn you before opening it. Gunwale doesn't write there the address the file came from: the field says <code>HostUrl=about:internet</code>."
+    },
+    "website": {
+      "title": "This website",
+      "text": [
+        "gunwale.site uses no tracking cookies and no analytics.",
+        "Your browser asks GitHub's public API for the files of the latest version, so GitHub sees your IP address. The answer is kept in your browser, and the site asks again only after three hours.",
+        "The first time you visit, the page picks its language from the language of your browser and the time zone of your computer, and opens at the address of that language. To offer the right file, it also looks at your system and the type of your processor. All of this is read on your device and isn't sent anywhere.",
+        "If you choose a language or a theme, the choice is saved in your browser and nowhere else. The service that hosts these pages may log the IP addresses of visits, for security."
+      ]
+    },
+    "contact": {
+      "title": "Contact and changes to this policy",
+      "text": [
+        "For questions and requests about privacy, open an issue at <issues>github.com/Hansolox80/gunwale/issues</issues>. Issues are public, so don't include personal data.",
+        "If this policy changes, the new text appears on this page with a new date."
+      ]
+    }
+  }
+}

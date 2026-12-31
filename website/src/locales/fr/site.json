@@ -1,0 +1,49 @@
+{
+  "imageAlt": "La fenêtre du navigateur Gunwale avec un nouvel onglet ouvert",
+  "nav": {
+    "label": "Principal",
+    "features": "Fonctions",
+    "performance": "Performances",
+    "privacy": "Confidentialité",
+    "downloads": "Téléchargements",
+    "skip": "Aller au contenu",
+    "home": "Gunwale, page d’accueil",
+    "language": "Langue",
+    "theme": "Thème",
+    "light": "Clair",
+    "dark": "Sombre",
+    "toLight": "Passer au thème clair",
+    "toDark": "Passer au thème sombre",
+    "menu": "Menu",
+    "openMenu": "Ouvrir le menu",
+    "closeMenu": "Fermer le menu"
+  },
+  "download": {
+    "windows": "Télécharger pour Windows (x64)",
+    "linux": "Télécharger pour Linux (.deb)",
+    "linuxArm": "Télécharger pour Linux ARM64 (.deb)",
+    "macosArm": "Télécharger pour macOS (Apple Silicon)",
+    "macosIntel": "Télécharger pour macOS (Intel)",
+    "other": "Voir les téléchargements"
+  },
+  "footer": {
+    "text": "Un navigateur léger et privé, écrit en Rust.",
+    "license": "Open source sous <license>licence MIT</license>.",
+    "site": "Site",
+    "project": "Projet",
+    "policy": "Politique de confidentialité",
+    "releases": "Toutes les versions",
+    "issues": "Signaler un problème",
+    "notes": "Notes de version"
+  },
+  "notFound": {
+    "meta": {
+      "title": "Page introuvable | Gunwale",
+      "description": "Cette adresse n’existe pas sur gunwale.site."
+    },
+    "title": "Cette page n’existe pas",
+    "text": "L’adresse a peut-être changé, ou elle contient une faute de frappe.",
+    "home": "Aller à la page d’accueil",
+    "downloads": "Voir les téléchargements"
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "meta": {
+    "title": "Política de privacidade do Gunwale",
+    "description": "O que o Gunwale guarda no seu computador, com quem ele se conecta e por quê. Sem telemetria, sem conta e sem venda de dados."
+  },
+  "privacy": {
+    "title": "Política de privacidade",
+    "effective": "Em vigor desde <date>28 de dezembro de 2026</date>",
+    "summary": "O Gunwale não coleta telemetria, não usa rastreadores, não exige conta e não vende nem envia seus dados de navegação. Não existe um servidor do Gunwale para recebê-los.",
+    "contents": "Nesta página",
+    "commitment": {
+      "title": "Nosso compromisso",
+      "text": [
+        "O navegador trabalha inteiro no seu computador. Nós não sabemos quem usa o Gunwale, quais sites você abre nem quantas vezes você o iniciou.",
+        "Esta política vale para o navegador Gunwale no Windows, no Linux e no macOS, inclusive na versão da Microsoft Store, e para o site gunwale.site."
+      ]
+    },
+    "device": {
+      "title": "O que fica apenas no seu dispositivo",
+      "intro": "O Gunwale guarda estes dados na pasta do seu perfil, no seu computador:",
+      "items": [
+        "histórico, favoritos, abas abertas, grupos de abas, espaços de trabalho e sites instalados como apps;",
+        "cópias de páginas e listas de abas abertas salvas pela Máquina do Tempo;",
+        "configurações, temas e exceções por site;",
+        "a lista de downloads e as estatísticas de uso, que só você vê;",
+        "cookies, cache e dados dos sites, mantidos pelo motor web;",
+        "senhas, cartões, endereços e documentos salvos no cofre, sempre criptografados (<nowrap>AES-256-GCM</nowrap>)."
+      ],
+      "text": [
+        "A chave do cofre é protegida pelo sistema: DPAPI no Windows e Keyring no Linux. No macOS, e no Linux sem Keyring, ela fica em um arquivo que só o seu usuário pode ler.",
+        "A Máquina do Tempo vem ligada: ela salva sozinha páginas que você visita, quando elas mudam, e de tempos em tempos a lista de abas abertas, até 250 MB no início. Ela nunca salva o que você digita em formulários, páginas de login e de pagamento, nem janelas privadas. Em <strong>Configurações → Máquina do Tempo</strong>, você pode salvar só os sites que acompanha, ou só quando pedir, e listar sites que nunca são salvos. Você pode apagar as cópias quando quiser.",
+        "Você pode ver e apagar esses dados quando quiser, e exportar os favoritos e as senhas. Em <strong>Configurações → Privacidade e segurança</strong>, limpe o histórico, os cookies e o cache ou apague o perfil inteiro. Ao desinstalar pelo próprio navegador, você escolhe se os dados também são apagados.",
+        "Uma janela privada usa um perfil temporário. O histórico, os cookies e o cache dela são apagados quando você a fecha. Os arquivos que você baixou continuam no computador."
+      ]
+    },
+    "network": {
+      "title": "Conexões de rede",
+      "intro": "O Gunwale só usa a internet para o que está nesta lista. Quem recebe cada conexão vê o seu endereço IP, como em qualquer acesso à internet.",
+      "items": [
+        {
+          "title": "Sites e busca",
+          "text": "Os sites que você abre e o buscador que você escolheu (DuckDuckGo, por padrão) recebem o que você pede a eles. As sugestões da barra de endereço vêm só do seu histórico e dos seus favoritos."
+        },
+        {
+          "title": "Atualizações",
+          "text": "O navegador pergunta ao GitHub se há uma versão nova e baixa o arquivo de lá. O pedido informa a versão do Gunwale, sem nenhum identificador seu. Para desligar, abra <strong>Configurações → Sobre</strong> e desligue “Verificar atualizações automaticamente”. Na versão da Microsoft Store, as atualizações são gerenciadas pela própria Store."
+        },
+        {
+          "title": "Listas do bloqueador",
+          "text": "Com o bloqueador ativo, as listas públicas (EasyList, EasyPrivacy, uBlock Origin, Peter Lowe e Fanboy) são baixadas de tempos em tempos dos servidores de quem as mantém. Você pode desligar a atualização automática em <strong>Configurações → Privacidade e segurança</strong>."
+        },
+        {
+          "title": "Ícones dos sites",
+          "text": "Os ícones que aparecem nas abas e nos favoritos são baixados do endereço que cada site visitado indica, sem enviar cookies."
+        },
+        {
+          "title": "Microsoft SmartScreen, no Windows",
+          "text": "Vem desligado. Se você o ativar em <strong>Configurações → Privacidade e segurança</strong>, os endereços que você abre e detalhes do seu dispositivo podem ser enviados à Microsoft para verificação, conforme a <microsoft>política de privacidade da Microsoft</microsoft>. Ele nunca é usado em janelas privadas."
+        },
+        {
+          "title": "Pré-carregamento de páginas",
+          "text": "Vem desligado. Se você o ativar em <strong>Configurações → Desempenho e memória</strong>, o navegador pode contatar um site quando você passa o mouse sobre o link, antes do clique."
+        }
+      ],
+      "engineTitle": "O motor web é do seu sistema",
+      "engine": "Quem mantém o motor que desenha as páginas é a Microsoft, a Apple ou a sua distribuição Linux. No Windows, ele é o Microsoft Edge WebView2, e a Microsoft pode coletar dados de diagnóstico desse componente, conforme a opção “Dados de diagnóstico” nas configurações de privacidade do Windows. O Gunwale não recebe esses dados. <webview>Leia a explicação da Microsoft</webview>."
+    },
+    "files": {
+      "title": "Downloads e arquivos locais",
+      "text": "No Windows, cada arquivo baixado recebe a marca padrão dos arquivos da internet (<code>ZoneId=3</code>), para que o Windows e o Office possam avisar antes de abri-lo. O Gunwale não grava nela o endereço de onde o arquivo veio: o campo fica como <code>HostUrl=about:internet</code>."
+    },
+    "website": {
+      "title": "Este site",
+      "text": [
+        "O gunwale.site não usa cookies de rastreamento nem ferramentas de análise de acessos.",
+        "O seu navegador consulta a API pública do GitHub para listar os arquivos da versão mais recente. Por isso, o GitHub vê o seu endereço IP. A resposta fica guardada no seu navegador, e o site só pergunta de novo depois de três horas.",
+        "Na primeira visita, a página escolhe o idioma pelo idioma do seu navegador e pelo fuso horário do seu computador, e abre no endereço desse idioma. Para oferecer o arquivo certo, ela também olha qual é o seu sistema e o tipo do seu processador. Tudo isso é lido no seu dispositivo e não é enviado a ninguém.",
+        "Se você escolher um idioma ou um tema, a escolha fica salva só no seu navegador. O serviço que hospeda estas páginas pode registrar o endereço IP dos acessos, por segurança."
+      ]
+    },
+    "contact": {
+      "title": "Contato e mudanças nesta política",
+      "text": [
+        "Para dúvidas e pedidos sobre privacidade, abra uma issue em <issues>github.com/Hansolox80/gunwale/issues</issues>. As issues são públicas, então não inclua dados pessoais.",
+        "Se esta política mudar, o novo texto aparece nesta página com uma nova data."
+      ]
+    }
+  }
+}

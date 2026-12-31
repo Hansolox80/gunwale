@@ -1,0 +1,49 @@
+{
+  "imageAlt": "Окно браузера Gunwale с открытой новой вкладкой",
+  "nav": {
+    "label": "Основное меню",
+    "features": "Функции",
+    "performance": "Скорость",
+    "privacy": "Приватность",
+    "downloads": "Загрузки",
+    "skip": "Перейти к содержанию",
+    "home": "Gunwale, главная страница",
+    "language": "Язык",
+    "theme": "Тема",
+    "light": "Светлая",
+    "dark": "Тёмная",
+    "toLight": "Включить светлую тему",
+    "toDark": "Включить тёмную тему",
+    "menu": "Меню",
+    "openMenu": "Открыть меню",
+    "closeMenu": "Закрыть меню"
+  },
+  "download": {
+    "windows": "Скачать для Windows (x64)",
+    "linux": "Скачать для Linux (.deb)",
+    "linuxArm": "Скачать для Linux ARM64 (.deb)",
+    "macosArm": "Скачать для macOS (Apple Silicon)",
+    "macosIntel": "Скачать для macOS (Intel)",
+    "other": "Посмотреть загрузки"
+  },
+  "footer": {
+    "text": "Лёгкий и приватный браузер на Rust.",
+    "license": "Открытый код по <license>лицензии MIT</license>.",
+    "site": "Сайт",
+    "project": "Проект",
+    "policy": "Политика конфиденциальности",
+    "releases": "Все версии",
+    "issues": "Сообщить о проблеме",
+    "notes": "Что нового"
+  },
+  "notFound": {
+    "meta": {
+      "title": "Страница не найдена | Gunwale",
+      "description": "Такого адреса на gunwale.site нет."
+    },
+    "title": "Такой страницы нет",
+    "text": "Возможно, адрес изменился или в нём опечатка.",
+    "home": "Перейти на главную",
+    "downloads": "Посмотреть загрузки"
+  }
+}

@@ -1,0 +1,5 @@
+/* Only for the page that draws the browser. Vite puts it in a file of its own. */
+@reference "../styles.css";
+@import "./sections.css";
+@import "../mock/app.css";
+@import "../mock/themes.css";

@@ -1,0 +1,466 @@
+{
+  "meta": {
+    "title": "Gunwale : un navigateur léger et privé, écrit en Rust",
+    "description": "Navigateur open source pour Windows, Linux et macOS. Il utilise le moteur Web de votre système, bloque déjà les publicités et n’a aucune télémétrie."
+  },
+  "hero": {
+    "titleTop": "Un navigateur rapide en Rust.",
+    "titleBottom": "Sans superflu, sans pistage.",
+    "subtitle": "Gunwale utilise le moteur Web du système pour ménager la RAM, bloque les publicités et garde vos données sur votre ordinateur.",
+    "releaseNotes": "Notes de version",
+    "sizeOf": " de {size}",
+    "all": "Tous les fichiers",
+    "github": "Voir sur GitHub",
+    "details": {
+      "windows": "Version <version>{version}</version>, programme d’installation .exe{size} pour Windows 10 et 11",
+      "windowsArm": "Sous Windows 11 pour ARM, il fonctionne par émulation, ce que nous n’avons pas encore testé.",
+      "linux": "Version <version>{version}</version>, .deb{size} pour Debian et Ubuntu, ou <alternative>AppImage</alternative>",
+      "linuxArm": "Version <version>{version}</version>, .deb{size} pour Debian et Ubuntu sur ARM64, ou <alternative>AppImage</alternative>",
+      "macos": "Version <version>{version}</version>, .dmg{size}, expérimentale",
+      "macWhich": "Vous ne savez pas lequel choisir ? Dans le menu Pomme, ouvrez À propos de ce Mac : « Puce » veut dire Apple Silicon et « Processeur » veut dire Intel.",
+      "other": "Pour les ordinateurs sous Windows, Linux ou macOS"
+    }
+  },
+  "showcase": {
+    "label": "Écrans de Gunwale",
+    "newTab": {
+      "name": "Nouvel onglet",
+      "caption": "Ouvrir un nouvel onglet ne lance aucun processus : c’est la barre du navigateur qui dessine la page.",
+      "alt": "Fenêtre de Gunwale avec un nouvel onglet : le navire et le nom du navigateur, le champ de recherche et quatre raccourcis."
+    },
+    "settings": {
+      "name": "Paramètres et recherche",
+      "caption": "Appuyez sur <keys>Ctrl+F</keys> ou <code>/</code> dans les Paramètres et écrivez. Les accents et les majuscules ne comptent pas.",
+      "alt": "Paramètres de Gunwale avec le mot « thème » dans le champ de recherche : les résultats à gauche et les dix-huit thèmes inclus à droite."
+    },
+    "split": {
+      "name": "Écran partagé",
+      "caption": "Deux pages côte à côte dans une même fenêtre, avec <keys>Ctrl+Alt+S</keys>. Faites glisser la barre centrale pour les redimensionner.",
+      "alt": "Fenêtre de Gunwale divisée en deux : un glossaire nautique à gauche et une table des marées à droite."
+    },
+    "shield": {
+      "name": "Confidentialité et bouclier",
+      "caption": "Le bouclier montre ce qui a été bloqué sur la page et suspend la protection pour ce site seulement.",
+      "alt": "Le panneau du bouclier ouvert sur une page : 14 publicités et traqueurs bloqués, avec des boutons pour suspendre sur ce site et pour actualiser sans protection."
+    }
+  },
+  "proof": {
+    "label": "Gunwale en chiffres",
+    "memory": {
+      "value": "70 Mo",
+      "text": "de RAM ou moins au repos sous Windows, avec un nouvel onglet ou une page légère"
+    },
+    "saver": {
+      "value": "jusqu’à −86 %",
+      "text": "de mémoire avec 50 onglets légers en veille sous Windows"
+    },
+    "telemetry": {
+      "value": "0",
+      "text": "télémétrie, compte obligatoire ou collecte de données"
+    },
+    "languages": {
+      "value": "4 langues",
+      "text": "anglais, portugais (BR), français et russe"
+    }
+  },
+  "why": {
+    "title": "Pourquoi Gunwale est différent",
+    "intro": "Beaucoup de navigateurs installent un moteur Web entier rien que pour eux. Gunwale utilise celui que votre système a déjà. C’est pourquoi le programme d’installation pour Windows fait moins de 3 Mo.",
+    "steps": [
+      {
+        "title": "Le système apporte le moteur",
+        "text": "WebView2 sous Windows, WebKitGTK sous Linux et WKWebView sous macOS. Les correctifs de sécurité du moteur arrivent par les mises à jour de chaque plateforme."
+      },
+      {
+        "title": "Rust fait le navigateur",
+        "text": "Onglets, bloqueur, téléchargements, coffre et mises à jour tiennent dans un seul programme natif, sans Electron ni Node.js."
+      },
+      {
+        "title": "Les onglets partagent le moteur",
+        "text": "Ils utilisent tous le même réseau, le même cache et les mêmes cookies. Un onglet en veille libère sa mémoire et ne garde que son adresse et son titre."
+      }
+    ],
+    "diagram": {
+      "alt": "Ce que chaque navigateur installe. Un navigateur avec son propre moteur installe l’interface et un moteur entier. Gunwale n’installe que l’interface et les fonctions, et utilise le moteur déjà présent dans le système.",
+      "bundled": "Navigateur avec son propre moteur",
+      "interface": "Interface et fonctions",
+      "engine": "Un moteur Web entier",
+      "engineNote": "Chromium, par exemple",
+      "rust": "Interface et fonctions en Rust",
+      "installed": "Ce que vous installez",
+      "present": "Ce que le système a déjà",
+      "engines": "WebView2, WebKitGTK ou WKWebView",
+      "unused": "inutilisé",
+      "used": "utilisé"
+    }
+  },
+  "performance": {
+    "title": "Combien de mémoire il utilise",
+    "text": "Nous avons mesuré la version <nowrap>1.0-b8</nowrap>. Au repos et en cours d’utilisation, les chiffres du navigateur sont différents : voici les deux.",
+    "idle": {
+      "title": "Au repos, avec un nouvel onglet ouvert",
+      "windows": [
+        ["~23 Mo", "de RAM, 30 secondes après l’ouverture (plage de travail privée)"],
+        ["~156 Mo", "d’octets privés, qui comptent aussi ce que Windows a pu déplacer sur le disque"],
+        ["0 % de GPU", "et moins de 1 % d’un cœur du processeur"]
+      ],
+      "linux": [
+        ["~157 Mo", "avec sa part des bibliothèques du système (PSS)"],
+        ["~42 Mo", "qu’il est seul à utiliser (mémoire privée)"]
+      ]
+    },
+    "chart": {
+      "title": "50 onglets en veille prennent moins de mémoire que 10 actifs",
+      "subtitle": "Octets privés du navigateur et de ses pages sous Windows, en Mo. Plus la barre est profonde, plus il y a de mémoire.",
+      "awake": "Onglets actifs",
+      "asleep": "Onglets en veille",
+      "tabs": "{count} onglets",
+      "less": "de mémoire",
+      "table": "Voir les chiffres dans un tableau",
+      "columnTabs": "Onglets",
+      "columnAwake": "Actifs",
+      "columnAsleep": "En veille",
+      "columnChange": "Écart"
+    },
+    "method": {
+      "title": "Comment nous avons mesuré",
+      "text": "Sous Windows, nous avons additionné tous les processus, avec un profil vierge et des pages de test légères, un site par onglet : ce sont les médianes de trois séries sur un ordinateur portable avec un <nowrap>Core i7-11800H</nowrap>. Les onglets en veille ont été mesurés 25 secondes après la mise en veille. Sous Linux, nous avons additionné le navigateur et le moteur sur des machines virtuelles sans carte graphique.",
+      "limits": "20 secondes après la dernière utilisation, Gunwale rend à Windows la RAM dont il n’a pas besoin à ce moment-là, puis la reprend à l’usage : quatre vrais sites occupaient environ 150 Mo au repos et 390 Mo pendant que nous les parcourions. Les chiffres de Windows ne se comparent pas à ceux de Linux.",
+      "link": "Voir les scripts de mesure sur GitHub",
+      "raw": "Toutes les mesures, dans le README"
+    }
+  },
+  "features": {
+    "title": "Ce que Gunwale contient déjà",
+    "intro": "Tout cela fait partie du navigateur, sans extension à installer.",
+    "blocker": {
+      "title": "Bloqueur de publicités intégré",
+      "text": "Trois niveaux de listes, vos propres règles et des exceptions par site. Il retire aussi les publicités des vidéos YouTube, ce que nous avons testé sous Windows.",
+      "group": "Listes du bloqueur",
+      "tiers": [
+        {
+          "name": "Compacte",
+          "text": "Les publicités et traqueurs les plus courants (Peter Lowe). Utilise le moins de mémoire."
+        },
+        {
+          "name": "Équilibrée",
+          "text": "Ajoute EasyList, EasyPrivacy et les filtres uBlock. Recommandé."
+        },
+        {
+          "name": "Complète",
+          "text": "Ajoute aussi des listes contre les bandeaux de cookies et autres éléments gênants."
+        }
+      ],
+      "own": [
+        ["Vos propres règles", "||ads.example^"],
+        ["Sites autorisés", "journal.example"]
+      ]
+    },
+    "privacy": {
+      "title": "Une confidentialité qui ne repose pas sur une promesse",
+      "text": "Sans télémétrie et sans compte. Les fenêtres privées sont isolées et effacées à la fermeture. Sous Windows, les téléchargements reçoivent la marque Mark of the Web, sans l’adresse d’où ils viennent.",
+      "group": "Niveau de confidentialité",
+      "standard": "Standard",
+      "strict": "Strict",
+      "items": {
+        "https": "Utiliser uniquement des connexions chiffrées (HTTPS)",
+        "gpc": "Demander aux sites de ne pas vendre vos données (GPC)",
+        "dnt": "Envoyer Do Not Track",
+        "smartscreen": "Microsoft SmartScreen"
+      },
+      "on": "activé",
+      "off": "désactivé",
+      "note": "SmartScreen ne s’active que si vous le voulez : il envoie à Microsoft les adresses que vous ouvrez."
+    },
+    "work": {
+      "title": "Fait pour aller vite",
+      "text": "Écran partagé, barre latérale, groupes d’onglets et adresses qui se complètent pendant que vous écrivez, avec 47 commandes dont vous pouvez changer les raccourcis. Sous Windows, Netflix fonctionne, et les vidéos apparaissent dans les enregistrements d’OBS et de Discord.",
+      "address": {
+        "typed": "gloss",
+        "completed": "aire-nautique.example"
+      },
+      "keys": [
+        {
+          "name": "Aller à la barre d’adresse",
+          "keys": "Ctrl+L"
+        },
+        {
+          "name": "Partager l’écran",
+          "keys": "Ctrl+Alt+S"
+        },
+        {
+          "name": "Barre latérale verticale",
+          "keys": "Ctrl+B"
+        },
+        {
+          "name": "Rechercher un paramètre",
+          "keys": "Ctrl+F"
+        },
+        {
+          "name": "Rechercher un onglet",
+          "keys": "Ctrl+Shift+A"
+        }
+      ]
+    },
+    "vault": {
+      "title": "Un coffre de mots de passe 100 % local",
+      "text": "Les mots de passe sont chiffrés sur votre ordinateur, avec une clé protégée par le système : DPAPI sous Windows, le trousseau (Keyring) sous Linux. Le coffre se ferme après 5 minutes sans utilisation, et aucun mot de passe n’est envoyé ailleurs.",
+      "shop": {
+        "host": "boutique.example",
+        "address": "boutique.example/commandes",
+        "name": "Boutique nautique",
+        "orders": "Vos commandes",
+        "rows": [
+          ["Amarre, 10 m", "Livré"],
+          ["Feu de proue", "En route"],
+          ["Pare-battage", "Livré"]
+        ]
+      },
+      "popup": {
+        "title": "Enregistrer le mot de passe pour {host} ?",
+        "user": "Nom d’utilisateur",
+        "userValue": "marina@courrier.example",
+        "password": "Mot de passe",
+        "never": "Jamais pour ce site",
+        "later": "Pas maintenant",
+        "save": "Enregistrer"
+      }
+    },
+    "saver": {
+      "title": "Économise la mémoire et la batterie",
+      "text": "Les onglets inactifs se mettent en veille tout seuls, sauf ceux qui diffusent du son, et reviennent en général en une seconde environ. L’économie d’énergie peut s’activer dès que l’ordinateur est débranché.",
+      "tabs": ["Courrier", "Tableur", "Recettes", "Radio"],
+      "asleep": "<count>3</count> onglets en veille",
+      "group": "Économie d’énergie",
+      "choices": ["Quand la batterie passe sous 20 %", "Dès que l’appareil est débranché"]
+    },
+    "themes": {
+      "title": "À votre goût, sans l’alourdir",
+      "text": "Dix-huit thèmes inclus, avec un clair et un sombre si vous voulez, et un éditeur pour créer le vôtre, à exporter et à importer en JSON.",
+      "group": "Essayez un thème"
+    },
+    "spaces": {
+      "title": "Des onglets par sujet, des sites en applications",
+      "text": "Enregistrez les onglets et les groupes d’une fenêtre comme espace de travail. Ils reviennent en veille et se chargent quand vous cliquez dessus. Sous Windows, un site peut aussi devenir une application, avec sa fenêtre et ses raccourcis.",
+      "names": ["Travail", "Voyage", "Cours"],
+      "counts": [8, 5, 12],
+      "app": "Table des marées",
+      "appNote": "Dans sa propre fenêtre, sans onglets",
+      "tabs": "{count} onglets",
+      "group": "Espaces de travail"
+    },
+    "machine": {
+      "title": "Une machine à remonter le temps pour les pages",
+      "text": "Gunwale garde des copies des pages que vous visitez quand elles changent, seulement sur votre ordinateur. Comparez-en deux, lisez-en une hors ligne ou retrouvez les onglets d’un autre jour. Vous choisissez ce qui est enregistré, dans la limite que vous fixez.",
+      "before": "Ferry à 9 h, 24 places",
+      "after": "Ferry à 10 h 30, 24 places",
+      "same": "Départ du quai 2",
+      "site": "ferry.example",
+      "when": ["Lundi", "Aujourd’hui"],
+      "note": "Ce que vous écrivez, les pages de connexion et de paiement et les fenêtres privées ne sont jamais enregistrés.",
+      "removed": "Avant",
+      "added": "Maintenant"
+    }
+  },
+  "downloads": {
+    "title": "Télécharger Gunwale",
+    "intro": "Version <version>{version}</version>, gratuite et open source sous licence MIT.",
+    "beta": "C’est une version bêta du canal Open Sea. Si quelque chose ne marche pas, <issues>dites-le-nous</issues>.",
+    "channel": "Version",
+    "channels": {
+      "stable": "Harbor (stable)",
+      "beta": "Open Sea (préversions)"
+    },
+    "platforms": "Système d’exploitation",
+    "requirement": {
+      "windows": "Nécessite Windows 10 ou 11 64 bits avec WebView2, déjà présent dans Windows 11.",
+      "linux": "Nécessite WebKitGTK 4.1 et OpenSSL 3, sur x86_64 ou ARM64. Les fichiers ARM64 demandent Ubuntu 24.04, Debian 13 ou un système aussi récent.",
+      "macos": "Nécessite macOS 11 ou plus récent."
+    },
+    "recommended": "Recommandé",
+    "download": "Télécharger",
+    "files": {
+      "winSetup": {
+        "name": "Programme d’installation",
+        "text": "S’installe pour votre compte seulement, sans demander les droits d’administrateur."
+      },
+      "winPortable": {
+        "name": "Version portable",
+        "text": "Décompressez-la dans n’importe quel dossier et ouvrez-la."
+      },
+      "winExe": {
+        "name": "Programme seul",
+        "text": "Juste le programme, dans un seul fichier."
+      },
+      "deb": {
+        "name": "Paquet .deb",
+        "text": "Pour Debian, Ubuntu et leurs dérivés. Installe ce qu’il lui faut."
+      },
+      "appImage": {
+        "name": "AppImage",
+        "text": "Pour les autres distributions. Rendez-la exécutable et ouvrez-la."
+      },
+      "linuxTar": {
+        "name": "Archive .tar.gz",
+        "text": "Le programme, ses icônes et un raccourci pour le menu."
+      },
+      "linuxExe": {
+        "name": "Programme seul",
+        "text": "Juste le programme, dans un seul fichier."
+      },
+      "armDeb": {
+        "name": "Paquet .deb, ARM64",
+        "text": "Pour Debian et Ubuntu sur les ordinateurs ARM."
+      },
+      "armAppImage": {
+        "name": "AppImage, ARM64",
+        "text": "Pour les autres distributions sur les ordinateurs ARM."
+      },
+      "armTar": {
+        "name": "Archive .tar.gz, ARM64",
+        "text": "Le programme, ses icônes et un raccourci pour le menu."
+      },
+      "macArmDmg": {
+        "name": "Apple Silicon, .dmg",
+        "text": "Pour les Mac avec une puce M1 ou plus récente."
+      },
+      "macArmZip": {
+        "name": "Apple Silicon, .zip",
+        "text": "La même application, sans l’image disque."
+      },
+      "macIntelDmg": {
+        "name": "Intel, .dmg",
+        "text": "Pour les Mac avec un processeur Intel."
+      },
+      "macIntelZip": {
+        "name": "Intel, .zip",
+        "text": "La même application, sans l’image disque."
+      }
+    },
+    "store": {
+      "name": "Microsoft Store",
+      "text": "Sera signée par Microsoft, avec des mises à jour par le Store.",
+      "soon": "Bientôt"
+    },
+    "linuxTip": "Pour lire les vidéos MP4, installez aussi <code>gstreamer1.0-libav</code> (sous Fedora, <code>gstreamer1-plugin-libav</code>). Le paquet .deb s’en charge. Pour les autres fichiers, <needs>une commande installe ce qu’il leur faut</needs>.",
+    "updates": "<strong>Gunwale s’occupe de ses mises à jour</strong>, y compris en version portable et en AppImage, tant qu’il peut écrire dans son dossier. Il vérifie le SHA-256 de chaque nouvelle version avant de remplacer l’ancienne. Si la nouvelle ne s’ouvre pas, la précédente revient toute seule. Sous Linux pour ARM64, vous installez pour l’instant les nouvelles versions à la main.",
+    "macNotice": {
+      "title": "macOS est encore expérimental",
+      "text": "Ces fichiers se compilent et passent les tests automatiques, mais personne ne les a encore essayés à la main sur un vrai Mac."
+    },
+    "olderVersion": "Les fichiers pour ce système sont encore ceux de la version <version>{version}</version>.",
+    "copy": "Copier",
+    "copied": "Copié",
+    "copyLabel": "Copier la commande : {command}",
+    "verify": {
+      "title": "Vérifiez l’authenticité de votre téléchargement",
+      "file": "Fichier à vérifier",
+      "windows": "Gunwale n’a pas encore de signature commerciale : Windows peut donc afficher « Windows a protégé votre ordinateur » la première fois. Choisissez Informations complémentaires, puis Exécuter quand même. La version du Microsoft Store, déjà soumise, sera signée par Microsoft.",
+      "macos": "Gunwale n’a pas encore de signature commerciale : macOS peut donc refuser de l’ouvrir la première fois. Déplacez l’application dans Applications et exécutez cette commande une fois :",
+      "origin": {
+        "title": "Confirmez d’où vient le fichier",
+        "text": "Chaque fichier publié a une <attestation>Artifact Attestation</attestation> de GitHub, qui indique le code et l’exécution dont il est issu. Avec la <cli>CLI GitHub</cli> connectée à votre compte, exécutez :"
+      },
+      "whole": {
+        "title": "Confirmez que le fichier est arrivé entier",
+        "text": "Téléchargez <sums>SHA256SUMS.txt</sums> dans le même dossier que le fichier et exécutez :",
+        "powershell": "Comparez le résultat avec la ligne de ce fichier dans SHA256SUMS.txt."
+      },
+      "scans": {
+        "title": "Voyez ce que disent les antivirus",
+        "text": "VirusTotal a analysé chaque fichier de la 1.0-b8 avec une soixantaine d’antivirus ou plus. Deux ont signalé le programme d’installation et le programme seul pour Windows, et un a signalé le .dmg pour Apple Silicon. Nous pensons qu’il s’agit de fausses alertes, fréquentes pour les programmes non signés, mais personne ne l’a encore confirmé. <scans>Voir l’analyse de chaque fichier</scans>."
+      }
+    },
+    "unchecked": "GitHub n’a pas répondu : il existe peut-être une version plus récente que celle-ci. <releases>Voir toutes les versions</releases>."
+  },
+  "app": {
+    "newTab": "Nouvel onglet",
+    "address": "Rechercher ou saisir une adresse",
+    "noBookmarks": "Les favoris ajoutés avec l’étoile apparaissent ici",
+    "search": "Rechercher sur le Web ou saisir une adresse",
+    "quickLinks": "Raccourcis",
+    "edit": "Modifier",
+    "addShortcut": "Ajouter",
+    "settings": "Paramètres",
+    "query": "thème",
+    "results": [
+      ["Thème et couleurs", "Apparence"],
+      ["Thème", "Apparence"],
+      ["Thème personnalisé", "Apparence"],
+      ["Paramètres (JSON)", "Importer et exporter"]
+    ],
+    "appearance": "Apparence",
+    "themeGroup": "Thème et couleurs",
+    "mode": "Mode",
+    "modes": ["Sombre", "Clair", "Selon le système"],
+    "theme": "Thème",
+    "themes": {
+      "default-dark": "Sombre par défaut",
+      "oled-black": "Noir pur OLED",
+      "graphite": "Graphite",
+      "midnight": "Minuit",
+      "nord-dark": "Nord sombre",
+      "clean-light": "Clair épuré",
+      "catppuccin-mocha": "Catppuccin Mocha",
+      "tokyo-night": "Tokyo Night",
+      "rose-pine": "Rosé Pine",
+      "warm-charcoal": "Charbon chaud",
+      "gruvbox-dark": "Gruvbox sombre",
+      "everforest-dark": "Everforest sombre",
+      "dracula": "Dracula",
+      "high-contrast-dark": "Contraste sombre",
+      "catppuccin-latte": "Catppuccin Latte",
+      "rose-pine-dawn": "Rosé Pine Dawn",
+      "solarized-light": "Solarized clair",
+      "high-contrast-light": "Contraste clair"
+    },
+    "custom": "Personnalisé",
+    "accent": "Couleur d’accentuation",
+    "accentHint": "Utilisée pour les éléments sélectionnés, les contours de sélection et la barre de chargement.",
+    "corners": "Angles",
+    "cornerChoices": ["Droits", "Équilibrés", "Arrondis"],
+    "borders": "Bordures",
+    "borderChoices": ["Aucune", "Discrètes", "Nettes"],
+    "glossary": {
+      "host": "glossaire-nautique.example",
+      "tab": "Gunwale | Glossaire nautique",
+      "site": "Glossaire nautique",
+      "word": "gunwale",
+      "kind": "nom, de l’anglais",
+      "definition": "Le bord supérieur du flanc d’un bateau, là où finit la coque. En français, plat-bord.",
+      "origin": "Le nom réunit gun (canon) et wale (la pièce de bois qui renforce la coque) : sur les navires de guerre, elle portait le poids des canons. Il se prononce à peu près « gueunel ».",
+      "figure": "Coupe de la coque d’un petit bateau",
+      "keel": "quille",
+      "next": "Entrées voisines : bâbord, quille, tirant d’eau"
+    },
+    "tides": {
+      "host": "table-des-marees.example",
+      "tab": "Table des marées",
+      "site": "Table des marées",
+      "nav": "Ports",
+      "place": "Port d’exemple",
+      "today": "Marées du jour",
+      "rows": [
+        ["Pleine mer", "03:42", "2,1 m"],
+        ["Basse mer", "09:57", "0,4 m"],
+        ["Pleine mer", "16:08", "2,3 m"],
+        ["Basse mer", "22:31", "0,3 m"]
+      ]
+    },
+    "shield": {
+      "count": "14",
+      "title": "Bloqueur de publicités et de traqueurs",
+      "on": "Actif pour {host}",
+      "blocked": "14 publicités et traqueurs bloqués sur cette page",
+      "rows": [
+        ["Bloqués avant le chargement", "11"],
+        ["Masqués sur la page", "3"],
+        ["Bloqués pendant cette session", "2 802"]
+      ],
+      "pause": "Suspendre sur ce site",
+      "reload": "Actualiser sans protection",
+      "also": "Également actifs ici : protection de l’adresse sur le réseau local et retrait des codes de suivi des liens.",
+      "settings": "Paramètres du bloqueur"
+    }
+  }
+}

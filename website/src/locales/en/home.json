@@ -1,0 +1,466 @@
+{
+  "meta": {
+    "title": "Gunwale: a light, private browser written in Rust",
+    "description": "Open-source browser for Windows, Linux and macOS. It runs on your system's own web engine, blocks ads out of the box and has no telemetry."
+  },
+  "hero": {
+    "titleTop": "A fast browser written in Rust.",
+    "titleBottom": "No bloat, no tracking.",
+    "subtitle": "Gunwale runs on your system's own web engine to keep RAM low, blocks ads from the start and keeps your data on your computer.",
+    "releaseNotes": "Release notes",
+    "sizeOf": " ({size})",
+    "all": "All downloads",
+    "github": "View on GitHub",
+    "details": {
+      "windows": "Version <version>{version}</version>, .exe installer{size} for Windows 10 and 11",
+      "windowsArm": "On Windows 11 for ARM it runs through emulation, which we haven't tested yet.",
+      "linux": "Version <version>{version}</version>, .deb{size} for Debian and Ubuntu, or <alternative>AppImage</alternative>",
+      "linuxArm": "Version <version>{version}</version>, .deb{size} for Debian and Ubuntu on ARM64, or <alternative>AppImage</alternative>",
+      "macos": "Version <version>{version}</version>, .dmg{size}, experimental",
+      "macWhich": "Not sure which one? In the Apple menu, open About This Mac: “Chip” means Apple Silicon and “Processor” means Intel.",
+      "other": "For computers with Windows, Linux or macOS"
+    }
+  },
+  "showcase": {
+    "label": "Gunwale screens",
+    "newTab": {
+      "name": "New tab",
+      "caption": "Opening a new tab starts no process: the browser's own top bar draws the page.",
+      "alt": "Gunwale window with a new tab: the ship and the browser's name, the search box and four quick links."
+    },
+    "settings": {
+      "name": "Settings and search",
+      "caption": "Press <keys>Ctrl+F</keys> or <code>/</code> in Settings and type. Accents and capitals make no difference.",
+      "alt": "Gunwale settings with the word “theme” in the search field: the results on the left and the eighteen built-in themes on the right."
+    },
+    "split": {
+      "name": "Split View",
+      "caption": "Two pages side by side in one window, with <keys>Ctrl+Alt+S</keys>. Drag the bar between them to resize.",
+      "alt": "Gunwale window split in two: a nautical glossary on the left and a tide table on the right."
+    },
+    "shield": {
+      "name": "Privacy and shield",
+      "caption": "The shield shows what was blocked on the page and pauses protection for that site alone.",
+      "alt": "The shield panel open over a page: 14 ads and trackers blocked, with buttons to pause on this site and to reload without protection."
+    }
+  },
+  "proof": {
+    "label": "Gunwale in numbers",
+    "memory": {
+      "value": "70 MB",
+      "text": "of RAM or less at rest on Windows, with a New Tab or one light page open"
+    },
+    "saver": {
+      "value": "up to −86%",
+      "text": "memory with 50 light tabs asleep on Windows"
+    },
+    "telemetry": {
+      "value": "0",
+      "text": "telemetry, required accounts or data collection"
+    },
+    "languages": {
+      "value": "4 languages",
+      "text": "English, Portuguese (BR), French and Russian"
+    }
+  },
+  "why": {
+    "title": "Why Gunwale is different",
+    "intro": "Many browsers install a whole web engine just for themselves. Gunwale uses the one your system already has, which is why the Windows installer is under 3 MB.",
+    "steps": [
+      {
+        "title": "The system brings the engine",
+        "text": "WebView2 on Windows, WebKitGTK on Linux and WKWebView on macOS. Security fixes for the engine arrive through each platform's updates."
+      },
+      {
+        "title": "Rust makes the browser",
+        "text": "Tabs, ad blocker, downloads, vault and updates live in a single native program, with no Electron and no Node.js."
+      },
+      {
+        "title": "Tabs share the engine",
+        "text": "They all use the same network, cache and cookies. A sleeping tab gives its memory back and keeps only its address and title."
+      }
+    ],
+    "diagram": {
+      "alt": "What each browser installs. A browser that ships its own engine installs the interface and a whole engine. Gunwale installs only the interface and features, and uses the engine that is already in the system.",
+      "bundled": "Browser with its own engine",
+      "interface": "Interface and features",
+      "engine": "A whole web engine",
+      "engineNote": "Chromium, for example",
+      "rust": "Interface and features in Rust",
+      "installed": "What you install",
+      "present": "What the system already has",
+      "engines": "WebView2, WebKitGTK or WKWebView",
+      "unused": "not used",
+      "used": "in use"
+    }
+  },
+  "performance": {
+    "title": "How much memory it uses",
+    "text": "We measured version <nowrap>1.0-b8</nowrap>. The browser at rest and in use are two different numbers, so here are both.",
+    "idle": {
+      "title": "At rest, with one New Tab open",
+      "windows": [
+        ["~23 MB", "of RAM, 30 seconds after opening (private working set)"],
+        ["~156 MB", "of private bytes, which also count what Windows may have moved to the disk"],
+        ["0% GPU", "and less than 1% of one processor core"]
+      ],
+      "linux": [
+        ["~157 MB", "with its share of the system's libraries (PSS)"],
+        ["~42 MB", "that only it uses (private memory)"]
+      ]
+    },
+    "chart": {
+      "title": "50 tabs asleep take less memory than 10 awake",
+      "subtitle": "Private bytes of the browser and its pages on Windows, in MB. The deeper the bar, the more memory.",
+      "awake": "Tabs awake",
+      "asleep": "Tabs asleep",
+      "tabs": "{count} tabs",
+      "less": "memory",
+      "table": "See the numbers in a table",
+      "columnTabs": "Tabs",
+      "columnAwake": "Awake",
+      "columnAsleep": "Asleep",
+      "columnChange": "Change"
+    },
+    "method": {
+      "title": "How we measured",
+      "text": "On Windows we added up every process, with a clean profile and light test pages, one site for each tab: medians of three rounds on a laptop with a <nowrap>Core i7-11800H</nowrap>. Sleeping tabs were read 25 seconds after “Sleep now”. On Linux we added up the browser and the engine on virtual machines without a graphics card.",
+      "limits": "20 seconds after the last use, Gunwale gives back to Windows the RAM it doesn't need at that moment, and takes it again with use: four real sites held about 150 MB at rest and 390 MB while we went through them and scrolled. The Windows numbers can't be compared with the Linux ones.",
+      "link": "See the measuring scripts on GitHub",
+      "raw": "All the measurements, in the README"
+    }
+  },
+  "features": {
+    "title": "What comes with Gunwale",
+    "intro": "All of this is part of the browser, with no extensions to install.",
+    "blocker": {
+      "title": "Built-in ad blocker",
+      "text": "Three list levels, your own rules and exceptions for each site. It also takes the ads out of YouTube videos, which we tested on Windows.",
+      "group": "Blocker lists",
+      "tiers": [
+        {
+          "name": "Compact",
+          "text": "The most common ads and trackers (Peter Lowe). Uses the least memory."
+        },
+        {
+          "name": "Balanced",
+          "text": "Adds EasyList, EasyPrivacy and uBlock filters. Recommended."
+        },
+        {
+          "name": "Full",
+          "text": "Also adds lists for cookie banners and other annoyances."
+        }
+      ],
+      "own": [
+        ["Your own rules", "||ads.example^"],
+        ["Allowed sites", "news.example"]
+      ]
+    },
+    "privacy": {
+      "title": "Privacy that doesn't rest on a promise",
+      "text": "No telemetry and no account. Private windows are isolated and erased when you close them. On Windows, downloads get the Mark of the Web, without the address they came from.",
+      "group": "Privacy level",
+      "standard": "Standard",
+      "strict": "Strict",
+      "items": {
+        "https": "Only use encrypted connections (HTTPS)",
+        "gpc": "Ask sites not to sell your data (GPC)",
+        "dnt": "Send Do Not Track",
+        "smartscreen": "Microsoft SmartScreen"
+      },
+      "on": "on",
+      "off": "off",
+      "note": "SmartScreen turns on only if you want it: it sends Microsoft the addresses you open."
+    },
+    "work": {
+      "title": "Made to work fast",
+      "text": "Split View, a sidebar, tab groups and addresses that complete themselves as you type, with 47 commands whose keys you can change. On Windows, Netflix plays, and videos show up in OBS and Discord recordings.",
+      "address": {
+        "typed": "nau",
+        "completed": "tical-glossary.example"
+      },
+      "keys": [
+        {
+          "name": "Go to the address bar",
+          "keys": "Ctrl+L"
+        },
+        {
+          "name": "Split the window",
+          "keys": "Ctrl+Alt+S"
+        },
+        {
+          "name": "Vertical sidebar",
+          "keys": "Ctrl+B"
+        },
+        {
+          "name": "Search Settings",
+          "keys": "Ctrl+F"
+        },
+        {
+          "name": "Search tabs",
+          "keys": "Ctrl+Shift+A"
+        }
+      ]
+    },
+    "vault": {
+      "title": "A password vault that stays local",
+      "text": "Passwords are encrypted on your computer, with a key that the system protects: DPAPI on Windows, Keyring on Linux. The vault closes after 5 minutes without use, and no password is sent anywhere.",
+      "shop": {
+        "host": "shop.example",
+        "address": "shop.example/orders",
+        "name": "Boat shop",
+        "orders": "Your orders",
+        "rows": [
+          ["Mooring rope, 10 m", "Delivered"],
+          ["Bow light", "On its way"],
+          ["Rubber fender", "Delivered"]
+        ]
+      },
+      "popup": {
+        "title": "Save password for {host}?",
+        "user": "Username",
+        "userValue": "marina@mail.example",
+        "password": "Password",
+        "never": "Never for this site",
+        "later": "Not now",
+        "save": "Save"
+      }
+    },
+    "saver": {
+      "title": "Saves memory and battery",
+      "text": "Idle tabs go to sleep by themselves, except the ones playing sound, and usually come back in about a second. Energy Saver can turn on the moment your laptop is unplugged.",
+      "tabs": ["Mail", "Spreadsheet", "Recipes", "Radio"],
+      "asleep": "<count>3</count> tabs asleep",
+      "group": "Energy Saver",
+      "choices": ["When the battery is below 20%", "Whenever it's unplugged"]
+    },
+    "themes": {
+      "title": "Yours, without the weight",
+      "text": "Eighteen built-in themes, one for light and one for dark if you like, and an editor to make your own, which you can export and import as JSON.",
+      "group": "Try a theme"
+    },
+    "spaces": {
+      "title": "Tabs by subject, sites as apps",
+      "text": "Save the tabs and groups of a window as a workspace. They come back asleep and load when you click them. On Windows, a site can also become an app, with its own window and shortcuts.",
+      "names": ["Work", "Trip", "Course"],
+      "counts": [8, 5, 12],
+      "app": "Tide table",
+      "appNote": "In its own window, without tabs",
+      "tabs": "{count} tabs",
+      "group": "Workspaces"
+    },
+    "machine": {
+      "title": "A Time Machine for pages",
+      "text": "Gunwale keeps copies of the pages you visit when they change, only on your computer. Compare two of them, read one offline or bring back the tabs of another day. You choose what is saved, up to the limit you set.",
+      "before": "Ferry at 9:00, 24 seats",
+      "after": "Ferry at 10:30, 24 seats",
+      "same": "Leaves from pier 2",
+      "site": "ferry.example",
+      "when": ["Monday", "Today"],
+      "note": "What you type, sign-in and payment pages and private windows are never saved.",
+      "removed": "Before",
+      "added": "Now"
+    }
+  },
+  "downloads": {
+    "title": "Download Gunwale",
+    "intro": "Version <version>{version}</version>, free and open source under the MIT license.",
+    "beta": "This is a beta from the Open Sea channel. If something breaks, <issues>tell us</issues>.",
+    "channel": "Version",
+    "channels": {
+      "stable": "Harbor (stable)",
+      "beta": "Open Sea (pre-releases)"
+    },
+    "platforms": "Operating system",
+    "requirement": {
+      "windows": "Needs 64-bit Windows 10 or 11 with WebView2, which comes with Windows 11.",
+      "linux": "Needs WebKitGTK 4.1 and OpenSSL 3, on x86_64 or ARM64. The ARM64 files need Ubuntu 24.04, Debian 13 or a system as new as those.",
+      "macos": "Needs macOS 11 or newer."
+    },
+    "recommended": "Recommended",
+    "download": "Download",
+    "files": {
+      "winSetup": {
+        "name": "Installer",
+        "text": "Installs for your user only, without asking for an administrator."
+      },
+      "winPortable": {
+        "name": "Portable",
+        "text": "Extract it to any folder and open it."
+      },
+      "winExe": {
+        "name": "Standalone program",
+        "text": "Just the program, in a single file."
+      },
+      "deb": {
+        "name": ".deb package",
+        "text": "For Debian, Ubuntu and their relatives. Installs what it needs."
+      },
+      "appImage": {
+        "name": "AppImage",
+        "text": "For other distributions. Make it executable and open it."
+      },
+      "linuxTar": {
+        "name": ".tar.gz archive",
+        "text": "The program, its icons and a menu shortcut."
+      },
+      "linuxExe": {
+        "name": "Standalone program",
+        "text": "Just the program, in a single file."
+      },
+      "armDeb": {
+        "name": ".deb package, ARM64",
+        "text": "For Debian and Ubuntu on ARM computers."
+      },
+      "armAppImage": {
+        "name": "AppImage, ARM64",
+        "text": "For other distributions on ARM computers."
+      },
+      "armTar": {
+        "name": ".tar.gz archive, ARM64",
+        "text": "The program, its icons and a menu shortcut."
+      },
+      "macArmDmg": {
+        "name": "Apple Silicon, .dmg",
+        "text": "For Macs with an M1 chip or newer."
+      },
+      "macArmZip": {
+        "name": "Apple Silicon, .zip",
+        "text": "The same app without the disk image."
+      },
+      "macIntelDmg": {
+        "name": "Intel, .dmg",
+        "text": "For Macs with an Intel processor."
+      },
+      "macIntelZip": {
+        "name": "Intel, .zip",
+        "text": "The same app without the disk image."
+      }
+    },
+    "store": {
+      "name": "Microsoft Store",
+      "text": "Will be signed by Microsoft, with updates through the Store.",
+      "soon": "Coming soon"
+    },
+    "linuxTip": "To play MP4 videos, also install <code>gstreamer1.0-libav</code> (on Fedora, <code>gstreamer1-plugin-libav</code>). The .deb package takes care of it. For the other files, <needs>one command installs what they need</needs>.",
+    "updates": "<strong>Gunwale takes care of its own updates</strong>, also in the portable version and the AppImage, as long as it can write to its folder. It checks the SHA-256 of each new version before replacing the old one. If the new one doesn't open, the previous version comes back by itself. On Linux for ARM64, you install new versions by hand for now.",
+    "macNotice": {
+      "title": "macOS is still experimental",
+      "text": "These files compile and pass the automated tests, but nobody has tried them by hand on a real Mac yet."
+    },
+    "olderVersion": "The files for this system are still from version <version>{version}</version>.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyLabel": "Copy the command: {command}",
+    "verify": {
+      "title": "Check that your download is genuine",
+      "file": "File to check",
+      "windows": "Gunwale has no commercial signature yet, so Windows may show “Windows protected your PC” the first time. Choose More info and then Run anyway. The Microsoft Store version, already submitted, will be signed by Microsoft.",
+      "macos": "Gunwale has no commercial signature yet, so macOS may refuse to open it the first time. Move the app to Applications and run this command once:",
+      "origin": {
+        "title": "Confirm where the file came from",
+        "text": "Every published file has a GitHub <attestation>Artifact Attestation</attestation>, which records the code and the run that produced it. With the <cli>GitHub CLI</cli> signed in to your account, run:"
+      },
+      "whole": {
+        "title": "Confirm that the file arrived whole",
+        "text": "Download <sums>SHA256SUMS.txt</sums> to the same folder as the file and run:",
+        "powershell": "Compare the result with the line for that file in SHA256SUMS.txt."
+      },
+      "scans": {
+        "title": "See what antivirus engines say",
+        "text": "VirusTotal checked each file of 1.0-b8 with around 60 engines or more. Two flagged the Windows installer and the standalone program, and one flagged the .dmg for Apple Silicon. We believe these are false alarms, common in unsigned programs, but nobody has confirmed it yet. <scans>See the report of each file</scans>."
+      }
+    },
+    "unchecked": "GitHub didn't answer, so there may be a newer version than this one. <releases>See all releases</releases>."
+  },
+  "app": {
+    "newTab": "New Tab",
+    "address": "Search or enter address",
+    "noBookmarks": "Bookmarks you add with the star appear here",
+    "search": "Search the web or enter address",
+    "quickLinks": "Quick links",
+    "edit": "Edit",
+    "addShortcut": "Add shortcut",
+    "settings": "Settings",
+    "query": "theme",
+    "results": [
+      ["Theme and color", "Appearance"],
+      ["Theme", "Appearance"],
+      ["Custom theme", "Appearance"],
+      ["Settings (JSON)", "Import & export"]
+    ],
+    "appearance": "Appearance",
+    "themeGroup": "Theme and color",
+    "mode": "Mode",
+    "modes": ["Dark", "Light", "Follow system"],
+    "theme": "Theme",
+    "themes": {
+      "default-dark": "Default Dark",
+      "oled-black": "OLED Pure Black",
+      "graphite": "Graphite",
+      "midnight": "Midnight",
+      "nord-dark": "Nord Dark",
+      "clean-light": "Clean Light",
+      "catppuccin-mocha": "Catppuccin Mocha",
+      "tokyo-night": "Tokyo Night",
+      "rose-pine": "Rosé Pine",
+      "warm-charcoal": "Warm Charcoal",
+      "gruvbox-dark": "Gruvbox Dark",
+      "everforest-dark": "Everforest Dark",
+      "dracula": "Dracula",
+      "high-contrast-dark": "High Contrast Dark",
+      "catppuccin-latte": "Catppuccin Latte",
+      "rose-pine-dawn": "Rosé Pine Dawn",
+      "solarized-light": "Solarized Light",
+      "high-contrast-light": "High Contrast Light"
+    },
+    "custom": "Custom",
+    "accent": "Accent color",
+    "accentHint": "Used for selected items, focus outlines and the loading bar.",
+    "corners": "Corners",
+    "cornerChoices": ["Sharp", "Balanced", "Rounded"],
+    "borders": "Borders",
+    "borderChoices": ["None", "Subtle", "Crisp"],
+    "glossary": {
+      "host": "nautical-glossary.example",
+      "tab": "Gunwale | Nautical glossary",
+      "site": "Nautical glossary",
+      "word": "gunwale",
+      "kind": "noun, said “gunnel”",
+      "definition": "The upper edge of the side of a boat, where the hull ends.",
+      "origin": "The name joins gun and wale, the plank that strengthens a hull: on warships, it was the timber that held the weight of the cannons.",
+      "figure": "Cross-section of a small boat",
+      "keel": "keel",
+      "next": "Nearby entries: draught, keel, port"
+    },
+    "tides": {
+      "host": "tide-table.example",
+      "tab": "Tide table",
+      "site": "Tide table",
+      "nav": "Harbors",
+      "place": "Example Harbor",
+      "today": "Tides today",
+      "rows": [
+        ["High", "03:42", "2.1 m"],
+        ["Low", "09:57", "0.4 m"],
+        ["High", "16:08", "2.3 m"],
+        ["Low", "22:31", "0.3 m"]
+      ]
+    },
+    "shield": {
+      "count": "14",
+      "title": "Ad and tracker blocker",
+      "on": "On for {host}",
+      "blocked": "14 ads and trackers blocked on this page",
+      "rows": [
+        ["Blocked before loading", "11"],
+        ["Hidden on the page", "3"],
+        ["Blocked this session", "2,802"]
+      ],
+      "pause": "Pause on this site",
+      "reload": "Reload without protection",
+      "also": "Also active here: local network address protection and removal of trackers from links.",
+      "settings": "Blocker settings"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+[
+  {
+    "tag": "v1.0.0-beta.8",
+    "title": "Gunwale 1.0-b8 — Keel (Open Sea)",
+    "prerelease": true,
+    "files": [
+      ["gunwale-v1.0.0-beta.8-linux-aarch64", 7362624],
+      ["Gunwale-v1.0.0-beta.8-linux-aarch64.AppImage", 4381192],
+      ["gunwale-v1.0.0-beta.8-linux-aarch64.tar.gz", 3719818],
+      ["gunwale-v1.0.0-beta.8-linux-x86_64", 8178096],
+      ["Gunwale-v1.0.0-beta.8-linux-x86_64.AppImage", 4430328],
+      ["gunwale-v1.0.0-beta.8-linux-x86_64.tar.gz", 3764622],
+      ["Gunwale-v1.0.0-beta.8-macos-arm64.dmg", 4602353],
+      ["Gunwale-v1.0.0-beta.8-macos-arm64.zip", 4057681],
+      ["Gunwale-v1.0.0-beta.8-macos-x86_64.dmg", 4725906],
+      ["Gunwale-v1.0.0-beta.8-macos-x86_64.zip", 4272622],
+      ["gunwale-v1.0.0-beta.8-windows-x64-portable.zip", 3574772],
+      ["gunwale-v1.0.0-beta.8-windows-x64-setup.exe", 2843114],
+      ["gunwale-v1.0.0-beta.8-windows-x64.exe", 7030784],
+      ["gunwale_1.0.0-beta.8_amd64.deb", 3155600],
+      ["gunwale_1.0.0-beta.8_arm64.deb", 3217148],
+      ["SHA256SUMS.txt", 1580]
+    ]
+  }
+]
