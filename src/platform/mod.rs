@@ -120,7 +120,9 @@ pub use windows_edge::DrawerEdge;
 #[cfg(target_os = "windows")]
 mod windows_shortcuts;
 #[cfg(target_os = "windows")]
-pub use windows_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts};
+pub use windows_shortcuts::{
+    SITE_SHORTCUTS, SiteLook, create_site_shortcuts, dress_site_window, name_site_shortcuts, undress_site_window,
+};
 
 /// Nothing makes these files on the other systems yet, so no site can be installed there.
 #[cfg(not(target_os = "windows"))]
@@ -128,14 +130,29 @@ mod no_shortcuts {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    use tao::window::Window;
+
     pub const SITE_SHORTCUTS: bool = false;
 
-    pub fn create_site_shortcuts(_name: &str, _argument: &str, _icon: Option<&Path>) -> io::Result<Vec<PathBuf>> {
+    #[derive(Debug, Clone, Copy)]
+    pub struct SiteLook<'a> {
+        pub id: &'a str,
+        pub name: &'a str,
+        pub argument: &'a str,
+        pub icon: Option<&'a Path>,
+    }
+
+    pub fn create_site_shortcuts(_site: SiteLook) -> io::Result<Vec<PathBuf>> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub fn name_site_shortcuts(_files: &[PathBuf], _site: SiteLook) {}
+    pub fn dress_site_window(_window: &Window, _site: SiteLook) {}
+    pub fn undress_site_window(_window: &Window) {}
 }
 #[cfg(not(target_os = "windows"))]
-pub use no_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts};
+pub use no_shortcuts::{
+    SITE_SHORTCUTS, SiteLook, create_site_shortcuts, dress_site_window, name_site_shortcuts, undress_site_window,
+};
 
 /// Elsewhere the engine asks where a file goes before it writes, and tells the end of each download.
 #[cfg(not(target_os = "windows"))]

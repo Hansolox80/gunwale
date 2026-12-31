@@ -1195,6 +1195,7 @@ impl Browser {
         browser.sync_theme_watch();
         browser.watch_first_use();
         browser.show_wallpaper();
+        browser.dress_app();
         browser.open_first_tabs(session, launch_urls);
         browser.start_updates();
         browser.start_lists();
@@ -5973,6 +5974,9 @@ impl Browser {
             return;
         }
         self.shut_down = true;
+        if self.app.is_some() {
+            platform::undress_site_window(&self.views.window);
+        }
         // Nobody would do it later.
         if let Some((_, secret)) = self.pending_clipboard_clear.take() {
             platform::clear_copied_text(&self.views.window, &secret, comes_back);

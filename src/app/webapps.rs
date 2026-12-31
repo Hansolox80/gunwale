@@ -1,6 +1,6 @@
 //! Installed sites: the panel that adds and removes them, and what is different in their windows.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use tao::window::WindowId;
@@ -11,7 +11,8 @@ use crate::config::{Appearance, save_json};
 use crate::ipc::WebAppAct;
 use crate::launch::LaunchRequest;
 use crate::tabs::{TabId, TabState};
-use crate::webapps::{ARGUMENT, WebApp, WebApps, can_install, icon_file};
+use crate::platform::SiteLook;
+use crate::webapps::{ARGUMENT, WebApp, WebApps, can_install, icon_file, system_id};
 use crate::{favicons, i18n, navigation, owner_only, platform};
 
 const PANEL_WIDTH: f64 = 340.0;
@@ -64,6 +65,17 @@ impl Browser {
             }
             _ => {}
         }
+    }
+
+    /// The window has the picture of the site and a button of its own in the taskbar. Shortcuts from
+    /// before that belong to the same button from now on.
+    pub(super) fn dress_app(&self) {
+        let Some(app) = self.app.as_ref().filter(|_| platform::SITE_SHORTCUTS) else { return };
+        let icon = icon_file(&self.paths.app_icons_dir(), &app.id);
+        with_look(app, Some(&*icon).filter(|f| f.is_file()), |look| {
+            platform::dress_site_window(&self.views.window, look);
+            platform::name_site_shortcuts(&app.shortcuts, look);
+        });
     }
 
     // ------------------------------------------------------------------
@@ -148,7 +160,7 @@ impl Browser {
         let app = apps.install(name, site, random_seed())?;
         let id = app.id.clone();
         let icon = icon.and_then(|key| self.write_app_icon(&key, &id));
-        match platform::create_site_shortcuts(&app.name, &format!("{ARGUMENT}{id}"), icon.as_deref()) {
+        match with_look(app, icon.as_deref(), platform::create_site_shortcuts) {
             Ok(files) => app.shortcuts = files,
             Err(e) => {
                 tracing::error!("no shortcut was made: {e}");
@@ -174,6 +186,12 @@ impl Browser {
         });
         written.inspect_err(|e| tracing::warn!("the site has no picture for its shortcut: {e}")).ok().map(|()| file)
     }
+}
+
+/// `app` as the system knows it.
+fn with_look<T>(app: &WebApp, icon: Option<&Path>, show: impl FnOnce(SiteLook) -> T) -> T {
+    let (id, argument) = (system_id(&app.id), format!("{ARGUMENT}{}", app.id));
+    show(SiteLook { id: &id, name: &app.name, argument: &argument, icon })
 }
 
 /// The window of the site `id`, if it is open.

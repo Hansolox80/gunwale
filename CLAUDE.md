@@ -414,7 +414,8 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Its bar shows the name that the person gave**, never the title of the page, and the address as soon as the page is of another origin (`WebApp::stranger`). A page could write any address into its title.
 - **Everything else opens in a normal window:** `open_tab` and `open_behind` go through `open_outside`.
 - **Sleep.** Minimized, its tab counts as one in the background (`rest_app`), so the Memory Saver has no second set of rules.
-- **Only Windows makes shortcuts yet** (`platform::SITE_SHORTCUTS`); the window itself works on the three systems. Not there yet: the manifest of the site (name, start address, icons), `beforeinstallprompt`, a button of its own in the taskbar. Removing the browser from the settings of Windows leaves the shortcuts behind; the one in Settings takes them with it.
+- **Its own button in the taskbar.** `dress_app` gives the window a name for Windows (`webapps::system_id`, an `AppUserModelID`), the picture of the site and the command that starts it, so it can be pinned. The shortcuts have the same name, else a pinned one and its window would be two buttons; older ones get it when their site opens. `undress_site_window` before the window closes: Windows would keep the values.
+- **Only Windows makes shortcuts yet** (`platform::SITE_SHORTCUTS`); the window itself works on the three systems. Not there yet: the manifest of the site (name, start address, icons), `beforeinstallprompt`. Removing the browser from the settings of Windows leaves the shortcuts behind; the one in Settings takes them with it.
 
 ### Time Machine
 

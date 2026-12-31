@@ -125,6 +125,12 @@ pub fn icon_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.ico"))
 }
 
+/// The name that Windows knows its window and its shortcuts by. The same one means the same button in
+/// the taskbar.
+pub fn system_id(id: &str) -> String {
+    format!("{}.Site.{id}", crate::branding::APP_NAME.replace(' ', ""))
+}
+
 /// The commands that make sense in a window with one page and no address bar.
 pub fn has_command(command: Shortcut) -> bool {
     use Shortcut as S;
