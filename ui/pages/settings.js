@@ -1771,6 +1771,12 @@
   SECTIONS.performance = function () {
     var renderedModes = "";
     onClick("sleep-now", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
+    var keepPlaying = $("keep-playing-sites");
+    keepPlaying.addEventListener("change", function () {
+      if (!config) return;
+      config.performance.keepPlayingSites = keepPlaying.value.split("\n");
+      save();
+    });
 
     function powerText() {
       var power = state.powerStatus;
@@ -1785,6 +1791,7 @@
     return {
       show: function () { MB.send({ cmd: "getPowerStatus" }); },
       render: function () {
+        if (document.activeElement !== keepPlaying) keepPlaying.value = config.performance.keepPlayingSites.join("\n");
         // Battery modes only exist on devices that have one.
         var modes = state.availableEnergyModes;
         var list = $("energy-mode-list");

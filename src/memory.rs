@@ -118,6 +118,20 @@ impl Pressure {
     }
 }
 
+/// A line of the "keep playing" list as a host name: `https://www.SoundCloud.com/x` is
+/// `soundcloud.com`. `None` for a line that names no site.
+pub fn site_entry(line: &str) -> Option<String> {
+    let line = line.trim().to_ascii_lowercase();
+    let address = if line.contains("://") { line } else { format!("https://{line}") };
+    crate::navigation::host_of(&address).filter(|h| !h.is_empty())
+}
+
+/// Whether the address is on a listed site or a subdomain of one.
+pub fn keeps_playing(url: &str, sites: &[String]) -> bool {
+    let Some(host) = crate::navigation::host_of(url) else { return false };
+    sites.iter().any(|s| host.strip_suffix(s.as_str()).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+}
+
 /// With a limit of awake tabs, one that was just left (or just opened) is spared for this long.
 const JUST_LEFT: Duration = Duration::from_secs(10);
 
@@ -146,7 +160,7 @@ impl SleepPolicy {
     /// the user wants kept awake, and is not playing sound (music or video
     /// would stop).
     fn may_sleep(&self, tab: &Tab) -> bool {
-        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake) && !tab.playing_audio
+        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake) && !tab.playing_audio && !tab.keep_playing
     }
 
     /// As [`Self::may_sleep`], for tabs that nobody asked to sleep: a page that said no is left alone
@@ -449,6 +463,15 @@ mod tests {
         let t0 = Instant::now();
         let (m, _a, b, c) = setup(t0);
         assert_eq!(tabs_to_sleep_now(m.tabs(), &policy(SleepAfter::Never)), vec![b, c]);
+    }
+
+    #[test]
+    fn listed_sites_match_their_subdomains_only() {
+        let sites = vec![site_entry(" https://www.SoundCloud.com/discover ").unwrap()];
+        assert_eq!(sites, ["soundcloud.com"]);
+        assert!(keeps_playing("https://m.soundcloud.com/a", &sites));
+        assert!(!keeps_playing("https://notsoundcloud.com/", &sites));
+        assert_eq!(site_entry("  "), None);
     }
 
     #[test]

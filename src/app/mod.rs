@@ -1962,16 +1962,36 @@ impl Browser {
 
     /// Take the view of a tab off the screen, for good when the tab was closed.
     fn put_away(&mut self, id: TabId) {
-        let Some(tab) = self.tabs.get(id) else {
+        let Some(_) = self.tabs.get(id) else {
             self.views.close_tab_view(id);
             return;
         };
         if self.tabs.active_id() == Some(id) || self.tabs.is_in_split(id) {
             return;
         }
+        self.hide_tab(id);
+    }
+
+    fn hide_tab(&mut self, id: TabId) {
+        let Some(tab) = self.tabs.get(id) else { return };
+        if memory::keeps_playing(&tab.url, &self.config.performance.keep_playing_sites) {
+            self.views.hide_running(id);
+            return;
+        }
         // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
         let can_suspend = !tab.playing_audio && !tab.loading && !is_new_tab(&tab.url);
         self.views.set_tab_visible(id, false, can_suspend);
+    }
+
+    /// Note which tabs are on a listed site, before deciding which ones may sleep.
+    fn mark_keep_playing(&mut self) {
+        let sites = &self.config.performance.keep_playing_sites;
+        let ids: Vec<TabId> = self.tabs.tabs().iter().map(|t| t.id).collect();
+        for id in ids {
+            if let Some(t) = self.tabs.get_mut(id) {
+                t.keep_playing = memory::keeps_playing(&t.url, sites);
+            }
+        }
     }
 
     /// The active tab is on screen: the ones it replaced can go.
@@ -2043,9 +2063,7 @@ impl Browser {
         if let Some(old) = old_split {
             for tid in [old.primary, old.secondary] {
                 if tid != primary && tid != secondary && self.tabs.active_id() != Some(tid) {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.hide_tab(tid);
                 }
             }
         }
@@ -2068,9 +2086,7 @@ impl Browser {
             let active = self.tabs.active_id();
             for tid in [sv.primary, sv.secondary] {
                 if Some(tid) != active {
-                    let can_suspend =
-                        self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                    self.views.set_tab_visible(tid, false, can_suspend);
+                    self.hide_tab(tid);
                 }
             }
         }
@@ -2200,9 +2216,7 @@ impl Browser {
                 let active = self.tabs.active_id();
                 for tid in [sv.primary, sv.secondary] {
                     if tid != id && Some(tid) != active {
-                        let can_suspend =
-                            self.tabs.get(tid).is_some_and(|t| !t.playing_audio && !t.loading && !is_new_tab(&t.url));
-                        self.views.set_tab_visible(tid, false, can_suspend);
+                        self.hide_tab(tid);
                     }
                 }
                 self.relayout();
@@ -2305,6 +2319,7 @@ impl Browser {
     }
 
     fn sleep_inactive_now(&mut self) {
+        self.mark_keep_playing();
         let policy = self.effective_sleep_policy();
         for id in memory::tabs_to_sleep_now(self.tabs.tabs(), &policy) {
             if !self.tabs.is_in_split(id) {
@@ -3205,7 +3220,7 @@ impl Browser {
                 && !self.leaving.is_warm(tab)
                 && self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !is_new_tab(&t.url))
             {
-                self.views.set_tab_visible(tab, false, true);
+                self.hide_tab(tab);
             }
         }
         self.mark_changed();
@@ -5670,12 +5685,17 @@ impl Browser {
             || next.updates.auto_install != self.config.updates.auto_install;
         let energy_mode_changed = next.performance.energy_saver.mode != self.config.performance.energy_saver.mode;
         let machine_changed = next.time_machine != self.config.time_machine;
+        let keep_playing_changed = next.performance.keep_playing_sites != self.config.performance.keep_playing_sites;
         let link_preview_changed = next.tabs.link_preview != self.config.tabs.link_preview;
         let fonts = |look: &crate::config::Appearance| (look.web_font_size, look.web_fonts.clone());
         let fonts_changed = fonts(&next.appearance) != fonts(&self.config.appearance);
         let picture = |prefs: &NewTabPrefs| (prefs.has_wallpaper, prefs.image_blur);
         let picture_changed = picture(&next.new_tab) != picture(&self.config.new_tab);
         self.config = next;
+        if keep_playing_changed {
+            let ids: Vec<TabId> = self.tabs.tabs().iter().map(|t| t.id).filter(|&id| self.views.is_put_away(id)).collect();
+            ids.into_iter().for_each(|id| self.hide_tab(id));
+        }
         if lists_choice_changed {
             self.other_lists();
         }
@@ -5777,6 +5797,7 @@ impl Browser {
         self.rest_app();
         // Memory Saver only needs a timer when enabled AND there is at least one awake background tab.
         let has_bg_awake = self.tabs.tabs().iter().any(|t| t.state == TabState::Background && !is_new_tab(&t.url));
+        self.mark_keep_playing();
         let policy = self.effective_sleep_policy();
         if has_bg_awake && policy.needs_timer() {
             if now >= self.next_memory_check {
@@ -5861,7 +5882,9 @@ impl Browser {
         }
 
         let tabs = &self.tabs;
-        if let Some(at) = self.views.rest_deeply(now, |id| tabs.get(id).is_some_and(|t| t.playing_audio || t.loading)) {
+        if let Some(at) = self.views.rest_deeply(now, |id| tabs.get(id).is_some_and(|t| {
+            t.playing_audio || t.loading || memory::keeps_playing(&t.url, &self.config.performance.keep_playing_sites)
+        })) {
             push_deadline(at);
         }
 

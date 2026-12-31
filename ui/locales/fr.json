@@ -422,6 +422,8 @@
         "never": "Jamais"
       },
       "keepPinned": "Garder les onglets épinglés actifs",
+      "keepPlaying": "Continuer la lecture en arrière-plan",
+      "keepPlayingHint": "Un site par ligne. Les onglets de ces sites ne sont pas suspendus ni mis en veille automatiquement ; ils utilisent donc plus de mémoire.",
       "sleepNow": "Mettre en veille les onglets inactifs maintenant",
       "sleepNowButton": "Mettre en veille",
       "status": "Actifs : {awake}, en veille : {sleeping}",

@@ -1017,6 +1017,8 @@ pub struct Performance {
     pub memory_saver: bool,
     pub sleep_after: SleepAfter,
     pub keep_pinned_awake: bool,
+    /// Sites whose tabs are never suspended, trimmed or put to sleep by themselves.
+    pub keep_playing_sites: Vec<String>,
     /// Sleep sooner while the computer is short of memory.
     pub sleep_when_low: bool,
     /// Most tabs awake at the same time. 0: no limit.
@@ -1037,6 +1039,7 @@ impl Default for Performance {
             memory_saver: true,
             sleep_after: SleepAfter::default(),
             keep_pinned_awake: true,
+            keep_playing_sites: Vec::new(),
             sleep_when_low: true,
             awake_limit: 0,
             share_sites: false,
@@ -1390,6 +1393,10 @@ impl Config {
         self.version = CONFIG_VERSION;
         self.updates.sanitize(branding::APP_VERSION);
         self.performance.awake_limit = self.performance.awake_limit.min(MAX_AWAKE_LIMIT);
+        let sites = &mut self.performance.keep_playing_sites;
+        *sites = sites.iter().filter_map(|s| crate::memory::site_entry(s)).collect();
+        sites.sort();
+        sites.dedup();
         self.appearance.sanitize();
         self.new_tab.sanitize();
         self.time_machine.sanitize();
