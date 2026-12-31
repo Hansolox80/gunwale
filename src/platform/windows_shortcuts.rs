@@ -115,9 +115,11 @@ fn name_shortcut(file: &Path, site: SiteLook) -> io::Result<bool> {
         if get_text(&store, &PKEY_AppUserModel_ID).as_deref() == Some(site.id) {
             return Ok(false);
         }
-        let mut argument = [0u16; 1024];
+        let (mut argument, mut target) = ([0u16; 1024], [0u16; 1024]);
         link.GetArguments(&mut argument)?;
-        if text_of(&argument) != site.argument {
+        link.GetPath(&mut target, std::ptr::null_mut(), 0)?;
+        let program = std::env::current_exe()?;
+        if text_of(&argument) != site.argument || !text_of(&target).eq_ignore_ascii_case(&program.to_string_lossy()) {
             return Ok(false); // somebody made another one of it
         }
         set_text(&store, &PKEY_AppUserModel_ID, site.id)?;
@@ -265,6 +267,10 @@ mod tests {
 
         let other = write_shortcut(dir.path(), &program, SiteLook { id: "", argument: "--private", ..site }).unwrap();
         assert!(!name_shortcut(&other, site).unwrap(), "one that the person changed stays");
+        let elsewhere = dir.path().join("other.exe");
+        std::fs::write(&elsewhere, "x").unwrap();
+        let other = write_shortcut(dir.path(), &elsewhere, SiteLook { id: "", ..site }).unwrap();
+        assert!(!name_shortcut(&other, site).unwrap(), "and one that starts another program");
         let gone = dir.path().join("gone.lnk");
         name_site_shortcuts(std::slice::from_ref(&gone), site);
         assert!(!gone.exists(), "one that the person removed doesn't come back");
