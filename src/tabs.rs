@@ -195,8 +195,13 @@ pub struct Tab {
     pub muted: bool,
     /// The person wrote something in the page that is open.
     pub typed: bool,
+    /// Or in one before it. Back, Forward and a reload bring the text back, and the page doesn't tell.
+    pub typed_before: bool,
     /// The page had a reason not to sleep: it isn't asked again until then.
     pub stays_awake_until: Option<Instant>,
+    /// What the processes of the page take while the tab is hidden, in MB, once the engine was asked. 0 if
+    /// that says nothing: another tab shares them, or there was no answer.
+    pub hidden_mb: Option<f32>,
     /// Scroll position saved when the tab went to sleep, restored on wake.
     pub scroll: Option<(f64, f64)>,
     /// See [`Tab::clicked_again`].
@@ -482,7 +487,9 @@ impl TabManager {
             search_draft: None,
             load_pending: false,
             typed: false,
+            typed_before: false,
             stays_awake_until: None,
+            hidden_mb: None,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -532,6 +539,7 @@ impl TabManager {
         let needs_wake = tab.state == TabState::Sleeping;
         tab.state = TabState::Active;
         tab.last_active_at = now;
+        tab.hidden_mb = None;
         self.active = Some(id);
         self.mru.retain(|&tid| tid != id);
         self.mru.push(id);
@@ -570,6 +578,7 @@ impl TabManager {
         let index = self.index_of(id)?;
         let next = self.next_after_closing(&[id]);
         let tab = self.tabs.remove(index);
+        self.ask_again();
         self.closed.push_back(ClosedTab {
             id,
             url: tab.url,
@@ -691,6 +700,11 @@ impl TabManager {
         }
     }
 
+    /// The process that a tab shared with the one that goes can be its own now.
+    fn ask_again(&mut self) {
+        self.tabs.iter_mut().filter(|t| t.hidden_mb == Some(0.0)).for_each(|t| t.hidden_mb = None);
+    }
+
     /// Mark a tab as sleeping. A tab that is on screen can never sleep.
     pub fn set_sleeping(&mut self, id: TabId) -> bool {
         match self.get_mut(id) {
@@ -699,7 +713,10 @@ impl TabManager {
                 tab.loading = false;
                 tab.playing_audio = false;
                 tab.typed = false;
+                tab.typed_before = false;
                 tab.stays_awake_until = None;
+                tab.hidden_mb = None;
+                self.ask_again();
                 true
             }
             _ => false,
@@ -785,6 +802,8 @@ impl TabManager {
     pub fn set_loading(&mut self, id: TabId, loading: bool) {
         if let Some(t) = self.get_mut(id) {
             t.loading = loading;
+            // Another page, or the same with more in it.
+            t.hidden_mb = None;
         }
     }
 

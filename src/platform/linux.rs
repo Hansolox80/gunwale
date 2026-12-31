@@ -2669,12 +2669,18 @@ pub fn memory_pressure() -> Pressure {
     std::fs::read_to_string("/proc/meminfo").map(|text| pressure_in(&text)).unwrap_or_default()
 }
 
+/// The memory of the computer in bytes, or 0.
+pub fn total_memory() -> u64 {
+    std::fs::read_to_string("/proc/meminfo").ok().and_then(|text| bytes_in(&text, "MemTotal")).unwrap_or(0)
+}
+
+fn bytes_in(meminfo: &str, name: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+    line.split_whitespace().next()?.parse::<u64>().ok()?.checked_mul(1024)
+}
+
 fn pressure_in(meminfo: &str) -> Pressure {
-    let value = |name: &str| {
-        let line = meminfo.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
-        line.split_whitespace().next()?.parse::<u64>().ok()?.checked_mul(1024)
-    };
-    match (value("MemAvailable"), value("MemTotal")) {
+    match (bytes_in(meminfo, "MemAvailable"), bytes_in(meminfo, "MemTotal")) {
         (Some(available), Some(total)) => Pressure::of(available, total),
         _ => Pressure::default(),
     }

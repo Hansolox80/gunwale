@@ -1387,6 +1387,16 @@ pub fn quarantine(file: &Path) -> std::io::Result<()> {
 
 const QUARANTINE: &std::ffi::CStr = c"com.apple.quarantine";
 
+/// The memory of the computer in bytes, or 0.
+pub fn total_memory() -> u64 {
+    let (mut total, mut size) = (0u64, size_of::<u64>());
+    // SAFETY: the name is a C string, and the size says how much fits in `total`.
+    let answer = unsafe {
+        libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut total).cast(), &raw mut size, std::ptr::null_mut(), 0)
+    };
+    if answer == 0 { total } else { 0 }
+}
+
 /// How much memory the computer still has. The system compresses memory long before it runs out and
 /// says itself when it gets tight: 1 is normal, 2 a warning and 4 critical.
 pub fn memory_pressure() -> Pressure {

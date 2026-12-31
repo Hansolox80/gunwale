@@ -147,7 +147,7 @@ Tab states, in order of visual weight:
 3. **Playing sound:** a small speaker button (`.tab-audio`) appears; click to mute (`.muted`). Tabs that play sound never go to sleep.
 4. **Dragging:** the dragged tab (`.dragging`) follows the pointer while the others stay put (`#tabs.reordering`). Only `transform` and `opacity` may animate.
 5. **Sleeping:** title in `--text-tertiary` (still readable), icon at `--sleep-opacity`, plus a 6px `--sleep-dot` badge on the icon. The person can choose a ring instead, or no mark. Never hide a sleeping tab or change its width.
-6. **Loading:** icon becomes a 12px accent spinner.
+6. **Loading:** icon becomes a 12px accent spinner, drawn in 30 steps a second like the progress bar.
 
 The progress bar is 2px, accent, at the bottom edge of the top bar, scaled with `transform`.
 

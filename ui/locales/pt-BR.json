@@ -413,6 +413,8 @@
       "awakeLimit": "Máximo de abas ativas ao mesmo tempo",
       "awakeLimitHint": "Acima do limite, as abas que você não usa há mais tempo são suspensas primeiro.",
       "awakeNoLimit": "Sem limite",
+      "limitHidden": "Limitar a memória das abas ocultas",
+      "limitHiddenHint": "Juntas, elas ocupam cerca de um décimo da memória do computador, mas pelo menos 1 GB e no máximo 4 GB. Acima disso, as abas que você não usa há mais tempo são suspensas, no mínimo dois minutos depois que você as deixou. As abas que precisam ficar ativas podem ocupar mais.",
       "options": {
         "5m": "5 minutos",
         "10m": "10 minutos",

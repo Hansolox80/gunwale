@@ -127,6 +127,8 @@ ui/
 - Clicking a sleeping tab recreates the view and reloads the saved URL.
 - The timer is the event loop itself (`ControlFlow::WaitUntil`), every 30 s. No threads.
 - Restored sessions start with every tab sleeping except the active one.
+- Hidden tabs also share a limit (`hidden_limit`, a tenth of the computer's memory, 1 to 4 GB; setting `limitHidden`). A tab is asked for its memory once, a minute after it was left. Over the limit, those left the longest sleep first, never within 2 minutes, and with the same questions to the page as any other sleep.
+- `typed_before`: after Back, Forward and a reload the engine puts the text back in a form, and the page doesn't tell that it is there. Without it the tab could sleep and lose the text.
 
 ### Security model (critical)
 
@@ -382,6 +384,8 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **A timer while the handler works (Windows).** `tao` 0.38 calls `poll()` for its timer without asking whether our handler is at work, and WebView2 lets messages through while it waits: a panic at `runner.rs:246`, seen in daily use with beta.7.1. `Handling` marks the time of the handler, and the hook of `keep_event_window` keeps the message until it is over. Look at this again when `tao` changes.
 - **Measure each state in the order of the older measurements.** Tabs put to sleep after 45 s minimized looked 20% lighter: it was `rest_deeply`, not the sleep. With real websites this version takes 3 to 5% more, about 3 MB of private bytes a page, all of it from the hiding rules by name (equal with the blocker off). Reading the classes with `getAttribute` instead of `classList` changed nothing.
 - **A cursor that blinks is work.** Two pictures of the bar a second kept the graphics card awake in an idle window: `blinkAgain` stops the blinking after 5 s (`caret-animation: manual`). Look at `gpu_pct` of an idle New Tab after a change to the bar: it is 0.00.
+- **A smooth animation is drawn as often as the screen can.** At 240 Hz the spinner and the 2 px bar took a quarter of a core while a page loaded (225 ms a second, now 75). They move in 30 steps a second: `steps()`, and `linear()` for the bar (`LOADING_CURVE`). Windows counts CPU time in ticks of 15.6 ms and gave anything from 0 to 350 for the same thing: measure short work with `QueryProcessCycleTime`.
+- **No back/forward cache (Windows).** `--enable-features=BackForwardCache` makes Back take 3 ms instead of 60 to 1,100, but WebView2 159 delivers no `postMessage` of a page that comes from memory: no Escape, no word about typed text, no logins, no `pageDrawn`.
 - **The engine keeps what is typed in our pages (Windows).** WebView2 takes them for websites and writes to `Web Data`, whatever `autocomplete="off"` says. `one-time-code` is what it never stores: `keepToOurselves` puts it on every field. `forget_own_pages` removes the old rows once, before the engine starts.
 - **Clearing data.** `ClearKinds` goes to the engine too. Permission answers aren't browsing data for WebView2: they are reset one by one. `secure_delete` and `VACUUM` on our side. A question that the database can't answer comes back as `Answer::Failed`, never as silence.
 - **Hiding rules by name.** Rules for a class or an id go only to pages that have it (at most 3,000), through a constructed style sheet (`page_scripts::style`): a site's CSP stops a `<style>` element. The names are asked later when the blocker isn't ready: never wait on the window's thread.

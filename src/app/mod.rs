@@ -128,6 +128,9 @@ const LINKS_AT_ONCE: usize = 8;
 /// The vault closes after this long without a use, so that its key isn't in memory all day.
 const VAULT_REST: Duration = Duration::from_secs(5 * 60);
 
+/// It doesn't change while the browser runs, and the rules for sleep are asked for often.
+static TOTAL_MEMORY: std::sync::LazyLock<u64> = std::sync::LazyLock::new(platform::total_memory);
+
 /// Longest time the previous tab stays on screen while the next one is drawn.
 const LEAVING_LIMIT: Duration = Duration::from_millis(250);
 /// From a page's word that it drew a frame until the frame is on the screen.
@@ -1371,6 +1374,7 @@ impl Browser {
             keep_pinned_awake: prefs.keep_pinned_awake,
             sooner_when_low: on && prefs.sleep_when_low,
             awake_limit: if on { prefs.awake_limit } else { 0 },
+            hidden_limit: memory::hidden_limit(*TOTAL_MEMORY).filter(|_| on && prefs.limit_hidden),
         }
     }
 
@@ -2304,6 +2308,15 @@ impl Browser {
         }
     }
 
+    /// The answer is a [`UserEvent::TabMemory`].
+    pub(super) fn ask_memory(&self, id: TabId) {
+        let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let answer = move |memory| {
+            let _ = proxy.send_event(UserEvent::TabMemory { window, tab: id, memory });
+        };
+        self.views.tab_memory(id, Box::new(answer));
+    }
+
     fn sleep_inactive_now(&mut self) {
         let policy = self.effective_sleep_policy();
         for id in memory::tabs_to_sleep_now(self.tabs.tabs(), &policy) {
@@ -2937,6 +2950,11 @@ impl Browser {
                 self.views.slide_drawer(self.layout());
             }
             UserEvent::TabMemory { tab, memory, .. } => {
+                // A tab under the pointer is asked too, maybe a moment after it was left.
+                if let Some(t) = self.tabs.get_mut(tab).filter(|t| memory::has_settled(t, Instant::now())) {
+                    // One process for several tabs only goes with the last of them (`TabManager::ask_again`).
+                    t.hidden_mb = Some(memory.filter(|memory| !memory.shared).map_or(0.0, |memory| memory.mb));
+                }
                 self.measured.keep(tab, memory, Instant::now());
                 self.overlay.card_changed(tab);
             }
@@ -3114,6 +3132,7 @@ impl Browser {
             // the one from before, and no engine tells it again.
             self.views.eval_tab_with_result(tab, "document.title", ScriptKind::Title);
         }
+        let same_address = self.tabs.get(tab).is_some_and(|t| t.url == display);
         if has_page && !is_error_page {
             self.show_address(tab, &display);
             if !finished {
@@ -3135,9 +3154,11 @@ impl Browser {
             }
         }
         if !finished {
+            let again = same_address || self.history_moves.get(&tab) == Some(&HistoryMove::Loading);
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
-                t.typed = false;
+                t.typed_before |= t.typed;
+                t.typed = again && t.typed_before;
                 t.stays_awake_until = None;
             }
             if self.config.tabs.link_preview {
@@ -5786,10 +5807,18 @@ impl Browser {
                 if !due.is_empty() {
                     tracing::debug!("{} tab(s) to sleep, memory of the computer: {pressure:?}", due.len());
                 }
-                for id in due {
+                let on_screen = |id| self.tabs.is_in_split(id);
+                let too_much = memory::tabs_over_memory(self.tabs.tabs(), &policy, on_screen, now);
+                if !too_much.is_empty() {
+                    tracing::debug!("{} tab(s) to sleep, the hidden ones take too much together", too_much.len());
+                }
+                for id in due.into_iter().chain(too_much) {
                     if !self.tabs.is_in_split(id) {
                         self.sleep_tab(id, false);
                     }
+                }
+                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, now) {
+                    self.ask_memory(id);
                 }
                 self.flush();
             }
