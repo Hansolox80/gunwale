@@ -31,7 +31,7 @@ Name[fr]=Nouvelle fenêtre
 Name[ru]=Новое окно
 Name[tr]=Yeni Pencere
 Name[hi]=नई विंडो
-Exec=gunwale
+Exec=gunwale --new-window
 
 [Desktop Action new-private-window]
 Name=New Private Window

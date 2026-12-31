@@ -27,7 +27,7 @@ A lightweight, open-source (MIT) desktop web browser written in Rust named **Gun
 src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
   keys.rs          keyboard shortcuts: 50 commands, their usual keys on each system, the person's changes, what is refused
-  launch.rs        command line (addresses, `--private`, `--help`, `--version`) and single instance per profile: lock file + hand-over to the running copy
+  launch.rs        command line (addresses, `--private`, `--new-window`, `--help`, `--version`) and single instance per profile: lock file + hand-over to the running copy
   lib.rs           module list (everything is testable as a library)
   autofill.rs      autofill preferences, strict origin matching (no HTTPS->HTTP downgrade), smart login/signup form detector
   bookmarks_bar.rs what is on the bookmarks bar and in each of its folders, and the folders as a tree

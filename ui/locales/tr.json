@@ -1808,6 +1808,7 @@
   "cli": {
     "usage": "Kullanım: {command} [seçenekler] [adres veya dosya]… (en fazla {count})",
     "private": "Gizli pencere aç",
+    "newWindow": "Yeni pencere aç",
     "profileName": "AD",
     "profile": "Bu profili aç",
     "version": "Sürümü göster",

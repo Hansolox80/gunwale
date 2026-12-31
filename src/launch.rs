@@ -32,6 +32,8 @@ const FAREWELL: Duration = Duration::from_secs(1);
 /// Addresses that one request can open.
 const MAX_ADDRESSES: usize = 100;
 const ACK: &str = "ok";
+/// What the command line says for a window of its own.
+pub const NEW_WINDOW: &str = "--new-window";
 
 /// What to show when the browser is opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +41,8 @@ const ACK: &str = "ok";
 pub struct LaunchRequest {
     pub urls: Vec<String>,
     pub private: bool,
+    /// A normal window of its own, also when one is open that would answer.
+    pub new_window: bool,
     /// A site that has a window of its own ([`crate::webapps`]).
     pub app: Option<String>,
     /// Which profile, by its id or its name ([`crate::profiles`]). It only counts where the program starts:
@@ -82,6 +86,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>, dir: &Path) -> (Comm
                 "-h" | "--help" => return (Command::Help, Vec::new()),
                 "-V" | "--version" => return (Command::Version, Vec::new()),
                 "--private" => request.private = true,
+                NEW_WINDOW => request.new_window = true,
                 "--autostart" => {}
                 app if app.strip_prefix(webapps::ARGUMENT).is_some_and(webapps::is_id) => {
                     request.app = app.strip_prefix(webapps::ARGUMENT).map(Into::into);
@@ -124,10 +129,12 @@ pub fn version_text() -> String {
 pub fn help_text(lang: &str) -> String {
     let t = |key: &str| i18n::t(lang, key);
     format!(
-        "{}\n\n{}\n\n  --private         {}\n  --profile={:<7} {}\n  -V, --version     {}\n  -h, --help        {}",
+        "{}\n\n{}\n\n  --private         {}\n  {NEW_WINDOW}      {}\n  --profile={:<7} {}\n  \
+         -V, --version     {}\n  -h, --help        {}",
         version_text(),
         t("cli.usage").replace("{command}", env!("CARGO_PKG_NAME")).replace("{count}", &MAX_ADDRESSES.to_string()),
         t("cli.private"),
+        t("cli.newWindow"),
         t("cli.profileName"),
         t("cli.profile"),
         t("cli.version"),
@@ -409,6 +416,33 @@ mod tests {
     }
 
     #[test]
+    fn a_window_of_its_own_is_asked_for_and_handed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = |args: &[&str]| match parse(args, dir.path()) {
+            (Command::Open(request), unknown) if unknown.is_empty() => request,
+            other => panic!("{other:?}"),
+        };
+        let request = asked(&["--new-window", "https://a.test/"]);
+        let urls = vec!["https://a.test/".into()];
+        assert_eq!(request, LaunchRequest { urls, new_window: true, ..Default::default() });
+        assert!(!asked(&[]).new_window && !asked(&["https://a.test/"]).new_window);
+        // As a program of the system hands over a link: never a switch.
+        assert_eq!(parse(&["--", "--new-window"], dir.path()), (open(&[], false), vec!["--new-window".into()]));
+
+        let Launch::First(mut first) = start(dir.path(), &LaunchRequest::default()) else { panic!() };
+        let (seen, requests) = mpsc::channel();
+        first.listen(move |request, handled| {
+            seen.send(request).unwrap();
+            handled.send(()).unwrap();
+        });
+        assert!(matches!(start(dir.path(), &request), Launch::HandedOver(None)));
+        assert_eq!(requests.recv().unwrap(), request);
+        // What a copy from before this option sends.
+        let older: LaunchRequest = serde_json::from_str(r#"{"urls":[],"private":false}"#).unwrap();
+        assert!(!older.new_window);
+    }
+
+    #[test]
     fn existing_files_open_as_pages() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("my page.html"), "x").unwrap();
@@ -422,6 +456,7 @@ mod tests {
         for (lang, _) in crate::i18n::available_languages() {
             let help = help_text(lang);
             assert!(help.starts_with(&version_text()) && help.contains("--private"), "{help}");
+            assert!(help.contains(NEW_WINDOW), "{help}");
             assert!(!help.contains("cli.") && !help.contains('{'), "{help}");
         }
         assert_ne!(help_text("en"), help_text("pt-BR"));

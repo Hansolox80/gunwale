@@ -1808,6 +1808,7 @@
   "cli": {
     "usage": "Usage: {command} [options] [address or file]… (up to {count})",
     "private": "Open a private window",
+    "newWindow": "Open a new window",
     "profileName": "NAME",
     "profile": "Open this profile",
     "version": "Show the version",
