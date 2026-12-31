@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Gunwale: a light, private browser written in Rust",
-    "description": "Open-source browser for Windows, Linux and macOS. It runs on your system's own web engine, blocks ads out of the box and has no telemetry."
+    "description": "Free, open-source browser for Windows, Linux and macOS. It runs on your system's own web engine, blocks ads out of the box and has no telemetry."
   },
   "hero": {
     "titleTop": "A fast browser written in Rust.",
@@ -263,6 +263,23 @@
     }
   },
   "downloads": {
+    "count": "More than 10,000 downloads, counting every version published on GitHub.",
+    "trust": {
+      "title": "Before you run it",
+      "facts": [
+        "The code is public, under the MIT license.",
+        "GitHub Actions builds every file from that code.",
+        "Each release publishes the SHA-256 of every file."
+      ],
+      "scanned": "Every file of {version} has its own VirusTotal report.",
+      "whyTitle": "Why Windows and some antivirus programs warn you",
+      "why": "The installer you download here has no commercial signature yet, and a new installer without one is exactly what their heuristics flag: a well-known kind of false positive. The Microsoft Store version, now in certification, will be signed by Microsoft, which fixes this at the root once it is out.",
+      "checkTitle": "Check it in 30 seconds",
+      "compare": "Compare the SHA-256 of your file with its line in <sums>SHA256SUMS.txt</sums>. The command for your system is in “Check that your download is genuine”, above.",
+      "report": "Open the <scans>VirusTotal report</scans> of the same file.",
+      "stop": "If something doesn't match, don't run it, and <issues>tell us</issues>.",
+      "decide": "No check can prove that a file is harmless. These show where it came from and what others found, so that you can decide."
+    },
     "title": "Download Gunwale",
     "intro": "Version <version>{version}</version>, free and open source under the MIT license.",
     "beta": "This is a beta from the Open Sea channel. If something breaks, <issues>tell us</issues>.",
@@ -339,14 +356,14 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Will be signed by Microsoft, with updates through the Store.",
-      "soon": "Coming soon"
+      "text": "Sent to the Store and now in certification. Once approved, it comes signed by Microsoft, with updates through the Store.",
+      "soon": "In certification"
     },
     "linuxTip": "To play MP4 videos, also install <code>gstreamer1.0-libav</code> (on Fedora, <code>gstreamer1-plugin-libav</code>). The .deb package takes care of it. For the other files, <needs>one command installs what they need</needs>.",
     "updates": "<strong>Gunwale takes care of its own updates</strong>, also in the portable version and the AppImage, as long as it can write to its folder. It checks the SHA-256 of each new version before replacing the old one. If the new one doesn't open, the previous version comes back by itself. On Linux for ARM64, you install new versions by hand for now.",
     "macNotice": {
-      "title": "macOS is still experimental",
-      "text": "These files compile and pass the automated tests, but nobody has tried them by hand on a real Mac yet."
+      "title": "macOS is the least tested side",
+      "text": "The macOS build exists and volunteers are testing it on real Macs, with Intel and with Apple Silicon. It is still experimental."
     },
     "olderVersion": "The files for this system are still from version <version>{version}</version>.",
     "copy": "Copy",
@@ -355,7 +372,7 @@
     "verify": {
       "title": "Check that your download is genuine",
       "file": "File to check",
-      "windows": "Gunwale has no commercial signature yet, so Windows may show “Windows protected your PC” the first time. Choose More info and then Run anyway. The Microsoft Store version, already submitted, will be signed by Microsoft.",
+      "windows": "Gunwale has no commercial signature yet, so Windows may show “Windows protected your PC” the first time. Choose More info and then Run anyway. The Microsoft Store version, now in certification, will be signed by Microsoft.",
       "macos": "Gunwale has no commercial signature yet, so macOS may refuse to open it the first time. Move the app to Applications and run this command once:",
       "origin": {
         "title": "Confirm where the file came from",
@@ -462,5 +479,70 @@
       "also": "Also active here: local network address protection and removal of trackers from links.",
       "settings": "Blocker settings"
     }
+  },
+  "news": {
+    "title": "What's new",
+    "entries": [
+      {
+        "version": "1.0-b9",
+        "when": "In testing, no date yet",
+        "items": [
+          "Extensions on Windows",
+          "Fixes to downloads",
+          "Bookmark folders",
+          "Darkening websites",
+          "Opening files by their real type"
+        ]
+      },
+      {
+        "version": "1.0-b8",
+        "when": "December 2026, the current download",
+        "items": [
+          "Time Machine: keeps copies of pages to compare them",
+          "Keyboard shortcuts that you can change",
+          "Workspaces, and on Windows sites as apps",
+          "Files for Linux on ARM64 computers",
+          "A security review of the whole browser"
+        ]
+      }
+    ],
+    "more": "<releases>Notes of every release</releases>"
+  },
+  "faq": {
+    "title": "Questions and answers",
+    "items": [
+      {
+        "q": "Is it really free?",
+        "a": "Yes. Gunwale is free and open source under the MIT license, and no feature is paid. Support is optional."
+      },
+      {
+        "q": "Does it have telemetry?",
+        "a": "No telemetry and no account. It goes online to open your pages, look for updates and fetch blocker lists. The <privacy>privacy policy</privacy> lists every connection."
+      },
+      {
+        "q": "Does it work on my system?",
+        "a": "On 64-bit Windows 10 and 11, on Linux (x86_64 and ARM64) with WebKitGTK 4.1 and OpenSSL 3, and on macOS 11 or newer. macOS is the least tested."
+      },
+      {
+        "q": "Do extensions work?",
+        "a": "Not in 1.0-b8. They are being tested for 1.0-b9 and come to Windows first, whose engine already runs Chrome and Edge extensions. Linux and macOS come later, with no date."
+      },
+      {
+        "q": "Why did my antivirus warn me?",
+        "a": "The direct installer has no commercial signature yet, and heuristics flag new unsigned installers. <check>Check the file</check> before you run it."
+      },
+      {
+        "q": "How can I support the project?",
+        "a": "On <patreon>Patreon</patreon>, from US$3 a month, if you want to. It unlocks nothing in the browser."
+      }
+    ]
+  },
+  "support": {
+    "title": "Support Gunwale",
+    "text": "Gunwale is free and open source, and one person maintains it. If you want to help the project go on, you can support it on Patreon from US$3 a month.",
+    "unlock": "Supporting doesn't unlock any feature of the browser. Gunwale stays free for everyone.",
+    "tiers": "The tiers are called Deckhand, Crew, Captain and Admiral. What each one includes is on Patreon.",
+    "button": "Support on Patreon",
+    "list": "See the supporters"
   }
 }

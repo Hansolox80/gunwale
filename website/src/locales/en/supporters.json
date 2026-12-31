@@ -1,0 +1,15 @@
+{
+  "meta": {
+    "title": "Supporters | Gunwale",
+    "description": "The people who help keep Gunwale, a free and open-source browser, going."
+  },
+  "supporters": {
+    "title": "Supporters",
+    "intro": "The people who help keep Gunwale going. The browser is free for everyone, and supporting it unlocks no feature.",
+    "consent": "Only people who asked to be listed appear here, in the way they chose.",
+    "emptyTitle": "Be the first name here",
+    "emptyText": "The list is still empty.",
+    "button": "Support on Patreon",
+    "back": "About supporting Gunwale"
+  }
+}

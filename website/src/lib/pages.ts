@@ -1,7 +1,7 @@
 import { DEFAULT_LOCALE, type Locale, LOCALES, prefixOf } from "./locales.ts";
 
 /** The pages of the site. Each one is a file in dist/, so there is no router: links load them. */
-export type PageId = "home" | "privacy" | "notFound";
+export type PageId = "home" | "privacy" | "supporters" | "notFound";
 
 /** "/privacy" in English, "/pt-br/privacy" in Portuguese. */
 export function addressOf(page: Exclude<PageId, "notFound">, locale: Locale): string {
@@ -14,6 +14,7 @@ export function routeAt(path: string): { page: PageId; locale: Locale } {
   for (const { id } of LOCALES) {
     if (clean === prefixOf(id)) return { page: "home", locale: id };
     if (clean === addressOf("privacy", id)) return { page: "privacy", locale: id };
+    if (clean === addressOf("supporters", id)) return { page: "supporters", locale: id };
   }
   return { page: "notFound", locale: DEFAULT_LOCALE };
 }

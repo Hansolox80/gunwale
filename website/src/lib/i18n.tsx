@@ -2,44 +2,51 @@ import { createContext, Fragment, type ReactNode, useContext } from "react";
 import type home from "../locales/en/home.json";
 import type privacy from "../locales/en/privacy.json";
 import type site from "../locales/en/site.json";
+import type supporters from "../locales/en/supporters.json";
 import type { Locale } from "./locales";
 import type { PageId } from "./pages";
 
 type Site = typeof site;
 type Home = typeof home;
 type Privacy = typeof privacy;
+type Supporters = typeof supporters;
 
 /**
- * The texts of the site. A page loads only its own (home.json or privacy.json)
+ * The texts of the site. A page loads only its own (home.json, privacy.json or
+ * supporters.json)
  * and what every page shows (site.json), so the others are missing at run time.
  * A component on the wrong page can't go unnoticed: the build draws every page
  * in every language and stops there.
  */
-export type Messages = Site & Home & Privacy;
+export type Messages = Site & Home & Privacy & Supporters;
 
 type File<Texts> = () => Promise<{ default: Texts }>;
 
 /** Every language has the same keys as English: `tsc` stops the build when one is missing. */
-const files: Record<Locale, { site: File<Site>; home: File<Home>; privacy: File<Privacy> }> = {
+const files: Record<Locale, { site: File<Site>; home: File<Home>; privacy: File<Privacy>; supporters: File<Supporters> }> = {
   en: {
     site: () => import("../locales/en/site.json"),
     home: () => import("../locales/en/home.json"),
     privacy: () => import("../locales/en/privacy.json"),
+    supporters: () => import("../locales/en/supporters.json"),
   },
   "pt-BR": {
     site: () => import("../locales/pt-BR/site.json"),
     home: () => import("../locales/pt-BR/home.json"),
     privacy: () => import("../locales/pt-BR/privacy.json"),
+    supporters: () => import("../locales/pt-BR/supporters.json"),
   },
   fr: {
     site: () => import("../locales/fr/site.json"),
     home: () => import("../locales/fr/home.json"),
     privacy: () => import("../locales/fr/privacy.json"),
+    supporters: () => import("../locales/fr/supporters.json"),
   },
   ru: {
     site: () => import("../locales/ru/site.json"),
     home: () => import("../locales/ru/home.json"),
     privacy: () => import("../locales/ru/privacy.json"),
+    supporters: () => import("../locales/ru/supporters.json"),
   },
 };
 

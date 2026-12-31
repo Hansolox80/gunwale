@@ -177,9 +177,11 @@ ui/
 - Work on `main`. Never create a separate branch and never open a pull request.
 - `git commit`, `git push`, tags and releases happen **only after the maintainer
   authorises them explicitly**. Finish, test, report, then wait.
-- Never `git add -A`. Add files by name, and never touch or include `website/`,
+- Never `git add -A`. Add files by name, and never include
   `benchmarks/capture_ui.ps1`, `benchmarks/capture_v10b2.ps1`, downloads used in
   tests, logs or scratch files.
+- `website/` is the source of gunwale.site (`website/README.md`). Change it only
+  in work about the site, apart from changes to the browser.
 - After authorisation: push to `main`, wait for `ci.yml` (Windows, Linux) and
   `macos.yml` to be green on that commit (stop there if one fails; a macOS run that
   got no machine is started again until it has run), create the annotated SemVer tag, wait for

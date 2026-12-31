@@ -1,6 +1,7 @@
 {
   "imageAlt": "The Gunwale browser window with a new tab open",
   "nav": {
+    "support": "Support & news",
     "label": "Main",
     "features": "Features",
     "performance": "Performance",
@@ -27,6 +28,9 @@
     "other": "See the downloads"
   },
   "footer": {
+    "news": "News",
+    "faq": "Questions and answers",
+    "supporters": "Supporters",
     "text": "A light, private browser written in Rust.",
     "license": "Open source under the <license>MIT license</license>.",
     "site": "Site",

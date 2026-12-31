@@ -6,6 +6,7 @@
 
     index.html                          /
     privacy.html, privacy/index.html    /privacy and /privacy/
+    supporters.html, …                  /supporters, like /privacy
     pt-br/index.html                    /pt-br/
     pt-br/privacy.html, …               /pt-br/privacy and /pt-br/privacy/
     404.html                            any other address
@@ -35,7 +36,7 @@ const fonts = [...new Set(Object.values(manifest).flatMap(({ assets = [] }) => a
 );
 const isCyrillic = (file) => file.includes("cyrillic");
 
-const VIEWS = { home: "src/pages/Home.tsx", privacy: "src/pages/Privacy.tsx", notFound: "src/pages/NotFound.tsx" };
+const VIEWS = { home: "src/pages/Home.tsx", privacy: "src/pages/Privacy.tsx", supporters: "src/pages/Supporters.tsx", notFound: "src/pages/NotFound.tsx" };
 
 /** A file that the page loads and everything that this file imports. */
 function chunksOf(source, found = new Set()) {
@@ -168,13 +169,15 @@ for (const locale of locales) {
   const folder = addressOf("home", locale).slice(1);
   await write("home", locale, [`${folder}index.html`]);
   await write("privacy", locale, [`${folder}privacy.html`, `${folder}privacy/index.html`]);
+  await write("supporters", locale, [`${folder}supporters.html`, `${folder}supporters/index.html`]);
 }
 await write("notFound", locales[0], ["404.html"]);
 
 // The day of the build for the home page. The policy has a date of its own in the page.
 const policyDate = /<time dateTime="([\d-]+)"/i.exec(readFileSync(join(dist, "privacy.html"), "utf8"))?.[1];
 if (!policyDate) throw new Error("The privacy policy has no date");
-const changed = { home: new Date().toISOString().slice(0, 10), privacy: policyDate };
+const today = new Date().toISOString().slice(0, 10);
+const changed = { home: today, privacy: policyDate, supporters: today };
 const entries = Object.entries(changed).flatMap(([page, date]) =>
   locales.map(
     (locale) => `  <url>

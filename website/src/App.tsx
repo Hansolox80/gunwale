@@ -10,6 +10,7 @@ import { ReleasesProvider } from "./lib/releases";
 export const VIEWS: Record<PageId, () => Promise<ComponentType>> = {
   home: async () => (await import("./pages/Home")).Home,
   privacy: async () => (await import("./pages/Privacy")).Privacy,
+  supporters: async () => (await import("./pages/Supporters")).Supporters,
   notFound: async () => (await import("./pages/NotFound")).NotFound,
 };
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { rich, useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
-import { REPOSITORY, useReleases } from "../lib/releases";
+import { PATREON, REPOSITORY, useReleases } from "../lib/releases";
 import { Ship } from "./Ship";
 
 export function Footer() {
@@ -28,6 +28,8 @@ export function Footer() {
           <a href={`${home}#features`}>{t.nav.features}</a>
           <a href={`${home}#performance`}>{t.nav.performance}</a>
           <a href={`${home}#downloads`}>{t.nav.downloads}</a>
+          <a href={`${home}#news`}>{t.footer.news}</a>
+          <a href={`${home}#faq`}>{t.footer.faq}</a>
           <a href={addressOf("privacy", locale)}>{t.footer.policy}</a>
         </Column>
         <Column title={t.footer.project}>
@@ -35,6 +37,8 @@ export function Footer() {
           <a href={`${REPOSITORY}/releases`}>{t.footer.releases}</a>
           <a href={`${REPOSITORY}/issues`}>{t.footer.issues}</a>
           <a href={main.current.url}>{t.footer.notes}</a>
+          <a href={PATREON}>{t.nav.support}</a>
+          <a href={addressOf("supporters", locale)}>{t.footer.supporters}</a>
         </Column>
       </div>
     </footer>

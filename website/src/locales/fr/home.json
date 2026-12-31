@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Gunwale : un navigateur léger et privé, écrit en Rust",
-    "description": "Navigateur open source pour Windows, Linux et macOS. Il utilise le moteur Web de votre système, bloque déjà les publicités et n’a aucune télémétrie."
+    "description": "Navigateur gratuit et open source pour Windows, Linux et macOS. Il utilise le moteur Web de votre système, bloque déjà les publicités et n’a aucune télémétrie."
   },
   "hero": {
     "titleTop": "Un navigateur rapide en Rust.",
@@ -263,6 +263,23 @@
     }
   },
   "downloads": {
+    "count": "Plus de 10 000 téléchargements, toutes versions publiées sur GitHub confondues.",
+    "trust": {
+      "title": "Avant de lancer le fichier",
+      "facts": [
+        "Le code est public, sous licence MIT.",
+        "GitHub Actions construit chaque fichier à partir de ce code.",
+        "Chaque version publie le SHA-256 de chaque fichier."
+      ],
+      "scanned": "Chaque fichier de la {version} a son propre rapport VirusTotal.",
+      "whyTitle": "Pourquoi Windows et certains antivirus vous avertissent",
+      "why": "Le programme d’installation téléchargé ici n’a pas encore de signature commerciale, et un programme d’installation récent sans signature est exactement ce que leurs analyses heuristiques signalent : un type de faux positif bien connu. La version du Microsoft Store, en cours de certification, sera signée par Microsoft, ce qui règle le problème à la racine dès sa sortie.",
+      "checkTitle": "Vérifiez en 30 secondes",
+      "compare": "Comparez le SHA-256 de votre fichier avec sa ligne dans <sums>SHA256SUMS.txt</sums>. La commande pour votre système se trouve dans « Vérifiez l’authenticité de votre téléchargement », ci-dessus.",
+      "report": "Ouvrez le <scans>rapport VirusTotal</scans> du même fichier.",
+      "stop": "Si quelque chose ne correspond pas, ne lancez pas le fichier et <issues>dites-le-nous</issues>.",
+      "decide": "Aucune vérification ne prouve qu’un fichier est inoffensif. Celles-ci montrent d’où il vient et ce que d’autres ont trouvé, pour que vous puissiez décider."
+    },
     "title": "Télécharger Gunwale",
     "intro": "Version <version>{version}</version>, gratuite et open source sous licence MIT.",
     "beta": "C’est une version bêta du canal Open Sea. Si quelque chose ne marche pas, <issues>dites-le-nous</issues>.",
@@ -339,14 +356,14 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Sera signée par Microsoft, avec des mises à jour par le Store.",
-      "soon": "Bientôt"
+      "text": "Envoyée au Store, en cours de certification. Une fois approuvée, elle sera signée par Microsoft, avec des mises à jour par le Store.",
+      "soon": "En certification"
     },
     "linuxTip": "Pour lire les vidéos MP4, installez aussi <code>gstreamer1.0-libav</code> (sous Fedora, <code>gstreamer1-plugin-libav</code>). Le paquet .deb s’en charge. Pour les autres fichiers, <needs>une commande installe ce qu’il leur faut</needs>.",
     "updates": "<strong>Gunwale s’occupe de ses mises à jour</strong>, y compris en version portable et en AppImage, tant qu’il peut écrire dans son dossier. Il vérifie le SHA-256 de chaque nouvelle version avant de remplacer l’ancienne. Si la nouvelle ne s’ouvre pas, la précédente revient toute seule. Sous Linux pour ARM64, vous installez pour l’instant les nouvelles versions à la main.",
     "macNotice": {
-      "title": "macOS est encore expérimental",
-      "text": "Ces fichiers se compilent et passent les tests automatiques, mais personne ne les a encore essayés à la main sur un vrai Mac."
+      "title": "macOS est le côté le moins testé",
+      "text": "La version macOS existe et des volontaires la testent sur de vrais Mac, Intel et Apple Silicon. Elle reste expérimentale."
     },
     "olderVersion": "Les fichiers pour ce système sont encore ceux de la version <version>{version}</version>.",
     "copy": "Copier",
@@ -355,7 +372,7 @@
     "verify": {
       "title": "Vérifiez l’authenticité de votre téléchargement",
       "file": "Fichier à vérifier",
-      "windows": "Gunwale n’a pas encore de signature commerciale : Windows peut donc afficher « Windows a protégé votre ordinateur » la première fois. Choisissez Informations complémentaires, puis Exécuter quand même. La version du Microsoft Store, déjà soumise, sera signée par Microsoft.",
+      "windows": "Gunwale n’a pas encore de signature commerciale : Windows peut donc afficher « Windows a protégé votre ordinateur » la première fois. Choisissez Informations complémentaires, puis Exécuter quand même. La version du Microsoft Store, en cours de certification, sera signée par Microsoft.",
       "macos": "Gunwale n’a pas encore de signature commerciale : macOS peut donc refuser de l’ouvrir la première fois. Déplacez l’application dans Applications et exécutez cette commande une fois :",
       "origin": {
         "title": "Confirmez d’où vient le fichier",
@@ -462,5 +479,70 @@
       "also": "Également actifs ici : protection de l’adresse sur le réseau local et retrait des codes de suivi des liens.",
       "settings": "Paramètres du bloqueur"
     }
+  },
+  "news": {
+    "title": "Nouveautés",
+    "entries": [
+      {
+        "version": "1.0-b9",
+        "when": "En test, sans date pour l’instant",
+        "items": [
+          "Extensions sous Windows",
+          "Corrections des téléchargements",
+          "Dossiers de favoris",
+          "Assombrissement des sites",
+          "Ouverture des fichiers selon leur type réel"
+        ]
+      },
+      {
+        "version": "1.0-b8",
+        "when": "Décembre 2026, la version à télécharger",
+        "items": [
+          "Time Machine : garde des copies des pages pour les comparer",
+          "Des raccourcis clavier que vous pouvez modifier",
+          "Des espaces de travail et, sous Windows, les sites en applications",
+          "Des fichiers pour Linux sur les ordinateurs ARM64",
+          "Une revue de sécurité de tout le navigateur"
+        ]
+      }
+    ],
+    "more": "<releases>Notes de toutes les versions</releases>"
+  },
+  "faq": {
+    "title": "Questions fréquentes",
+    "items": [
+      {
+        "q": "C’est vraiment gratuit ?",
+        "a": "Oui. Gunwale est gratuit et open source sous licence MIT, et aucune fonction n’est payante. Le soutien est facultatif."
+      },
+      {
+        "q": "Y a-t-il de la télémétrie ?",
+        "a": "Ni télémétrie ni compte. Il se connecte pour ouvrir vos pages, chercher les mises à jour et récupérer les listes du bloqueur. La <privacy>politique de confidentialité</privacy> énumère chaque connexion."
+      },
+      {
+        "q": "Est-ce que ça marche sur mon système ?",
+        "a": "Sous Windows 10 et 11 en 64 bits, sous Linux (x86_64 et ARM64) avec WebKitGTK 4.1 et OpenSSL 3, et sous macOS 11 ou plus récent. macOS est le moins testé."
+      },
+      {
+        "q": "Les extensions fonctionnent-elles ?",
+        "a": "Pas dans la 1.0-b8. Elles sont en test pour la 1.0-b9 et arriveront d’abord sous Windows, dont le moteur fait déjà tourner les extensions de Chrome et d’Edge. Linux et macOS viendront plus tard, sans date."
+      },
+      {
+        "q": "Pourquoi mon antivirus m’a-t-il averti ?",
+        "a": "Le programme d’installation direct n’a pas encore de signature commerciale, et l’analyse heuristique signale les programmes récents non signés. <check>Vérifiez le fichier</check> avant de le lancer."
+      },
+      {
+        "q": "Comment soutenir le projet ?",
+        "a": "Sur <patreon>Patreon</patreon>, à partir de 3 $ US par mois, si vous le souhaitez. Cela ne débloque rien dans le navigateur."
+      }
+    ]
+  },
+  "support": {
+    "title": "Soutenir Gunwale",
+    "text": "Gunwale est gratuit, open source et maintenu par une seule personne. Si vous voulez aider le projet à continuer, vous pouvez le soutenir sur Patreon à partir de 3 $ US par mois.",
+    "unlock": "Soutenir ne débloque aucune fonction du navigateur. Gunwale reste gratuit pour tout le monde.",
+    "tiers": "Les niveaux s’appellent Deckhand, Crew, Captain et Admiral. Le détail de chacun est sur Patreon.",
+    "button": "Soutenir sur Patreon",
+    "list": "Voir les soutiens"
   }
 }

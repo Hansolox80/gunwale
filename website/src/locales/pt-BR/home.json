@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Gunwale: navegador leve e privado, escrito em Rust",
-    "description": "Navegador de código aberto para Windows, Linux e macOS. Usa o motor do próprio sistema, já bloqueia anúncios e não tem telemetria."
+    "description": "Navegador grátis e de código aberto para Windows, Linux e macOS. Usa o motor do próprio sistema, já bloqueia anúncios e não tem telemetria."
   },
   "hero": {
     "titleTop": "Um navegador rápido em Rust.",
@@ -266,6 +266,23 @@
     }
   },
   "downloads": {
+    "count": "Mais de 10.000 downloads somando todas as versões publicadas no GitHub.",
+    "trust": {
+      "title": "Antes de abrir o arquivo",
+      "facts": [
+        "O código é público, sob a licença MIT.",
+        "O GitHub Actions constrói cada arquivo a partir desse código.",
+        "Cada versão publica o SHA-256 de cada arquivo."
+      ],
+      "scanned": "Cada arquivo da {version} tem o próprio resultado no VirusTotal.",
+      "whyTitle": "Por que o Windows e alguns antivírus avisam",
+      "why": "O instalador baixado aqui ainda não tem assinatura comercial, e um instalador novo sem assinatura é exatamente o que a heurística marca: um tipo conhecido de falso positivo. A versão da Microsoft Store, agora em certificação, virá assinada pela Microsoft, o que resolve isso na raiz quando ela sair.",
+      "checkTitle": "Confira em 30 segundos",
+      "compare": "Compare o SHA-256 do seu arquivo com a linha dele no <sums>SHA256SUMS.txt</sums>. O comando para o seu sistema está em “Verifique a autenticidade do download”, acima.",
+      "report": "Abra o <scans>resultado do VirusTotal</scans> desse mesmo arquivo.",
+      "stop": "Se algo não bater, não abra o arquivo e <issues>conte para nós</issues>.",
+      "decide": "Nenhuma verificação prova que um arquivo é inofensivo. Estas mostram de onde ele veio e o que outros encontraram, para você decidir."
+    },
     "title": "Baixar o Gunwale",
     "intro": "Versão <version>{version}</version>, gratuita e de código aberto sob a licença MIT.",
     "beta": "É uma versão beta do canal Open Sea. Se algo falhar, <issues>conte para nós</issues>.",
@@ -342,14 +359,14 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Terá assinatura da Microsoft e atualizações pela própria Store.",
-      "soon": "Em breve"
+      "text": "Enviada à Store e agora em certificação. Quando for aprovada, vem assinada pela Microsoft, com atualizações pela própria Store.",
+      "soon": "Em certificação"
     },
     "linuxTip": "Para tocar vídeos MP4, instale também o <code>gstreamer1.0-libav</code> (no Fedora, <code>gstreamer1-plugin-libav</code>). O pacote .deb já cuida disso. Para os outros arquivos, <needs>um comando instala o que eles precisam</needs>.",
     "updates": "<strong>O Gunwale cuida das próprias atualizações</strong>, também na versão portátil e no AppImage, desde que possa gravar na pasta dele. Ele confere o SHA-256 de cada versão nova antes de trocar a antiga. Se a nova não abrir, a anterior volta sozinha. No Linux para ARM64, por enquanto você instala as versões novas à mão.",
     "macNotice": {
-      "title": "O macOS ainda é experimental",
-      "text": "Estes arquivos compilam e passam nos testes automáticos, mas ainda não foram testados à mão em um Mac de verdade."
+      "title": "O macOS é o lado menos testado",
+      "text": "A versão para macOS existe e está sendo testada em Macs de verdade por voluntários, com Intel e com Apple Silicon. Ela ainda é experimental."
     },
     "olderVersion": "Os arquivos para este sistema ainda são da versão <version>{version}</version>.",
     "copy": "Copiar",
@@ -358,7 +375,7 @@
     "verify": {
       "title": "Verifique a autenticidade do download",
       "file": "Arquivo a verificar",
-      "windows": "O Gunwale ainda não tem assinatura comercial, então o Windows pode mostrar a tela “O Windows protegeu o computador” na primeira vez. Escolha Mais informações e depois Executar assim mesmo. A versão da Microsoft Store, já enviada para análise, será assinada pela Microsoft.",
+      "windows": "O Gunwale ainda não tem assinatura comercial, então o Windows pode mostrar a tela “O Windows protegeu o computador” na primeira vez. Escolha Mais informações e depois Executar assim mesmo. A versão da Microsoft Store, agora em certificação, será assinada pela Microsoft.",
       "macos": "O Gunwale ainda não tem assinatura comercial, então o macOS pode se recusar a abri-lo na primeira vez. Mova o aplicativo para Aplicativos e rode este comando uma vez:",
       "origin": {
         "title": "Confirme de onde o arquivo veio",
@@ -468,5 +485,70 @@
       "also": "Também ativo aqui: proteção do endereço na rede local e remoção de rastreadores dos links.",
       "settings": "Configurações do bloqueador"
     }
+  },
+  "news": {
+    "title": "Novidades",
+    "entries": [
+      {
+        "version": "1.0-b9",
+        "when": "Em testes, sem data ainda",
+        "items": [
+          "Extensões no Windows",
+          "Correções nos downloads",
+          "Pastas de favoritos",
+          "Escurecer sites",
+          "Abrir arquivos pelo tipo real"
+        ]
+      },
+      {
+        "version": "1.0-b8",
+        "when": "Dezembro de 2026, a versão para baixar",
+        "items": [
+          "Time Machine: guarda cópias de páginas para comparar",
+          "Atalhos de teclado que você pode mudar",
+          "Espaços de trabalho e, no Windows, sites como aplicativos",
+          "Arquivos para Linux em computadores ARM64",
+          "Uma revisão de segurança do navegador inteiro"
+        ]
+      }
+    ],
+    "more": "<releases>Notas de todas as versões</releases>"
+  },
+  "faq": {
+    "title": "Perguntas frequentes",
+    "items": [
+      {
+        "q": "É grátis mesmo?",
+        "a": "Sim. O Gunwale é grátis e de código aberto sob a licença MIT, e nenhuma função é paga. O apoio é opcional."
+      },
+      {
+        "q": "Tem telemetria?",
+        "a": "Não tem telemetria nem conta. Ele usa a internet para abrir suas páginas, procurar atualizações e baixar as listas do bloqueador. A <privacy>política de privacidade</privacy> lista cada conexão."
+      },
+      {
+        "q": "Funciona no meu sistema?",
+        "a": "No Windows 10 e 11 de 64 bits, no Linux (x86_64 e ARM64) com WebKitGTK 4.1 e OpenSSL 3, e no macOS 11 ou mais novo. O macOS é o menos testado."
+      },
+      {
+        "q": "Extensões funcionam?",
+        "a": "Na 1.0-b8, não. Elas estão em testes para a 1.0-b9 e chegam primeiro no Windows, cujo motor já roda extensões do Chrome e do Edge. No Linux e no macOS vêm depois, sem data."
+      },
+      {
+        "q": "Por que o antivírus avisou?",
+        "a": "O instalador direto ainda não tem assinatura comercial, e a heurística marca instaladores novos sem assinatura. <check>Confira o arquivo</check> antes de abrir."
+      },
+      {
+        "q": "Como apoio o projeto?",
+        "a": "No <patreon>Patreon</patreon>, a partir de US$ 3 por mês, se você quiser. Isso não desbloqueia nada no navegador."
+      }
+    ]
+  },
+  "support": {
+    "title": "Apoie o Gunwale",
+    "text": "O Gunwale é grátis, de código aberto e mantido por uma pessoa. Quem quiser ajudar o projeto a continuar pode apoiar no Patreon, a partir de US$ 3 por mês.",
+    "unlock": "Apoiar não desbloqueia nenhuma função do navegador. O Gunwale continua grátis para todo mundo.",
+    "tiers": "Os níveis se chamam Deckhand, Crew, Captain e Admiral. O que cada um inclui está no Patreon.",
+    "button": "Apoiar no Patreon",
+    "list": "Ver os apoiadores"
   }
 }

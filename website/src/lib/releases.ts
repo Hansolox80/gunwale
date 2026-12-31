@@ -3,6 +3,7 @@ import snapshot from "../releases.json";
 import type { Platform } from "./system";
 
 export const REPOSITORY = "https://github.com/Hansolox80/gunwale";
+export const PATREON = "https://patreon.com/gunwale";
 /** The snapshot has everything up to the last build of the site, so the two newest releases are enough. */
 const API = "https://api.github.com/repos/Hansolox80/gunwale/releases?per_page=2";
 const DOWNLOADS = `${REPOSITORY}/releases/download/`;

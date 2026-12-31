@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
-import { REPOSITORY } from "../lib/releases";
+import { PATREON, REPOSITORY } from "../lib/releases";
 import { DownloadButton } from "./DownloadButton";
 import { GitHubIcon, Icon } from "./Icon";
 import { LanguageMenu, LanguageSwitch, ThemeButton, ThemeSwitch } from "./Preferences";
@@ -44,7 +44,7 @@ export function Header() {
         {t.nav.skip}
       </a>
       <header className="sticky top-0 z-10 border-b border-line bg-page">
-        <div className="wrap grid h-14 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_auto_1fr]">
+        <div className="wrap grid h-14 grid-cols-[1fr_auto] items-center gap-4 md:max-lg:gap-2 md:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]">
           <a
             href={addressOf("home", locale)}
             aria-label={t.nav.home}
@@ -75,6 +75,14 @@ export function Header() {
             >
               <GitHubIcon className="size-4.5" />
               <span className="max-lg:sr-only">GitHub</span>
+            </a>
+            <a
+              href={PATREON}
+              title={t.nav.support}
+              className="mr-1 flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm text-soft transition-colors hover:text-ink pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"
+            >
+              <Icon name="heart" className="size-4.5" />
+              <span className="whitespace-nowrap max-xl:sr-only">{t.nav.support}</span>
             </a>
             <LanguageMenu />
             <ThemeButton />
@@ -115,7 +123,7 @@ export function Header() {
           </div>
           <nav aria-label={t.nav.label} onClick={() => menu.current?.close()}>
             <ul className="divide-y divide-line border-y border-line">
-              {[...links, { href: REPOSITORY, text: "GitHub", current: false }].map(({ href, text, current }) => (
+              {[...links, { href: REPOSITORY, text: "GitHub", current: false }, { href: PATREON, text: t.nav.support, current: false }].map(({ href, text, current }) => (
                 <li key={href}>
                   <a
                     href={href}

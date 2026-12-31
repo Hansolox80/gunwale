@@ -3,6 +3,7 @@ import type { SVGProps } from "react";
 /** Icons of the browser itself (ui/chrome/index.html), drawn on 16 x 16. */
 const PATHS = {
   plus: "M8 3.5v9M3.5 8h9",
+  heart: "M8 13.2S2.3 10 2.3 6.2a2.9 2.9 0 0 1 5.7-.9 2.9 2.9 0 0 1 5.7.9c0 3.8-5.7 7-5.7 7Z",
   close: "m4.5 4.5 7 7m0-7-7 7",
   check: "m3.5 8.5 3 3 6-6.5",
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",

@@ -7,6 +7,7 @@ import { fill, rich, useI18n } from "../lib/i18n";
 import {
   type ChannelId,
   type FileKey,
+  PATREON,
   REPOSITORY,
   type Release,
   type ReleaseFile,
@@ -40,7 +41,8 @@ const linkTo = (href: string) => (words: string) => (
 );
 
 export function Downloads() {
-  const { downloads: text } = useI18n().t;
+  const { downloads: text, nav } = useI18n().t;
+  const support = nav.support;
   const { channels, main, unchecked } = useReleases();
   const system = useSystem();
   const [picked, setPicked] = useState<Platform>();
@@ -76,6 +78,13 @@ export function Downloads() {
           {rich(fill(text.intro, { version: versionOf(channel.current) }), { version: Version })}{" "}
           {channel.current.prerelease && rich(text.beta, { issues: linkTo(`${REPOSITORY}/issues`) })}
         </p>
+        <p className="mt-2 max-w-[42rem] text-sm text-soft">
+          {text.count}{" "}
+          <a className="link inline-flex items-center gap-1.5 whitespace-nowrap pointer-coarse:min-h-11" href={PATREON}>
+            <Icon name="heart" className="size-3.5" />
+            {support}
+          </a>
+        </p>
         {unchecked && (
           <p className="mt-3 text-sm text-soft">{rich(text.unchecked, { releases: linkTo(`${REPOSITORY}/releases`) })}</p>
         )}
@@ -106,6 +115,7 @@ export function Downloads() {
           </div>
         ))}
         <p className="mt-6 max-w-[46rem] text-sm text-soft">{rich(text.updates, { strong: Strong })}</p>
+        <Trust release={channel[platform]} />
       </div>
     </section>
   );
@@ -270,6 +280,42 @@ function Verify({ platform, release, recommended }: VerifyProps) {
 const SCANNED = "v1.0.0-beta.8";
 
 const sumsOf = (release: Release) => release.files.sums?.url ?? release.url;
+
+/** Where the files come from, why a system warns about them and how to check one. Visible without opening anything. */
+function Trust({ release }: { release: Release }) {
+  const { trust } = useI18n().t.downloads;
+  const scanned = release.tag === SCANNED;
+  const scans = linkTo(`${REPOSITORY}#security-scans`);
+  const facts = scanned ? [...trust.facts, fill(trust.scanned, { version: versionOf(release) })] : trust.facts;
+  return (
+    <div id="check" className="mt-12 border-t border-line pt-8">
+      <h3 className="text-h3">{trust.title}</h3>
+      <ul className="mt-4 grid gap-x-10 gap-y-2 sm:grid-cols-2">
+        {facts.map((fact) => (
+          <li key={fact} className="flex gap-3 text-sm text-soft">
+            <Icon name="check" className="mt-0.75 size-4 flex-none text-link" />
+            {fact}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-8 grid gap-x-12 gap-y-8 lg:grid-cols-2">
+        <div>
+          <h4 className="font-sans text-base font-semibold">{trust.whyTitle}</h4>
+          <p className="mt-2 text-sm text-soft">{trust.why}</p>
+        </div>
+        <div>
+          <h4 className="font-sans text-base font-semibold">{trust.checkTitle}</h4>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-soft marker:font-mono marker:text-faint">
+            <li>{rich(trust.compare, { sums: linkTo(sumsOf(release)) })}</li>
+            {scanned && <li>{rich(trust.report, { scans })}</li>}
+            <li>{rich(trust.stop, { issues: linkTo(`${REPOSITORY}/issues`) })}</li>
+          </ol>
+          <p className="mt-3 text-sm text-soft">{trust.decide}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function Check({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (

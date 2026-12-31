@@ -1,6 +1,7 @@
 {
   "imageAlt": "A janela do navegador Gunwale com uma nova aba aberta",
   "nav": {
+    "support": "Apoio e novidades",
     "label": "Principal",
     "features": "Recursos",
     "performance": "Desempenho",
@@ -27,6 +28,9 @@
     "other": "Ver os downloads"
   },
   "footer": {
+    "news": "Novidades",
+    "faq": "Perguntas frequentes",
+    "supporters": "Apoiadores",
     "text": "Navegador leve e privado, escrito em Rust.",
     "license": "Código aberto sob a <license>licença MIT</license>.",
     "site": "Site",

@@ -15,12 +15,12 @@ npm run preview   # serves dist/ on http://localhost:4173
 
 The build writes every page in every language as finished HTML, so each address opens directly on any host for static files, also without JavaScript. It also writes `sitemap.xml` and adds the security policy (CSP) to `_headers`.
 
-| Language | Home | Privacy policy |
-|---|---|---|
-| English | `/` | `/privacy` |
-| Portuguese (Brazil) | `/pt-br/` | `/pt-br/privacy` |
-| French | `/fr/` | `/fr/privacy` |
-| Russian | `/ru/` | `/ru/privacy` |
+| Language | Home | Privacy policy | Supporters |
+|---|---|---|---|
+| English | `/` | `/privacy` | `/supporters` |
+| Portuguese (Brazil) | `/pt-br/` | `/pt-br/privacy` | `/pt-br/supporters` |
+| French | `/fr/` | `/fr/privacy` | `/fr/supporters` |
+| Russian | `/ru/` | `/ru/privacy` | `/ru/supporters` |
 
 Wrong addresses get `404.html`, in the visitor's language.
 
@@ -45,7 +45,10 @@ Until there are real ones, the showcase draws the browser window in HTML. Put a 
 
 | What | Where |
 |---|---|
-| Texts and measured numbers | `src/locales/<language>/`: `site.json` (every page), `home.json` and `privacy.json`. The keys are the same in all languages, or the build stops |
+| Names on `/supporters` | `src/supporters.ts`: one line for each person, only who asked to be listed |
+| News | `news.entries` in each `home.json`, the newest first |
+| Questions and answers | `faq.items` in each `home.json` |
+| Texts and measured numbers | `src/locales/<language>/`: `site.json` (every page), `home.json`, `privacy.json` and `supporters.json`. The keys are the same in all languages, or the build stops |
 | Bars of the Memory Saver chart | `MEASURED` in `src/sections/Performance.tsx`. They come from the first table of the README of the browser |
 | VirusTotal text of the downloads | `verify.scans` in each `home.json`, and `SCANNED` in `src/sections/Downloads.tsx`: it shows only for the release it is about |
 | Release shown until GitHub answers, or when it doesn't | `src/releases.json`, written by `npm run releases` |
