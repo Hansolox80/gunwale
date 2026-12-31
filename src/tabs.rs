@@ -6,6 +6,8 @@
 //! which keeps the state machine fully unit-testable.
 
 use std::collections::VecDeque;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{BuildHasher, BuildHasherDefault};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,31 @@ pub fn cut(text: &str, max: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+/// The addresses in which the person wrote something. Only a number of each is kept.
+#[derive(Debug, Clone, Default)]
+pub struct TypedAt(Vec<u64>);
+
+impl TypedAt {
+    fn number(url: &str) -> u64 {
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(url)
+    }
+
+    pub fn note(&mut self, url: &str) {
+        let number = Self::number(url);
+        if !self.0.contains(&number) {
+            // Back leads no further than the history of the tab.
+            if self.0.len() >= TAB_HISTORY_LIMIT {
+                self.0.remove(0);
+            }
+            self.0.push(number);
+        }
+    }
+
+    pub fn has(&self, url: &str) -> bool {
+        !self.0.is_empty() && self.0.contains(&Self::number(url))
+    }
 }
 
 /// The two texts a person can leave half-written in a tab.
@@ -195,8 +222,9 @@ pub struct Tab {
     pub muted: bool,
     /// The person wrote something in the page that is open.
     pub typed: bool,
-    /// Or in one before it. Back, Forward and a reload bring the text back, and the page doesn't tell.
-    pub typed_before: bool,
+    /// Where the person wrote something, also in pages before it. Back, Forward and a reload bring the
+    /// text back, and the page doesn't tell.
+    pub typed_at: TypedAt,
     /// The page had a reason not to sleep: it isn't asked again until then.
     pub stays_awake_until: Option<Instant>,
     /// What the processes of the page take while the tab is hidden, in MB, once the engine was asked. 0 if
@@ -487,7 +515,7 @@ impl TabManager {
             search_draft: None,
             load_pending: false,
             typed: false,
-            typed_before: false,
+            typed_at: TypedAt::default(),
             stays_awake_until: None,
             hidden_mb: None,
         };
@@ -713,7 +741,7 @@ impl TabManager {
                 tab.loading = false;
                 tab.playing_audio = false;
                 tab.typed = false;
-                tab.typed_before = false;
+                tab.typed_at = TypedAt::default();
                 tab.stays_awake_until = None;
                 tab.hidden_mb = None;
                 self.ask_again();
@@ -1142,6 +1170,21 @@ mod tests {
             None => ".".into(),
         };
         m.tabs().iter().map(place).collect()
+    }
+
+    #[test]
+    fn the_places_where_somebody_wrote_are_known_by_their_address() {
+        let mut typed = TypedAt::default();
+        assert!(!typed.has("https://a.test/form"));
+        typed.note("https://a.test/form");
+        typed.note("https://a.test/form");
+        assert!(typed.has("https://a.test/form") && !typed.has("https://a.test/other"));
+        assert_eq!(typed.0.len(), 1);
+        for i in 0..TAB_HISTORY_LIMIT {
+            typed.note(&format!("https://b.test/{i}"));
+        }
+        assert_eq!(typed.0.len(), TAB_HISTORY_LIMIT);
+        assert!(!typed.has("https://a.test/form") && typed.has("https://b.test/0"), "the oldest one goes");
     }
 
     /// Whatever a person does with tabs, and however fast, the strip stays in order.

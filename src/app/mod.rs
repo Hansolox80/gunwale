@@ -3081,6 +3081,10 @@ impl Browser {
         // A step back or forward inside an app loads nothing, and is no visit.
         let moved = self.history_moves.remove(&tab).is_some();
         self.tabs.set_url(tab, &url);
+        // The page is the same one, and so is what is written in it.
+        if let Some(t) = self.tabs.get_mut(tab).filter(|t| t.typed) {
+            t.typed_at.note(&url);
+        }
         self.mark_changed();
         if new_page && is_web(&url) {
             self.settle_soon(tab, !moved);
@@ -3132,7 +3136,6 @@ impl Browser {
             // the one from before, and no engine tells it again.
             self.views.eval_tab_with_result(tab, "document.title", ScriptKind::Title);
         }
-        let same_address = self.tabs.get(tab).is_some_and(|t| t.url == display);
         if has_page && !is_error_page {
             self.show_address(tab, &display);
             if !finished {
@@ -3154,11 +3157,10 @@ impl Browser {
             }
         }
         if !finished {
-            let again = same_address || self.history_moves.get(&tab) == Some(&HistoryMove::Loading);
             if let Some(t) = self.tabs.get_mut(tab) {
                 t.playing_audio = false;
-                t.typed_before |= t.typed;
-                t.typed = again && t.typed_before;
+                // Nobody tells when a page goes back by itself, so the address says it.
+                t.typed = t.typed_at.has(&display);
                 t.stays_awake_until = None;
             }
             if self.config.tabs.link_preview {
@@ -4216,8 +4218,12 @@ impl Browser {
             }
             IpcMessage::PageTyped { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    // The tab has the next address already while that one loads.
+                    let page = self.views.view(id).and_then(|v| v.url().ok());
+                    let page = page.map(|url| protocol::to_display_url(&navigation::without_credentials(&url)));
                     if let Some(tab) = self.tabs.get_mut(id) {
                         tab.typed = true;
+                        tab.typed_at.note(&page.unwrap_or_else(|| tab.url.clone()));
                     }
                     self.note_page_use(id);
                 }
@@ -5817,7 +5823,7 @@ impl Browser {
                         self.sleep_tab(id, false);
                     }
                 }
-                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, now) {
+                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, |id| self.views.has_view(id), now) {
                     self.ask_memory(id);
                 }
                 self.flush();

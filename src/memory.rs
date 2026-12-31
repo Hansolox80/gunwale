@@ -217,10 +217,11 @@ pub fn has_settled(tab: &Tab, now: Instant) -> bool {
     tab.state == TabState::Background && !tab.loading && now.saturating_duration_since(tab.last_active_at) >= SETTLED
 }
 
-/// Hidden tabs whose memory isn't known yet. A hidden page rests, so asking once is enough.
-pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, now: Instant) -> Vec<TabId> {
+/// Hidden tabs whose memory isn't known yet. A hidden page rests, so asking once is enough. `has_page` is
+/// false for tabs without a page of their own, which would never get an answer.
+pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, has_page: impl Fn(TabId) -> bool, now: Instant) -> Vec<TabId> {
     tabs.iter()
-        .filter(|t| policy.hidden_limit.is_some() && t.hidden_mb.is_none() && has_settled(t, now))
+        .filter(|t| policy.hidden_limit.is_some() && t.hidden_mb.is_none() && has_settled(t, now) && has_page(t.id))
         .map(|t| t.id)
         .take(MOST_QUESTIONS)
         .collect()
@@ -539,15 +540,22 @@ mod tests {
             m.get_mut(id).unwrap().loading = false;
         }
         let policy = SleepPolicy { hidden_limit: Some(1000.0), ..policy(SleepAfter::Never) };
-        let nobody = |_| false;
+        let (nobody, all) = (|_| false, |_| true);
         let at = |seconds: u64| t0 + Duration::from_secs(seconds);
         assert!(policy.needs_timer());
-        assert!(tabs_to_measure(m.tabs(), &policy, at(59)).is_empty(), "still going down");
-        assert_eq!(tabs_to_measure(m.tabs(), &policy, at(60)), vec![b, c], "never the one on screen");
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(59)).is_empty(), "still going down");
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(60)), vec![b, c], "never the one on screen");
+        let empty: Vec<TabId> = (0..MOST_QUESTIONS).map(|_| m.open("n", "n", Placement::At(0), false, false, t0)).collect();
+        empty.iter().for_each(|id| m.get_mut(*id).unwrap().loading = false);
+        let has_page = |id| !empty.contains(&id);
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, has_page, at(60)), vec![b, c], "the others take nobody's turn");
+        for id in empty {
+            m.close(id, t0);
+        }
         for (id, mb) in [(b, 500.0), (c, 30.0), (d, 600.0)] {
             m.get_mut(id).unwrap().hidden_mb = Some(mb);
         }
-        assert!(tabs_to_measure(m.tabs(), &policy, at(500)).is_empty(), "asked once");
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(500)).is_empty(), "asked once");
 
         assert!(tabs_over_memory(m.tabs(), &policy, nobody, at(119)).is_empty(), "left a moment ago");
         assert_eq!(tabs_over_memory(m.tabs(), &policy, nobody, at(500)), vec![b], "the oldest is enough");
@@ -558,16 +566,16 @@ mod tests {
         assert_eq!(tabs_over_memory(m.tabs(), &little, nobody, at(500)), vec![d]);
         let off = SleepPolicy { hidden_limit: None, ..policy };
         assert!(tabs_over_memory(m.tabs(), &off, nobody, at(500)).is_empty());
-        assert!(tabs_to_measure(m.tabs(), &off, at(500)).is_empty());
+        assert!(tabs_to_measure(m.tabs(), &off, all, at(500)).is_empty());
 
         // Another tab shared its process, or the engine gave no answer: asked again once a tab goes.
         m.get_mut(c).unwrap().hidden_mb = Some(0.0);
-        assert!(tabs_to_measure(m.tabs(), &policy, at(500)).is_empty());
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(500)).is_empty());
         m.set_sleeping(b);
-        assert_eq!(tabs_to_measure(m.tabs(), &policy, at(500)), vec![c]);
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(500)), vec![c]);
         m.get_mut(c).unwrap().hidden_mb = Some(0.0);
         m.close(b, at(500));
-        assert_eq!(tabs_to_measure(m.tabs(), &policy, at(500)), vec![c]);
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(500)), vec![c]);
 
         // Once it was on screen again, what it took before says nothing.
         m.activate(d, at(600));
