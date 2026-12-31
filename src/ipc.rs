@@ -262,6 +262,18 @@ pub enum IpcMessage {
         x: f64,
         y: f64,
     },
+    /// The bookmarks of a folder on the bookmarks bar, for its menu (Chrome only).
+    BookmarkFolderMenu {
+        id: i64,
+        x: f64,
+        y: f64,
+    },
+    /// The bookmarks bar entries that didn't fit on the bar, for its overflow menu (Chrome only).
+    BookmarksBarMenu {
+        from: usize,
+        x: f64,
+        y: f64,
+    },
     ContextMenuAction {
         action: String,
         #[serde(default)]
@@ -1007,6 +1019,8 @@ impl IpcMessage {
             | Self::RenameBookmarkFolder { .. }
             | Self::DeleteBookmarkFolder { .. }
             | Self::MoveBookmarkToFolder { .. }
+            | Self::BookmarkFolderMenu { .. }
+            | Self::BookmarksBarMenu { .. }
             | Self::ExportBookmarksHtml
             | Self::ImportBookmarksHtml { .. }
             | Self::ExportPortableConfig
@@ -1274,6 +1288,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::TabGroupContextMenu { .. }
                 | M::NewTabContextMenu { .. }
                 | M::ToolbarContextMenu { .. }
+                | M::BookmarkFolderMenu { .. }
+                | M::BookmarksBarMenu { .. }
                 | M::TabAction { .. }
                 | M::Back
                 | M::Forward
@@ -2214,6 +2230,8 @@ mod tests {
             r#"{"cmd":"toolbarContextMenu","button":null,"x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","bookmark":"https://a.test/","x":5,"y":5}"#,
+            r#"{"cmd":"bookmarkFolderMenu","id":4,"x":10,"y":20}"#,
+            r#"{"cmd":"bookmarksBarMenu","from":3,"x":10,"y":20}"#,
         ] {
             assert!(authorize(Capability::Chrome, ch_cmd, None).is_ok(), "{ch_cmd}");
             assert_eq!(authorize(Capability::Overlay, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");
@@ -2230,6 +2248,14 @@ mod tests {
         assert_eq!(
             authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","x":12,"y":34}"#, None),
             Ok(IpcMessage::ToolbarContextMenu { button: None, bookmark: None, x: 12.0, y: 34.0 })
+        );
+        assert_eq!(
+            authorize(Capability::Chrome, r#"{"cmd":"bookmarkFolderMenu","id":4,"x":10,"y":20}"#, None),
+            Ok(IpcMessage::BookmarkFolderMenu { id: 4, x: 10.0, y: 20.0 })
+        );
+        assert_eq!(
+            authorize(Capability::Chrome, r#"{"cmd":"bookmarksBarMenu","from":3,"x":10,"y":20}"#, None),
+            Ok(IpcMessage::BookmarksBarMenu { from: 3, x: 10.0, y: 20.0 })
         );
     }
 }

@@ -76,6 +76,9 @@ pub struct Bookmark {
     pub favicon: Option<String>,
     #[serde(default)]
     pub folder_id: Option<i64>,
+    /// Order among the bookmarks and folders of the same folder (or of the bookmarks with no folder).
+    #[serde(default)]
+    pub position: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +120,9 @@ pub struct ImportFolder {
     pub parent_index: Option<usize>,
     pub name: String,
     pub is_toolbar: bool,
+    /// Order among the bookmarks and folders of the same parent.
+    #[serde(default)]
+    pub position: i64,
 }
 
 /// Bookmark descriptor used by [`Store::import_bookmarks_with_folders`].
@@ -128,6 +134,9 @@ pub struct ImportBookmark {
     pub title: String,
     pub added_at: i64,
     pub folder_index: Option<usize>,
+    /// Order among the bookmarks and folders of the same folder.
+    #[serde(default)]
+    pub position: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -723,13 +732,33 @@ impl Store {
         at: i64,
         folder_id: Option<i64>,
     ) -> rusqlite::Result<bool> {
-        let position: i64 =
-            self.conn.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM bookmarks", [], |r| r.get(0))?;
+        let position = self.next_sibling_position(folder_id)?;
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO bookmarks (url, title, added_at, position, folder_id) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![lower_host(url), title, at, position, folder_id],
         )?;
         Ok(n > 0)
+    }
+
+    /// The next position among the bookmarks and folders of `folder_id`. Bookmarks with no folder
+    /// keep their own order, apart from folders at the root.
+    fn next_sibling_position(&self, folder_id: Option<i64>) -> rusqlite::Result<i64> {
+        let Some(id) = folder_id else {
+            return self.conn.query_row(
+                "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmarks WHERE folder_id IS NULL",
+                [],
+                |r| r.get(0),
+            );
+        };
+        self.conn.query_row(
+            "SELECT COALESCE(MAX(p), 0) + 1 FROM (
+                 SELECT MAX(position) AS p FROM bookmarks WHERE folder_id = ?1
+                 UNION ALL
+                 SELECT MAX(position) AS p FROM bookmark_folders WHERE parent_id = ?1
+             )",
+            params![id],
+            |r| r.get(0),
+        )
     }
 
     pub fn bookmark_id_by_url(&self, url: &str) -> Option<i64> {
@@ -755,10 +784,18 @@ impl Store {
     pub fn bookmarks(&self, query: &str) -> rusqlite::Result<Vec<Bookmark>> {
         let (found, text) = search(query.trim(), ["url", "title"]);
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT url, title, added_at, folder_id FROM bookmarks WHERE {found} ORDER BY position ASC"
+            "SELECT url, title, added_at, folder_id, position FROM bookmarks
+             WHERE {found} ORDER BY position ASC, id ASC"
         ))?;
         let rows = stmt.query_map(params![text], |r| {
-            Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added_at: r.get(2)?, favicon: None, folder_id: r.get(3)? })
+            Ok(Bookmark {
+                url: r.get(0)?,
+                title: r.get(1)?,
+                added_at: r.get(2)?,
+                favicon: None,
+                folder_id: r.get(3)?,
+                position: r.get(4)?,
+            })
         })?;
         let mut out = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let icons = self.all_favicon_keys()?;
@@ -814,8 +851,10 @@ impl Store {
         &self,
         name: &str,
         parent_id: Option<i64>,
+        position: i64,
         is_toolbar: bool,
         batch_id: Option<&str>,
+        move_to_position: bool,
     ) -> Option<(i64, bool)> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -832,16 +871,14 @@ impl Store {
             .ok()
             .flatten();
         if let Some(id) = existing {
+            if move_to_position {
+                let _ = self.conn.execute(
+                    "UPDATE bookmark_folders SET position = ?2 WHERE id = ?1",
+                    params![id, position],
+                );
+            }
             return Some((id, false));
         }
-        let position: i64 = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmark_folders WHERE parent_id IS ?1",
-                params![parent_id],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
         let batch_opt = batch_id.filter(|s| !s.is_empty());
         match self.conn.execute(
             "INSERT INTO bookmark_folders (name, parent_id, position, is_toolbar, import_batch_id)
@@ -861,14 +898,17 @@ impl Store {
         if trimmed.is_empty() {
             return None;
         }
-        let position: i64 = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmark_folders WHERE parent_id IS ?1",
-                params![parent_id],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
+        let position: i64 = match parent_id {
+            Some(_) => self.next_sibling_position(parent_id).ok()?,
+            None => self
+                .conn
+                .query_row(
+                    "SELECT COALESCE(MAX(position), 0) + 1 FROM bookmark_folders WHERE parent_id IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1),
+        };
         match self.conn.execute(
             "INSERT INTO bookmark_folders (name, parent_id, position, is_toolbar, import_batch_id)
              VALUES (?1, ?2, ?3, ?4, NULL)",
@@ -902,15 +942,43 @@ impl Store {
         self.conn.execute("DELETE FROM bookmark_folders WHERE id = ?1", params![id]).is_ok_and(|n| n > 0)
     }
 
+    /// A folder on the bookmarks bar: inside the toolbar folder, or in a new toolbar folder when
+    /// there is none. Such a folder is what the bar shows, never its bookmarks directly.
+    pub fn create_bar_folder(&self, name: &str, container_name: &str) -> Option<BookmarkFolder> {
+        let root: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM bookmark_folders WHERE is_toolbar != 0 AND parent_id IS NULL ORDER BY id ASC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let root_id = match root {
+            Some(id) => id,
+            None => self.create_bookmark_folder(container_name, None, true)?.id,
+        };
+        self.create_bookmark_folder(name, Some(root_id), false)
+    }
+
     pub fn move_bookmark_to_folder(&self, id: i64, folder_id: Option<i64>) -> bool {
+        let Ok(position) = self.next_sibling_position(folder_id) else { return false };
         self.conn
-            .execute("UPDATE bookmarks SET folder_id = ?2 WHERE id = ?1", params![id, folder_id])
+            .execute(
+                "UPDATE bookmarks SET folder_id = ?2, position = ?3 WHERE id = ?1",
+                params![id, folder_id, position],
+            )
             .is_ok_and(|n| n > 0)
     }
 
     pub fn move_bookmark_url_to_folder(&self, url: &str, folder_id: Option<i64>) -> bool {
+        let Ok(position) = self.next_sibling_position(folder_id) else { return false };
         self.conn
-            .execute("UPDATE bookmarks SET folder_id = ?2 WHERE url = ?1", params![url, folder_id])
+            .execute(
+                "UPDATE bookmarks SET folder_id = ?2, position = ?3 WHERE url = ?1",
+                params![url, folder_id, position],
+            )
             .is_ok_and(|n| n > 0)
     }
 
@@ -1019,6 +1087,7 @@ impl Store {
                 state: &mut [u8],
                 batch_opt: Option<&str>,
                 folders_added: &mut usize,
+                move_to_position: bool,
             ) -> Option<i64> {
                 if idx >= folders.len() {
                     return None;
@@ -1033,14 +1102,30 @@ impl Store {
                     if pi == idx {
                         None
                     } else {
-                        resolve_folder(store, pi, folders, resolved, state, batch_opt, folders_added)
+                        resolve_folder(
+                            store,
+                            pi,
+                            folders,
+                            resolved,
+                            state,
+                            batch_opt,
+                            folders_added,
+                            move_to_position,
+                        )
                     }
                 });
                 let name = folders[idx].name.trim();
                 let id = if name.is_empty() {
                     parent_id
                 } else {
-                    match store.ensure_bookmark_folder(name, parent_id, folders[idx].is_toolbar, batch_opt) {
+                    match store.ensure_bookmark_folder(
+                        name,
+                        parent_id,
+                        folders[idx].position,
+                        folders[idx].is_toolbar,
+                        batch_opt,
+                        move_to_position,
+                    ) {
                         Some((fid, created)) => {
                             if created {
                                 *folders_added += 1;
@@ -1055,20 +1140,29 @@ impl Store {
                 id
             }
 
+            let merge_positions = duplicate_policy == DuplicatePolicy::Merge;
             for idx in 0..folders.len() {
-                resolve_folder(self, idx, folders, &mut resolved, &mut state, batch_opt, &mut folders_added);
+                resolve_folder(
+                    self,
+                    idx,
+                    folders,
+                    &mut resolved,
+                    &mut state,
+                    batch_opt,
+                    &mut folders_added,
+                    merge_positions,
+                );
             }
 
-            let mut position: i64 =
-                self.conn.query_row("SELECT COALESCE(MAX(position), 0) FROM bookmarks", [], |r| r.get(0))?;
             let mut select_existing =
-                self.conn.prepare_cached("SELECT id, title, folder_id FROM bookmarks WHERE url = ?1")?;
+                self.conn.prepare_cached("SELECT id, title, folder_id, position FROM bookmarks WHERE url = ?1")?;
             let mut insert_stmt = self.conn.prepare_cached(
                 "INSERT INTO bookmarks (url, title, added_at, position, folder_id, import_batch_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
-            let mut update_stmt =
-                self.conn.prepare_cached("UPDATE bookmarks SET title = ?2, folder_id = ?3 WHERE id = ?1")?;
+            let mut update_stmt = self.conn.prepare_cached(
+                "UPDATE bookmarks SET title = ?2, folder_id = ?3, position = ?4 WHERE id = ?1",
+            )?;
 
             for bm in bookmarks {
                 let url = &*lower_host(bm.url.trim());
@@ -1078,32 +1172,36 @@ impl Store {
                 }
                 let incoming_title = bm.title.trim();
                 let incoming_folder = bm.folder_index.and_then(|i| resolved.get(i).copied().flatten());
-                let existing: Option<(i64, String, Option<i64>)> = select_existing
-                    .query_row(params![url], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                let existing: Option<(i64, String, Option<i64>, i64)> = select_existing
+                    .query_row(params![url], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                     .optional()?;
                 match existing {
                     None => {
-                        position += 1;
                         insert_stmt.execute(params![
                             url,
                             incoming_title,
                             sane_time(bm.added_at, unix_now()),
-                            position,
+                            bm.position,
                             incoming_folder,
                             batch_opt
                         ])?;
                         bookmarks_added += 1;
                     }
-                    Some((id, cur_title, cur_folder)) => match duplicate_policy {
+                    Some((id, cur_title, cur_folder, cur_position)) => match duplicate_policy {
                         DuplicatePolicy::Skip => {
                             duplicates_skipped += 1;
                         }
                         DuplicatePolicy::Merge => {
                             let next_title = if !incoming_title.is_empty() { incoming_title } else { cur_title.as_str() };
                             let next_folder = incoming_folder.or(cur_folder);
-                            if next_title != cur_title || next_folder != cur_folder {
+                            let next_position =
+                                if incoming_folder.is_some() || cur_folder.is_none() { bm.position } else { cur_position };
+                            if next_title != cur_title
+                                || next_folder != cur_folder
+                                || next_position != cur_position
+                            {
                                 // Keep existing import_batch_id untouched so undoing this batch never deletes pre-existing rows.
-                                update_stmt.execute(params![id, next_title, next_folder])?;
+                                update_stmt.execute(params![id, next_title, next_folder, next_position])?;
                             } else {
                                 duplicates_skipped += 1;
                             }
@@ -2014,6 +2112,13 @@ pub enum Job {
         parent_id: Option<i64>,
         is_toolbar: bool,
     },
+    /// A folder of the bookmarks bar: it goes inside the toolbar folder, and a toolbar folder is
+    /// made first with `container_name` when there is none.
+    CreateBarFolder {
+        tag: Tag,
+        name: String,
+        container_name: String,
+    },
     RenameBookmarkFolder {
         id: i64,
         name: String,
@@ -2314,6 +2419,11 @@ fn handle(
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
             sink(StorageEvent { tag, answer: Answer::BookmarkFolders(store.list_bookmark_folders()) });
         }
+        Job::CreateBarFolder { tag, name, container_name } => {
+            let _ = store.create_bar_folder(&name, &container_name);
+            sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            sink(StorageEvent { tag, answer: Answer::BookmarkFolders(store.list_bookmark_folders()) });
+        }
         Job::RenameBookmarkFolder { id, name } => {
             if store.rename_bookmark_folder(id, &name) {
                 sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
@@ -2505,7 +2615,13 @@ mod tests {
             favicon: None,
         };
         s.import_history_with_batch(&[entry("HTTPS://B.Test/Path", "B", far), entry("https://u:p@c.test/", "C", -5)], None);
-        let github = ImportBookmark { url: "https://GitHub.com/".into(), title: "G".into(), added_at: far, folder_index: None };
+        let github = ImportBookmark {
+            url: "https://GitHub.com/".into(),
+            title: "G".into(),
+            added_at: far,
+            folder_index: None,
+            position: 0,
+        };
         s.import_bookmarks_with_folders(&[], &[github], "", DuplicatePolicy::Skip);
         s.add_download("https://me:secret@a.test/f.zip", "/tmp/f.zip", "f.zip", now).unwrap();
         let all = s.history("", 10, 0).unwrap();
@@ -2987,6 +3103,65 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_on_the_bar_gets_a_toolbar_folder_when_there_is_none() {
+        let s = store();
+        let first = s.create_bar_folder("Work", "Bookmarks bar").unwrap();
+        assert!(!first.is_toolbar);
+        let root = s.list_bookmark_folders().into_iter().find(|f| f.id == first.parent_id.unwrap()).unwrap();
+        assert!(root.is_toolbar && root.parent_id.is_none());
+        assert_eq!(root.name, "Bookmarks bar");
+        let second = s.create_bar_folder("Study", "Bookmarks bar").unwrap();
+        assert_eq!(second.parent_id, Some(root.id));
+        assert_eq!(s.list_bookmark_folders().len(), 3, "one toolbar folder for both");
+    }
+
+    #[test]
+    fn imported_positions_keep_the_bar_order_and_merge_moves_them() {
+        let s = store();
+        let folders = vec![
+            ImportFolder { parent_index: None, name: "Bookmarks bar".into(), is_toolbar: true, position: 0 },
+            ImportFolder { parent_index: Some(0), name: "Folder".into(), is_toolbar: false, position: 1 },
+        ];
+        let bms = vec![
+            ImportBookmark {
+                url: "https://a.test/".into(),
+                title: "A".into(),
+                added_at: 1,
+                folder_index: Some(0),
+                position: 0,
+            },
+            ImportBookmark {
+                url: "https://b.test/".into(),
+                title: "B".into(),
+                added_at: 2,
+                folder_index: Some(0),
+                position: 2,
+            },
+        ];
+        s.import_bookmarks_with_folders(&folders, &bms, "batch-a", DuplicatePolicy::Skip);
+        let listed: Vec<i64> = s.bookmarks("").unwrap().into_iter().map(|b| b.position).collect();
+        assert_eq!(listed, [0, 2]);
+        let folder = s.list_bookmark_folders().into_iter().find(|f| f.name == "Folder").unwrap();
+        assert_eq!(folder.position, 1);
+
+        // A later merge import brings the source order again for the rows that are already here.
+        let swapped = vec![
+            ImportBookmark { position: 2, ..bms[0].clone() },
+            ImportBookmark { position: 0, ..bms[1].clone() },
+        ];
+        let folders_swapped = vec![
+            folders[0].clone(),
+            ImportFolder { position: 3, ..folders[1].clone() },
+        ];
+        s.import_bookmarks_with_folders(&folders_swapped, &swapped, "batch-b", DuplicatePolicy::Merge);
+        let listed: Vec<(String, i64)> =
+            s.bookmarks("").unwrap().into_iter().map(|b| (b.url, b.position)).collect();
+        assert_eq!(listed, [("https://b.test/".into(), 0), ("https://a.test/".into(), 2)]);
+        let folder = s.list_bookmark_folders().into_iter().find(|f| f.name == "Folder").unwrap();
+        assert_eq!(folder.position, 3);
+    }
+
+    #[test]
     fn bookmark_folder_crud_and_move() {
         let s = store();
         let root = s.create_bookmark_folder("Dev", None, true).unwrap();
@@ -2997,7 +3172,7 @@ mod tests {
         assert!(s.rename_bookmark_folder(child.id, "Rust Lang"));
         assert!(!s.rename_bookmark_folder(child.id, "   "));
 
-        let (same_id, created) = s.ensure_bookmark_folder("Dev", None, true, Some("b1")).unwrap();
+        let (same_id, created) = s.ensure_bookmark_folder("Dev", None, 1, true, Some("b1"), false).unwrap();
         assert_eq!(same_id, root.id);
         assert!(!created);
 
@@ -3023,14 +3198,32 @@ mod tests {
         s.record_visit("https://keep-hist.example/", "Keep", 50).unwrap();
 
         let folders = vec![
-            ImportFolder { parent_index: None, name: "Bookmarks bar".into(), is_toolbar: true },
-            ImportFolder { parent_index: Some(0), name: "Work".into(), is_toolbar: false },
-            ImportFolder { parent_index: None, name: "My Folder".into(), is_toolbar: false },
+            ImportFolder { parent_index: None, name: "Bookmarks bar".into(), is_toolbar: true, position: 1 },
+            ImportFolder { parent_index: Some(0), name: "Work".into(), is_toolbar: false, position: 1 },
+            ImportFolder { parent_index: None, name: "My Folder".into(), is_toolbar: false, position: 2 },
         ];
         let bms = vec![
-            ImportBookmark { url: "https://existing.example/".into(), title: "New Title".into(), added_at: 20, folder_index: Some(1) },
-            ImportBookmark { url: "https://new1.example/".into(), title: "New 1".into(), added_at: 21, folder_index: Some(1) },
-            ImportBookmark { url: "https://new2.example/".into(), title: "New 2".into(), added_at: 22, folder_index: Some(2) },
+            ImportBookmark {
+                url: "https://existing.example/".into(),
+                title: "New Title".into(),
+                added_at: 20,
+                folder_index: Some(1),
+                position: 1,
+            },
+            ImportBookmark {
+                url: "https://new1.example/".into(),
+                title: "New 1".into(),
+                added_at: 21,
+                folder_index: Some(1),
+                position: 2,
+            },
+            ImportBookmark {
+                url: "https://new2.example/".into(),
+                title: "New 2".into(),
+                added_at: 22,
+                folder_index: Some(2),
+                position: 1,
+            },
         ];
 
         // First import with Skip keeps existing bookmark title/folder unchanged.

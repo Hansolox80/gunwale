@@ -5,6 +5,7 @@
 //! renders it and reports its height (`overlaySize`), and only then is the
 //! view placed and shown, so it never flashes at the wrong size.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -879,9 +880,17 @@ impl Browser {
         self.storage.send(Job::AddBookmark { url: url.to_string(), title: title.to_string() });
         if self.bookmark_urls.insert(url.to_string()) {
             let favicon = crate::favicons::origin_of(url).and_then(|o| self.favicon_keys.get(&o).cloned());
+            let position = self.bookmarks.iter().map(|b| b.position).max().unwrap_or(0) + 1;
             self.bookmarks.insert(
                 0,
-                Bookmark { url: url.to_string(), title: title.to_string(), added_at: unix_now(), favicon, folder_id: None },
+                Bookmark {
+                    url: url.to_string(),
+                    title: title.to_string(),
+                    added_at: unix_now(),
+                    favicon,
+                    folder_id: None,
+                    position,
+                },
             );
         }
         self.chrome_dirty = true;
@@ -922,6 +931,87 @@ impl Browser {
         items.push(json!({ "label": text("overlay.bookmarkEdit"), "action": "editBookmark" }));
         items.push(json!({ "label": text("overlay.remove"), "action": "removeBookmark", "url": url }));
         self.overlay.bar_bookmark = Some((url, x, y));
+        self.show_context_menu(x, y, json!(items));
+    }
+
+    /// The menu of a folder on the bar: its bookmarks open in the tab on screen, and the folders
+    /// inside it unfold in place.
+    pub(super) fn show_bookmark_folder_menu(&mut self, folder_id: i64, x: f64, y: f64) {
+        if self.is_private() || !self.is_normal() {
+            return;
+        }
+        let on_bar = self
+            .bookmark_folders
+            .iter()
+            .find(|f| f.id == folder_id)
+            .is_some_and(|f| super::render::is_bar_folder(&self.bookmark_folders, f));
+        if !on_bar {
+            return;
+        }
+        let mut seen = HashSet::new();
+        let items = self.folder_menu_items(folder_id, &mut seen);
+        self.show_context_menu(x, y, json!(items));
+    }
+
+    /// A bookmark row of a menu: it opens in the tab on screen.
+    fn bookmark_menu_item(&self, b: &Bookmark) -> serde_json::Value {
+        let label = if b.title.trim().is_empty() { b.url.as_str() } else { b.title.trim() };
+        json!({
+            "label": label,
+            "action": "openBookmark",
+            "url": b.url,
+            "favicon": self.bookmark_favicon(b),
+        })
+    }
+
+    /// What a folder holds for its menu, in the order of the folder: its bookmarks and its folders
+    /// share one order. A folder that holds nothing shows why it is empty.
+    fn folder_menu_items(&self, folder_id: i64, seen: &mut HashSet<i64>) -> Vec<serde_json::Value> {
+        if !seen.insert(folder_id) {
+            return Vec::new();
+        }
+        let lang = self.config.language.as_str();
+        let mut rows: Vec<(i64, u8, i64, serde_json::Value)> = Vec::new();
+        for b in self.bookmarks.iter().filter(|b| b.folder_id == Some(folder_id)) {
+            rows.push((b.position, 0, 0, self.bookmark_menu_item(b)));
+        }
+        for child in self.bookmark_folders.iter().filter(|f| f.parent_id == Some(folder_id)) {
+            let submenu = self.folder_menu_items(child.id, seen);
+            if !submenu.is_empty() {
+                rows.push((child.position, 1, child.id, json!({ "label": child.name, "submenu": submenu })));
+            }
+        }
+        rows.sort_by_key(|(position, kind, id, _)| (*position, *kind, *id));
+        let mut items: Vec<serde_json::Value> = rows.into_iter().map(|(_, _, _, item)| item).collect();
+        if items.is_empty() {
+            items.push(json!({ "label": crate::i18n::t(lang, "bookmarks.emptyFolder"), "disabled": true }));
+        }
+        items
+    }
+
+    /// The menu of the bar entries that did not fit on the bar, starting at `from`.
+    pub(super) fn show_bookmarks_bar_menu(&mut self, from: usize, x: f64, y: f64) {
+        if self.is_private() || !self.is_normal() {
+            return;
+        }
+        let items: Vec<serde_json::Value> = {
+            let entries = super::render::bar_entries(&self.bookmarks, &self.bookmark_folders);
+            let mut items = Vec::new();
+            for entry in entries.into_iter().skip(from) {
+                match entry {
+                    super::render::BarEntry::Bookmark(b) => items.push(self.bookmark_menu_item(b)),
+                    super::render::BarEntry::Folder(f) => {
+                        let mut seen = HashSet::new();
+                        let submenu = self.folder_menu_items(f.id, &mut seen);
+                        items.push(json!({ "label": f.name, "submenu": submenu }));
+                    }
+                }
+            }
+            items
+        };
+        if items.is_empty() {
+            return;
+        }
         self.show_context_menu(x, y, json!(items));
     }
 
