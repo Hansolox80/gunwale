@@ -777,6 +777,8 @@ pub enum WindowEventSignal {
     NavigateForward,
     /// Keys that the browser answers instead of the page.
     Keys(Pressed),
+    /// No shortcut modifier (Ctrl, Alt, or Cmd on macOS) is held any more.
+    ModifiersReleased,
     /// Window maximize/restore state changed.
     MaximizedChanged(bool),
     /// Window re-activated (`WM_ACTIVATE` WA_ACTIVE/WA_CLICKACTIVE, focus-in).

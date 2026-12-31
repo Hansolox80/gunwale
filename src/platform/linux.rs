@@ -521,11 +521,24 @@ pub(super) fn keys_pressed(event: &gdk::EventKey) -> Option<keys::Pressed> {
     keys::pressed(Combo::new(main, false, alt, shift, key_of(event)?))
 }
 
+/// True when releasing this key leaves no shortcut modifier (Ctrl or Alt) held.
+pub(super) fn modifier_released(event: &gdk::EventKey) -> bool {
+    use gdk::ModifierType as Held;
+    use gdk::keys::constants as key;
+    let held = event.state();
+    // `event.state()` still has the key that just went up.
+    match event.keyval() {
+        key::Control_L | key::Control_R => !held.contains(Held::MOD1_MASK),
+        key::Alt_L | key::Alt_R | key::Meta_L | key::Meta_R => !held.contains(Held::CONTROL_MASK),
+        _ => false,
+    }
+}
+
 /// Connect GTK window signals for the shortcuts, before the page sees the key, mouse back/forward buttons
 /// (8/9), maximize/restore state changes, and window focus activation.
 pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSignal)>) {
     let gtk_window: &gtk::Window = window.gtk_window().upcast_ref();
-    gtk_window.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    gtk_window.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::KEY_RELEASE_MASK);
 
     let cb = Rc::clone(&proxy_cb);
     gtk_window.connect_key_press_event(move |_, event| {
@@ -537,6 +550,14 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
             }
             None => glib::Propagation::Proceed,
         }
+    });
+
+    let cb = Rc::clone(&proxy_cb);
+    gtk_window.connect_key_release_event(move |_, event| {
+        if modifier_released(event) {
+            cb(WindowEventSignal::ModifiersReleased);
+        }
+        glib::Propagation::Proceed
     });
 
     let cb = Rc::clone(&proxy_cb);

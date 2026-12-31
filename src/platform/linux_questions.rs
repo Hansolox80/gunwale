@@ -14,7 +14,7 @@ use webkit2gtk::{
     PermissionRequest, PermissionRequestExt, ScriptDialogType, UserMediaPermissionRequestExt, WebViewExt, ffi as wk,
 };
 
-use super::linux::keys_pressed;
+use super::linux::{keys_pressed, modifier_released};
 use super::{TabHooks, TabSignal};
 use crate::dialogs::{Dialog, DialogGuard, MESSAGE_LIMIT};
 use crate::prompts::{self, Ask, Question, Right, who_asks};
@@ -218,12 +218,21 @@ fn show_dialog(
         view.connect_destroy(move |_| gone.upgrade().iter().for_each(|d| d.response(gtk::ResponseType::DeleteEvent))),
     ]));
     // The shortcuts work from here too: the window gets the keys again.
+    let release_window = window.clone();
     dialog.connect_key_press_event(move |_, event| match (&window, keys_pressed(event)) {
         (Some(window), Some(_)) => {
             window.event(event);
             glib::Propagation::Stop
         }
         _ => glib::Propagation::Proceed,
+    });
+    dialog.connect_key_release_event(move |_, event| {
+        if let Some(window) = &release_window
+            && modifier_released(event)
+        {
+            window.event(event);
+        }
+        glib::Propagation::Proceed
     });
     let (guard, view, page_dialog) = (Rc::clone(guard), view.downgrade(), page_dialog.clone());
     dialog.connect_response(move |dialog, response| {

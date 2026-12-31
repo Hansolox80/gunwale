@@ -425,6 +425,8 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
 
 /// AppKit asks once for the whole program, and until it ends.
 fn watch_input(mtm: MainThreadMarker) {
+    let held_before = Cell::new(false);
+    let mods = NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option;
     let on_key = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit passes a live event for the duration of the block.
         let key = unsafe { event.as_ref() };
@@ -432,6 +434,18 @@ fn watch_input(mtm: MainThreadMarker) {
         let tell = LISTENERS.with_borrow(|all| all.iter().find(|one| one.is_of(&window)).map(|one| Rc::clone(&one.tell)));
         let Some(tell) = tell else { return event.as_ptr() };
         super::note_input();
+        let now_held = key.modifierFlags().intersects(mods);
+        if key.r#type() == NSEventType::FlagsChanged {
+            if !now_held && held_before.replace(false) {
+                tell(WindowEventSignal::ModifiersReleased);
+            } else if now_held {
+                held_before.set(true);
+            }
+            return event.as_ptr();
+        }
+        if now_held {
+            held_before.set(true);
+        }
         match keys_pressed(key) {
             Some(pressed) => {
                 tell(WindowEventSignal::Keys(pressed));
@@ -457,10 +471,11 @@ fn watch_input(mtm: MainThreadMarker) {
     });
     let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
     let mouse = clicks | NSEventMask::ScrollWheel;
+    let keys = NSEventMask::KeyDown | NSEventMask::FlagsChanged;
     // SAFETY: the blocks return the event they got, or null.
     unsafe {
         let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &on_mouse);
-        let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &on_key);
+        let _ = NSEvent::addLocalMonitorForEventsMatchingMask_handler(keys, &on_key);
     }
 }
 

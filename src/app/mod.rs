@@ -66,7 +66,7 @@ use crate::fullscreen::FullScreen;
 use crate::i18n;
 use crate::import_preview;
 use crate::ipc::{self, Capability, DragStep, HttpsWarningAction, IpcMessage, Shortcut, Source, TabAction};
-use crate::keys::{self, Combo, Pressed};
+use crate::keys::{self, Combo, Key, Pressed};
 use crate::default_browser::Standing;
 use crate::launch::LaunchRequest;
 use crate::link_preview;
@@ -1696,6 +1696,7 @@ impl Browser {
     }
 
     pub fn on_window_focused(&mut self) {
+        self.tabs.end_recent();
         // A view that is not drawn takes no focus.
         self.views.rest_while_minimized();
         self.refresh_profile();
@@ -1716,6 +1717,10 @@ impl Browser {
         } else if !platform::refocus(&self.views.window) {
             self.focus_active();
         }
+    }
+
+    pub fn on_window_unfocused(&mut self) {
+        self.tabs.end_recent();
     }
 
     /// The person closes the window. With several tabs it may ask first, and then it stays open.
@@ -1924,6 +1929,7 @@ impl Browser {
     }
 
     fn activate_tab(&mut self, id: TabId) {
+        self.tabs.end_recent();
         if let Some(activation) = self.tabs.activate(id, Instant::now()) {
             self.apply_activation(activation);
         }
@@ -2859,10 +2865,33 @@ impl Browser {
         }
     }
 
+    fn step_tab(&mut self, forward: bool, combo: Option<Combo>) {
+        let by_strip = combo.is_some_and(|c| matches!(c.key(), Key::PageUp | Key::PageDown));
+        if self.config.tabs.mru_ctrl_tab && !by_strip {
+            if let Some(id) = self.tabs.step_recent(forward)
+                && let Some(activation) = self.tabs.activate(id, Instant::now())
+            {
+                self.apply_activation(activation);
+            }
+            if !combo.is_some_and(Combo::holds_modifier) {
+                self.tabs.end_recent();
+            }
+        } else {
+            self.select_tab(self.tabs.active_id().and_then(|a| self.tabs.next_id_after(a, forward)));
+        }
+    }
+
     fn shortcut(&mut self, action: Shortcut) {
+        self.shortcut_from(action, None);
+    }
+
+    fn shortcut_from(&mut self, action: Shortcut, combo: Option<Combo>) {
         let active = self.tabs.active_id();
         if self.app.is_some() && !crate::webapps::has_command(action) {
             return;
+        }
+        if !matches!(action, Shortcut::NextTab | Shortcut::PreviousTab) {
+            self.tabs.end_recent();
         }
         match action {
             Shortcut::NewTab => {
@@ -2889,10 +2918,8 @@ impl Browser {
             }
             Shortcut::FocusAddressBar => self.focus_address_bar(),
             Shortcut::Reload => self.reload(),
-            Shortcut::NextTab => self.select_tab(self.tabs.next_id_for_ctrl_tab(true, self.config.tabs.mru_ctrl_tab)),
-            Shortcut::PreviousTab => {
-                self.select_tab(self.tabs.next_id_for_ctrl_tab(false, self.config.tabs.mru_ctrl_tab))
-            }
+            Shortcut::NextTab => self.step_tab(true, combo),
+            Shortcut::PreviousTab => self.step_tab(false, combo),
             Shortcut::LastTab => self.select_tab(self.tabs.last()),
             Shortcut::Back => self.go_back(),
             Shortcut::Forward => self.go_forward(),
@@ -2999,7 +3026,7 @@ impl Browser {
             // The page is gone, or another window came to the front.
             None => {
                 if let Some(command) = keys::command(combo) {
-                    self.shortcut(command);
+                    self.shortcut_from(command, Some(combo));
                 }
             }
         }
@@ -3231,10 +3258,11 @@ impl Browser {
                 WindowEventSignal::Keys(pressed) => {
                     self.note_action();
                     match pressed {
-                        Pressed::Command(command) => self.shortcut(command),
+                        Pressed::Command(command, combo) => self.shortcut_from(command, Some(combo)),
                         Pressed::Recorded(combo) => self.on_keys_recorded(combo),
                     }
                 }
+                WindowEventSignal::ModifiersReleased => self.tabs.end_recent(),
                 WindowEventSignal::MaximizedChanged(max) => {
                     if self.maximized != max {
                         self.maximized = max;
@@ -6088,6 +6116,9 @@ impl Browser {
             next.shortcuts = self.config.shortcuts.clone();
         }
         next.sanitize();
+        if !next.tabs.mru_ctrl_tab {
+            self.tabs.end_recent();
+        }
         // While it follows the system it is told about every change.
         if next.appearance.follows_system() && !self.config.appearance.follows_system() {
             self.system_dark = platform::system_prefers_dark();
