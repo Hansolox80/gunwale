@@ -1229,6 +1229,10 @@ pub struct TabsPrefs {
     pub mru_ctrl_tab: bool,
     /// The wheel over the tabs changes tabs, instead of scrolling them.
     pub wheel_switches: bool,
+    /// The video that the person watches goes to a small window when its tab leaves the screen.
+    pub pop_out_video: bool,
+    /// The same when the window is minimized.
+    pub pop_out_minimized: bool,
 }
 
 impl Default for TabsPrefs {
@@ -1243,6 +1247,8 @@ impl Default for TabsPrefs {
             double_click: TabDoubleClick::None,
             mru_ctrl_tab: false,
             wheel_switches: false,
+            pop_out_video: true,
+            pop_out_minimized: false,
         }
     }
 }

@@ -902,6 +902,7 @@
       "sleepingTabs": "suspended inactive indicator dim icon",
       "tabPicture": "thumbnail screenshot hover card",
       "wheel": "scroll switch",
+      "pictureInPicture": "picture in picture pip floating small window video popup",
       "placement": "position ctrl+t beside next to",
       "newTabPage": "homepage start blank custom url",
       "background": "wallpaper photo picture texture dots grid waves",
@@ -932,7 +933,10 @@
       "closeGroup": "Closing",
       "confirmHint": "Closing the window again answers yes.",
       "wheel": "Change tabs with the mouse wheel",
-      "wheelHint": "With the pointer over the tabs. When off, the wheel scrolls a long tab strip."
+      "wheelHint": "With the pointer over the tabs. When off, the wheel scrolls a long tab strip.",
+      "popOutVideo": "Keep watching a video when you switch tabs",
+      "popOutVideoHint": "A video that plays with sound goes to a small window on top of everything else, and back when you return to its tab.",
+      "popOutMinimized": "Keep watching a video when you minimize the window"
     },
     "engines": {
       "main": "Search engine",

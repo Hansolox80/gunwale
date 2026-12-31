@@ -225,18 +225,46 @@ if(typed){var q=d.querySelectorAll('input,textarea,[contenteditable]');
 for(var j=0;j<q.length&&j<2000&&!u;j++)u=written(q[j],false);}}catch(_){u=typed;}
 return [window.scrollX||0,window.scrollY||0,p,u];}"#;
 
-/// Shows the video of the page in a small window of its own, or brings it back: the one that plays, else
-/// the largest. Also those in parts of the page that keep to themselves (`shadowRoot`) and in frames of
-/// the same site. A video that doesn't allow it stays where it is.
-pub const PICTURE_IN_PICTURE: &str = r#"(function(){var all=[],out=null;
+/// What to do with the small window of a page's video (picture in picture).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// The person asked: out with the video that plays, else the largest one, or back with it.
+    Toggle,
+    /// The page leaves the screen: out with a video that the person watches. One that plays without
+    /// sound or is small is decoration.
+    Out,
+    Back,
+    /// The menu of the engine is going to do it.
+    Follow,
+}
+
+/// Also for videos in parts of the page that keep to themselves (`shadowRoot`) and in frames of the same
+/// site: the page's own script (`PICTURE_SCRIPT`) learns about those here. A video that doesn't allow it
+/// stays where it is.
+pub fn picture_in_picture(what: Picture) -> String {
+    let what = match what {
+        Picture::Toggle => "toggle",
+        Picture::Out => "out",
+        Picture::Back => "back",
+        Picture::Follow => "follow",
+    };
+    format!("({PICTURE_BODY})('{what}')")
+}
+
+const PICTURE_BODY: &str = r#"function(what){var all=[],out=null,d=document;
 (function look(root,depth){try{if(root.pictureInPictureElement)out=root;
-all.push.apply(all,root.querySelectorAll('video'));
+root.querySelectorAll('video').forEach(function(v){all.push(v);if(root!==d)d.dispatchEvent(new CustomEvent('gunwale-video',{detail:v}));});
 if(depth<5)root.querySelectorAll('*').forEach(function(e){if(e.shadowRoot)look(e.shadowRoot,depth+1);
-else if(e.tagName==='IFRAME'){try{if(e.contentDocument)look(e.contentDocument,depth+1);}catch(_){}}});}catch(_){}})(document,0);
-if(out){(out.exitPictureInPicture?out:out.ownerDocument).exitPictureInPicture().catch(function(){});return;}
+else if(e.tagName==='IFRAME'){try{if(e.contentDocument)look(e.contentDocument,depth+1);}catch(_){}}});}catch(_){}})(d,0);
+function quiet(){}
+if(what==='follow')return;
+if(out){if(what!=='out')(out.exitPictureInPicture?out:out.ownerDocument).exitPictureInPicture().catch(quiet);return;}
+if(what==='back')return;
 var best=null,most=0;all.forEach(function(v){if(!v.videoWidth||v.disablePictureInPicture)return;
-var r=v.getBoundingClientRect(),size=(1+r.width*r.height)*(v.paused||v.ended?1:1e8);if(size>most){most=size;best=v;}});
-if(best)best.requestPictureInPicture().catch(function(){});})()"#;
+var r=v.getBoundingClientRect(),plays=!v.paused&&!v.ended;
+if(what==='out'&&(!plays||v.muted||!v.volume||v.readyState<3||r.width<200||r.height<110))return;
+var size=(1+r.width*r.height)*(plays?1e8:1);if(size>most){most=size;best=v;}});
+if(best)best.requestPictureInPicture().catch(quiet);}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SleepProbe {

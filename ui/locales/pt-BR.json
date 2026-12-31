@@ -902,6 +902,7 @@
       "sleepingTabs": "inativas dormindo indicador ícone",
       "tabPicture": "miniatura captura cartão",
       "wheel": "scroll rolar alternar mudar",
+      "pictureInPicture": "picture in picture pip janela pequena flutuante vídeo",
       "placement": "posição ctrl+t lado",
       "newTabPage": "página inicial em branco vazia personalizada url",
       "background": "papel de parede foto desenho pontos grade ondas",
@@ -932,7 +933,10 @@
       "closeGroup": "Ao fechar",
       "confirmHint": "Fechar a janela de novo vale como sim.",
       "wheel": "Trocar de aba com a roda do mouse",
-      "wheelHint": "Com o ponteiro sobre as abas. Se desativado, a roda desliza uma barra de abas longa."
+      "wheelHint": "Com o ponteiro sobre as abas. Se desativado, a roda desliza uma barra de abas longa.",
+      "popOutVideo": "Continuar vendo o vídeo ao trocar de aba",
+      "popOutVideoHint": "Um vídeo que toca com som vai para uma pequena janela sobre todo o resto e volta quando você retorna à aba dele.",
+      "popOutMinimized": "Continuar vendo o vídeo ao minimizar a janela"
     },
     "engines": {
       "main": "Mecanismo de busca",

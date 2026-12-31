@@ -639,6 +639,15 @@ pub enum IpcMessage {
     PageTyped {
         token: String,
     },
+    /// The small window of a video opened (`out`) or closed, which time that was, and whether the video
+    /// plays (any tab, with its token).
+    PictureInPicture {
+        token: String,
+        out: bool,
+        turn: u32,
+        #[serde(default)]
+        playing: bool,
+    },
     /// The person clicked in the page with the middle button or with Ctrl: the engine asks for the
     /// tab of the link next (any tab, with its token).
     LinkClicked {
@@ -959,6 +968,7 @@ impl IpcMessage {
                 // Counts once its token is checked.
                 | Self::PageUsed { .. }
                 | Self::PageTyped { .. }
+                | Self::PictureInPicture { .. }
                 | Self::NewTabShown { .. }
                 | Self::TabHover { .. }
                 | Self::TabHoverEnd
@@ -1095,6 +1105,7 @@ impl IpcMessage {
             | Self::PageDrawn { .. }
             | Self::PageUsed { .. }
             | Self::PageTyped { .. }
+            | Self::PictureInPicture { .. }
             | Self::NewTabShown { .. }
             | Self::FocusPage => true,
 
@@ -1223,6 +1234,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             | IpcMessage::PageDrawn { token }
             | IpcMessage::PageUsed { token }
             | IpcMessage::PageTyped { token }
+            | IpcMessage::PictureInPicture { token, .. }
             | IpcMessage::LinkClicked { token, .. } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
@@ -1250,7 +1262,14 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     if let M::TimeMachine { ask, .. } = msg {
         return ask.is_allowed(cap);
     }
-    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
+    if matches!(
+        msg,
+        M::PageDrawn { .. }
+            | M::PageUsed { .. }
+            | M::PageTyped { .. }
+            | M::PictureInPicture { .. }
+            | M::LinkClicked { .. }
+    ) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     // The program sees the keys before a page does (`crate::keys`). Only Escape comes from there.
@@ -1893,6 +1912,16 @@ mod tests {
             assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
             assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
         }
+    }
+
+    #[test]
+    fn the_window_of_a_video_is_only_told_about_with_the_token() {
+        let msg = r#"{"cmd":"pictureInPicture","out":false,"turn":1,"playing":true,"token":"secret"}"#;
+        assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| !msg.is_action()));
+        assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));
+        assert_eq!(authorize(Capability::Web, msg, None), Err(Denied::BadToken));
+        assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
+        assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
     }
 
     #[test]

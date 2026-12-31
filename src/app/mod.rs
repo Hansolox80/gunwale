@@ -65,7 +65,7 @@ use crate::loads::{LoadId, LoadSeq};
 use crate::memory;
 use crate::migration::{BrowserPreview, DetectedBrowser, DuplicatePolicy, Found, ImportOptions};
 use crate::navigation::{self, HistoryMove, OmniboxTarget, SearchEngine};
-use crate::page_scripts::{self, Hiding, SleepProbe};
+use crate::page_scripts::{self, Hiding, Picture, SleepProbe};
 use crate::pictures;
 use crate::platform::{
     self, MenuChoice, DownloadHooks, EngineSwitches, LinkClick, PendingDownload, PrivacyRequestPolicy, TabHooks, TabSignal, TitlebarMetrics,
@@ -132,6 +132,9 @@ const VAULT_REST: Duration = Duration::from_secs(5 * 60);
 const LEAVING_LIMIT: Duration = Duration::from_millis(250);
 /// From a page's word that it drew a frame until the frame is on the screen.
 const FRAME_ON_SCREEN: Duration = Duration::from_millis(16);
+
+/// A page answers sooner than this when its video goes to a small window.
+const POPS_OUT_WITHIN: Duration = Duration::from_secs(2);
 /// How long a tab that was just left is still drawn under the next one: going back to it shows it
 /// at once. After that it is hidden and suspended, so nothing is drawn while the browser is idle.
 const WARM_FOR: Duration = Duration::from_secs(10);
@@ -154,6 +157,16 @@ pub enum ScriptKind {
     Unsaved,
     /// The title of the page that stayed.
     Title,
+}
+
+/// The video that is in a small window of its own. The engine has one for the whole browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PictureOut {
+    tab: TabId,
+    /// It went there because its tab left the screen, so it goes back with the tab.
+    by_itself: bool,
+    /// Which window of this page it is.
+    turn: u32,
 }
 
 /// Tabs already replaced by another one, where views can be put over each other.
@@ -679,6 +692,11 @@ pub struct Browser {
     overlay: OverlayState,
     find: FindState,
     leaving: Leaving,
+    picture: Option<PictureOut>,
+    /// The page that was asked to send its video out, and until when that can be the reason for a window.
+    popping_out: Option<(TabId, Instant)>,
+    /// As it was when [`Self::follow_window`] looked last.
+    minimized: bool,
     /// The last tab opened behind another one, with the tab whose link it was.
     opened_behind: Option<(TabId, TabId)>,
     /// How the person just clicked in a page, until the tab for it is asked for.
@@ -1180,6 +1198,9 @@ impl Browser {
             overlay: OverlayState::default(),
             find: FindState::default(),
             leaving: Leaving::default(),
+            picture: None,
+            popping_out: None,
+            minimized: false,
             opened_behind: None,
             link_click: None,
             pending_sleep: HashMap::new(),
@@ -1543,6 +1564,7 @@ impl Browser {
     }
 
     pub fn relayout(&mut self) {
+        self.follow_window();
         let layout = self.layout();
         self.views.relayout(layout, &self.leaving.tabs);
         self.sync_titlebar_metrics();
@@ -1826,6 +1848,9 @@ impl Browser {
             // While it is still drawn.
             previous.iter().for_each(|&t| self.take_card_picture(t));
         }
+        if self.config.tabs.pop_out_video {
+            self.pop_out(&previous);
+        }
         let url = self.tabs.get(act.current).map(|t| t.url.clone()).unwrap_or_default();
         let new_tab = is_new_tab(&url);
         if !new_tab && !self.views.has_view(act.current) {
@@ -1846,6 +1871,7 @@ impl Browser {
         if new_tab {
             self.focus_address_bar();
         }
+        self.bring_video_back();
         self.notice_page(act.current);
         self.mark_changed();
     }
@@ -1970,7 +1996,9 @@ impl Browser {
             return;
         }
         // Suspend finished, non-audio web tabs when hidden; keep loading tabs running until done.
-        let can_suspend = !tab.playing_audio && !tab.loading && !is_new_tab(&tab.url);
+        // Nor one whose video is in a small window: the buttons there would do nothing.
+        let is_out = self.has_video_out(id);
+        let can_suspend = !tab.playing_audio && !tab.loading && !is_out && !is_new_tab(&tab.url);
         self.views.set_tab_visible(id, false, can_suspend);
     }
 
@@ -2159,6 +2187,7 @@ impl Browser {
         let old_split = self.tabs.split_view();
         self.pending_sleep.remove(&id);
         self.clear_block_counts(id);
+        self.forget_picture(id);
         self.https_upgraded.remove(&id);
         self.https_warnings.remove(&id);
         self.login_addresses.remove(&id);
@@ -2260,6 +2289,8 @@ impl Browser {
             || is_new_tab(&tab.url)
             || self.pending_sleep.contains_key(&id)
             || self.tabs.is_in_split(id)
+            // A video in a frame, paused in its small window: the page itself doesn't know.
+            || (!force && self.has_video_out(id))
         {
             return;
         }
@@ -3146,6 +3177,7 @@ impl Browser {
                 self.views.eval_tab(tab, &link_preview::script(self.link_look(), ours));
             }
             self.clear_block_counts(tab);
+            self.forget_picture(tab);
             self.hide_known_ads(tab, &display);
             self.style_page(tab, &display);
             self.tab_has_saved_passwords.remove(&tab);
@@ -4202,6 +4234,11 @@ impl Browser {
                     self.note_page_use(id);
                 }
             }
+            IpcMessage::PictureInPicture { token, out, turn, playing } => {
+                if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    self.on_picture(id, out, turn, playing);
+                }
+            }
             IpcMessage::LinkClicked { token, shift } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     self.link_click = Some((id, LinkClick { shift }, Instant::now()));
@@ -4836,7 +4873,84 @@ impl Browser {
     /// The video of the active tab goes to a small window of its own, or comes back.
     fn picture_in_picture(&self) {
         if let Some(tab) = self.tabs.active().filter(|t| platform::PICTURE_IN_PICTURE && is_web(&t.url)) {
-            self.views.eval_tab(tab.id, page_scripts::PICTURE_IN_PICTURE);
+            self.views.eval_tab(tab.id, &page_scripts::picture_in_picture(Picture::Toggle));
+        }
+    }
+
+    fn is_on_screen(&self, id: TabId) -> bool {
+        !self.minimized && (self.tabs.active_id() == Some(id) || self.tabs.is_in_split(id))
+    }
+
+    /// These tabs leave the screen: the video that the person watches in one of them goes on in a small
+    /// window. A tab without sound isn't asked.
+    fn pop_out(&mut self, tabs: &[TabId]) {
+        let plays = |id: &&TabId| self.tabs.get(**id).is_some_and(|t| t.playing_audio && is_web(&t.url));
+        if platform::PICTURE_IN_PICTURE
+            && let Some(&id) = tabs.iter().find(plays)
+        {
+            self.views.eval_tab(id, &page_scripts::picture_in_picture(Picture::Out));
+            self.popping_out = Some((id, Instant::now() + POPS_OUT_WITHIN));
+        }
+    }
+
+    fn has_video_out(&self, id: TabId) -> bool {
+        self.picture.is_some_and(|picture| picture.tab == id)
+    }
+
+    /// Its tab is on screen again: so is the video that left with it. One that the person took out stays.
+    fn bring_video_back(&mut self) {
+        if let Some(picture) = self.picture.filter(|picture| picture.by_itself && self.is_on_screen(picture.tab)) {
+            self.picture = None;
+            self.views.eval_tab(picture.tab, &page_scripts::picture_in_picture(Picture::Back));
+        }
+    }
+
+    /// The window was minimized, or is back.
+    fn follow_window(&mut self) {
+        let minimized = platform::PICTURE_IN_PICTURE && self.views.window.is_minimized();
+        if minimized == self.minimized {
+            return;
+        }
+        if minimized && self.config.tabs.pop_out_minimized {
+            let on_screen: Vec<TabId> =
+                self.tabs.tabs().iter().map(|t| t.id).filter(|&id| self.is_on_screen(id)).collect();
+            self.pop_out(&on_screen);
+        }
+        self.minimized = minimized;
+        self.bring_video_back();
+    }
+
+    /// The page is gone, and the small window with it.
+    fn forget_picture(&mut self, tab: TabId) {
+        self.picture = self.picture.filter(|picture| picture.tab != tab);
+    }
+
+    fn on_picture(&mut self, tab: TabId, out: bool, turn: u32, playing: bool) {
+        if out {
+            let asked = self.popping_out.take_if(|(id, _)| *id == tab);
+            let by_itself = asked.is_some_and(|(_, until)| Instant::now() < until);
+            self.picture = Some(PictureOut { tab, by_itself, turn });
+            self.bring_video_back(); // The person can be there again.
+            return;
+        }
+        // Another video has the window now, or this one went back with its tab.
+        if self.picture.is_none_or(|picture| (picture.tab, picture.turn) != (tab, turn)) {
+            return;
+        }
+        self.picture = None;
+        // The next video is about to take the window: nobody asked for this one.
+        let taken = self.popping_out.is_some_and(|(id, until)| id != tab && Instant::now() < until);
+        if self.is_on_screen(tab) {
+            return;
+        }
+        if playing && !taken {
+            // The person sent it back to its tab, and wants to see it there.
+            if self.minimized {
+                self.raise(None);
+            }
+            self.activate_tab(tab);
+        } else {
+            self.put_away(tab); // It may rest now.
         }
     }
 
@@ -5114,6 +5228,9 @@ impl Browser {
             platform::copy_image(view, image, &tab.url);
         }
         if action == "pictureInPicture" {
+            if let Some(tab) = self.tabs.active() {
+                self.views.eval_tab(tab.id, &page_scripts::picture_in_picture(Picture::Follow));
+            }
             platform::pop_out_from_menu();
         }
         let pasted = action == "paste"
