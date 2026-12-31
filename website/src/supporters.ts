@@ -1,5 +1,5 @@
 /*
-  The people on /supporters, in the four languages.
+  The people on /supporters, in the six languages.
 
   Only who asked to be listed, written the way the person chose (a full name, a
   first name, a nickname). To add one, write one line inside the tier:

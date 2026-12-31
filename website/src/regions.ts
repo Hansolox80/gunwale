@@ -3,6 +3,8 @@ import type { Locale } from "./lib/locales.ts";
 /**
  * The time zones of the country where nearly everyone speaks each language.
  * src/boot.js uses them to tell where the visitor is without asking any server.
+ * Hindi has none: in India many people read English or another language, so it
+ * opens only for a browser set to Hindi.
  */
 export const ZONES: Record<Locale, string[]> = {
   en: [],
@@ -23,6 +25,8 @@ export const ZONES: Record<Locale, string[]> = {
       "Anadyr Barnaul Chita Irkutsk Kamchatka Khandyga Krasnoyarsk Magadan Novokuznetsk Novosibirsk Omsk Sakhalin Srednekolymsk Tomsk Ust-Nera Vladivostok Yakutsk Yekaterinburg",
     ),
   ],
+  tr: ["Europe/Istanbul", "Asia/Istanbul"],
+  hi: [],
 };
 
 function zones(area: string, cities: string): string[] {

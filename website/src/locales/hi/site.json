@@ -1,0 +1,53 @@
+{
+  "imageAlt": "Gunwale ब्राउज़र की विंडो, जिसमें नया टैब खुला है",
+  "nav": {
+    "support": "सहयोग और ख़बरें",
+    "label": "मुख्य",
+    "features": "सुविधाएँ",
+    "performance": "परफ़ॉर्मेंस",
+    "privacy": "निजता",
+    "downloads": "डाउनलोड",
+    "skip": "सीधे सामग्री पर जाएँ",
+    "home": "Gunwale, होम पेज",
+    "language": "भाषा",
+    "theme": "थीम",
+    "light": "हल्का",
+    "dark": "गहरा",
+    "toLight": "हल्की थीम पर जाएँ",
+    "toDark": "गहरी थीम पर जाएँ",
+    "menu": "मेन्यू",
+    "openMenu": "मेन्यू खोलें",
+    "closeMenu": "मेन्यू बंद करें"
+  },
+  "download": {
+    "windows": "Windows के लिए डाउनलोड करें (x64)",
+    "linux": "Linux के लिए डाउनलोड करें (.deb)",
+    "linuxArm": "Linux ARM64 के लिए डाउनलोड करें (.deb)",
+    "macosArm": "macOS के लिए डाउनलोड करें (Apple Silicon)",
+    "macosIntel": "macOS के लिए डाउनलोड करें (Intel)",
+    "other": "डाउनलोड देखें"
+  },
+  "footer": {
+    "news": "ख़बरें",
+    "faq": "सवाल और जवाब",
+    "supporters": "सहयोगी",
+    "text": "Rust में लिखा एक हल्का और निजी ब्राउज़र।",
+    "license": "<license>MIT लाइसेंस</license> के तहत ओपन सोर्स।",
+    "site": "साइट",
+    "project": "प्रोजेक्ट",
+    "policy": "निजता नीति",
+    "releases": "सभी रिलीज़",
+    "issues": "समस्या बताएँ",
+    "notes": "रिलीज़ नोट"
+  },
+  "notFound": {
+    "meta": {
+      "title": "पेज नहीं मिला | Gunwale",
+      "description": "gunwale.site पर यह पता मौजूद नहीं है।"
+    },
+    "title": "यह पेज मौजूद नहीं है",
+    "text": "हो सकता है पता बदल गया हो या लिखने में गलती हुई हो।",
+    "home": "होम पेज पर जाएँ",
+    "downloads": "डाउनलोड देखें"
+  }
+}

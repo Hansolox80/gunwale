@@ -21,6 +21,8 @@ The build writes every page in every language as finished HTML, so each address 
 | Portuguese (Brazil) | `/pt-br/` | `/pt-br/privacy` | `/pt-br/supporters` |
 | French | `/fr/` | `/fr/privacy` | `/fr/supporters` |
 | Russian | `/ru/` | `/ru/privacy` | `/ru/supporters` |
+| Turkish | `/tr/` | `/tr/privacy` | `/tr/supporters` |
+| Hindi | `/hi/` | `/hi/privacy` | `/hi/supporters` |
 
 Wrong addresses get `404.html`, in the visitor's language.
 
@@ -59,14 +61,14 @@ Until there are real ones, the showcase draws the browser window in HTML. Put a 
 
 An address with a language in it always opens in that language. The addresses in English are also the ones people type, so there `src/boot.js` takes a first visit to the visitor's language, before the page is drawn and without asking any server:
 
-1. A browser in Portuguese, French or Russian gets that language.
-2. A browser in English gets the language of the region, read from the computer's time zone (`src/regions.ts`): Brazil, France or Russia.
+1. A browser in Portuguese, French, Russian, Turkish or Hindi gets that language.
+2. A browser in English gets the language of the region, read from the computer's time zone (`src/regions.ts`): Brazil, France, Russia or Turkey. India has no region of its own, because many people there read English or another language.
 3. A browser in another language gets the language of the region only when it is also in the browser's list.
 4. Everything else stays in English.
 
 What the visitor picks at the top of the page wins from then on. Links between the languages are plain links, so search engines find all of them.
 
-To add a language, copy the folder `src/locales/en`, translate it, and add a line to `src/lib/locales.ts`, `src/lib/i18n.tsx`, `src/lib/format.ts` and `src/regions.ts`. The fonts have the letters of Western European languages and Russian; another alphabet needs its own files in `src/styles/fonts.css`.
+To add a language, copy the folder `src/locales/en`, translate it, and add a line to `src/lib/locales.ts`, `src/lib/i18n.tsx`, `src/lib/format.ts` and `src/regions.ts`. The fonts have the letters of Western European languages, Russian and Turkish. Hindi uses the Devanagari font of the visitor's system; another alphabet needs its own files in `src/styles/fonts.css`.
 
 ## Releases and downloads
 

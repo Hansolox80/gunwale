@@ -1,0 +1,549 @@
+{
+  "meta": {
+    "title": "Gunwale: Rust ile yazılmış hafif ve gizli bir tarayıcı",
+    "description": "Windows, Linux ve macOS için ücretsiz ve açık kaynaklı tarayıcı. Sisteminizin kendi web motorunda çalışır, reklamları kutudan çıktığı gibi engeller ve telemetrisi yoktur."
+  },
+  "hero": {
+    "titleTop": "Rust ile yazılmış hızlı bir tarayıcı.",
+    "titleBottom": "Şişkinlik yok, izleme yok.",
+    "subtitle": "Gunwale, belleği düşük tutmak için sisteminizin kendi web motorunda çalışır, reklamları en baştan engeller ve verilerinizi bilgisayarınızda tutar.",
+    "releaseNotes": "Sürüm notları",
+    "sizeOf": " ({size})",
+    "all": "Tüm indirmeler",
+    "github": "GitHub'da görün",
+    "details": {
+      "windows": "Sürüm <version>{version}</version>, Windows 10 ve 11 için .exe yükleyici{size}",
+      "windowsArm": "ARM için Windows 11'de öykünmeyle çalışır; bunu henüz denemedik.",
+      "linux": "Sürüm <version>{version}</version>, Debian ve Ubuntu için .deb{size} ya da <alternative>AppImage</alternative>",
+      "linuxArm": "Sürüm <version>{version}</version>, ARM64 üzerinde Debian ve Ubuntu için .deb{size} ya da <alternative>AppImage</alternative>",
+      "macos": "Sürüm <version>{version}</version>, .dmg{size}, deneysel",
+      "macWhich": "Hangisi olduğundan emin değil misiniz? Apple menüsünden Bu Mac Hakkında'yı açın: “Çip” yazıyorsa Apple Silicon, “İşlemci” yazıyorsa Intel.",
+      "other": "Windows, Linux ya da macOS kullanan bilgisayarlar için"
+    }
+  },
+  "showcase": {
+    "label": "Gunwale ekranları",
+    "newTab": {
+      "name": "Yeni sekme",
+      "caption": "Yeni sekme açmak hiçbir işlem başlatmaz: sayfayı tarayıcının kendi üst çubuğu çizer.",
+      "alt": "Yeni sekme açık Gunwale penceresi: gemi ve tarayıcının adı, arama kutusu ve dört hızlı bağlantı."
+    },
+    "settings": {
+      "name": "Ayarlar ve arama",
+      "caption": "Ayarlarda <keys>Ctrl+F</keys> ya da <code>/</code> tuşuna basıp yazın. Aksanlar ve büyük harf fark etmez.",
+      "alt": "Arama alanında “tema” yazan Gunwale ayarları: solda sonuçlar, sağda hazır on sekiz tema."
+    },
+    "split": {
+      "name": "Bölünmüş görünüm",
+      "caption": "<keys>Ctrl+Alt+S</keys> ile tek pencerede yan yana iki sayfa. Boyutu değiştirmek için aradaki çubuğu sürükleyin.",
+      "alt": "İkiye bölünmüş Gunwale penceresi: solda denizcilik sözlüğü, sağda gelgit tablosu."
+    },
+    "shield": {
+      "name": "Gizlilik ve kalkan",
+      "caption": "Kalkan sayfada neyin engellendiğini gösterir ve korumayı yalnızca o site için duraklatır.",
+      "alt": "Bir sayfanın üstünde açık kalkan paneli: 14 reklam ve izleyici engellendi; bu sitede duraklatma ve koruma olmadan yenileme düğmeleri."
+    }
+  },
+  "proof": {
+    "label": "Sayılarla Gunwale",
+    "memory": {
+      "value": "70 MB",
+      "text": "Windows'ta boştayken, Yeni sekme ya da tek hafif sayfa açıkken en fazla bu kadar RAM"
+    },
+    "saver": {
+      "value": "%86'ya varan",
+      "text": "Windows'ta uyuyan 50 hafif sekmeyle daha az bellek"
+    },
+    "telemetry": {
+      "value": "0",
+      "text": "telemetri, zorunlu hesap ya da veri toplama"
+    },
+    "languages": {
+      "value": "4 dil",
+      "text": "İngilizce, Portekizce (BR), Fransızca ve Rusça. Türkçe ve Hintçe 1.0-b9 ile geliyor"
+    }
+  },
+  "why": {
+    "title": "Gunwale neden farklı",
+    "intro": "Birçok tarayıcı yalnızca kendisi için koca bir web motoru kurar. Gunwale sisteminizde zaten bulunanı kullanır; Windows yükleyicisinin 3 MB'den küçük olması bundandır.",
+    "steps": [
+      {
+        "title": "Motoru sistem getirir",
+        "text": "Windows'ta WebView2, Linux'ta WebKitGTK, macOS'ta WKWebView. Motorun güvenlik düzeltmeleri her platformun güncellemeleriyle gelir."
+      },
+      {
+        "title": "Tarayıcıyı Rust oluşturur",
+        "text": "Sekmeler, reklam engelleyici, indirmeler, kasa ve güncellemeler tek bir yerel programda; Electron ve Node.js yok."
+      },
+      {
+        "title": "Sekmeler motoru paylaşır",
+        "text": "Hepsi aynı ağı, önbelleği ve çerezleri kullanır. Uyuyan sekme belleğini geri verir, yalnızca adresini ve başlığını tutar."
+      }
+    ],
+    "diagram": {
+      "alt": "Her tarayıcının kurdukları. Kendi motoruyla gelen tarayıcı arayüzü ve koca bir motoru kurar. Gunwale yalnızca arayüzü ve özellikleri kurar ve sistemde zaten olan motoru kullanır.",
+      "bundled": "Kendi motoruyla gelen tarayıcı",
+      "interface": "Arayüz ve özellikler",
+      "engine": "Koca bir web motoru",
+      "engineNote": "Örneğin Chromium",
+      "rust": "Rust ile arayüz ve özellikler",
+      "installed": "Kurduklarınız",
+      "present": "Sistemde zaten olanlar",
+      "engines": "WebView2, WebKitGTK ya da WKWebView",
+      "unused": "kullanılmıyor",
+      "used": "kullanılıyor"
+    }
+  },
+  "performance": {
+    "title": "Ne kadar bellek kullanır",
+    "text": "<nowrap>1.0-b8</nowrap> sürümünü ölçtük. Boştaki ve kullanımdaki tarayıcı iki ayrı sayıdır; ikisi de burada.",
+    "idle": {
+      "title": "Boşta, tek Yeni sekme açıkken",
+      "windows": [
+        ["~23 MB", "RAM, açıldıktan 30 saniye sonra (özel çalışma kümesi)"],
+        ["~156 MB", "özel bayt; Windows'un diske taşımış olabileceklerini de sayar"],
+        ["%0 GPU", "ve tek işlemci çekirdeğinin %1'inden azı"]
+      ],
+      "linux": [
+        ["~157 MB", "sistem kitaplıklarından payıyla birlikte (PSS)"],
+        ["~42 MB", "yalnızca kendisinin kullandığı (özel bellek)"]
+      ]
+    },
+    "chart": {
+      "title": "Uyuyan 50 sekme, uyanık 10 sekmeden az bellek kullanır",
+      "subtitle": "Windows'ta tarayıcının ve sayfalarının özel baytları, MB olarak. Çubuk ne kadar derinse bellek o kadar çok.",
+      "awake": "Uyanık sekmeler",
+      "asleep": "Uyuyan sekmeler",
+      "tabs": "{count} sekme",
+      "less": "bellek",
+      "table": "Sayıları tablo olarak görün",
+      "columnTabs": "Sekme",
+      "columnAwake": "Uyanık",
+      "columnAsleep": "Uyuyan",
+      "columnChange": "Değişim"
+    },
+    "method": {
+      "title": "Nasıl ölçtük",
+      "text": "Windows'ta temiz bir profil ve her sekmede ayrı bir site olan hafif test sayfalarıyla tüm işlemleri topladık: <nowrap>Core i7-11800H</nowrap> işlemcili bir dizüstünde üç turun ortancası. Uyuyan sekmeler “Şimdi uyut”tan 25 saniye sonra okundu. Linux'ta ekran kartı olmayan sanal makinelerde tarayıcıyı ve motoru topladık.",
+      "limits": "Son kullanımdan 20 saniye sonra Gunwale o an gerekmeyen RAM'i Windows'a geri verir ve kullanımla yeniden alır: dört gerçek site boştayken yaklaşık 150 MB, aralarında gezip kaydırırken 390 MB tuttu. Windows sayıları Linux sayılarıyla karşılaştırılamaz.",
+      "link": "Ölçüm betiklerini GitHub'da görün",
+      "raw": "Tüm ölçümler README'de"
+    }
+  },
+  "features": {
+    "title": "Gunwale ile neler gelir",
+    "intro": "Bunların hepsi tarayıcının parçası; uzantı kurmak gerekmez.",
+    "blocker": {
+      "title": "Yerleşik reklam engelleyici",
+      "text": "Üç liste düzeyi, kendi kurallarınız ve her site için istisnalar. Windows'ta denediğimiz üzere YouTube videolarındaki reklamları da çıkarır.",
+      "group": "Engelleyici listeleri",
+      "tiers": [
+        {
+          "name": "Küçük",
+          "text": "En yaygın reklamlar ve izleyiciler (Peter Lowe). En az belleği kullanır."
+        },
+        {
+          "name": "Dengeli",
+          "text": "EasyList, EasyPrivacy ve uBlock filtrelerini ekler. Önerilen."
+        },
+        {
+          "name": "Tam",
+          "text": "Ayrıca çerez bildirimleri ve diğer rahatsız ediciler için listeler ekler."
+        }
+      ],
+      "own": [
+        ["Kendi kurallarınız", "||ads.example^"],
+        ["İzin verilen siteler", "news.example"]
+      ]
+    },
+    "privacy": {
+      "title": "Söze dayanmayan gizlilik",
+      "text": "Telemetri ve hesap yok. Gizli pencereler yalıtılmıştır ve kapattığınızda silinir. Windows'ta indirmeler, geldikleri adres olmadan Mark of the Web işareti alır.",
+      "group": "Gizlilik düzeyi",
+      "standard": "Standart",
+      "strict": "Sıkı",
+      "items": {
+        "https": "Yalnızca şifreli bağlantıları kullan (HTTPS)",
+        "gpc": "Sitelerden verilerimi satmamalarını iste (GPC)",
+        "dnt": "Do Not Track isteği gönder",
+        "smartscreen": "Microsoft SmartScreen"
+      },
+      "on": "açık",
+      "off": "kapalı",
+      "note": "SmartScreen yalnızca isterseniz açılır: açtığınız adresleri Microsoft'a gönderir."
+    },
+    "work": {
+      "title": "Hızlı çalışmak için",
+      "text": "Bölünmüş görünüm, kenar çubuğu, sekme grupları, yazarken kendini tamamlayan adresler ve tuşlarını değiştirebildiğiniz 47 komut. Windows'ta Netflix çalışır ve videolar OBS ile Discord kayıtlarında görünür.",
+      "address": {
+        "typed": "den",
+        "completed": "izcilik-sozlugu.example"
+      },
+      "keys": [
+        {
+          "name": "Adres çubuğuna git",
+          "keys": "Ctrl+L"
+        },
+        {
+          "name": "Pencereyi böl",
+          "keys": "Ctrl+Alt+S"
+        },
+        {
+          "name": "Dikey kenar çubuğu",
+          "keys": "Ctrl+B"
+        },
+        {
+          "name": "Ayarlarda ara",
+          "keys": "Ctrl+F"
+        },
+        {
+          "name": "Sekmelerde ara",
+          "keys": "Ctrl+Shift+A"
+        }
+      ]
+    },
+    "vault": {
+      "title": "Yerelde kalan şifre kasası",
+      "text": "Şifreler, sistemin koruduğu bir anahtarla bilgisayarınızda şifrelenir: Windows'ta DPAPI, Linux'ta Keyring. Kasa 5 dakika kullanılmayınca kapanır ve hiçbir şifre hiçbir yere gönderilmez.",
+      "shop": {
+        "host": "shop.example",
+        "address": "shop.example/orders",
+        "name": "Tekne dükkânı",
+        "orders": "Siparişleriniz",
+        "rows": [
+          ["Bağlama halatı, 10 m", "Teslim edildi"],
+          ["Pruva feneri", "Yolda"],
+          ["Kauçuk usturmaça", "Teslim edildi"]
+        ]
+      },
+      "popup": {
+        "title": "{host} için şifre kaydedilsin mi?",
+        "user": "Kullanıcı adı",
+        "userValue": "marina@mail.example",
+        "password": "Şifre",
+        "never": "Bu site için hiçbir zaman",
+        "later": "Şimdi değil",
+        "save": "Kaydet"
+      }
+    },
+    "saver": {
+      "title": "Bellek ve pil tasarrufu",
+      "text": "Boşta duran sekmeler, ses çalanlar dışında, kendiliğinden uyur ve genellikle yaklaşık bir saniyede geri gelir. Enerji Tasarrufu dizüstünüzün fişi çekildiği anda açılabilir.",
+      "tabs": ["Posta", "Tablo", "Tarifler", "Radyo"],
+      "asleep": "<count>3</count> sekme uyuyor",
+      "group": "Enerji Tasarrufu",
+      "choices": ["Pil %20'nin altındayken", "Fişe takılı olmadığı sürece"]
+    },
+    "themes": {
+      "title": "Ağırlık olmadan size özel",
+      "text": "Hazır on sekiz tema, isterseniz açık için ayrı koyu için ayrı, ve kendi temanızı yapıp JSON olarak dışa ve içe aktarabileceğiniz bir düzenleyici.",
+      "group": "Bir tema deneyin"
+    },
+    "spaces": {
+      "title": "Konuya göre sekmeler, uygulama olarak siteler",
+      "text": "Bir penceredeki sekmeleri ve grupları çalışma alanı olarak kaydedin. Uyur halde geri gelir, tıklayınca yüklenirler. Windows'ta bir site kendi penceresi ve kısayolları olan bir uygulamaya da dönüşebilir.",
+      "names": ["İş", "Gezi", "Ders"],
+      "counts": [8, 5, 12],
+      "app": "Gelgit tablosu",
+      "appNote": "Sekmesiz, kendi penceresinde",
+      "tabs": "{count} sekme",
+      "group": "Çalışma alanları"
+    },
+    "machine": {
+      "title": "Sayfalar için Zaman Makinesi",
+      "text": "Gunwale ziyaret ettiğiniz sayfaların kopyalarını değiştiklerinde, yalnızca bilgisayarınızda saklar. İkisini karşılaştırın, birini çevrimdışı okuyun ya da başka bir günün sekmelerini geri getirin. Neyin, hangi sınıra kadar kaydedileceğini siz seçersiniz. 1.0-b9'dan itibaren siz açana kadar kapalıdır.",
+      "before": "Feribot 9:00'da, 24 koltuk",
+      "after": "Feribot 10:30'da, 24 koltuk",
+      "same": "2. iskeleden kalkar",
+      "site": "ferry.example",
+      "when": ["Pazartesi", "Bugün"],
+      "note": "Yazdıklarınız, oturum açma ve ödeme sayfaları ve gizli pencereler asla kaydedilmez.",
+      "removed": "Önce",
+      "added": "Şimdi"
+    }
+  },
+  "downloads": {
+    "count": "GitHub'da yayımlanan tüm sürümler sayılarak 10.000'den fazla indirme.",
+    "trust": {
+      "title": "Çalıştırmadan önce",
+      "facts": [
+        "Kod herkese açık, MIT lisansı altında.",
+        "Her dosyayı o koddan GitHub Actions derler.",
+        "Her sürüm her dosyanın SHA-256'sını yayımlar."
+      ],
+      "scanned": "{version} sürümünün her dosyasının kendi VirusTotal raporu var.",
+      "whyTitle": "Windows ve bazı antivirüsler neden uyarır",
+      "why": "Buradan indirdiğiniz yükleyicinin henüz ticari imzası yok; imzasız yeni bir yükleyici de tam olarak sezgisel taramaların işaretlediği şeydir, bilinen bir yanlış alarm türü. Şu an onay sürecindeki Microsoft Store sürümü Microsoft tarafından imzalanacak; yayımlandığında sorun kökünden çözülür.",
+      "checkTitle": "30 saniyede denetleyin",
+      "compare": "Dosyanızın SHA-256'sını <sums>SHA256SUMS.txt</sums> içindeki satırıyla karşılaştırın. Sisteminizin komutu yukarıda, “İndirdiğiniz dosyanın gerçek olduğunu denetleyin” bölümünde.",
+      "report": "Aynı dosyanın <scans>VirusTotal raporunu</scans> açın.",
+      "stop": "Bir şey uyuşmuyorsa çalıştırmayın ve <issues>bize bildirin</issues>.",
+      "decide": "Hiçbir denetim bir dosyanın zararsız olduğunu kanıtlayamaz. Bunlar nereden geldiğini ve başkalarının ne bulduğunu gösterir; karar sizin."
+    },
+    "title": "Gunwale'ı indirin",
+    "intro": "Sürüm <version>{version}</version>, MIT lisansı altında ücretsiz ve açık kaynak.",
+    "beta": "Bu, Open Sea kanalından bir beta. Bir şey bozulursa <issues>bize bildirin</issues>.",
+    "channel": "Sürüm",
+    "channels": {
+      "stable": "Harbor (kararlı)",
+      "beta": "Open Sea (ön sürümler)"
+    },
+    "platforms": "İşletim sistemi",
+    "requirement": {
+      "windows": "WebView2 bulunan 64 bit Windows 10 ya da 11 gerekir; Windows 11 ile birlikte gelir.",
+      "linux": "x86_64 ya da ARM64 üzerinde WebKitGTK 4.1 ve OpenSSL 3 gerekir. ARM64 dosyaları Ubuntu 24.04, Debian 13 ya da o kadar yeni bir sistem ister.",
+      "macos": "macOS 11 ya da daha yenisi gerekir."
+    },
+    "recommended": "Önerilen",
+    "download": "İndir",
+    "files": {
+      "winSetup": {
+        "name": "Yükleyici",
+        "text": "Yalnızca sizin kullanıcınıza, yönetici istemeden kurulur."
+      },
+      "winPortable": {
+        "name": "Taşınabilir",
+        "text": "Herhangi bir klasöre çıkarıp açın."
+      },
+      "winExe": {
+        "name": "Tek başına program",
+        "text": "Yalnızca program, tek dosyada."
+      },
+      "deb": {
+        "name": ".deb paketi",
+        "text": "Debian, Ubuntu ve akrabaları için. Gerekenleri kurar."
+      },
+      "appImage": {
+        "name": "AppImage",
+        "text": "Diğer dağıtımlar için. Çalıştırılabilir yapıp açın."
+      },
+      "linuxTar": {
+        "name": ".tar.gz arşivi",
+        "text": "Program, simgeleri ve bir menü kısayolu."
+      },
+      "linuxExe": {
+        "name": "Tek başına program",
+        "text": "Yalnızca program, tek dosyada."
+      },
+      "armDeb": {
+        "name": ".deb paketi, ARM64",
+        "text": "ARM bilgisayarlarda Debian ve Ubuntu için."
+      },
+      "armAppImage": {
+        "name": "AppImage, ARM64",
+        "text": "ARM bilgisayarlarda diğer dağıtımlar için."
+      },
+      "armTar": {
+        "name": ".tar.gz arşivi, ARM64",
+        "text": "Program, simgeleri ve bir menü kısayolu."
+      },
+      "macArmDmg": {
+        "name": "Apple Silicon, .dmg",
+        "text": "M1 ya da daha yeni çipli Mac'ler için."
+      },
+      "macArmZip": {
+        "name": "Apple Silicon, .zip",
+        "text": "Aynı uygulama, disk görüntüsü olmadan."
+      },
+      "macIntelDmg": {
+        "name": "Intel, .dmg",
+        "text": "Intel işlemcili Mac'ler için."
+      },
+      "macIntelZip": {
+        "name": "Intel, .zip",
+        "text": "Aynı uygulama, disk görüntüsü olmadan."
+      }
+    },
+    "store": {
+      "name": "Microsoft Store",
+      "text": "Store'a gönderildi, onay sürecinde. Onaylanınca Microsoft tarafından imzalı gelecek ve Store üzerinden güncellenecek.",
+      "soon": "Onay sürecinde"
+    },
+    "linuxTip": "MP4 videoları oynatmak için <code>gstreamer1.0-libav</code> da kurun (Fedora'da <code>gstreamer1-plugin-libav</code>). .deb paketi bunu kendisi halleder. Diğer dosyalar için <needs>tek bir komut gerekenleri kurar</needs>.",
+    "updates": "<strong>Gunwale güncellemelerini kendi halleder</strong>; klasörüne yazabildiği sürece taşınabilir sürümde ve AppImage'da da. Eskisinin yerine koymadan önce her yeni sürümün SHA-256'sını denetler. Yenisi açılmazsa önceki sürüm kendiliğinden geri gelir. ARM64 Linux'ta şimdilik yeni sürümleri elle kurarsınız.",
+    "macNotice": {
+      "title": "En az denenen taraf macOS",
+      "text": "macOS derlemesi var ve gönüllüler onu Intel ve Apple Silicon'lu gerçek Mac'lerde deniyor. Hâlâ deneysel."
+    },
+    "olderVersion": "Bu sistemin dosyaları hâlâ <version>{version}</version> sürümünden.",
+    "copy": "Kopyala",
+    "copied": "Kopyalandı",
+    "copyLabel": "Komutu kopyala: {command}",
+    "verify": {
+      "title": "İndirdiğiniz dosyanın gerçek olduğunu denetleyin",
+      "file": "Denetlenecek dosya",
+      "windows": "Gunwale'ın henüz ticari imzası yok; bu yüzden Windows ilk seferde “Windows kişisel bilgisayarınızı korudu” gösterebilir. Ek bilgi'yi, sonra Yine de çalıştır'ı seçin. Şu an onay sürecindeki Microsoft Store sürümü Microsoft tarafından imzalanacak.",
+      "macos": "Gunwale'ın henüz ticari imzası yok; bu yüzden macOS ilk seferde açmayı reddedebilir. Uygulamayı Uygulamalar'a taşıyıp bu komutu bir kez çalıştırın:",
+      "origin": {
+        "title": "Dosyanın nereden geldiğini doğrulayın",
+        "text": "Yayımlanan her dosyanın, onu üreten kodu ve çalışmayı kaydeden bir GitHub <attestation>Artifact Attestation</attestation>'ı vardır. Hesabınızla oturum açmış <cli>GitHub CLI</cli> ile şunu çalıştırın:"
+      },
+      "whole": {
+        "title": "Dosyanın eksiksiz geldiğini doğrulayın",
+        "text": "<sums>SHA256SUMS.txt</sums> dosyasını dosyayla aynı klasöre indirip şunu çalıştırın:",
+        "powershell": "Sonucu SHA256SUMS.txt içinde o dosyanın satırıyla karşılaştırın."
+      },
+      "scans": {
+        "title": "Antivirüs motorlarının ne dediğini görün",
+        "text": "VirusTotal 1.0-b8'in her dosyasını yaklaşık 60 ya da daha fazla motorla denetledi. İki motor Windows yükleyicisini ve tek başına programı, bir motor da Apple Silicon .dmg'sini işaretledi. Bunların imzasız programlarda sık görülen yanlış alarmlar olduğunu düşünüyoruz ama henüz kimse doğrulamadı. <scans>Her dosyanın raporunu görün</scans>."
+      }
+    },
+    "unchecked": "GitHub yanıt vermedi; bundan daha yeni bir sürüm olabilir. <releases>Tüm sürümleri görün</releases>."
+  },
+  "app": {
+    "newTab": "Yeni sekme",
+    "address": "Arayın veya adres girin",
+    "noBookmarks": "Yıldızla eklediğiniz yer işaretleri burada görünür",
+    "search": "Web'de arayın veya adres girin",
+    "quickLinks": "Hızlı bağlantılar",
+    "edit": "Düzenle",
+    "addShortcut": "Kısayol ekle",
+    "settings": "Ayarlar",
+    "query": "tema",
+    "results": [
+      ["Tema ve renk", "Görünüm"],
+      ["Tema", "Görünüm"],
+      ["Özel tema", "Görünüm"],
+      ["Ayarlar (JSON)", "İçe ve dışa aktarma"]
+    ],
+    "appearance": "Görünüm",
+    "themeGroup": "Tema ve renk",
+    "mode": "Mod",
+    "modes": ["Koyu", "Açık", "Sisteme uy"],
+    "theme": "Tema",
+    "themes": {
+      "default-dark": "Varsayılan Koyu",
+      "oled-black": "OLED Saf Siyah",
+      "graphite": "Grafit",
+      "midnight": "Gece Yarısı",
+      "nord-dark": "Nord Koyu",
+      "clean-light": "Sade Açık",
+      "catppuccin-mocha": "Catppuccin Mocha",
+      "tokyo-night": "Tokyo Night",
+      "rose-pine": "Rosé Pine",
+      "warm-charcoal": "Sıcak Kömür",
+      "gruvbox-dark": "Gruvbox Koyu",
+      "everforest-dark": "Everforest Koyu",
+      "dracula": "Dracula",
+      "high-contrast-dark": "Kontrastlı Koyu",
+      "catppuccin-latte": "Catppuccin Latte",
+      "rose-pine-dawn": "Rosé Pine Dawn",
+      "solarized-light": "Solarized Açık",
+      "high-contrast-light": "Kontrastlı Açık"
+    },
+    "custom": "Özel",
+    "accent": "Vurgu rengi",
+    "accentHint": "Seçili öğeler, odak çerçeveleri ve yükleme çubuğu için kullanılır.",
+    "corners": "Köşeler",
+    "cornerChoices": ["Keskin", "Dengeli", "Yuvarlatılmış"],
+    "borders": "Kenarlıklar",
+    "borderChoices": ["Yok", "Hafif", "Net"],
+    "glossary": {
+      "host": "nautical-glossary.example",
+      "tab": "Gunwale | Denizcilik sözlüğü",
+      "site": "Denizcilik sözlüğü",
+      "word": "gunwale",
+      "kind": "İngilizce ad, “gunnel” diye okunur",
+      "definition": "Teknenin yan bordasının üst kenarı, gövdenin bittiği yer.",
+      "origin": "Ad, gun (top) ile gövdeyi güçlendiren kalas olan wale sözcüklerinden gelir: savaş gemilerinde topların ağırlığını taşıyan kerestedir.",
+      "figure": "Küçük bir teknenin kesiti",
+      "keel": "omurga",
+      "next": "Yakın maddeler: su çekimi, omurga, iskele"
+    },
+    "tides": {
+      "host": "tide-table.example",
+      "tab": "Gelgit tablosu",
+      "site": "Gelgit tablosu",
+      "nav": "Limanlar",
+      "place": "Örnek Liman",
+      "today": "Bugünün gelgitleri",
+      "rows": [
+        ["Yüksek", "03:42", "2,1 m"],
+        ["Alçak", "09:57", "0,4 m"],
+        ["Yüksek", "16:08", "2,3 m"],
+        ["Alçak", "22:31", "0,3 m"]
+      ]
+    },
+    "shield": {
+      "count": "14",
+      "title": "Reklam ve izleyici engelleyici",
+      "on": "{host} için açık",
+      "blocked": "Bu sayfada 14 reklam ve izleyici engellendi",
+      "rows": [
+        ["Yüklenmeden engellenen", "11"],
+        ["Sayfada gizlenen", "3"],
+        ["Bu oturumda engellenen", "2.802"]
+      ],
+      "pause": "Bu sitede duraklat",
+      "reload": "Koruma olmadan yenile",
+      "also": "Burada ayrıca açık: yerel ağ adresi koruması ve bağlantılardan izleyicilerin kaldırılması.",
+      "settings": "Engelleyici ayarları"
+    }
+  },
+  "news": {
+    "title": "Yenilikler",
+    "entries": [
+      {
+        "version": "1.0-b9",
+        "when": "Deneniyor, henüz tarih yok",
+        "items": [
+          "Windows'ta uzantılar",
+          "Tüm yer işaretlerinizin olduğu bir ana menü",
+          "Türkçe ve Hintçe",
+          "Zaman Makinesi siz açana kadar kapalı",
+          "Siteleri koyulaştırma, yer işareti klasörleri ve dosyaları gerçek türleriyle açma",
+          "İndirme düzeltmeleri"
+        ]
+      },
+      {
+        "version": "1.0-b8",
+        "when": "Aralık 2026, şu anki indirme",
+        "items": [
+          "Zaman Makinesi: sayfaları karşılaştırmak için kopyalarını saklar",
+          "Değiştirebileceğiniz klavye kısayolları",
+          "Çalışma alanları ve Windows'ta uygulama olarak siteler",
+          "ARM64 bilgisayarlarda Linux dosyaları",
+          "Tarayıcının tamamının güvenlik incelemesi"
+        ]
+      }
+    ],
+    "more": "<releases>Her sürümün notları</releases>"
+  },
+  "faq": {
+    "title": "Sorular ve yanıtlar",
+    "items": [
+      {
+        "q": "Gerçekten ücretsiz mi?",
+        "a": "Evet. Gunwale MIT lisansı altında ücretsiz ve açık kaynaklıdır; hiçbir özellik ücretli değildir. Destek isteğe bağlıdır."
+      },
+      {
+        "q": "Telemetri var mı?",
+        "a": "Telemetri ve hesap yok. Sayfalarınızı açmak, güncelleme aramak ve engelleyici listelerini almak için internete çıkar. <privacy>Gizlilik politikası</privacy> her bağlantıyı listeler."
+      },
+      {
+        "q": "Sistemimde çalışır mı?",
+        "a": "64 bit Windows 10 ve 11'de, WebKitGTK 4.1 ve OpenSSL 3 bulunan Linux'ta (x86_64 ve ARM64) ve macOS 11 ya da daha yenisinde. En az denenen macOS."
+      },
+      {
+        "q": "Uzantılar çalışır mı?",
+        "a": "1.0-b8'de hayır. 1.0-b9 için deneniyor ve önce motoru zaten Chrome ve Edge uzantılarını çalıştıran Windows'a gelecek. Linux ve macOS daha sonra, henüz tarih yok."
+      },
+      {
+        "q": "Antivirüsüm neden uyardı?",
+        "a": "Doğrudan yükleyicinin henüz ticari imzası yok ve sezgisel taramalar yeni imzasız yükleyicileri işaretler. Çalıştırmadan önce <check>dosyayı denetleyin</check>."
+      },
+      {
+        "q": "Projeyi nasıl destekleyebilirim?",
+        "a": "İsterseniz <patreon>Patreon</patreon>'da, ayda 3 ABD dolarından başlayarak. Tarayıcıda hiçbir şeyi açmaz."
+      }
+    ]
+  },
+  "support": {
+    "title": "Gunwale'ı destekleyin",
+    "text": "Gunwale ücretsiz ve açık kaynaklıdır ve bakımını tek kişi yapıyor. Projenin sürmesine yardım etmek isterseniz Patreon'da ayda 3 ABD dolarından başlayarak destekleyebilirsiniz.",
+    "unlock": "Destek vermek tarayıcının hiçbir özelliğini açmaz. Gunwale herkese ücretsiz kalır.",
+    "tiers": "Kademelerin adları Deckhand, Crew, Captain ve Admiral. Her birinin neler içerdiği Patreon'da.",
+    "button": "Patreon'da destekleyin",
+    "list": "Destekçileri görün"
+  }
+}

@@ -2,7 +2,9 @@
   The site serves its own fonts, about 44 KB in all: Inter (texts and titles)
   and JetBrains Mono (numbers, versions and commands), cut down to the letters
   of Western European languages. The Cyrillic letters are in files of their
-  own (17 KB), loaded only by a page that has them. Their licences are next to
+  own (17 KB), and the six letters that Turkish adds are in others (5 KB),
+  loaded only by a page that has them. Hindi is written with the Devanagari
+  font of the visitor's system. Their licences are next to
   the files.
 
   The "Fallback" faces are fonts of the system stretched to the measures of
@@ -51,6 +53,30 @@
   font-weight: 400 600;
   font-display: swap;
   unicode-range: U+0401, U+0410-044F, U+0451;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-text-turkish.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+  unicode-range: U+011E-011F, U+0130-0131, U+015E-015F;
+}
+
+@font-face {
+  font-family: "Inter Display";
+  src: url("../assets/fonts/inter-display-600-turkish.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+011E-011F, U+0130-0131, U+015E-015F;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono-500-turkish.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+  unicode-range: U+011E-011F, U+0130-0131, U+015E-015F;
 }
 
 @font-face {

@@ -1,0 +1,15 @@
+{
+  "meta": {
+    "title": "Destekçiler | Gunwale",
+    "description": "Ücretsiz ve açık kaynaklı tarayıcı Gunwale'ın sürmesine yardım edenler."
+  },
+  "supporters": {
+    "title": "Destekçiler",
+    "intro": "Gunwale'ın sürmesine yardım edenler. Tarayıcı herkese ücretsizdir ve destek vermek hiçbir özelliği açmaz.",
+    "consent": "Burada yalnızca listelenmek isteyenler, seçtikleri şekilde yer alır.",
+    "emptyTitle": "Buradaki ilk isim siz olun",
+    "emptyText": "Liste henüz boş.",
+    "button": "Patreon'da destekleyin",
+    "back": "Gunwale'ı desteklemek hakkında"
+  }
+}

@@ -222,6 +222,16 @@
   }
 }
 
+/*
+  Devanagari needs room above and below, and negative spacing crowds the line
+  that joins its letters. Outside the layers, so that it wins over the sizes.
+*/
+:root:lang(hi) :is(h1, h2, h3) {
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+
 /* With the high contrast of the system: the drawings, whose colours are the information, keep theirs. */
 @media (forced-colors: active) {
   .app,

@@ -1,0 +1,53 @@
+{
+  "imageAlt": "Yeni bir sekme açık Gunwale tarayıcı penceresi",
+  "nav": {
+    "support": "Destek ve haberler",
+    "label": "Ana menü",
+    "features": "Özellikler",
+    "performance": "Performans",
+    "privacy": "Gizlilik",
+    "downloads": "İndirme",
+    "skip": "İçeriğe geç",
+    "home": "Gunwale, ana sayfa",
+    "language": "Dil",
+    "theme": "Tema",
+    "light": "Açık",
+    "dark": "Koyu",
+    "toLight": "Açık temaya geç",
+    "toDark": "Koyu temaya geç",
+    "menu": "Menü",
+    "openMenu": "Menüyü aç",
+    "closeMenu": "Menüyü kapat"
+  },
+  "download": {
+    "windows": "Windows için indir (x64)",
+    "linux": "Linux için indir (.deb)",
+    "linuxArm": "Linux ARM64 için indir (.deb)",
+    "macosArm": "macOS için indir (Apple Silicon)",
+    "macosIntel": "macOS için indir (Intel)",
+    "other": "İndirmelere bak"
+  },
+  "footer": {
+    "news": "Haberler",
+    "faq": "Sorular ve yanıtlar",
+    "supporters": "Destekçiler",
+    "text": "Rust ile yazılmış hafif ve gizli bir tarayıcı.",
+    "license": "<license>MIT lisansı</license> ile açık kaynak.",
+    "site": "Site",
+    "project": "Proje",
+    "policy": "Gizlilik politikası",
+    "releases": "Tüm sürümler",
+    "issues": "Sorun bildir",
+    "notes": "Sürüm notları"
+  },
+  "notFound": {
+    "meta": {
+      "title": "Sayfa bulunamadı | Gunwale",
+      "description": "Bu adres gunwale.site üzerinde yok."
+    },
+    "title": "Bu sayfa yok",
+    "text": "Adres değişmiş ya da yanlış yazılmış olabilir.",
+    "home": "Ana sayfaya git",
+    "downloads": "İndirmelere bak"
+  }
+}

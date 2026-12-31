@@ -3,7 +3,7 @@ import { REPOSITORY } from "../lib/releases";
 
 /**
  * Written by hand: `news.entries` in each home.json, the newest first. A new
- * version is one more entry there, in the four languages.
+ * version is one more entry there, in the six languages.
  */
 export function News() {
   const { news } = useI18n().t;

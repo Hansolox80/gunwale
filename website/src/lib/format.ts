@@ -1,6 +1,6 @@
 import type { Locale } from "./locales";
 
-const MEGABYTE: Record<Locale, string> = { en: "MB", "pt-BR": "MB", fr: "Mo", ru: "МБ" };
+const MEGABYTE: Record<Locale, string> = { en: "MB", "pt-BR": "MB", fr: "Mo", ru: "МБ", tr: "MB", hi: "MB" };
 
 /** 389 -> "389 MB", with the unit as the language writes it. */
 export function megabytes(value: number, locale: Locale, digits = 0): string {

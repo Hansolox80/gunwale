@@ -10,13 +10,15 @@ export const LOCALES = [
   { id: "pt-BR", short: "PT-BR", name: "Português (Brasil)" },
   { id: "fr", short: "FR", name: "Français" },
   { id: "ru", short: "RU", name: "Русский" },
+  { id: "tr", short: "TR", name: "Türkçe" },
+  { id: "hi", short: "HI", name: "हिन्दी" },
 ] as const;
 
 export type Locale = (typeof LOCALES)[number]["id"];
 
 export const DEFAULT_LOCALE: Locale = LOCALES[0].id;
 
-/** What comes before the address of a page: "/pt-br", "/fr", "/ru", and nothing for English. */
+/** What comes before the address of a page: "/pt-br", "/fr", "/ru", "/tr", "/hi", and nothing for English. */
 export function prefixOf(locale: Locale): string {
   return locale === DEFAULT_LOCALE ? "" : `/${locale.toLowerCase()}`;
 }

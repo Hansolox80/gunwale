@@ -48,6 +48,18 @@ const files: Record<Locale, { site: File<Site>; home: File<Home>; privacy: File<
     privacy: () => import("../locales/ru/privacy.json"),
     supporters: () => import("../locales/ru/supporters.json"),
   },
+  tr: {
+    site: () => import("../locales/tr/site.json"),
+    home: () => import("../locales/tr/home.json"),
+    privacy: () => import("../locales/tr/privacy.json"),
+    supporters: () => import("../locales/tr/supporters.json"),
+  },
+  hi: {
+    site: () => import("../locales/hi/site.json"),
+    home: () => import("../locales/hi/home.json"),
+    privacy: () => import("../locales/hi/privacy.json"),
+    supporters: () => import("../locales/hi/supporters.json"),
+  },
 };
 
 export async function loadMessages(page: PageId, locale: Locale): Promise<Messages> {

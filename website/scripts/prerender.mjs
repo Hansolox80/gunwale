@@ -34,7 +34,9 @@ const escape = (text) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").rep
 const fonts = [...new Set(Object.values(manifest).flatMap(({ assets = [] }) => assets))].filter((file) =>
   file.endsWith(".woff2"),
 );
-const isCyrillic = (file) => file.includes("cyrillic");
+/** Files with letters that only one language has: only its pages ask for them early. */
+const ONLY_FOR = { cyrillic: "ru", turkish: "tr" };
+const isNeeded = (file, locale) => Object.entries(ONLY_FOR).every(([name, only]) => !file.includes(name) || locale === only);
 
 const VIEWS = { home: "src/pages/Home.tsx", privacy: "src/pages/Privacy.tsx", supporters: "src/pages/Supporters.tsx", notFound: "src/pages/NotFound.tsx" };
 
@@ -58,7 +60,7 @@ function filesOf(page, locale) {
   const chunks = [...new Set(sources.flatMap((source) => [...chunksOf(source)]))].filter(({ isEntry }) => !isEntry);
   return [
     ...fonts
-      .filter((file) => locale === "ru" || !isCyrillic(file))
+      .filter((file) => isNeeded(file, locale))
       .map((file) => `<link rel="preload" href="/${file}" as="font" type="font/woff2" crossorigin>`),
     ...chunks.map(({ file }) => `<link rel="modulepreload" crossorigin href="/${file}">`),
   ];
@@ -71,7 +73,7 @@ const stylesOf = (page) =>
     .flatMap(({ css = [] }) => css)
     .map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`);
 
-const OG_LOCALES = { en: "en_US", "pt-BR": "pt_BR", fr: "fr_FR", ru: "ru_RU" };
+const OG_LOCALES = { en: "en_US", "pt-BR": "pt_BR", fr: "fr_FR", ru: "ru_RU", tr: "tr_TR", hi: "hi_IN" };
 
 const softwareIn = (locale, description) => ({
   "@context": "https://schema.org",

@@ -1,0 +1,113 @@
+{
+  "meta": {
+    "title": "Gunwale gizlilik politikası",
+    "description": "Gunwale bilgisayarınızda ne saklar, kimlere bağlanır ve neden. Telemetri yok, hesap yok, veri satışı yok."
+  },
+  "privacy": {
+    "title": "Gizlilik politikası",
+    "effective": "<date>31 Aralık 2026</date> tarihinden beri geçerli",
+    "summary": "Gunwale telemetri toplamaz, izleyici kullanmaz, hesap istemez, eşitleme yapmaz ve gezinme verilerinizi satmaz ya da göndermez. Bu verileri alacak bir Gunwale sunucusu yoktur.",
+    "contents": "Bu sayfada",
+    "commitment": {
+      "title": "Sözümüz",
+      "text": [
+        "Tarayıcı tüm işini bilgisayarınızda yapar. Gunwale'ı kimin kullandığını, hangi siteleri açtığınızı ya da ne sıklıkla başlattığınızı bilmeyiz.",
+        "Bu politika Windows, Linux ve macOS'taki Gunwale tarayıcısını (Microsoft Store sürümü dahil) ve gunwale.site web sitesini kapsar. 1.0-b9 ve sonrasını anlatır, 1.0-b8'in farklı olduğu yerleri belirtir."
+      ]
+    },
+    "device": {
+      "title": "Cihazınızda kalanlar",
+      "intro": "Gunwale bu verileri bilgisayarınızda, profil klasörünüzde saklar:",
+      "items": [
+        "geçmiş, yer işaretleri, açık sekmeler, sekme grupları, çalışma alanları, profiller ve uygulama olarak yüklenen siteler;",
+        "Zaman Makinesi'nin kaydettiği sayfa kopyaları ve açık sekme listeleri;",
+        "ayarlar, temalar, site istisnaları ve bir site kamerayı, konumunuzu ya da başka bir izni istediğinde verdiğiniz yanıtlar;",
+        "yalnızca sizin gördüğünüz indirme listesi ve kullanım istatistikleri;",
+        "web motorunun tuttuğu çerezler, önbellek ve site verileri;",
+        "Windows'ta eklediğiniz uzantılar ve sakladıkları veriler;",
+        "kasaya kaydedilen, her zaman şifreli (<nowrap>AES-256-GCM</nowrap>) şifreler, kartlar, adresler ve belgeler."
+      ],
+      "text": [
+        "Kasanın anahtarını sistem korur: Windows'ta DPAPI, Linux'ta Keyring. macOS'ta ve anahtar zinciri olmayan Linux'ta anahtar, yalnızca sizin kullanıcınızın okuyabildiği bir dosyada durur.",
+        "Zaman Makinesi, <strong>Ayarlar → Zaman Makinesi</strong> bölümünden açana kadar kapalıdır. 1.0-b8'de açık geliyordu; o sürümün yaptığı kopyalar siz silene kadar kalır. Açıkken ziyaret ettiğiniz sayfaları değiştiklerinde, ara sıra da açık sekmelerin listesini kaydeder; başlangıçta en fazla 250 MB. Formlara yazdıklarınızı, oturum açma ve ödeme sayfalarını ya da gizli pencereleri asla kaydetmez. Yalnızca takip ettiğiniz siteleri ya da yalnızca siz istediğinizde kaydedebilir, hiç kaydedilmeyecek siteleri listeleyebilir ve kopyaları istediğiniz zaman silebilirsiniz.",
+        "Başka bir tarayıcıdan içe aktardığınızda Gunwale o tarayıcının dosyalarını bilgisayarınızda okur ve getirdikleri orada kalır. Bunun için yaptığı tek bağlantılar, aşağıda anlatıldığı gibi, içe aktarılan bazı yer işaretlerinin simgeleri içindir.",
+        "Bu verileri istediğiniz zaman görebilir ve silebilir, yer işaretlerinizi ve şifrelerinizi dışa aktarabilirsiniz. <strong>Ayarlar → Gizlilik ve güvenlik</strong> bölümünden geçmişi, çerezleri ve önbelleği temizleyin ya da profilin tamamını silin. Tarayıcının içinden kaldırdığınızda verilerinizin de silinip silinmeyeceğini siz seçersiniz.",
+        "Gizli pencere geçici bir profil kullanır. Geçmişi, çerezleri ve önbelleği pencereyi kapattığınızda silinir ve içinde uzantılar çalışmaz. İndirdiğiniz dosyalar bilgisayarda kalır."
+      ]
+    },
+    "extensions": {
+      "title": "Uzantılar",
+      "text": [
+        "Gunwale, 1.0-b9'dan itibaren Windows'ta Chrome ve Edge için yapılmış uzantıları çalıştırabilir. Bir uzantı eklenmeden önce tarayıcı neler yapabileceğini gösterir; daha fazlasını isteyen yeni bir sürüm de onayınızı bekler. Uzantılar gizli pencerelerde çalışmaz; bir uzantıyı kaldırmak sakladıklarını da siler.",
+        "Uzantıyı başkası yapar. Verdiğiniz izinlerle ziyaret ettiğiniz sayfaları okuyabilir ve değiştirebilir, kendi sunucularına veri gönderebilir. Bu verilerle ne yaptığı, bu politikaya değil geliştiricisinin gizlilik politikasına bağlıdır."
+      ]
+    },
+    "network": {
+      "title": "Ağ bağlantıları",
+      "intro": "Gunwale interneti yalnızca bu listedekiler için kullanır. Her bağlantıyı alan taraf, internette yaptığınız her şeyde olduğu gibi IP adresinizi görür.",
+      "items": [
+        {
+          "title": "Siteler ve arama",
+          "text": "Açtığınız siteler ve seçtiğiniz arama motoru (varsayılan olarak DuckDuckGo) onlardan istediklerinizi alır. Adres çubuğundaki öneriler yalnızca kendi geçmişinizden ve yer işaretlerinizden gelir."
+        },
+        {
+          "title": "Güncellemeler",
+          "text": "Tarayıcı GitHub'a yeni sürüm olup olmadığını sorar ve dosyayı oradan indirir. İstek Gunwale'ın sürümünü taşır, sizi tanımlayan hiçbir şey taşımaz. Kapatmak için <strong>Ayarlar → Hakkında</strong> bölümünü açın ve “Otomatik güncellemeler” seçeneğini kapatın (1.0-b8'de “Güncellemeleri otomatik olarak denetle”). Kapalıyken tarayıcı yalnızca “Şimdi denetle”ye tıkladığınızda bakar. Microsoft Store sürümünde güncellemeleri Store yönetir."
+        },
+        {
+          "title": "Uzantılar (Windows)",
+          "text": "Chrome Web Store ya da Edge Add-ons'tan uzantı eklemek onu Google ya da Microsoft'tan indirir. Mağazadan gelen bir uzantı açıkken tarayıcı o mağazaya yaklaşık günde bir kez yeni sürüm olup olmadığını sorar. Uzantının kimliğini ve sürümünü, web motorunun sürümünü gönderir; sizi tanımlayan hiçbir şey göndermez. Gunwale'ın otomatik güncelleme anahtarı bunu durdurmaz; uzantıyı kapatmak durdurur."
+        },
+        {
+          "title": "Reklam engelleyici listeleri",
+          "text": "Engelleyici açıkken herkese açık listeler (EasyList, EasyPrivacy, uBlock Origin, Peter Lowe ve Fanboy) ara sıra bakımını yapanların sunucularından indirilir. Otomatik güncellemeyi <strong>Ayarlar → Gizlilik ve güvenlik</strong> bölümünden kapatabilirsiniz."
+        },
+        {
+          "title": "Site simgeleri",
+          "text": "Sekmelerdeki ve yer işaretlerindeki simgeler, ziyaret ettiğiniz her sitenin verdiği adresten çerez gönderilmeden indirilir. Başka bir tarayıcıdan içe aktardıktan sonra, içe aktarılan yer işaretlerinden en fazla 32'sinin simgesi de indirilir."
+        },
+        {
+          "title": "Bağlantıyı denetlemek",
+          "text": "Bir sayfa yüklenmediğinde “Bağlantıyı denetle”ye tıklarsanız tarayıcı 1.1.1.1 (Cloudflare) ve 8.8.8.8 (Google) adreslerine ulaşmayı dener, sitenin adresini arar ve ona bağlanmayı dener. Yalnızca siz tıkladığınızda."
+        },
+        {
+          "title": "Microsoft SmartScreen (Windows)",
+          "text": "Varsayılan olarak kapalı. <strong>Ayarlar → Gizlilik ve güvenlik</strong> bölümünden açarsanız, açtığınız adresler ve cihazınızla ilgili ayrıntılar <microsoft>Microsoft Gizlilik Bildirimi</microsoft> uyarınca denetlenmek üzere Microsoft'a gönderilebilir. Gizli pencerelerde asla kullanılmaz."
+        },
+        {
+          "title": "Sayfa ön yükleme",
+          "text": "Varsayılan olarak kapalı. <strong>Ayarlar → Performans ve bellek</strong> bölümünden açarsanız tarayıcı, siz tıklamadan önce bir bağlantının üzerine geldiğinizde o siteye bağlanabilir. Daha güçlü seçenek ayrıca bir sayfayı önceden indirir ve o sitenin çerezlerini gönderebilir."
+        }
+      ],
+      "engineTitle": "Web motoru sisteminizindir",
+      "engine": "Sayfaları çizen motorun bakımını Microsoft, Apple ya da Linux dağıtımınız yapar. Windows'ta bu Microsoft Edge WebView2'dir ve Microsoft, Windows'un gizlilik ayarlarındaki “Tanılama verileri” seçeneğine göre bu bileşenden tanılama verisi toplayabilir. Gunwale bu verileri almaz. <webview>Microsoft'un açıklamasını okuyun</webview>."
+    },
+    "files": {
+      "title": "İndirmeler ve yerel dosyalar",
+      "text": "Windows'ta indirilen her dosya internetten gelen dosyaların standart işaretini (<code>ZoneId=3</code>) alır; böylece Windows ve Office açmadan önce sizi uyarabilir. Gunwale dosyanın geldiği adresi oraya yazmaz: alanda <code>HostUrl=about:internet</code> yazar."
+    },
+    "support": {
+      "title": "Gunwale'ı desteklemek",
+      "text": [
+        "Gunwale ücretsizdir ve destek isteğe bağlıdır. Tarayıcı ve bu site yalnızca <patreon>Patreon</patreon>'a bağlantı verir: bu bağlantıyı açana kadar sizinle ilgili hiçbir şey oraya gitmez. Ödemeleri Patreon kendi gizlilik politikasına göre alır ve her Patreon sayfasında olduğu gibi projeyi yürüten kişi kimin desteklediğini görebilir.",
+        "Adınız destekçiler sayfasında yalnızca isterseniz görünür; kaldırılmasını da isteyebilirsiniz."
+      ]
+    },
+    "website": {
+      "title": "Bu web sitesi",
+      "text": [
+        "gunwale.site izleme çerezi ve analiz aracı kullanmaz.",
+        "Tarayıcınız son sürümün dosyalarını GitHub'ın herkese açık API'sinden sorar; bu yüzden GitHub IP adresinizi görür. Yanıt tarayıcınızda saklanır ve site ancak üç saat sonra yeniden sorar.",
+        "İlk ziyaretinizde sayfa dilini tarayıcınızın diline ve bilgisayarınızın saat dilimine göre seçer ve o dilin adresinde açılır. Doğru dosyayı önermek için sisteminize ve işlemcinizin türüne de bakar. Bunların hepsi cihazınızda okunur ve hiçbir yere gönderilmez.",
+        "Bir dil ya da tema seçerseniz seçim yalnızca tarayıcınızda saklanır. Bu sayfaları barındıran hizmet, güvenlik için ziyaretlerin IP adreslerini kaydedebilir."
+      ]
+    },
+    "contact": {
+      "title": "İletişim ve bu politikadaki değişiklikler",
+      "text": [
+        "Gizlilikle ilgili soru ve istekleriniz için <issues>github.com/Hansolox80/gunwale/issues</issues> adresinde bir issue açın. Issue'lar herkese açıktır, bu yüzden kişisel veri yazmayın.",
+        "Bu politika değişirse yeni metin bu sayfada yeni bir tarihle görünür."
+      ]
+    }
+  }
+}
