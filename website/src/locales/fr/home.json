@@ -526,7 +526,7 @@
       },
       {
         "q": "Les extensions fonctionnent-elles ?",
-        "a": "Pas dans la 1.0-b8. Elles sont en test pour la 1.0-b9 et arriveront d’abord sous Windows, dont le moteur fait déjà tourner les extensions de Chrome et d’Edge. Linux et macOS viendront plus tard, sans date."
+        "a": "Pas dans la 1.0-b8. Elles sont en test pour la 1.0-b9 et arriveront d’abord sous Windows, dont le moteur fait tourner les extensions de Chrome et d’Edge. Chacune indique ce qu’elle peut faire avant d’être ajoutée, et aucune ne tourne dans les fenêtres privées. Tout ne fonctionne pas comme dans Chrome : les scripts que vous ajoutez à une extension (avec un gestionnaire de scripts, par exemple) ne s’exécutent pas, le décompte des requêtes bloquées ne s’affiche pas sur son bouton, un raccourci clavier ne lui donne pas à lui seul accès à la page, et le panneau latéral, que vous activez, affiche la même page sur tous les onglets. Linux et macOS viendront plus tard, sans date."
       },
       {
         "q": "Pourquoi mon antivirus m’a-t-il averti ?",

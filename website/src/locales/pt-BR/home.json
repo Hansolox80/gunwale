@@ -532,7 +532,7 @@
       },
       {
         "q": "Extensões funcionam?",
-        "a": "Na 1.0-b8, não. Elas estão em testes para a 1.0-b9 e chegam primeiro no Windows, cujo motor já roda extensões do Chrome e do Edge. No Linux e no macOS vêm depois, sem data."
+        "a": "Na 1.0-b8, não. Elas estão em testes para a 1.0-b9 e chegam primeiro no Windows, cujo motor roda extensões do Chrome e do Edge. Cada uma diz o que pode fazer antes de ser adicionada, e nenhuma roda em janelas privativas. Nem tudo funciona como no Chrome: scripts que você adiciona a uma extensão (como num gerenciador de scripts) não rodam, a contagem de itens bloqueados não aparece no botão dela, um atalho de teclado não dá acesso à página por si só, e o painel lateral, que você liga, mostra a mesma página em todas as abas. No Linux e no macOS vêm depois, sem data."
       },
       {
         "q": "Por que o antivírus avisou?",

@@ -526,7 +526,7 @@
       },
       {
         "q": "Uzantılar çalışır mı?",
-        "a": "1.0-b8'de hayır. 1.0-b9 için deneniyor ve önce motoru zaten Chrome ve Edge uzantılarını çalıştıran Windows'a gelecek. Linux ve macOS daha sonra, henüz tarih yok."
+        "a": "1.0-b8'de hayır. 1.0-b9 için deneniyor ve önce motoru Chrome ve Edge uzantılarını çalıştıran Windows'a gelecek. Her uzantı eklenmeden önce neler yapabileceğini söyler ve hiçbiri gizli pencerelerde çalışmaz. Her şey Chrome'daki gibi çalışmaz: bir uzantıya eklediğiniz betikler (ör. betik yöneticisiyle) çalışmaz, engellenen istek sayısı düğmesinde görünmez, bir klavye kısayolu sayfaya kendiliğinden erişim vermez ve sizin açtığınız yan panel her sekmede aynı sayfayı gösterir. Linux ve macOS daha sonra, henüz tarih yok."
       },
       {
         "q": "Antivirüsüm neden uyardı?",
