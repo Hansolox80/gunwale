@@ -365,7 +365,17 @@ pub struct TabManager {
     groups: Vec<TabGroup>,
     next_group_id: TabGroupId,
     mru: Vec<TabId>,
+    /// Active only while `Ctrl+Tab` is held.
+    recent: Option<Recent>,
     pair: Option<SplitView>,
+}
+
+/// Snapshot of tab order for an in-progress `Ctrl+Tab` cycle.
+#[derive(Debug)]
+struct Recent {
+    order: Vec<TabId>,
+    used: Vec<TabId>,
+    at: usize,
 }
 
 impl Default for TabManager {
@@ -404,6 +414,7 @@ impl TabManager {
             groups: Vec::new(),
             next_group_id: 1,
             mru: Vec::new(),
+            recent: None,
             pair: None,
         }
     }
@@ -1056,23 +1067,40 @@ impl TabManager {
 
     // ── MRU Ctrl+Tab ────────────────────────────────────────────────────
 
-    /// Returns the second-most-recent tab (the previously active tab), falling
-    /// back to `next_id_after(active, true)` if fewer than 2 MRU entries exist.
-    pub fn next_id_mru(&self) -> Option<TabId> {
-        if self.mru.len() >= 2 {
-            return Some(self.mru[self.mru.len() - 2]);
+    /// Steps forward or backward through the MRU snapshot (unvisited tabs last, in strip order).
+    /// Order stays frozen until [`Self::end_recent`].
+    pub fn step_recent(&mut self, forward: bool) -> Option<TabId> {
+        let active = self.active?;
+        if self.tabs.len() < 2 {
+            return None;
         }
-        self.active.and_then(|a| self.next_id_after(a, true))
+        if self.recent.is_none() {
+            let mut order = vec![active];
+            order.extend(self.mru.iter().rev().copied().filter(|&id| id != active));
+            order.extend(self.tabs.iter().map(|t| t.id).filter(|id| !self.mru.contains(id) && *id != active));
+            self.recent = Some(Recent { order, used: self.mru.clone(), at: 0 });
+        }
+        let recent = self.recent.as_mut()?;
+        let len = recent.order.len();
+        for _ in 0..len {
+            recent.at = if forward { (recent.at + 1) % len } else { (recent.at + len - 1) % len };
+            let id = recent.order[recent.at];
+            if id != active && self.tabs.iter().any(|t| t.id == id) {
+                return Some(id);
+            }
+        }
+        None
     }
 
-    /// Returns the next tab for `Ctrl+Tab` / `Ctrl+Shift+Tab`. Uses MRU when
-    /// `use_mru && forward`, otherwise sequential order via `next_id_after`.
-    pub fn next_id_for_ctrl_tab(&self, forward: bool, use_mru: bool) -> Option<TabId> {
-        if use_mru && forward {
-            self.next_id_mru()
-        } else {
-            self.active.and_then(|a| self.next_id_after(a, forward))
+    /// Ends an active `Ctrl+Tab` cycle, moving the active tab to most-recent and keeping the rest.
+    pub fn end_recent(&mut self) {
+        let Some(recent) = self.recent.take() else { return };
+        let mut mru: Vec<TabId> = recent.used.into_iter().filter(|&id| self.get(id).is_some()).collect();
+        if let Some(active) = self.active {
+            mru.retain(|&id| id != active);
+            mru.push(active);
         }
+        self.mru = mru;
     }
 
     // ── Split View ──────────────────────────────────────────────────────
@@ -1284,7 +1312,7 @@ mod tests {
             let a = any(&m, below(99));
             let b = any(&m, below(99));
             let group = m.groups().get(below(4)).map(|g| g.id);
-            match below(17) {
+            match below(18) {
                 0 | 1 => {
                     let place = [Placement::End, Placement::AfterActive, Placement::After(a), Placement::At(below(30))][below(4)];
                     let id = m.open("https://a.test", "", place, below(6) == 0, below(3) == 0, now);
@@ -1305,6 +1333,14 @@ mod tests {
                 13 => drop(group.map(|g| if below(2) == 0 { m.ungroup(g) } else { !m.close_group_tabs(g, now).is_empty() })),
                 14 => drop(m.enter_split(a, b, SplitOrientation::Vertical)),
                 15 => drop(m.set_sleeping(a)),
+                16 => {
+                    if below(3) == 0 {
+                        m.end_recent();
+                    } else if let Some(id) = m.step_recent(below(2) == 0) {
+                        assert!(m.get(id).is_some(), "step {step}: Ctrl+Tab to a tab that is gone");
+                        m.activate(id, now);
+                    }
+                }
                 _ => drop(m.close_tabs_to_right(a)),
             }
             let shown = strip(&m);
@@ -1329,7 +1365,7 @@ mod tests {
             }
             assert!(m.active_id().is_none_or(|id| m.get(id).is_some()), "step {step}");
             assert!(m.pair().is_none_or(|s| m.get(s.primary).is_some() && m.get(s.secondary).is_some()), "step {step}");
-            assert!(m.next_id_mru().is_none_or(|id| m.get(id).is_some()), "step {step}");
+            assert!(m.recent.as_ref().is_none_or(|r| r.at < r.order.len()), "step {step}");
         }
     }
 
@@ -1876,33 +1912,69 @@ mod tests {
     }
 
     #[test]
-    fn mru_ctrl_tab_toggles_between_two_most_recent() {
+    fn ctrl_tab_goes_back_through_the_tabs_in_the_order_of_use() {
         let now = Instant::now();
         let mut m = TabManager::new();
-        let a = open(&mut m, "a", now);
-        let b = open(&mut m, "b", now);
-        let c = open(&mut m, "c", now);
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|url| open(&mut m, url, now));
+        for id in [d, c, b, a] {
+            m.activate(id, now);
+        }
+        let press = |m: &mut TabManager, forward: bool| {
+            let id = m.step_recent(forward);
+            if let Some(id) = id {
+                m.activate(id, now);
+            }
+            id
+        };
 
-        // With only 1 MRU entry, falls back to next_id_after(active, true).
-        m.activate(a, now);
-        assert_eq!(m.next_id_mru(), Some(b));
-        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(b));
+        // Pressed and let go: the tab used before, as before, and back again.
+        assert_eq!(press(&mut m, true), Some(b));
+        m.end_recent();
+        assert_eq!(press(&mut m, true), Some(a));
+        m.end_recent();
+        assert!(m.recent.is_none());
 
-        // Activate c so MRU is [a, c]. Ctrl+Tab (MRU) toggles c <-> a.
+        // Held: further back at each press, round to the start, and nearer with Shift.
+        assert_eq!([true, true, true].map(|f| press(&mut m, f)), [Some(b), Some(c), Some(d)]);
+        assert_eq!(press(&mut m, true), Some(a), "round to the tab where it began");
+        assert_eq!(press(&mut m, false), Some(d));
+        assert_eq!(press(&mut m, false), Some(c));
+        // Let go on c: it is the last used, and the others keep their order.
+        m.end_recent();
+        assert_eq!(m.mru, [d, b, a, c]);
+
+        // Shift first: the tab used longest ago.
+        assert_eq!(press(&mut m, false), Some(d));
+        m.end_recent();
+        assert_eq!(m.mru, [b, a, c, d]);
+    }
+
+    #[test]
+    fn ctrl_tab_skips_tabs_that_are_gone_and_never_shown_ones_come_last() {
+        let now = Instant::now();
+        let mut m = TabManager::new();
+        let [a, b, c] = ["a", "b", "c"].map(|url| open(&mut m, url, now));
+        let behind = m.open("d", "d", Placement::At(0), false, false, now);
         m.activate(c, now);
-        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(a));
         m.activate(a, now);
-        assert_eq!(m.next_id_for_ctrl_tab(true, true), Some(c));
+        // Order: a, c, then b and d, which were never shown, in the order of the strip.
+        assert_eq!(m.step_recent(true), Some(c));
+        m.activate(c, now);
+        m.close(behind, now);
+        assert_eq!(m.step_recent(true), Some(b), "d is gone");
+        m.activate(b, now);
+        m.end_recent();
+        assert_eq!(m.mru, [c, a, b], "only b was used of the two");
 
-        // Sequential Ctrl+Tab (use_mru = false) and reverse Ctrl+Shift+Tab (forward = false).
-        assert_eq!(m.next_id_for_ctrl_tab(true, false), Some(b));
-        assert_eq!(m.next_id_for_ctrl_tab(false, true), Some(c));
-        assert_eq!(m.next_id_for_ctrl_tab(false, false), Some(c));
-
-        // Closing a tab prunes it from MRU.
-        m.activate(b, now); // MRU: [c, a, b]
-        m.close(a, now); // MRU: [c, b]
-        assert_eq!(m.next_id_mru(), Some(c));
+        // One tab: nowhere to go, and nothing under way.
+        let mut one = TabManager::new();
+        let only = open(&mut one, "x", now);
+        one.activate(only, now);
+        assert_eq!(one.step_recent(true), None);
+        assert!(one.recent.is_none());
+        one.end_recent();
+        assert_eq!(one.mru, [only]);
+        TabManager::new().end_recent();
     }
 
     #[test]

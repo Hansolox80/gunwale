@@ -77,8 +77,8 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetAsyncKeyState, GetKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW, ReleaseCapture, VIRTUAL_KEY,
     VK_ADD, VK_BROWSER_BACK, VK_BROWSER_FORWARD, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_INSERT,
-    VK_LBUTTON, VK_LCONTROL, VK_LEFT, VK_MENU, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
-    VK_PRIOR, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
+    VK_LBUTTON, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_MENU, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD,
+    VK_OEM_PLUS, VK_PRIOR, VK_RCONTROL, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
@@ -96,8 +96,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
-    WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
     WINDOWPLACEMENT, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
 };
 use serde_json::json;
@@ -686,6 +687,15 @@ fn keys_pressed(vk: u32) -> Option<keys::Pressed> {
     keys::pressed(Combo::new(ctrl, false, key_down(VK_MENU), key_down(VK_SHIFT), key_of(vk, ctrl)?))
 }
 
+/// True when releasing this key leaves no shortcut modifier (Ctrl or Alt) held.
+fn modifier_released(vk: u32) -> bool {
+    match VIRTUAL_KEY(vk as u16) {
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => !key_down(VK_MENU),
+        VK_MENU | VK_LMENU | VK_RMENU => !key_down(VK_CONTROL),
+        _ => false,
+    }
+}
+
 fn call_orig(orig: WNDPROC, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: `orig` is the saved window procedure (or falls back to `DefWindowProcW`).
     unsafe {
@@ -906,6 +916,14 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
                     cb(WindowEventSignal::Keys(pressed));
                     return LRESULT(0);
                 }
+            }
+            call_orig(orig_proc, hwnd, msg, wparam, lparam)
+        }
+        WM_KEYUP | WM_SYSKEYUP => {
+            if let Some(cb) = &on_signal
+                && modifier_released(wparam.0 as u32)
+            {
+                cb(WindowEventSignal::ModifiersReleased);
             }
             call_orig(orig_proc, hwnd, msg, wparam, lparam)
         }
@@ -2563,6 +2581,14 @@ fn install_accelerator_hook(
                 let Some(args) = args else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                 args.KeyEventKind(&mut kind)?;
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_UP {
+                    let mut vk = 0u32;
+                    args.VirtualKey(&mut vk)?;
+                    if modifier_released(vk) {
+                        window_signal(WindowEventSignal::ModifiersReleased);
+                    }
+                    return Ok(());
+                }
                 if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
                     return Ok(());
                 }

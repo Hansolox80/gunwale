@@ -616,6 +616,11 @@ fn main() {
                         b.on_window_focused();
                     }
                 }
+                WindowEvent::Focused(false) => {
+                    if let Some(b) = windows.get_mut(&window_id) {
+                        b.on_window_unfocused();
+                    }
+                }
                 WindowEvent::Resized(_) => {
                     if let Some(b) = windows.get_mut(&window_id) {
                         b.resized();

@@ -127,6 +127,15 @@ impl Combo {
         Self { main, control, alt, shift, key }
     }
 
+    pub fn key(self) -> Key {
+        self.key
+    }
+
+    /// True when Ctrl, Alt, or Cmd (on macOS) is part of the combination.
+    pub fn holds_modifier(self) -> bool {
+        self.main || self.control || self.alt
+    }
+
     /// `Mod+Shift+T`, where `Mod` is Ctrl, or Cmd on macOS.
     fn parse(text: &str, mac: bool) -> Option<Self> {
         let (held, key) = text.rsplit_once('+').unwrap_or(("", text));
@@ -366,7 +375,7 @@ pub fn record(on: bool) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pressed {
-    Command(Shortcut),
+    Command(Shortcut, Combo),
     Recorded(Combo),
 }
 
@@ -375,7 +384,7 @@ pub fn pressed(combo: Combo) -> Option<Pressed> {
     if RECORDING.load(Ordering::Relaxed) {
         return (combo.refusal() != Some(Refusal::Writes)).then_some(Pressed::Recorded(combo));
     }
-    command(combo).map(Pressed::Command)
+    command(combo).map(|command| Pressed::Command(command, combo))
 }
 
 pub fn command(combo: Combo) -> Option<Shortcut> {
@@ -582,7 +591,7 @@ mod tests {
     fn while_settings_waits_the_keys_give_no_command() {
         let new_tab = Combo::parse("Mod+T", MAC_KEYS).unwrap();
         let letter = Combo::parse("T", MAC_KEYS).unwrap();
-        assert_eq!(pressed(new_tab), Some(Pressed::Command(Shortcut::NewTab)));
+        assert_eq!(pressed(new_tab), Some(Pressed::Command(Shortcut::NewTab, new_tab)));
         record(true);
         assert_eq!((pressed(new_tab), pressed(letter)), (Some(Pressed::Recorded(new_tab)), None));
         record(false);
@@ -590,6 +599,12 @@ mod tests {
         assert!(!label(Shortcut::NewTab, "en").is_empty());
         assert_eq!(label(Shortcut::SleepTab, "en"), "");
         assert_eq!(list("en")["new-tab"]["keys"], json!(["Mod+T"]));
+        let ctrl_tab = Combo::parse("Ctrl+Tab", MAC_KEYS).unwrap();
+        let ctrl_pgdn = Combo::parse("Ctrl+PageDown", MAC_KEYS).unwrap();
+        let f11 = Combo::parse("F11", MAC_KEYS).unwrap();
+        assert_eq!((ctrl_tab.key(), ctrl_tab.holds_modifier()), (Key::Tab, true));
+        assert_eq!((ctrl_pgdn.key(), ctrl_pgdn.holds_modifier()), (Key::PageDown, true));
+        assert!(!f11.holds_modifier());
         assert!(labels("en").get("sleep-tab").is_none());
     }
 
