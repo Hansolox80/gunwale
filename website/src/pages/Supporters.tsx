@@ -1,5 +1,5 @@
 import { Icon } from "../components/Icon";
-import { Ship } from "../components/Ship";
+import { Logo } from "../components/Logo";
 import { useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
 import { PATREON } from "../lib/releases";
@@ -31,10 +31,10 @@ export function Supporters() {
       <p className="mt-2 max-w-[42rem] text-sm text-soft">{text.consent}</p>
 
       {listed.length === 0 ? (
-        /* The ship on the waterline, waiting for a crew. */
+        /* The ship, waiting for a crew. */
         <section aria-labelledby="empty" className="mt-10 overflow-hidden rounded-lg border border-line text-center">
-          <div className="flex justify-center border-b border-faint px-6 pt-12">
-            <Ship className="size-24" />
+          <div className="flex justify-center border-b border-faint px-6 py-10">
+            <Logo className="size-24" />
           </div>
           <div className="grid justify-items-center bg-band px-6 py-10">
             <h2 id="empty" className="text-h3">

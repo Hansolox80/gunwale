@@ -1,4 +1,4 @@
-import { Ship } from "../components/Ship";
+import { Logo } from "../components/Logo";
 import { useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
 
@@ -8,7 +8,7 @@ export function NotFound() {
   const home = addressOf("home", locale);
   return (
     <section aria-labelledby="title" className="wrap grid min-h-[70vh] content-center py-16">
-      <Ship className="size-16" />
+      <Logo className="size-16" />
       <h1 id="title" className="mt-6 text-h2">
         {notFound.title}
       </h1>

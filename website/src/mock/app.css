@@ -130,6 +130,12 @@
     flex: none;
   }
 
+  .app-site img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
   .app-letter {
     display: grid;
     place-items: center;
@@ -353,7 +359,7 @@
     letter-spacing: -0.01em;
   }
 
-  .app-brand svg {
+  .app-brand img {
     width: --spacing(36);
     height: --spacing(36);
   }
@@ -481,7 +487,7 @@
     font-weight: 600;
   }
 
-  .app-sidebar-title svg {
+  .app-sidebar-title img {
     width: --spacing(20);
     height: --spacing(20);
   }

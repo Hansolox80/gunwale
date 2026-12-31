@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { rich, useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
 import { PATREON, REPOSITORY, useReleases } from "../lib/releases";
-import { Ship } from "./Ship";
+import { Logo } from "./Logo";
 
 export function Footer() {
   const { t, locale } = useI18n();
@@ -12,7 +12,7 @@ export function Footer() {
     <footer className="border-t border-line bg-band">
       <div className="wrap grid grid-cols-2 gap-x-6 gap-y-10 py-12 md:grid-cols-[minmax(0,2fr)_1fr_1fr] md:gap-x-10 md:py-16">
         <div className="col-span-2 md:col-span-1">
-          <Ship className="size-14" />
+          <Logo className="size-14" />
           <p className="mt-4 max-w-72 text-sm text-soft">{t.footer.text}</p>
           <p className="mt-1 max-w-72 text-sm text-soft">
             {rich(t.footer.license, {

@@ -1,5 +1,5 @@
 import { GitHubIcon, Icon } from "../components/Icon";
-import { Ship } from "../components/Ship";
+import { Logo } from "../components/Logo";
 import { useI18n } from "../lib/i18n";
 import { displayVersion, useReleases } from "../lib/releases";
 
@@ -12,7 +12,7 @@ export function NewTab() {
       <p className="app-favorites">{app.noBookmarks}</p>
       <div className="app-newtab">
         <p className="app-brand">
-          <Ship />
+          <Logo />
           Gunwale
           <small>{displayVersion(current)}</small>
         </p>

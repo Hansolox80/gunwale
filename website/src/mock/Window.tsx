@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "../components/Icon";
-import { SmallShip } from "../components/Ship";
+import { Logo } from "../components/Logo";
 import { fill, type Messages, useI18n } from "../lib/i18n";
 import { NewTab } from "./NewTab";
 import { Settings } from "./Settings";
@@ -60,8 +60,8 @@ const WINDOW_BUTTONS = [
 function TabStrip({ view, onView, app }: { view: View; onView: (view: View) => void; app: AppText }) {
   const reading = view === "split" || view === "shield";
   const tabs: { name: string; icon: ReactNode; on: boolean; split?: boolean; opens: View }[] = [
-    { name: app.newTab, icon: <SmallShip />, on: view === "newTab", opens: "newTab" },
-    { name: app.settings, icon: <SmallShip />, on: view === "settings", opens: "settings" },
+    { name: app.newTab, icon: <Logo />, on: view === "newTab", opens: "newTab" },
+    { name: app.settings, icon: <Logo />, on: view === "settings", opens: "settings" },
     { name: app.glossary.tab, icon: <Letter hue={16}>G</Letter>, on: reading, split: view === "split", opens: "shield" },
     { name: app.tides.tab, icon: <Letter hue={196}>T</Letter>, on: false, split: view === "split", opens: "split" },
   ];

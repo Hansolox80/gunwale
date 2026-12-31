@@ -5,7 +5,7 @@ import { PATREON, REPOSITORY } from "../lib/releases";
 import { DownloadButton } from "./DownloadButton";
 import { GitHubIcon, Icon } from "./Icon";
 import { LanguageMenu, LanguageSwitch, ThemeButton, ThemeSwitch } from "./Preferences";
-import { AppIcon } from "./Ship";
+import { Logo } from "./Logo";
 
 function useLinks() {
   const { t, page, locale } = useI18n();
@@ -50,7 +50,7 @@ export function Header() {
             aria-label={t.nav.home}
             className="flex min-h-11 items-center gap-2.5 justify-self-start font-display text-[1.0625rem] font-semibold tracking-[-0.012em]"
           >
-            <AppIcon className="size-9" />
+            <Logo className="size-9" />
             Gunwale
           </a>
           <nav aria-label={t.nav.label} className="hidden md:block">
@@ -111,7 +111,7 @@ export function Header() {
       >
         <div className="flex min-h-full flex-col gap-6 px-5 pt-1.5 pb-6">
           <div className="flex items-center justify-between">
-            <AppIcon className="size-9" />
+            <Logo className="size-9" />
             <button
               type="button"
               aria-label={t.nav.closeMenu}

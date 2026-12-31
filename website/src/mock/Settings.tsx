@@ -1,5 +1,5 @@
 import { Icon } from "../components/Icon";
-import { SmallShip } from "../components/Ship";
+import { Logo } from "../components/Logo";
 import { useI18n } from "../lib/i18n";
 import { useTheme } from "../lib/system";
 import { ThemePreview } from "./ThemePreview";
@@ -36,7 +36,7 @@ export function Settings({ theme, onTheme }: Props) {
     <div className="app-settings">
       <div className="app-sidebar">
         <p className="app-sidebar-title">
-          <SmallShip />
+          <Logo />
           {app.settings}
         </p>
         <p className="app-find">
