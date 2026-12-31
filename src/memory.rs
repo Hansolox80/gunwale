@@ -122,7 +122,9 @@ impl Pressure {
 /// `soundcloud.com`. `None` for a line that names no site.
 pub fn site_entry(line: &str) -> Option<String> {
     let line = line.trim().to_ascii_lowercase();
-    let address = if line.contains("://") { line } else { format!("https://{line}") };
+    // Only at the start: a query can hold an address of its own.
+    let has_scheme = line.split_once("://").is_some_and(|(scheme, _)| !scheme.contains(['/', '?', '#']));
+    let address = if has_scheme { line } else { format!("https://{line}") };
     crate::navigation::host_of(&address).filter(|h| !h.is_empty())
 }
 
@@ -471,6 +473,7 @@ mod tests {
         assert_eq!(sites, ["soundcloud.com"]);
         assert!(keeps_playing("https://m.soundcloud.com/a", &sites));
         assert!(!keeps_playing("https://notsoundcloud.com/", &sites));
+        assert_eq!(site_entry("soundcloud.com/x?u=https://example.com").as_deref(), Some("soundcloud.com"));
         assert_eq!(site_entry("  "), None);
     }
 

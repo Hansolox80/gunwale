@@ -424,6 +424,7 @@
       "keepPinned": "Manter abas fixadas ativas",
       "keepPlaying": "Continuar tocando em segundo plano",
       "keepPlayingHint": "Um site por linha. As abas desses sites não são suspensas automaticamente, por isso usam mais memória.",
+      "keepPlayingPlaceholder": "soundcloud.com",
       "sleepNow": "Suspender as abas inativas agora",
       "sleepNowButton": "Suspender agora",
       "status": "Ativas: {awake}, suspensas: {sleeping}",

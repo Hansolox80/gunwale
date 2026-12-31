@@ -2301,6 +2301,10 @@ impl Browser {
             tab.stays_awake_until = Some(Instant::now() + ASK_AGAIN_AFTER);
             return;
         }
+        // Its site may have been listed while the page was answering.
+        if !pending.force && memory::keeps_playing(&tab.url, &self.config.performance.keep_playing_sites) {
+            return;
+        }
         if let Some(p) = probe {
             tab.scroll = (p.scroll.0 > 0.0 || p.scroll.1 > 0.0).then_some(p.scroll);
         }
