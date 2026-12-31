@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { rich, useI18n } from "../lib/i18n";
-import { REPOSITORY } from "../lib/releases";
+import { PATREON, REPOSITORY } from "../lib/releases";
 
 /** When the policy last changed. The text of the date is in the language files (privacy.effective). */
-const EFFECTIVE = "2026-12-28";
+const EFFECTIVE = "2026-12-31";
 
 const link = (href: string) => (words: string) => (
   <a className="link wrap-anywhere" href={href}>
@@ -14,18 +14,21 @@ const link = (href: string) => (words: string) => (
 const MARKS = {
   issues: link(`${REPOSITORY}/issues`),
   microsoft: link("https://privacy.microsoft.com/privacystatement"),
+  patreon: link(PATREON),
   webview: link("https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy"),
   strong: (words: string) => <strong className="text-ink">{words}</strong>,
 };
 
 export function Privacy() {
   const { privacy } = useI18n().t;
-  const { commitment, device, network, files, website, contact } = privacy;
+  const { commitment, device, extensions, network, files, support, website, contact } = privacy;
   const contents = [
     ["commitment", commitment.title],
     ["device", device.title],
+    ["extensions", extensions.title],
     ["network", network.title],
     ["files", files.title],
+    ["support", support.title],
     ["website", website.title],
     ["contact", contact.title],
   ] as const;
@@ -71,6 +74,9 @@ export function Privacy() {
           </ul>
           <Paragraphs texts={device.text} />
         </Part>
+        <Part id="extensions" title={extensions.title}>
+          <Paragraphs texts={extensions.text} />
+        </Part>
         <Part id="network" title={network.title}>
           <p>{network.intro}</p>
           {network.items.map(({ title, text }) => (
@@ -86,6 +92,9 @@ export function Privacy() {
         </Part>
         <Part id="files" title={files.title}>
           <p>{rich(files.text, MARKS)}</p>
+        </Part>
+        <Part id="support" title={support.title}>
+          <Paragraphs texts={support.text} />
         </Part>
         <Part id="website" title={website.title}>
           <Paragraphs texts={website.text} />

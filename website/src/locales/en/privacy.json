@@ -5,32 +5,41 @@
   },
   "privacy": {
     "title": "Privacy policy",
-    "effective": "In effect since <date>December 28, 2026</date>",
-    "summary": "Gunwale collects no telemetry, uses no trackers, needs no account, and doesn't sell or send your browsing data. There is no Gunwale server to receive it.",
+    "effective": "In effect since <date>December 31, 2026</date>",
+    "summary": "Gunwale collects no telemetry, uses no trackers, needs no account, has no sync, and doesn't sell or send your browsing data. There is no Gunwale server to receive it.",
     "contents": "On this page",
     "commitment": {
       "title": "Our commitment",
       "text": [
         "The browser does all its work on your computer. We don't know who uses Gunwale, which sites you open or how often you start it.",
-        "This policy covers the Gunwale browser on Windows, Linux and macOS, including the Microsoft Store version, and the website gunwale.site."
+        "This policy covers the Gunwale browser on Windows, Linux and macOS, including the Microsoft Store version, and the website gunwale.site. It describes 1.0-b9 and newer, and says where 1.0-b8 is different."
       ]
     },
     "device": {
       "title": "What stays on your device",
       "intro": "Gunwale keeps this data in your profile folder, on your computer:",
       "items": [
-        "history, bookmarks, open tabs, tab groups, workspaces and sites installed as apps;",
-        "copies of pages and lists of open tabs saved by the Time Machine;",
-        "settings, themes and exceptions for each site;",
+        "history, bookmarks, open tabs, tab groups, workspaces, profiles and sites installed as apps;",
+        "copies of pages and lists of open tabs that the Time Machine saved;",
+        "settings, themes, exceptions for each site, and your answers when a site asks for the camera, your location or another right;",
         "the list of downloads and the usage statistics, which only you see;",
         "cookies, cache and site data, held by the web engine;",
+        "on Windows, the extensions you added and what they keep;",
         "passwords, cards, addresses and documents saved in the vault, always encrypted (<nowrap>AES-256-GCM</nowrap>)."
       ],
       "text": [
         "The system protects the key of the vault: DPAPI on Windows and Keyring on Linux. On macOS, and on Linux without a keyring, it is in a file that only your user can read.",
-        "The Time Machine comes turned on: it saves by itself pages that you visit, when they change, and now and then the list of open tabs, up to 250 MB at first. It never saves what you type in forms, sign-in and payment pages, or private windows. In <strong>Settings → Time Machine</strong> you can save only the sites you watch, or only when you ask, and list sites that are never saved. You can delete the copies at any time.",
+        "The Time Machine is off until you turn it on in <strong>Settings → Time Machine</strong>. In 1.0-b8 it came turned on, and the copies that it made stay until you delete them. While on, it saves pages that you visit when they change, and now and then the list of open tabs, up to 250 MB at first. It never saves what you type in forms, sign-in and payment pages, or private windows. You can save only the sites you watch, or only when you ask, list sites that are never saved, and delete the copies at any time.",
+        "When you import from another browser, Gunwale reads that browser's files on your computer, and what it brings stays there. The only connections it makes for this are for the icons of some of the imported bookmarks, as said below.",
         "You can see and delete this data at any time, and export your bookmarks and passwords. In <strong>Settings → Privacy & security</strong>, clear the history, cookies and cache, or erase the whole profile. When you uninstall from inside the browser, you choose whether your data goes too.",
-        "A private window uses a temporary profile. Its history, cookies and cache are erased when you close it. Files that you downloaded stay on the computer."
+        "A private window uses a temporary profile. Its history, cookies and cache are erased when you close it, and extensions don't run in it. Files that you downloaded stay on the computer."
+      ]
+    },
+    "extensions": {
+      "title": "Extensions",
+      "text": [
+        "On Windows, from 1.0-b9, Gunwale can run extensions made for Chrome and Edge. Before one is added, the browser shows what it will be able to do, and a new version that asks for more waits for your yes. Extensions don't run in private windows, and removing one also removes what it kept.",
+        "An extension is made by someone else. With the permissions you give it, it can read and change the pages you visit and send data to its own servers. What it does with that data follows its developer's privacy policy, not this one."
       ]
     },
     "network": {
@@ -43,7 +52,11 @@
         },
         {
           "title": "Updates",
-          "text": "The browser asks GitHub whether there is a new version and downloads the file from there. The request carries the version of Gunwale and nothing that identifies you. To turn it off, open <strong>Settings → About</strong> and switch off “Check for updates automatically”. In the Microsoft Store version, the Store itself manages updates."
+          "text": "The browser asks GitHub whether there is a new version and downloads the file from there. The request carries the version of Gunwale and nothing that identifies you. To turn it off, open <strong>Settings → About</strong> and switch off “Automatic updates” (in 1.0-b8, “Check for updates automatically”). Off, the browser only looks when you click “Check now”. In the Microsoft Store version, the Store itself manages updates."
+        },
+        {
+          "title": "Extensions, on Windows",
+          "text": "Adding one from the Chrome Web Store or Edge Add-ons downloads it from Google or Microsoft. While an extension from a store is on, the browser asks that store about once a day whether there is a newer version. It sends the identifier and version of the extension and the version of the web engine, and nothing that identifies you. The switch for Gunwale's automatic updates doesn't stop this; turning the extension off does."
         },
         {
           "title": "Ad blocker lists",
@@ -51,7 +64,11 @@
         },
         {
           "title": "Site icons",
-          "text": "The icons in tabs and bookmarks are downloaded from the address that each site you visit gives, without sending cookies."
+          "text": "The icons in tabs and bookmarks are downloaded from the address that each site you visit gives, without sending cookies. After an import from another browser, the icons of up to 32 of the imported bookmarks are fetched too."
+        },
+        {
+          "title": "Checking the connection",
+          "text": "When a page doesn't load and you click “Check the connection”, the browser tries to reach 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google), looks up the name of the site and tries to connect to it. Only when you click."
         },
         {
           "title": "Microsoft SmartScreen, on Windows",
@@ -59,7 +76,7 @@
         },
         {
           "title": "Page preloading",
-          "text": "Off by default. If you turn it on in <strong>Settings → Performance & memory</strong>, the browser may contact a site when you point at its link, before you click."
+          "text": "Off by default. If you turn it on in <strong>Settings → Performance & memory</strong>, the browser may contact a site when you point at its link, before you click. The stronger option also downloads one page ahead, and may send that site's cookies."
         }
       ],
       "engineTitle": "The web engine belongs to your system",
@@ -68,6 +85,13 @@
     "files": {
       "title": "Downloads and local files",
       "text": "On Windows, every downloaded file gets the standard mark of files from the internet (<code>ZoneId=3</code>), so that Windows and Office can warn you before opening it. Gunwale doesn't write there the address the file came from: the field says <code>HostUrl=about:internet</code>."
+    },
+    "support": {
+      "title": "Supporting Gunwale",
+      "text": [
+        "Gunwale is free, and support is optional. The browser and this site only link to <patreon>Patreon</patreon>: nothing about you goes there until you open that link. Patreon handles the payments under its own privacy policy and, as with any Patreon page, the maintainer can see who supports.",
+        "Your name appears on the supporters page only if you ask for it, and you can ask to take it off."
+      ]
     },
     "website": {
       "title": "This website",

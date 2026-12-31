@@ -5,32 +5,41 @@
   },
   "privacy": {
     "title": "Política de privacidade",
-    "effective": "Em vigor desde <date>28 de dezembro de 2026</date>",
-    "summary": "O Gunwale não coleta telemetria, não usa rastreadores, não exige conta e não vende nem envia seus dados de navegação. Não existe um servidor do Gunwale para recebê-los.",
+    "effective": "Em vigor desde <date>31 de dezembro de 2026</date>",
+    "summary": "O Gunwale não coleta telemetria, não usa rastreadores, não exige conta, não tem sincronização e não vende nem envia seus dados de navegação. Não existe um servidor do Gunwale para recebê-los.",
     "contents": "Nesta página",
     "commitment": {
       "title": "Nosso compromisso",
       "text": [
         "O navegador trabalha inteiro no seu computador. Nós não sabemos quem usa o Gunwale, quais sites você abre nem quantas vezes você o iniciou.",
-        "Esta política vale para o navegador Gunwale no Windows, no Linux e no macOS, inclusive na versão da Microsoft Store, e para o site gunwale.site."
+        "Esta política vale para o navegador Gunwale no Windows, no Linux e no macOS, inclusive na versão da Microsoft Store, e para o site gunwale.site. Ela descreve a 1.0-b9 em diante e diz onde a 1.0-b8 é diferente."
       ]
     },
     "device": {
       "title": "O que fica apenas no seu dispositivo",
       "intro": "O Gunwale guarda estes dados na pasta do seu perfil, no seu computador:",
       "items": [
-        "histórico, favoritos, abas abertas, grupos de abas, espaços de trabalho e sites instalados como apps;",
-        "cópias de páginas e listas de abas abertas salvas pela Máquina do Tempo;",
-        "configurações, temas e exceções por site;",
+        "histórico, favoritos, abas abertas, grupos de abas, espaços de trabalho, perfis e sites instalados como apps;",
+        "as cópias de páginas e listas de abas abertas que a Máquina do Tempo salvou;",
+        "configurações, temas, exceções por site e suas respostas quando um site pede a câmera, sua localização ou outra permissão;",
         "a lista de downloads e as estatísticas de uso, que só você vê;",
         "cookies, cache e dados dos sites, mantidos pelo motor web;",
+        "no Windows, as extensões que você adicionou e o que elas guardam;",
         "senhas, cartões, endereços e documentos salvos no cofre, sempre criptografados (<nowrap>AES-256-GCM</nowrap>)."
       ],
       "text": [
         "A chave do cofre é protegida pelo sistema: DPAPI no Windows e Keyring no Linux. No macOS, e no Linux sem Keyring, ela fica em um arquivo que só o seu usuário pode ler.",
-        "A Máquina do Tempo vem ligada: ela salva sozinha páginas que você visita, quando elas mudam, e de tempos em tempos a lista de abas abertas, até 250 MB no início. Ela nunca salva o que você digita em formulários, páginas de login e de pagamento, nem janelas privadas. Em <strong>Configurações → Máquina do Tempo</strong>, você pode salvar só os sites que acompanha, ou só quando pedir, e listar sites que nunca são salvos. Você pode apagar as cópias quando quiser.",
+        "A Máquina do Tempo vem desligada até você ligar em <strong>Configurações → Máquina do Tempo</strong>. Na 1.0-b8 ela vinha ligada, e as cópias que ela fez continuam até você apagar. Ligada, ela salva páginas que você visita quando elas mudam e, de tempos em tempos, a lista de abas abertas, até 250 MB no início. Ela nunca salva o que você digita em formulários, páginas de login e de pagamento, nem janelas privadas. Você pode salvar só os sites que acompanha, ou só quando pedir, listar sites que nunca são salvos e apagar as cópias quando quiser.",
+        "Quando você importa de outro navegador, o Gunwale lê os arquivos dele no seu computador, e o que vem fica ali. As únicas conexões que ele faz para isso são para os ícones de alguns favoritos importados, como está abaixo.",
         "Você pode ver e apagar esses dados quando quiser, e exportar os favoritos e as senhas. Em <strong>Configurações → Privacidade e segurança</strong>, limpe o histórico, os cookies e o cache ou apague o perfil inteiro. Ao desinstalar pelo próprio navegador, você escolhe se os dados também são apagados.",
-        "Uma janela privada usa um perfil temporário. O histórico, os cookies e o cache dela são apagados quando você a fecha. Os arquivos que você baixou continuam no computador."
+        "Uma janela privada usa um perfil temporário. O histórico, os cookies e o cache dela são apagados quando você a fecha, e as extensões não funcionam nela. Os arquivos que você baixou continuam no computador."
+      ]
+    },
+    "extensions": {
+      "title": "Extensões",
+      "text": [
+        "No Windows, a partir da 1.0-b9, o Gunwale roda extensões feitas para o Chrome e o Edge. Antes de uma ser adicionada, o navegador mostra o que ela vai poder fazer, e uma versão nova que pede mais espera o seu sim. Extensões não funcionam em janelas privadas, e remover uma apaga também o que ela guardou.",
+        "Uma extensão é feita por outra pessoa. Com as permissões que você dá, ela pode ler e mudar as páginas que você visita e enviar dados aos próprios servidores. O que ela faz com esses dados segue a política de privacidade de quem a desenvolveu, não esta."
       ]
     },
     "network": {
@@ -43,7 +52,11 @@
         },
         {
           "title": "Atualizações",
-          "text": "O navegador pergunta ao GitHub se há uma versão nova e baixa o arquivo de lá. O pedido informa a versão do Gunwale, sem nenhum identificador seu. Para desligar, abra <strong>Configurações → Sobre</strong> e desligue “Verificar atualizações automaticamente”. Na versão da Microsoft Store, as atualizações são gerenciadas pela própria Store."
+          "text": "O navegador pergunta ao GitHub se há uma versão nova e baixa o arquivo de lá. O pedido informa a versão do Gunwale, sem nenhum identificador seu. Para desligar, abra <strong>Configurações → Sobre</strong> e desligue “Atualizações automáticas” (na 1.0-b8, “Verificar atualizações automaticamente”). Desligado, o navegador só procura quando você clica em “Verificar agora”. Na versão da Microsoft Store, as atualizações são gerenciadas pela própria Store."
+        },
+        {
+          "title": "Extensões, no Windows",
+          "text": "Adicionar uma extensão da Chrome Web Store ou do Edge Add-ons faz o download do Google ou da Microsoft. Enquanto uma extensão de loja está ligada, o navegador pergunta à loja, mais ou menos uma vez por dia, se há uma versão nova. Ele envia o identificador e a versão da extensão e a versão do motor web, e nada que identifique você. A chave de atualizações automáticas do Gunwale não desliga isso; desativar a extensão desliga."
         },
         {
           "title": "Listas do bloqueador",
@@ -51,7 +64,11 @@
         },
         {
           "title": "Ícones dos sites",
-          "text": "Os ícones que aparecem nas abas e nos favoritos são baixados do endereço que cada site visitado indica, sem enviar cookies."
+          "text": "Os ícones que aparecem nas abas e nos favoritos são baixados do endereço que cada site visitado indica, sem enviar cookies. Depois de importar de outro navegador, os ícones de até 32 dos favoritos importados também são baixados."
+        },
+        {
+          "title": "Verificação da conexão",
+          "text": "Quando uma página não carrega e você clica em “Verificar a conexão”, o navegador tenta alcançar 1.1.1.1 (Cloudflare) e 8.8.8.8 (Google), procura o endereço do site e tenta se conectar a ele. Só quando você clica."
         },
         {
           "title": "Microsoft SmartScreen, no Windows",
@@ -59,7 +76,7 @@
         },
         {
           "title": "Pré-carregamento de páginas",
-          "text": "Vem desligado. Se você o ativar em <strong>Configurações → Desempenho e memória</strong>, o navegador pode contatar um site quando você passa o mouse sobre o link, antes do clique."
+          "text": "Vem desligado. Se você o ativar em <strong>Configurações → Desempenho e memória</strong>, o navegador pode contatar um site quando você passa o mouse sobre o link, antes do clique. A opção mais forte também baixa uma página adiantada e pode enviar os cookies daquele site."
         }
       ],
       "engineTitle": "O motor web é do seu sistema",
@@ -68,6 +85,13 @@
     "files": {
       "title": "Downloads e arquivos locais",
       "text": "No Windows, cada arquivo baixado recebe a marca padrão dos arquivos da internet (<code>ZoneId=3</code>), para que o Windows e o Office possam avisar antes de abri-lo. O Gunwale não grava nela o endereço de onde o arquivo veio: o campo fica como <code>HostUrl=about:internet</code>."
+    },
+    "support": {
+      "title": "Apoio ao Gunwale",
+      "text": [
+        "O Gunwale é grátis, e apoiar é opcional. O navegador e este site só têm o link para o <patreon>Patreon</patreon>: nada sobre você vai para lá até você abrir esse link. O Patreon cuida dos pagamentos com a própria política de privacidade e, como em qualquer página do Patreon, quem mantém o projeto vê quem apoia.",
+        "Seu nome só aparece na página de apoiadores se você pedir, e você pode pedir para tirar."
+      ]
     },
     "website": {
       "title": "Este site",

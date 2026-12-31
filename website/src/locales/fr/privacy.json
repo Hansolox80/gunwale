@@ -5,32 +5,41 @@
   },
   "privacy": {
     "title": "Politique de confidentialité",
-    "effective": "En vigueur depuis le <date>28 décembre 2026</date>",
-    "summary": "Gunwale ne collecte aucune télémétrie, n’utilise pas de traqueurs, n’exige pas de compte et ne vend ni n’envoie vos données de navigation. Il n’existe aucun serveur de Gunwale pour les recevoir.",
+    "effective": "En vigueur depuis le <date>31 décembre 2026</date>",
+    "summary": "Gunwale ne collecte aucune télémétrie, n’utilise pas de traqueurs, n’exige pas de compte, n’a pas de synchronisation et ne vend ni n’envoie vos données de navigation. Il n’existe aucun serveur de Gunwale pour les recevoir.",
     "contents": "Sur cette page",
     "commitment": {
       "title": "Notre engagement",
       "text": [
         "Le navigateur fait tout son travail sur votre ordinateur. Nous ne savons pas qui utilise Gunwale, quels sites vous ouvrez ni combien de fois vous le lancez.",
-        "Cette politique s’applique au navigateur Gunwale sous Windows, Linux et macOS, y compris à la version du Microsoft Store, ainsi qu’au site gunwale.site."
+        "Cette politique s’applique au navigateur Gunwale sous Windows, Linux et macOS, y compris à la version du Microsoft Store, ainsi qu’au site gunwale.site. Elle décrit la 1.0-b9 et les versions suivantes, et précise en quoi la 1.0-b8 diffère."
       ]
     },
     "device": {
       "title": "Ce qui reste sur votre appareil",
       "intro": "Gunwale garde ces données dans le dossier de votre profil, sur votre ordinateur :",
       "items": [
-        "l’historique, les favoris, les onglets ouverts, les groupes d’onglets, les espaces de travail et les sites installés comme applications ;",
-        "les copies de pages et les listes d’onglets ouverts enregistrées par la machine à remonter le temps ;",
-        "les paramètres, les thèmes et les exceptions par site ;",
-        "la liste des téléchargements et les statistiques d’utilisation, que vous seul voyez ;",
-        "les cookies, le cache et les données des sites, conservés par le moteur Web ;",
+        "l’historique, les favoris, les onglets ouverts, les groupes d’onglets, les espaces de travail, les profils et les sites installés comme applications ;",
+        "les copies de pages et les listes d’onglets ouverts enregistrées par la machine à remonter le temps ;",
+        "les paramètres, les thèmes, les exceptions par site et vos réponses quand un site demande la caméra, votre position ou un autre accès ;",
+        "la liste des téléchargements et les statistiques d’utilisation, que vous seul voyez ;",
+        "les cookies, le cache et les données des sites, conservés par le moteur Web ;",
+        "sous Windows, les extensions que vous avez ajoutées et ce qu’elles gardent ;",
         "les mots de passe, cartes, adresses et documents enregistrés dans le coffre, toujours chiffrés (<nowrap>AES-256-GCM</nowrap>)."
       ],
       "text": [
         "Le système protège la clé du coffre : DPAPI sous Windows et le trousseau (Keyring) sous Linux. Sous macOS, et sous Linux sans trousseau, elle se trouve dans un fichier que seul votre compte peut lire.",
-        "La machine à remonter le temps est activée par défaut : elle enregistre toute seule des pages que vous visitez, quand elles changent, et de temps en temps la liste des onglets ouverts, jusqu’à 250 Mo au départ. Elle n’enregistre jamais ce que vous écrivez dans les formulaires, les pages de connexion et de paiement, ni les fenêtres privées. Dans <strong>Paramètres → Machine à remonter le temps</strong>, vous pouvez n’enregistrer que les sites que vous suivez, ou seulement à votre demande, et indiquer des sites à ne jamais enregistrer. Vous pouvez supprimer les copies à tout moment.",
+        "La machine à remonter le temps reste désactivée tant que vous ne l’activez pas dans <strong>Paramètres → Machine à remonter le temps</strong>. Dans la 1.0-b8, elle était activée par défaut, et les copies qu’elle a faites restent jusqu’à ce que vous les supprimiez. Activée, elle enregistre les pages que vous visitez quand elles changent et, de temps en temps, la liste des onglets ouverts, jusqu’à 250 Mo au départ. Elle n’enregistre jamais ce que vous écrivez dans les formulaires, les pages de connexion et de paiement, ni les fenêtres privées. Vous pouvez n’enregistrer que les sites que vous suivez, ou seulement à votre demande, indiquer des sites à ne jamais enregistrer et supprimer les copies à tout moment.",
+        "Quand vous importez depuis un autre navigateur, Gunwale lit ses fichiers sur votre ordinateur, et ce qui est importé y reste. Les seules connexions faites pour cela servent aux icônes de certains favoris importés, comme indiqué plus bas.",
         "Vous pouvez voir et effacer ces données à tout moment, et exporter vos favoris et vos mots de passe. Dans <strong>Paramètres → Confidentialité et sécurité</strong>, effacez l’historique, les cookies et le cache, ou le profil entier. Quand vous désinstallez depuis le navigateur, vous choisissez si vos données sont effacées aussi.",
-        "Une fenêtre privée utilise un profil temporaire. Son historique, ses cookies et son cache sont effacés quand vous la fermez. Les fichiers que vous avez téléchargés restent sur l’ordinateur."
+        "Une fenêtre privée utilise un profil temporaire. Son historique, ses cookies et son cache sont effacés quand vous la fermez, et les extensions n’y fonctionnent pas. Les fichiers que vous avez téléchargés restent sur l’ordinateur."
+      ]
+    },
+    "extensions": {
+      "title": "Extensions",
+      "text": [
+        "Sous Windows, à partir de la 1.0-b9, Gunwale peut utiliser des extensions faites pour Chrome et Edge. Avant qu’une extension soit ajoutée, le navigateur montre ce qu’elle pourra faire, et une nouvelle version qui demande davantage attend votre accord. Les extensions ne fonctionnent pas dans les fenêtres privées, et en retirer une efface aussi ce qu’elle gardait.",
+        "Une extension est faite par quelqu’un d’autre. Avec les autorisations que vous lui donnez, elle peut lire et modifier les pages que vous visitez et envoyer des données à ses propres serveurs. Ce qu’elle en fait relève de la politique de confidentialité de son auteur, pas de celle-ci."
       ]
     },
     "network": {
@@ -43,7 +52,11 @@
         },
         {
           "title": "Mises à jour",
-          "text": "Le navigateur demande à GitHub s’il existe une nouvelle version et télécharge le fichier depuis ce site. La demande contient la version de Gunwale et rien qui vous identifie. Pour la désactiver, ouvrez <strong>Paramètres → À propos</strong> et désactivez « Rechercher les mises à jour automatiquement ». Dans la version du Microsoft Store, c’est le Store qui gère les mises à jour."
+          "text": "Le navigateur demande à GitHub s’il existe une nouvelle version et télécharge le fichier depuis ce site. La demande contient la version de Gunwale et rien qui vous identifie. Pour la désactiver, ouvrez <strong>Paramètres → À propos</strong> et désactivez « Mises à jour automatiques » (dans la 1.0-b8, « Rechercher les mises à jour automatiquement »). Désactivé, le navigateur ne cherche que quand vous cliquez sur « Vérifier maintenant ». Dans la version du Microsoft Store, c’est le Store qui gère les mises à jour."
+        },
+        {
+          "title": "Extensions, sous Windows",
+          "text": "Ajouter une extension du Chrome Web Store ou d’Edge Add-ons la télécharge depuis Google ou Microsoft. Tant qu’une extension venue d’une boutique est activée, le navigateur demande à cette boutique, environ une fois par jour, s’il existe une version plus récente. Il envoie l’identifiant et la version de l’extension ainsi que la version du moteur Web, et rien qui vous identifie. L’interrupteur des mises à jour automatiques de Gunwale n’arrête pas cela ; désactiver l’extension, si."
         },
         {
           "title": "Listes du bloqueur",
@@ -51,7 +64,11 @@
         },
         {
           "title": "Icônes des sites",
-          "text": "Les icônes des onglets et des favoris sont téléchargées depuis l’adresse qu’indique chaque site visité, sans envoyer de cookies."
+          "text": "Les icônes des onglets et des favoris sont téléchargées depuis l’adresse qu’indique chaque site visité, sans envoyer de cookies. Après une importation depuis un autre navigateur, les icônes de 32 favoris importés au plus sont aussi téléchargées."
+        },
+        {
+          "title": "Vérification de la connexion",
+          "text": "Quand une page ne se charge pas et que vous cliquez sur « Vérifier la connexion », le navigateur essaie de joindre 1.1.1.1 (Cloudflare) et 8.8.8.8 (Google), cherche l’adresse du site et essaie de s’y connecter. Seulement quand vous cliquez."
         },
         {
           "title": "Microsoft SmartScreen, sous Windows",
@@ -59,7 +76,7 @@
         },
         {
           "title": "Préchargement des pages",
-          "text": "Désactivé par défaut. Si vous l’activez dans <strong>Paramètres → Performances et mémoire</strong>, le navigateur peut contacter un site quand vous pointez son lien, avant le clic."
+          "text": "Désactivé par défaut. Si vous l’activez dans <strong>Paramètres → Performances et mémoire</strong>, le navigateur peut contacter un site quand vous pointez son lien, avant le clic. L’option la plus poussée télécharge aussi une page à l’avance et peut envoyer les cookies de ce site."
         }
       ],
       "engineTitle": "Le moteur Web est celui de votre système",
@@ -68,6 +85,13 @@
     "files": {
       "title": "Téléchargements et fichiers locaux",
       "text": "Sous Windows, chaque fichier téléchargé reçoit la marque habituelle des fichiers venus d’Internet (<code>ZoneId=3</code>), pour que Windows et Office puissent vous avertir avant de l’ouvrir. Gunwale n’y inscrit pas l’adresse d’où vient le fichier : le champ indique <code>HostUrl=about:internet</code>."
+    },
+    "support": {
+      "title": "Soutenir Gunwale",
+      "text": [
+        "Gunwale est gratuit, et le soutien est facultatif. Le navigateur et ce site ne font que renvoyer vers <patreon>Patreon</patreon> : rien sur vous n’y est envoyé tant que vous n’ouvrez pas ce lien. Patreon gère les paiements selon sa propre politique de confidentialité et, comme pour toute page Patreon, la personne qui maintient le projet voit qui le soutient.",
+        "Votre nom n’apparaît sur la page des soutiens que si vous le demandez, et vous pouvez demander à le retirer."
+      ]
     },
     "website": {
       "title": "Ce site",
