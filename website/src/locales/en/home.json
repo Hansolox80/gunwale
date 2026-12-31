@@ -60,7 +60,7 @@
     },
     "languages": {
       "value": "4 languages",
-      "text": "English, Portuguese (BR), French and Russian"
+      "text": "English, Portuguese (BR), French and Russian. Turkish and Hindi come in 1.0-b9"
     }
   },
   "why": {
@@ -251,7 +251,7 @@
     },
     "machine": {
       "title": "A Time Machine for pages",
-      "text": "Gunwale keeps copies of the pages you visit when they change, only on your computer. Compare two of them, read one offline or bring back the tabs of another day. You choose what is saved, up to the limit you set.",
+      "text": "Gunwale keeps copies of the pages you visit when they change, only on your computer. Compare two of them, read one offline or bring back the tabs of another day. You choose what is saved, up to the limit you set. From 1.0-b9 it is off until you turn it on.",
       "before": "Ferry at 9:00, 24 seats",
       "after": "Ferry at 10:30, 24 seats",
       "same": "Leaves from pier 2",
@@ -488,10 +488,11 @@
         "when": "In testing, no date yet",
         "items": [
           "Extensions on Windows",
-          "Fixes to downloads",
-          "Bookmark folders",
-          "Darkening websites",
-          "Opening files by their real type"
+          "A main menu, with all your bookmarks",
+          "Turkish and Hindi",
+          "The Time Machine is off until you turn it on",
+          "Darkening websites, bookmark folders and files opened by their real type",
+          "Fixes to downloads"
         ]
       },
       {

@@ -60,7 +60,7 @@
     },
     "languages": {
       "value": "4 langues",
-      "text": "anglais, portugais (BR), français et russe"
+      "text": "Anglais, portugais (BR), français et russe. Le turc et le hindi arrivent avec la 1.0-b9"
     }
   },
   "why": {
@@ -251,7 +251,7 @@
     },
     "machine": {
       "title": "Une machine à remonter le temps pour les pages",
-      "text": "Gunwale garde des copies des pages que vous visitez quand elles changent, seulement sur votre ordinateur. Comparez-en deux, lisez-en une hors ligne ou retrouvez les onglets d’un autre jour. Vous choisissez ce qui est enregistré, dans la limite que vous fixez.",
+      "text": "Gunwale garde des copies des pages que vous visitez quand elles changent, seulement sur votre ordinateur. Comparez-en deux, lisez-en une hors ligne ou retrouvez les onglets d’un autre jour. Vous choisissez ce qui est enregistré, dans la limite que vous fixez. À partir de la 1.0-b9, elle reste désactivée tant que vous ne l’activez pas.",
       "before": "Ferry à 9 h, 24 places",
       "after": "Ferry à 10 h 30, 24 places",
       "same": "Départ du quai 2",
@@ -487,11 +487,12 @@
         "version": "1.0-b9",
         "when": "En test, sans date pour l’instant",
         "items": [
-          "Extensions sous Windows",
-          "Corrections des téléchargements",
-          "Dossiers de favoris",
-          "Assombrissement des sites",
-          "Ouverture des fichiers selon leur type réel"
+          "Des extensions sous Windows",
+          "Un menu principal, avec tous vos favoris",
+          "Le turc et le hindi",
+          "La machine à remonter le temps reste désactivée tant que vous ne l’activez pas",
+          "Assombrir les sites, des dossiers de favoris et les fichiers ouverts selon leur vrai type",
+          "Des corrections aux téléchargements"
         ]
       },
       {

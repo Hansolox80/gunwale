@@ -60,7 +60,7 @@
     },
     "languages": {
       "value": "4 idiomas",
-      "text": "inglês, português (BR), francês e russo"
+      "text": "Inglês, português (BR), francês e russo. Turco e hindi chegam na 1.0-b9"
     }
   },
   "why": {
@@ -254,7 +254,7 @@
     },
     "machine": {
       "title": "Uma Máquina do Tempo para páginas",
-      "text": "O Gunwale guarda cópias das páginas que você visita quando elas mudam, só no seu computador. Compare duas delas, leia uma offline ou traga de volta as abas de outro dia. Você escolhe o que é salvo, até o limite que definir.",
+      "text": "O Gunwale guarda cópias das páginas que você visita quando elas mudam, só no seu computador. Compare duas delas, leia uma offline ou traga de volta as abas de outro dia. Você escolhe o que é salvo, até o limite que definir. A partir da 1.0-b9, ela vem desligada até você ligar.",
       "before": "Balsa às 9h, 24 lugares",
       "after": "Balsa às 10h30, 24 lugares",
       "same": "Sai do píer 2",
@@ -494,10 +494,11 @@
         "when": "Em testes, sem data ainda",
         "items": [
           "Extensões no Windows",
-          "Correções nos downloads",
-          "Pastas de favoritos",
-          "Escurecer sites",
-          "Abrir arquivos pelo tipo real"
+          "Um menu principal, com todos os favoritos",
+          "Turco e hindi",
+          "A Máquina do Tempo vem desligada até você ligar",
+          "Escurecer sites, pastas de favoritos e arquivos abertos pelo tipo real",
+          "Correções nos downloads"
         ]
       },
       {
