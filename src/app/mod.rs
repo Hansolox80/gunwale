@@ -2744,6 +2744,7 @@ impl Browser {
             Shortcut::MuteTab => self.active_tab_action(TabAction::ToggleMute),
             Shortcut::SleepTab => self.active_tab_action(TabAction::Sleep),
             Shortcut::CapturePage => self.capture_page(),
+            Shortcut::PictureInPicture => self.picture_in_picture(),
             Shortcut::CloseWindow => self.views.close_window(),
             Shortcut::Escape => {
                 if self.views.overlay_visible() {
@@ -4832,6 +4833,13 @@ impl Browser {
         self.show_context_menu(x, y, items);
     }
 
+    /// The video of the active tab goes to a small window of its own, or comes back.
+    fn picture_in_picture(&self) {
+        if let Some(tab) = self.tabs.active().filter(|t| platform::PICTURE_IN_PICTURE && is_web(&t.url)) {
+            self.views.eval_tab(tab.id, page_scripts::PICTURE_IN_PICTURE);
+        }
+    }
+
     fn show_web_context_menu(&mut self, tab_id: TabId, info: WebContextMenuInfo) {
         let Some(tab) = self.tabs.get(tab_id) else {
             platform::close_page_menu();
@@ -4874,6 +4882,15 @@ impl Browser {
 
         if let Some(img) = info.image_url.as_deref().filter(|u| !u.is_empty()) {
             items.extend(image_menu(lang, img, info.can_copy_image));
+            items.push(serde_json::json!({ "type": "separator" }));
+        }
+
+        if info.can_pop_out {
+            items.push(serde_json::json!({
+                "label": i18n::t(lang, "contextMenu.pictureInPicture"),
+                "action": "pictureInPicture",
+                "shortcut": keys::label(Shortcut::PictureInPicture, lang),
+            }));
             items.push(serde_json::json!({ "type": "separator" }));
         }
 
@@ -5095,6 +5112,9 @@ impl Browser {
             && let Some(image) = url.as_deref()
         {
             platform::copy_image(view, image, &tab.url);
+        }
+        if action == "pictureInPicture" {
+            platform::pop_out_from_menu();
         }
         let pasted = action == "paste"
             && self.tabs.active_id().and_then(|id| self.views.view(id)).is_some_and(platform::paste_from_menu);

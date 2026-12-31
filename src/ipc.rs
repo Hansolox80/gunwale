@@ -160,6 +160,7 @@ pub enum Shortcut {
     MuteTab,
     SleepTab,
     CapturePage,
+    PictureInPicture,
     OpenStats,
     OpenPasswords,
     OpenTimeMachine,

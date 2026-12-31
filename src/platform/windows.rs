@@ -141,6 +141,8 @@ pub const FILES_AT_ONCE: bool = false;
 /// Letters that a program types all at once can arrive swapped while a web view is created.
 pub const NEW_VIEW_MIXES_KEYS: bool = true;
 pub const VIEW_SOURCE: bool = true;
+/// A video can be shown in a small window of its own, over everything else.
+pub const PICTURE_IN_PICTURE: bool = true;
 /// Ads and trackers are blocked in `WebResourceRequested`.
 pub const CONTENT_BLOCKING: bool = true;
 /// Blocked requests are counted where they are blocked.
@@ -1179,6 +1181,7 @@ struct PageMenu {
     deferral: ICoreWebView2Deferral,
     copy_image: Option<i32>,
     paste: Option<i32>,
+    pop_out: Option<i32>,
 }
 
 thread_local! {
@@ -1207,6 +1210,12 @@ pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {
 pub fn paste_from_menu(view: &WebView) -> bool {
     focus_view(view);
     choose_in_page_menu(|menu| menu.paste)
+}
+
+/// Show the video the open page menu was asked for in a window of its own, or bring it back. It can be in a
+/// frame of another site.
+pub fn pop_out_from_menu() -> bool {
+    choose_in_page_menu(|menu| menu.pop_out)
 }
 
 pub fn close_page_menu() {
@@ -1275,7 +1284,8 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
                     }
                 }
 
-                let can_copy_image = wait_for_choice(&args) && image_url.is_some();
+                let (can_copy_image, can_pop_out) = wait_for_choice(&args);
+                let can_copy_image = can_copy_image && image_url.is_some();
                 signal(TabSignal::ContextMenu(WebContextMenuInfo {
                     x,
                     y,
@@ -1284,6 +1294,7 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
                     can_copy_image,
                     selection_text,
                     is_editable,
+                    can_pop_out,
                 }));
                 Ok(())
             })),
@@ -1293,12 +1304,12 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
 }
 
 /// Keep WebView2 waiting for the choice in our menu, if that can be a command of the engine.
-/// Returns whether it can copy an image.
+/// Returns whether it can copy an image, and show a video in a window of its own.
 ///
 /// # Safety
 /// `args` belongs to the event being handled, on the UI thread.
-unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> bool {
-    let (mut copy_image, mut paste) = (None, None);
+unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> (bool, bool) {
+    let (mut copy_image, mut paste, mut pop_out) = (None, None, None);
     // SAFETY: see above.
     let menu = unsafe {
         (|| {
@@ -1312,13 +1323,22 @@ unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> 
                 let command = match take_pwstr(name).as_str() {
                     "copyImage" => &mut copy_image,
                     "paste" => &mut paste,
+                    // The first one is how WebView2 159 writes it.
+                    "pictureInPciture" | "pictureInPicture" => {
+                        let mut enabled = BOOL::default();
+                        item.IsEnabled(&mut enabled)?;
+                        if !enabled.as_bool() {
+                            continue; // the page doesn't allow it
+                        }
+                        &mut pop_out
+                    }
                     _ => continue,
                 };
                 let mut id = -1;
                 item.CommandId(&mut id)?;
                 *command = Some(id);
             }
-            if copy_image.is_none() && paste.is_none() {
+            if copy_image.is_none() && paste.is_none() && pop_out.is_none() {
                 return Ok(None);
             }
             windows::core::Result::Ok(Some(PageMenu {
@@ -1326,13 +1346,15 @@ unsafe fn wait_for_choice(args: &ICoreWebView2ContextMenuRequestedEventArgs) -> 
                 deferral: args.GetDeferral()?,
                 copy_image,
                 paste,
+                pop_out,
             }))
         })()
     };
     let menu = menu.unwrap_or_default();
     let can_copy_image = menu.as_ref().is_some_and(|menu| menu.copy_image.is_some());
+    let can_pop_out = menu.as_ref().is_some_and(|menu| menu.pop_out.is_some());
     PAGE_MENU.set(menu);
-    can_copy_image
+    (can_copy_image, can_pop_out)
 }
 
 /// The engine drops the tooltip together with the `title` it came from.

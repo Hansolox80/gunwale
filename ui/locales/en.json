@@ -1454,6 +1454,7 @@
     "notAllowed": "This copy belongs to the system or to another person, so {app} can't remove it. Remove it the same way it was installed."
   },
   "contextMenu": {
+    "pictureInPicture": "Picture in picture",
     "newTabRight": "New tab to the right",
     "addToNewGroup": "Add to new group",
     "addToGroup": "Add to group",

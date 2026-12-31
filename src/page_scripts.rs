@@ -225,6 +225,19 @@ if(typed){var q=d.querySelectorAll('input,textarea,[contenteditable]');
 for(var j=0;j<q.length&&j<2000&&!u;j++)u=written(q[j],false);}}catch(_){u=typed;}
 return [window.scrollX||0,window.scrollY||0,p,u];}"#;
 
+/// Shows the video of the page in a small window of its own, or brings it back: the one that plays, else
+/// the largest. Also those in parts of the page that keep to themselves (`shadowRoot`) and in frames of
+/// the same site. A video that doesn't allow it stays where it is.
+pub const PICTURE_IN_PICTURE: &str = r#"(function(){var all=[],out=null;
+(function look(root,depth){try{if(root.pictureInPictureElement)out=root;
+all.push.apply(all,root.querySelectorAll('video'));
+if(depth<5)root.querySelectorAll('*').forEach(function(e){if(e.shadowRoot)look(e.shadowRoot,depth+1);
+else if(e.tagName==='IFRAME'){try{if(e.contentDocument)look(e.contentDocument,depth+1);}catch(_){}}});}catch(_){}})(document,0);
+if(out){(out.exitPictureInPicture?out:out.ownerDocument).exitPictureInPicture().catch(function(){});return;}
+var best=null,most=0;all.forEach(function(v){if(!v.videoWidth||v.disablePictureInPicture)return;
+var r=v.getBoundingClientRect(),size=(1+r.width*r.height)*(v.paused||v.ended?1:1e8);if(size>most){most=size;best=v;}});
+if(best)best.requestPictureInPicture().catch(function(){});})()"#;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SleepProbe {
     pub scroll: (f64, f64),

@@ -1454,6 +1454,7 @@
     "notAllowed": "Cette copie appartient au système ou à une autre personne, {app} ne peut donc pas la supprimer. Supprimez-la de la même façon qu’elle a été installée."
   },
   "contextMenu": {
+    "pictureInPicture": "Image dans l’image",
     "newTabRight": "Nouvel onglet à droite",
     "addToNewGroup": "Ajouter à un nouveau groupe",
     "addToGroup": "Ajouter au groupe",

@@ -85,6 +85,8 @@ pub const FILES_AT_ONCE: bool = true;
 pub const NEW_VIEW_MIXES_KEYS: bool = false;
 /// WKWebView cannot open `view-source:` addresses.
 pub const VIEW_SOURCE: bool = false;
+/// WKWebView lets no program ask for it.
+pub const PICTURE_IN_PICTURE: bool = false;
 /// Ads and trackers are blocked natively through `WKContentRuleListStore`.
 pub const CONTENT_BLOCKING: bool = true;
 /// WebKit does not report individual blocked subresources; count via probe.
@@ -615,6 +617,10 @@ pub fn copy_image(_view: &WebView, _url: &str, _page: &str) {}
 
 /// The engine's own menu pastes by itself.
 pub fn paste_from_menu(_view: &WebView) -> bool {
+    false
+}
+
+pub fn pop_out_from_menu() -> bool {
     false
 }
 

@@ -90,6 +90,8 @@ pub const CONTENT_BLOCKING: bool = true;
 pub const BLOCK_COUNT_PROBE: bool = true;
 /// WebKitGTK cannot open `view-source:` addresses.
 pub const VIEW_SOURCE: bool = false;
+/// WebKitGTK shows no video in a window of its own.
+pub const PICTURE_IN_PICTURE: bool = false;
 /// Render custom window controls in the browser chrome (minimize/maximize/close).
 pub const CUSTOM_WINDOW_CONTROLS: bool = true;
 /// Extra left titlebar padding reserved for macOS traffic lights (0 on Linux).
@@ -712,6 +714,10 @@ pub fn edit(view: &WebView, command: &str) -> bool {
 
 /// [`edit`] pastes, once the page has the keyboard again.
 pub fn paste_from_menu(_view: &WebView) -> bool {
+    false
+}
+
+pub fn pop_out_from_menu() -> bool {
     false
 }
 
@@ -1559,6 +1565,7 @@ impl Engine {
                     .and_then(|text| text.get::<String>())
                     .filter(|text| !text.trim().is_empty()),
                 is_editable: hit.context_is_editable(),
+                can_pop_out: false,
             }));
             true
         });
