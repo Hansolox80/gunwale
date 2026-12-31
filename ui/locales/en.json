@@ -422,6 +422,9 @@
         "never": "Never"
       },
       "keepPinned": "Keep pinned tabs awake",
+      "keepPlaying": "Keep playing in the background",
+      "keepPlayingHint": "One site per line. Tabs on these sites are not suspended or put to sleep automatically, so they use more memory.",
+      "keepPlayingPlaceholder": "soundcloud.com",
       "sleepNow": "Sleep inactive tabs now",
       "sleepNowButton": "Sleep now",
       "status": "{awake} awake, {sleeping} sleeping",

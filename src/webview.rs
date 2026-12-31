@@ -1133,6 +1133,18 @@ impl Views {
         }
     }
 
+    /// Take a view off the screen and leave its page at full strength.
+    pub fn hide_running(&self, id: TabId) {
+        let Some(t) = self.tabs.get(&id) else { return };
+        if t.shown.replace(false)
+            && let Err(e) = t.view.set_visible(false)
+        {
+            tracing::warn!("set_visible failed for tab {id}: {e}");
+        }
+        // It may have been trimmed or suspended before its site was listed.
+        platform::set_background(&t.view, false, false);
+    }
+
     /// Whether the view of a tab is out of sight already.
     pub fn is_put_away(&self, id: TabId) -> bool {
         self.tabs.get(&id).is_some_and(|t| !t.shown.get())

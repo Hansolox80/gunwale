@@ -191,6 +191,8 @@ pub struct Tab {
     pub can_go_forward: bool,
     /// The page is playing sound right now (reported by the engine).
     pub playing_audio: bool,
+    /// Its site is on the "keep playing" list.
+    pub keep_playing: bool,
     /// The user muted this tab.
     pub muted: bool,
     /// The person wrote something in the page that is open.
@@ -468,6 +470,7 @@ impl TabManager {
             can_go_back: false,
             can_go_forward: false,
             playing_audio: false,
+            keep_playing: false,
             muted: false,
             scroll: None,
             left_at: None,
