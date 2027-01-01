@@ -1248,17 +1248,25 @@ pub fn content_blocker_lists(rules: &str, custom_rules: &str, max: usize) -> Vec
     let room = max.saturating_sub(allow.len() + 2).max(1);
     let size = kept.div_ceil(kept.div_ceil(room));
     let mut lists = Vec::with_capacity(kept.div_ceil(size));
-    let (mut block, mut own) = (block.iter().peekable(), own.iter().peekable());
-    while block.peek().is_some() || own.peek().is_some() {
-        let mut list: Vec<&str> = block.by_ref().take(size).copied().collect();
-        let left = size - list.len();
-        if !list.is_empty() {
-            list.push(FIRST_PARTY_GUARD);
+    let (mut block, mut own) = (block.as_slice(), own.as_slice());
+    while !block.is_empty() || !own.is_empty() {
+        let (base, remaining) = block.split_at(size.min(block.len()));
+        block = remaining;
+        let (custom, remaining) = own.split_at((size - base.len()).min(own.len()));
+        own = remaining;
+        let guard = (!base.is_empty()).then_some(FIRST_PARTY_GUARD);
+        let rules = base.iter().copied().chain(guard).chain(custom.iter().copied()).chain(allow.iter().copied());
+        // Write directly into the final array. A joined copy can be several megabytes per list.
+        let bytes = rules.clone().map(|rule| rule.len() + 1).sum::<usize>();
+        let mut list = String::with_capacity(bytes + own_pages.len() + 2);
+        list.push('[');
+        for rule in rules {
+            list.push_str(rule);
+            list.push(',');
         }
-        list.extend(own.by_ref().take(left));
-        list.extend(&allow);
-        list.push(&own_pages);
-        lists.push(format!("[{}]", list.join(",")));
+        list.push_str(&own_pages);
+        list.push(']');
+        lists.push(list);
     }
     tracing::debug!("content blocker: {given} blocking rules became {kept}, in {} list(s)", lists.len());
     lists
@@ -1276,7 +1284,7 @@ struct Scope {
 }
 
 impl Scope {
-    fn of(trigger: &adblock::content_blocking::CbTrigger) -> Self {
+    fn of(trigger: adblock::content_blocking::CbTrigger) -> Self {
         use adblock::content_blocking::{CbLoadType, CbResourceType, CbTrigger};
         let bit = |t: &CbResourceType| match t {
             CbResourceType::Document => 1,
@@ -1289,7 +1297,7 @@ impl Scope {
             CbResourceType::Media => 1 << 7,
             CbResourceType::Popup => 1 << 8,
         };
-        let rest = CbTrigger { url_filter: String::new(), resource_type: None, load_type: Vec::new(), ..trigger.clone() };
+        let rest = CbTrigger { url_filter: String::new(), resource_type: None, load_type: Vec::new(), ..trigger };
         let plain = CbTrigger::default();
         Self {
             types: trigger.resource_type.as_ref().map(|types| types.iter().map(bit).fold(0, |a, b| a | b)),
@@ -1314,7 +1322,7 @@ impl Scope {
 /// and where each rule is in it are kept.
 #[derive(Default)]
 struct Converted<'a> {
-    text: String,
+    text: Vec<u8>,
     rules: Vec<NativeRule<'a>>,
     scopes: HashMap<Scope, usize>,
 }
@@ -1329,12 +1337,14 @@ struct NativeRule<'a> {
 }
 
 impl<'a> Converted<'a> {
-    fn push(&mut self, line: &'a str, rule: &adblock::content_blocking::CbRule) {
+    fn push(&mut self, line: &'a str, rule: adblock::content_blocking::CbRule) {
         let start = self.text.len();
-        let Ok(text) = serde_json::to_string(rule) else { return };
-        self.text.push_str(&text);
+        if serde_json::to_writer(&mut self.text, &rule).is_err() {
+            self.text.truncate(start);
+            return;
+        }
         let next = self.scopes.len();
-        let scope = *self.scopes.entry(Scope::of(&rule.trigger)).or_insert(next);
+        let scope = *self.scopes.entry(Scope::of(rule.trigger)).or_insert(next);
         let (host, whole_host) = pattern_host(line);
         self.rules.push(NativeRule { start, host, whole_host, scope });
     }
@@ -1368,12 +1378,13 @@ impl<'a> Converted<'a> {
             false
         };
         let mut seen = HashSet::with_capacity(self.rules.len());
-        let ends = self.rules.iter().skip(1).map(|r| r.start).chain([self.text.len()]);
+        let Ok(text) = std::str::from_utf8(&self.text) else { return Vec::new() };
+        let ends = self.rules.iter().skip(1).map(|r| r.start).chain([text.len()]);
         self.rules
             .iter()
             .zip(ends)
             .filter(|(rule, _)| !is_covered(rule))
-            .map(|(rule, end)| &self.text[rule.start..end])
+            .map(|(rule, end)| &text[rule.start..end])
             .filter(|text| seen.insert(*text))
             .collect()
     }
@@ -1425,8 +1436,8 @@ fn convert_rules<'a>(rules: &'a str, block: &mut Converted<'a>, allow: &mut Conv
                 continue;
             }
             match rule.action.typ {
-                CbType::IgnorePreviousRules => allow.push(line, &rule),
-                _ => block.push(line, &rule),
+                CbType::IgnorePreviousRules => allow.push(line, rule),
+                _ => block.push(line, rule),
             }
         }
     }
@@ -2936,6 +2947,25 @@ mod tests {
         // Only own rules: nothing to guard.
         let own = native_lists("", "||my-rule.test^", 100);
         assert_eq!(own[0].len(), 2);
+    }
+
+    #[test]
+    fn native_lists_keep_the_guard_between_base_and_custom_rules_only() {
+        let lists = native_lists(
+            "||a.test^\n||b.test^\n||c.test^",
+            "||d.test^\n||e.test^\n||f.test^\n@@||allowed.test^",
+            5,
+        );
+        let guard: serde_json::Value = serde_json::from_str(FIRST_PARTY_GUARD).unwrap();
+        assert_eq!(lists.len(), 3);
+        let pairs = [("a.test", "b.test"), ("c.test", "d.test"), ("e.test", "f.test")];
+        for (list, (first, second)) in lists.iter().zip(pairs) {
+            assert!(natively_blocks(list, first) && natively_blocks(list, second));
+            assert!(list[list.len() - 2]["trigger"]["url-filter"].as_str().unwrap().contains("allowed"));
+        }
+        assert_eq!(lists[0][2], guard);
+        assert_eq!(lists[1][1], guard);
+        assert!(!lists[2].contains(&guard));
     }
 
     #[test]
