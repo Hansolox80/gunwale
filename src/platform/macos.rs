@@ -764,6 +764,15 @@ pub fn website_canvas(view: &WebView) -> wry::Result<()> {
     Ok(())
 }
 
+/// Give a view of ours the colour of the theme behind its page again: the flash before the page is
+/// painted and the band past its end (the overscroll area). WKWebView draws those in
+/// `underPageBackgroundColor`; sites keep the white canvas of [`website_canvas`].
+pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
+    if let Err(e) = view.set_background_color(rgba) {
+        tracing::warn!("could not set the background of a view: {e}");
+    }
+}
+
 /// Ask for the first page of a view again.
 pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     view.load_url(url)

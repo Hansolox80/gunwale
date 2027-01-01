@@ -941,6 +941,16 @@ impl Views {
                 platform::set_page_theme(&t.view, colors.dark_pages);
             }
         }
+        // A view keeps the canvas colour it was made with. Left alone, the band past the end of a
+        // page (a trackpad's overscroll) and the moment before a page paints keep the old theme,
+        // which on a page that just turned light is a dark line. Sites stay white.
+        platform::set_default_background(&self.chrome, self.bg_rgba);
+        if let Some(overlay) = &self.overlay {
+            platform::set_default_background(&overlay.view, self.bg_rgba);
+        }
+        for t in self.tabs.values().filter(|t| t.kind == ViewKind::Internal) {
+            platform::set_default_background(&t.view, self.bg_rgba);
+        }
     }
 
     /// Interface text in the language in use at the time of the call.
