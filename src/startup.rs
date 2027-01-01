@@ -36,7 +36,7 @@ pub fn sanitize_startup_pages(raw: &[String]) -> Vec<String> {
 }
 
 /// Escape an executable path for a Freedesktop `.desktop` `Exec=` quoted string.
-fn escape_desktop_exec_arg(exe_path: &str) -> String {
+pub(crate) fn escape_desktop_exec_arg(exe_path: &str) -> String {
     let mut out = String::with_capacity(exe_path.len() + 2);
     out.push('"');
     for ch in exe_path.chars() {
@@ -44,6 +44,10 @@ fn escape_desktop_exec_arg(exe_path: &str) -> String {
             continue;
         }
         if matches!(ch, '"' | '`' | '$' | '\\') {
+            // One for the command, and one more for the file that it stands in, as the specification says.
+            out.push_str(r"\\");
+        }
+        if ch == '\\' {
             out.push('\\');
         }
         if ch == '%' {
@@ -183,8 +187,7 @@ fn opens(entry: &str, program: &str) -> bool {
 }
 
 /// The file that starts this copy again. An AppImage runs from a folder that is gone when it ends.
-#[cfg(not(feature = "store"))]
-fn program() -> std::io::Result<std::path::PathBuf> {
+pub(crate) fn program() -> std::io::Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
     #[cfg(target_os = "linux")]
     if let Some(image) = crate::update_install::own_appimage(&exe) {
@@ -520,7 +523,7 @@ mod tests {
 
         // Escapes quotes, dollar signs, and strips newlines.
         let tricky = format_linux_autostart_desktop("/opt/my \"app\"/$HOME\n/gunwale");
-        assert!(tricky.contains(r#"Exec="/opt/my \"app\"/\$HOME/gunwale""#));
+        assert!(tricky.contains(r#"Exec="/opt/my \\"app\\"/\\$HOME/gunwale""#));
         assert!(!tricky.contains("Exec=\"/opt/my \"app\"/$HOME\n/gunwale\""));
         assert_eq!(escape_desktop_exec_arg("/opt/100%u/a"), r#""/opt/100%%u/a""#);
     }

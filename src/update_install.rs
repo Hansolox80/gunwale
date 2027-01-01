@@ -22,6 +22,8 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -392,14 +394,18 @@ pub fn supported() -> bool {
 /// Download, check and prepare `info` on a thread of its own. The last report is `Ready`,
 /// `OpenedDisk` or `Failed`. `quiet` means that nobody asked: when the system would want a
 /// password, the last report is `NeedsPermission` and [`spawn_rest`] does what is left.
-pub fn spawn(info: UpdateInfo, data_dir: &Path, quiet: bool, report: impl Fn(Step) + Send + 'static) {
-    run(info.version.clone(), folder(data_dir), report, move |dir, report| prepare(&info, dir, quiet, report));
+///
+/// Setting `stop` calls it off: the download ends with the next piece that arrives, and there is no
+/// last report.
+pub fn spawn(info: UpdateInfo, data_dir: &Path, quiet: bool, stop: Arc<AtomicBool>, report: impl Fn(Step) + Send + 'static) {
+    let version = info.version.clone();
+    run(version, folder(data_dir), stop, report, move |dir, stop, report| prepare(&info, dir, quiet, stop, report));
 }
 
 /// The rest of an update that waited for the person.
 pub fn spawn_rest(prepared: &Prepared, report: impl Fn(Step) + Send + 'static) {
     let version = read_plan(&prepared.dir).map(|plan| plan.version).unwrap_or_default();
-    run(version, prepared.dir.clone(), report, |dir, report| {
+    run(version, prepared.dir.clone(), Arc::default(), report, |dir, _, report| {
         let plan = read_plan(dir).map_err(at("plan"))?;
         let payload = plan.payload.as_ref().ok_or_else(|| Failure::new(InstallError::Failed, "plan", "no file"))?;
         report(Step::Verifying);
@@ -411,11 +417,19 @@ pub fn spawn_rest(prepared: &Prepared, report: impl Fn(Step) + Send + 'static) {
 fn run<R: Fn(Step) + Send + 'static>(
     version: String,
     dir: PathBuf,
+    stop: Arc<AtomicBool>,
     report: R,
-    work: impl FnOnce(&Path, &R) -> Result<Step, Failure> + Send + 'static,
+    work: impl FnOnce(&Path, &AtomicBool, &R) -> Result<Step, Failure> + Send + 'static,
 ) {
     let spawned = std::thread::Builder::new().name("update".into()).spawn(move || {
-        let step = work(&dir, &report).unwrap_or_else(|failure| {
+        let result = work(&dir, &stop, &report);
+        if stop.load(Ordering::SeqCst) {
+            // What is on the disk goes with the leftovers of a later start: the next download may
+            // already be using this folder.
+            log(&dir, "called off: automatic updates were turned off");
+            return;
+        }
+        let step = result.unwrap_or_else(|failure| {
             let failure = Failure { version, ..failure };
             log(&dir, format_args!("{} not installed: {failure}", failure.version));
             let mut command = None;
@@ -434,14 +448,20 @@ fn run<R: Fn(Step) + Send + 'static>(
     }
 }
 
-fn prepare(info: &UpdateInfo, dir: &Path, quiet: bool, report: &impl Fn(Step)) -> Result<Step, Failure> {
+fn prepare(
+    info: &UpdateInfo,
+    dir: &Path,
+    quiet: bool,
+    stop: &AtomicBool,
+    report: &impl Fn(Step),
+) -> Result<Step, Failure> {
     report(Step::Downloading { percent: 0 });
     let (install, target) = detect().map_err(at("detect"))?;
     let no_file = || Failure::new(InstallError::NoFile, "choose", format_args!("no file for {install:?}"));
     let ending = file_ending(install, std::env::consts::OS, std::env::consts::ARCH).ok_or_else(no_file)?;
     let base = updater::download_base(&info.tag).ok_or_else(no_file)?;
     log(dir, format_args!("getting {} for {install:?}, automatic: {quiet}", info.version));
-    let payload = fetch(&base, &info.version, ending, dir, report)?;
+    let payload = fetch(&base, &info.version, ending, dir, stop, report)?;
     log(dir, format_args!("downloaded and checked, SHA-256 {}", payload.sha256));
 
     let plan = Plan {
@@ -470,8 +490,10 @@ fn fetch(
     version: &str,
     ending: &str,
     dir: &Path,
+    stop: &AtomicBool,
     report: &impl Fn(Step),
 ) -> Result<Payload, Failure> {
+    called_off(stop)?;
     let agent = updater::download_agent();
     let sums = open(&agent, &format!("{base}/{SUMS_FILE}"))?
         .into_body()
@@ -492,11 +514,20 @@ fn fetch(
         _ => {}
     }
     crate::owner_only::create_dir(dir).map_err(at("folder"))?;
-    download(&agent, &format!("{base}/{name}"), &path, report)?;
+    called_off(stop)?;
+    download(&agent, &format!("{base}/{name}"), &path, stop, report)?;
 
     report(Step::Verifying);
     verify(&path, &sha256)?;
     Ok(Payload { path, sha256 })
+}
+
+/// Fails once the download was called off, so that nothing more is asked for.
+fn called_off(stop: &AtomicBool) -> Result<(), Failure> {
+    if stop.load(Ordering::SeqCst) {
+        return Err(Failure::new(InstallError::Interrupted, "download", "called off"));
+    }
+    Ok(())
 }
 
 fn open(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>, Failure> {
@@ -510,7 +541,13 @@ fn open(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Bod
     Err(Failure { code: Some(status.into()), ..Failure::new(error, "http", format_args!("the server answered {status}")) })
 }
 
-fn download(agent: &ureq::Agent, url: &str, path: &Path, report: &impl Fn(Step)) -> Result<(), Failure> {
+fn download(
+    agent: &ureq::Agent,
+    url: &str,
+    path: &Path,
+    stop: &AtomicBool,
+    report: &impl Fn(Step),
+) -> Result<(), Failure> {
     let response = open(agent, url)?;
     let total = response.body().content_length().unwrap_or(0);
     if total > MAX_FILE_BYTES {
@@ -521,6 +558,7 @@ fn download(agent: &ureq::Agent, url: &str, path: &Path, report: &impl Fn(Step))
     let mut buffer = vec![0; 64 * 1024];
     let (mut received, mut shown) = (0u64, 0);
     loop {
+        called_off(stop)?;
         let n = match body.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
@@ -736,7 +774,8 @@ impl Prepared {
     pub fn start_helper(&self) -> Result<Helper, Failure> {
         let started = self.spawn_helper();
         match &started {
-            Ok(helper) => log(&self.dir, format_args!("the updater waits, process {}", helper.0.id())),
+            Ok(Helper::Update(child)) => log(&self.dir, format_args!("the updater waits, process {}", child.id())),
+            Ok(Helper::Again) => {}
             Err(failure) => log(&self.dir, format_args!("the updater did not start: {failure}")),
         }
         started
@@ -763,7 +802,7 @@ impl Prepared {
         if let Some(dir) = self.dir.parent() {
             command.current_dir(dir);
         }
-        system::detach(system::as_launched(&mut command)).spawn().map(Helper).map_err(|e| {
+        system::detach(system::as_launched(&mut command)).spawn().map(Helper::Update).map_err(|e| {
             let failure = Failure { version: stopped.version, ..Failure::io("helper", &e) };
             // Whoever asked may not have a window yet to tell it.
             let _ = write_json(&self.dir.join(FAILURE_FILE), &failure);
@@ -802,14 +841,29 @@ pub fn take_staged(data_dir: &Path, prefs: &updater::UpdatePrefs, urls: &[String
     Some(Prepared { dir })
 }
 
-/// The waiting helper. Dropping it without [`Helper::go`] calls the update off.
+/// What opens the browser again.
 #[derive(Debug)]
-pub struct Helper(Child);
+pub enum Helper {
+    /// It waits. Dropping it without [`Helper::go`] calls the update off.
+    Update(Child),
+    /// The same version again: nobody has to wait.
+    Again,
+}
 
 impl Helper {
     /// Everything is saved: the helper replaces the program as soon as this process ends.
-    pub fn go(mut self) {
-        let Some(mut pipe) = self.0.stdin.take() else { return };
+    pub fn go(self) {
+        let Self::Update(mut child) = self else {
+            // The new copy waits for the profile until this process has ended.
+            let program = std::env::current_exe();
+            if let Err(e) = program.and_then(|program| {
+                system::detach(Command::new(program).args(crate::profiles::argument())).spawn()
+            }) {
+                tracing::error!("the browser did not open again: {e}");
+            }
+            return;
+        };
+        let Some(mut pipe) = child.stdin.take() else { return };
         if writeln!(pipe, "{GO}").and_then(|()| pipe.flush()).is_ok() {
             // The pipe closes when this process ends: that is the signal the helper waits for.
             std::mem::forget(pipe);
@@ -1317,7 +1371,7 @@ mod tests {
                     .map_or(("404 Not Found", &b""[..]), |(_, body)| ("200 OK", body));
                 let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 stream.write_all(head.as_bytes()).unwrap();
-                stream.write_all(&body[..body.len().min(most)]).unwrap();
+                let _ = stream.write_all(&body[..body.len().min(most)]); // the client may hang up
             }
         });
         base
@@ -1329,8 +1383,36 @@ mod tests {
 
     fn fetch_from(base: &str, dir: &Path) -> (Result<Payload, Failure>, Vec<Step>) {
         let steps = Mutex::new(Vec::new());
-        let got = fetch(base, "1.0.0-beta.4", "-linux-x86_64", dir, &|step| steps.lock().unwrap().push(step));
+        let got = fetch(base, "1.0.0-beta.4", "-linux-x86_64", dir, &AtomicBool::new(false), &|step| {
+            steps.lock().unwrap().push(step)
+        });
         (got, steps.into_inner().unwrap())
+    }
+
+    #[test]
+    fn a_download_that_is_called_off_asks_for_nothing_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("update");
+        let fetch_with = |base: &str, stop: &AtomicBool, off_at_first_piece: bool| {
+            let steps = Mutex::new(Vec::new());
+            let got = fetch(base, "1.0.0-beta.4", "-linux-x86_64", &dir, stop, &|step| {
+                steps.lock().unwrap().push(step);
+                stop.store(off_at_first_piece, Ordering::SeqCst);
+            });
+            (got.err().map(|f| f.step), steps.into_inner().unwrap())
+        };
+        // Before the first request: a server that is not there is never missed.
+        let no_server = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let (failed, steps) = fetch_with(&format!("http://{no_server}"), &AtomicBool::new(true), false);
+        assert_eq!(failed.as_deref(), Some("download"), "called off, not a connection error");
+        assert!(steps.is_empty());
+        // In the middle of the file: the rest is left on the server.
+        let size = 4_000_000;
+        let base = serve(vec![(SUMS_FILE, format!("{HELLO}  {FILE}\n").into()), (FILE, vec![b'x'; size])], 2);
+        let (failed, steps) = fetch_with(&base, &AtomicBool::new(false), true);
+        assert_eq!(failed.as_deref(), Some("download"));
+        assert!(!steps.contains(&Step::Verifying), "{steps:?}");
+        assert!(fs::metadata(dir.join(FILE)).unwrap().len() < size as u64);
     }
 
     #[test]

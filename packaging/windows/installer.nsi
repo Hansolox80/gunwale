@@ -186,9 +186,6 @@ LangString SecDesktopTitle ${LANG_PORTUGUESEBR} "Atalho na Área de Trabalho"
 LangString SecStartMenuTitle ${LANG_ENGLISH} "Start Menu shortcut"
 LangString SecStartMenuTitle ${LANG_PORTUGUESEBR} "Atalho no Menu Iniciar"
 
-LangString SecDefaultBrowserTitle ${LANG_ENGLISH} "Register as default browser (http, https, .html, .htm)"
-LangString SecDefaultBrowserTitle ${LANG_PORTUGUESEBR} "Registrar como navegador padrão (http, https, .html, .htm)"
-
 LangString DescSecCore ${LANG_ENGLISH} "Installs the ${APP_NAME} browser executable, icon, license, and uninstaller."
 LangString DescSecCore ${LANG_PORTUGUESEBR} "Instala o executável do ${APP_NAME}, o ícone, a licença e o desinstalador."
 
@@ -197,9 +194,6 @@ LangString DescSecDesktop ${LANG_PORTUGUESEBR} "Cria um atalho do ${APP_NAME} na
 
 LangString DescSecStartMenu ${LANG_ENGLISH} "Adds ${APP_NAME} and its uninstaller to the Start Menu."
 LangString DescSecStartMenu ${LANG_PORTUGUESEBR} "Adiciona o ${APP_NAME} e o seu desinstalador ao Menu Iniciar."
-
-LangString DescSecDefaultBrowser ${LANG_ENGLISH} "Registers ${APP_NAME} for http, https, .html, and .htm in Windows Default Apps."
-LangString DescSecDefaultBrowser ${LANG_PORTUGUESEBR} "Registra o ${APP_NAME} para http, https, .html e .htm nos Aplicativos Padrão do Windows."
 
 LangString ShortUninstallName ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
 LangString ShortUninstallName ${LANG_PORTUGUESEBR} "Desinstalar o ${APP_NAME}"
@@ -493,7 +487,10 @@ Section "$(SecStartMenuTitle)" SecStartMenu
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\$(ShortUninstallName).lnk" "$INSTDIR\uninstall.exe" "/$Mode" "$INSTDIR\gunwale.ico" 0
 SectionEnd
 
-Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
+; Windows lists the program among the browsers that a person can choose. That changes no choice, and
+; without it there is none to make: it was an option once, and who had left it out never found the browser
+; in the settings of Windows again. So an update writes it too.
+Section "-Browser"
   SetRegView 64
 
   ; StartMenuInternet client registration
@@ -522,7 +519,7 @@ Section "$(SecDefaultBrowserTitle)" SecDefaultBrowser
   WriteRegStr SHCTX "Software\Classes\${PROGID}\Application" "ApplicationDescription" "${APP_DESC}"
   WriteRegStr SHCTX "Software\Classes\${PROGID}\Application" "ApplicationIcon" "$INSTDIR\${APP_EXE},0"
   WriteRegStr SHCTX "Software\Classes\${PROGID}\DefaultIcon" "" "$INSTDIR\${APP_EXE},0"
-  WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr SHCTX "Software\Classes\${PROGID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" -- "%1"'
 
   ; OpenWithProgids entries (adds Gunwale to "Open with" without overriding existing defaults)
   WriteRegNone SHCTX "Software\Classes\.htm\OpenWithProgids" "${PROGID}"
@@ -614,7 +611,7 @@ Function OpenApp
 FunctionEnd
 
 ; The browser updates itself with "/S /UPDATE": only the program files change. Shortcuts the person
-; removed do not come back, the default browser entries stay as they are, and so does the language.
+; removed do not come back, and the language stays.
 Function PrepareUpdate
   ClearErrors
   ${GetParameters} $0
@@ -623,7 +620,6 @@ Function PrepareUpdate
     StrCpy $UpdateMode "1"
     !insertmacro UnselectSection ${SecDesktop}
     !insertmacro UnselectSection ${SecStartMenu}
-    !insertmacro UnselectSection ${SecDefaultBrowser}
     ReadRegStr $1 SHCTX "${UNINST_KEY}" "InstallerLanguage"
     ${If} $1 != ""
       StrCpy $LANGUAGE $1
@@ -637,7 +633,6 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "$(DescSecCore)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "$(DescSecDesktop)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "$(DescSecStartMenu)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDefaultBrowser} "$(DescSecDefaultBrowser)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---------------------------------------------------------------------------

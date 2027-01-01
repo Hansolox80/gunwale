@@ -285,7 +285,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::tabs::{Placement, TabManager};
+    use crate::tabs::{Placement, SOUND_MAY_COME_BACK, TabManager};
 
     const MIN: Duration = Duration::from_secs(60);
 
@@ -459,9 +459,11 @@ mod tests {
         let p = policy(SleepAfter::Minutes5);
         assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![c]);
         assert_eq!(tabs_to_sleep_now(m.tabs(), &p), vec![c], "Sleep Now also spares it");
-        // Once the sound stops, the normal rules apply again.
-        m.get_mut(b).unwrap().playing_audio = false;
-        assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![b, c]);
+        // Once the sound stops, the next video may be on its way; after that the normal rules apply again.
+        let ends = t0 + 600 * MIN;
+        m.get_mut(b).unwrap().set_playing_audio(false, ends);
+        assert_eq!(due(&m, &p, ends + SOUND_MAY_COME_BACK / 2), vec![c]);
+        assert_eq!(due(&m, &p, ends + SOUND_MAY_COME_BACK), vec![b, c]);
     }
 
     #[test]

@@ -103,6 +103,12 @@
 ||ads.reddit.com^
 ||alb.reddit.com^
 ||ads.youtube.com^
+! The ads between the videos of its pages, also with the shortest list and before any list has come.
+youtube.com##ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer)
+youtube.com##ytm-rich-item-renderer:has(> ad-slot-renderer)
+youtube.com##ytd-ad-slot-renderer
+youtube.com##ad-slot-renderer
+youtube.com###masthead-ad
 ||an.facebook.com^
 ||adsystem.com^
 ||adzerk.net^

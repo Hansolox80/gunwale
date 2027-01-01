@@ -17,6 +17,7 @@
     proxyTipsOpen: false,
     diagRunning: false,
     diagResult: null,
+    file: null,
   };
 
   var CATEGORY_SPECS = {
@@ -29,9 +30,23 @@
     scheme: { title: "errorPage.schemeTitle", body: "errorPage.schemeBody", icon: "broken-link", tips: false, back: true, diag: false },
     redirect: { title: "errorPage.redirectTitle", body: "errorPage.redirectBody", icon: "broken-link", tips: false, back: true, diag: false },
     crashed: { title: "errorPage.crashedTitle", body: "errorPage.crashedBody", icon: "broken-link", tips: false, back: true, diag: false },
+    memory: { title: "errorPage.memoryTitle", body: "errorPage.memoryBody", icon: "broken-link", tips: false, back: true, diag: false },
+    no_sound: { title: "errorPage.noSoundTitle", body: "errorPage.noSoundBody", icon: "broken-link", tips: false, back: true, diag: false },
+    http_blocked: { title: "errorPage.httpBlockedTitle", body: "errorPage.httpBlockedBody", icon: "cert", tips: false, back: true, diag: false },
     refused: { title: "errorPage.refusedTitle", body: "errorPage.refusedBody", icon: "broken-link", tips: false, back: true, diag: false },
     http: { title: "errorPage.httpTitle", body: "errorPage.httpBody", icon: "broken-link", tips: false, back: true, diag: false },
+    file: { title: "errorPage.fileTitle", body: "errorPage.fileOther", icon: "file", tips: false, back: true, diag: false },
+    damaged: { title: "errorPage.damagedTitle", body: "errorPage.damagedBody", icon: "file", tips: false, back: true, diag: false },
     conn: { title: "errorPage.connTitle", body: "errorPage.connBody", icon: "broken-link", tips: true, back: false, diag: true },
+  };
+
+  // What a file of this computer is, once Rust has looked into it.
+  var FILE_BODIES = {
+    office: "errorPage.fileOffice",
+    archive: "errorPage.fileArchive",
+    media: "errorPage.fileMedia",
+    program: "errorPage.fileProgram",
+    missing: "errorPage.fileMissing",
   };
 
   function inferCategory(code, isAdRedirect) {
@@ -45,6 +60,9 @@
     if (c.indexOf("UNSAFE_PORT") !== -1 || c.indexOf("ADDRESS_INVALID") !== -1) return "blocked";
     if (c.indexOf("URL_SCHEME") !== -1) return "scheme";
     if (c.indexOf("CRASHED") !== -1) return "crashed";
+    if (c.indexOf("OUT_OF_MEMORY") !== -1) return "memory";
+    if (c.indexOf("NO_SOUND") !== -1) return "no_sound";
+    if (c.indexOf("HTTP_BLOCKED") !== -1) return "http_blocked";
     if (c.indexOf("BLOCKED_BY_RESPONSE") !== -1) return "refused";
     if (c.indexOf("HTTP ERROR") === 0) return "http";
     if (c.indexOf("UNSAFE_REDIRECT") !== -1) return "redirect";
@@ -158,13 +176,25 @@
       $("btn-clean").title = state.cleanTargetUrl;
     }
 
-    $("btn-retry").hidden = cat === "scheme"; // it can only fail again
+    var file = cat === "file" ? state.file || {} : null;
+    if (file && FILE_BODIES[file.kind]) renderHost($("err-body"), FILE_BODIES[file.kind], host);
+    if (file && file.kind === "missing") $("err-title").textContent = MB.t("errorPage.fileMissingTitle");
+    $("err-body").style.visibility = file && !file.kind ? "hidden" : "";
+    $("err-file-box").hidden = !file || !file.kind || file.kind === "missing";
+    $("btn-file-open").hidden = !file || file.kind === "program";
+    $("btn-file-folder").classList.toggle("primary", !!file && file.kind === "program");
+    var isText = !!file && typeof file.text === "string";
+    $("error-root").hidden = isText;
+    $("file-text").hidden = !isText;
+    if (cat === "file" || cat === "damaged") document.title = host;
+
+    $("btn-retry").hidden = cat === "scheme" || !!file; // it can only fail again
     $("btn-retry").classList.toggle("primary", !hasClean);
     $("btn-back").hidden = !spec.back;
     $("btn-allow-fallback").hidden = !(state.isAdRedirect && !hasClean);
     $("btn-diag").hidden = !spec.diag;
     $("err-code").textContent = state.code;
-    $("err-code").hidden = !state.code;
+    $("err-code").hidden = !state.code || !!file;
     renderDiagnostics();
   }
 
@@ -182,6 +212,16 @@
       state.diagRunning = false;
       state.diagResult = msg;
       renderDiagnostics();
+      return;
+    }
+    if (msg.type === "fileState") {
+      state.file = msg;
+      if (typeof msg.text === "string") {
+        $("file-lines").textContent = msg.text;
+        msg.text = "";
+        $("file-more").hidden = !msg.more;
+      }
+      render();
       return;
     }
     if (msg.type === "errorState" || msg.type === "state") {
@@ -215,6 +255,12 @@
 
   $("btn-retry").addEventListener("click", function () {
     MB.send({ cmd: "errorPageAction", action: "retry" });
+  });
+  $("btn-file-open").addEventListener("click", function () {
+    MB.send({ cmd: "errorPageAction", action: "openFile" });
+  });
+  $("btn-file-folder").addEventListener("click", function () {
+    MB.send({ cmd: "errorPageAction", action: "revealFile" });
   });
   $("btn-back").addEventListener("click", function () {
     MB.send({ cmd: "errorPageAction", action: "back" });

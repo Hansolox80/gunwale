@@ -762,7 +762,7 @@ svg.icon {
   stroke-linejoin: round;
 }
 
-/* Pure vector ship outline mark for internal UI (inherits exact theme color via CSS mask) */
+/* The ship of the logo for internal UI (takes the theme colour through a CSS mask). */
 .ship-mark {
   display: inline-block;
   flex: none;
@@ -771,10 +771,19 @@ svg.icon {
   mask: url("/assets/ship-mark.svg") center / contain no-repeat;
 }
 
-/* Up to 24px the full drawing turns into a smudge: same ship, no inner lines. */
-.ship-mark.small {
-  -webkit-mask-image: url("/assets/ship-mark-small.svg");
-  mask-image: url("/assets/ship-mark-small.svg");
+/* Another style of the icon is a picture with colours of its own. */
+:root[data-ship]:not([data-ship="classic"]) :is(.ship-mark, .wordmark-logo, .internal-logo) {
+  -webkit-mask: none;
+  mask: none;
+  background: var(--ship) center / contain no-repeat;
+}
+
+:root[data-ship]:not([data-ship="classic"]) :is(.ship-mark.small, .internal-logo) {
+  background-image: var(--ship-small);
+}
+
+:root[data-ship]:not([data-ship="classic"]) :is(.wordmark-logo, .internal-logo) > use {
+  display: none;
 }
 
 /* ---------- Shared Custom Form Controls ---------- */

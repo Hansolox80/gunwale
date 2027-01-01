@@ -56,3 +56,24 @@ fn every_picture_has_its_sizes() {
         }
     }
 }
+
+/// The Store updates its copy: every control of our own updates is in a part of Settings that such a
+/// copy takes away before anything shows.
+#[test]
+fn the_store_copy_has_no_update_controls() {
+    let page = include_str!("../ui/pages/settings.html");
+    let code = include_str!("../ui/pages/settings.js");
+    assert!(code.contains(r#"var store = MB.meta.fromStore ? "yes" : "no";"#) && code.contains("data.store === store"));
+    for control in [
+        r#"data-switch="updates.autoCheck""#,
+        r#"data-switch="updates.autoInstall""#,
+        r#"id="update-channel""#,
+        r#"id="check-updates""#,
+        r#"id="update-install""#,
+    ] {
+        let at = page.find(control).unwrap_or_else(|| panic!("not in Settings: {control}"));
+        assert_eq!(page.matches(control).count(), 1, "{control}");
+        let card = &page[page[..at].rfind(r#"<div class="card""#).expect("a card")..];
+        assert!(card.starts_with(r#"<div class="card" data-store="no""#), "{control} shows in the Store copy");
+    }
+}

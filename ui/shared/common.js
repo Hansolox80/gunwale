@@ -39,13 +39,15 @@
   // ("Загрузок: 3").
   function plural(key, count, vars) {
     var all = Object.assign({ count: count }, vars || {});
-    var one = count === 1 || (count === 0 && META.language === "fr");
+    // French and Hindi use the form of one for zero too.
+    var one = count === 1 || (count === 0 && /^(fr|hi)$/.test(META.language));
     return t(key + (one ? "One" : "Other"), all);
   }
 
-  // "80%", or "80 %" where the language has a space there. The engine can write this too, but
+  // "80%", "80 %" where the language has a space there, "%80" in Turkish. The engine can write this too, but
   // it loads 2 to 4 MB for it and keeps them.
   function percent(value) {
+    if (META.language === "tr") return "%" + Math.round(value);
     return Math.round(value) + (/^(fr|ru)$/.test(META.language) ? "\u00a0%" : "%");
   }
 
@@ -54,6 +56,48 @@
   function single(run) {
     return function (e) {
       if (!(e.detail > 1)) run.call(this, e);
+    };
+  }
+
+  // The pin of an extension says how it stands and not what a click does: filled and pressed, or an outline.
+  // It changes at once. `send` tells the browser, and an answer to an older click changes nothing.
+  function pinButton(button, name, on, send) {
+    var wanted = null;
+    function show() {
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-pressed", String(on));
+      button.title = t(on ? "extensions.pinned" : "extensions.notPinned");
+      button.setAttribute("aria-label", name + ": " + button.title);
+    }
+    button.addEventListener("click", function () {
+      on = wanted = !on;
+      show();
+      send(on);
+    });
+    show();
+    return function (now) {
+      if (wanted !== null && now !== wanted) return;
+      wanted = null;
+      if (now !== on) {
+        on = now;
+        show();
+      }
+    };
+  }
+
+  // What the lists of extensions show, but for the pins: while it is the same, no row is made again.
+  function extensionsShape(content) {
+    return JSON.stringify(content, function (key, value) { return key === "pinned" ? undefined : value; });
+  }
+
+  // For the × of a row: who goes on clicking means each row that comes under the pointer. Only the
+  // second click of a quick double click is left out.
+  var lastClick = 0;
+  function eachRow(run) {
+    return function (e) {
+      var twice = e.detail === 2 && e.timeStamp - lastClick < 250;
+      lastClick = e.timeStamp;
+      if (!twice) run.call(this, e);
     };
   }
 
@@ -321,6 +365,11 @@
     if (root.dataset[name] !== value) root.dataset[name] = value;
   }
 
+  // A new version can draw it another way, and the engine keeps what an address gave it.
+  function shipPicture(style, side) {
+    return "/assets/icon/" + (style || "classic") + "/" + side + ".png?" + META.version;
+  }
+
   function applyAppearance(a) {
     if (!a) return;
     var root = document.documentElement;
@@ -333,6 +382,11 @@
     var custom = theme === "custom" ? a.customTheme || {} : null;
     var borders = (custom && custom.borderIntensity) || a.borderIntensity || "subtle";
     setData(root, "borders", borders);
+    if (a.icon !== root.dataset.ship) {
+      setData(root, "ship", a.icon || "classic");
+      root.style.setProperty("--ship", 'url("' + shipPicture(a.icon, 256) + '")');
+      root.style.setProperty("--ship-small", 'url("' + shipPicture(a.icon, 32) + '")');
+    }
     var colors = JSON.stringify([theme, custom, borders, !!a.accentFromTheme, a.accentColor]);
     if (colors === lastColors) return;
     var wasCustom = root.dataset.theme === "custom";
@@ -497,6 +551,43 @@
     else send({ cmd: "navigate", input: url });
   }
 
+  // The person can drag the rows of `box`, which are side by side or in a column. A row that is dropped
+  // on a folder goes into it: `drop` gets the row, the one it was dropped on and whether it goes after that.
+  function dragRows(box, selector, sideways, drop) {
+    var row = null, over = null, side = "";
+    function rowOf(e) { return e.target.closest ? e.target.closest(selector) : null; }
+    function mark(next, where) {
+      if (over) over.classList.remove(side);
+      over = next;
+      side = where;
+      if (over) over.classList.add(side);
+    }
+    box.addEventListener("dragstart", function (e) {
+      row = rowOf(e);
+      if (row && e.dataTransfer) e.dataTransfer.setData("text/plain", row.dataset.url);
+    });
+    box.addEventListener("dragover", function (e) {
+      var next = row && rowOf(e);
+      if (!next || next === row) return mark(null, "");
+      e.preventDefault();
+      var r = next.getBoundingClientRect();
+      var after = sideways ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      mark(next, next.dataset.folder ? "drop-into" : after ? "drop-after" : "drop-before");
+    });
+    box.addEventListener("dragleave", function (e) {
+      if (!box.contains(e.relatedTarget)) mark(null, "");
+    });
+    box.addEventListener("drop", function (e) {
+      if (!row || !over) return;
+      e.preventDefault();
+      drop(row, over, side === "drop-after");
+    });
+    box.addEventListener("dragend", function () {
+      mark(null, "");
+      row = null;
+    });
+  }
+
   // Read a file that the person chose. Every failure says so: Rust refuses larger ones too.
   var MAX_IMPORT_BYTES = 16 * 1024 * 1024;
   function readFile(file, onText, onError) {
@@ -510,11 +601,47 @@
     reader.readAsText(file);
   }
 
+  // The text of a wait, for a question that is mostly answered at once: only a wait that is felt
+  // (`after`, in milliseconds) shows it, and then for long enough to be read. What stood there stays
+  // until one of the two is called, so nothing blinks. No timer is left when the answer is there.
+  function steady() {
+    var READ = 1000;
+    var timer = 0, shown = false, since = 0;
+    return {
+      wait: function (show, after) {
+        clearTimeout(timer);
+        if (shown) return show();
+        var begin = function () {
+          shown = true;
+          since = Date.now();
+          show();
+        };
+        if (after === 0) begin();
+        else timer = setTimeout(begin, after || 400);
+      },
+      done: function (show) {
+        clearTimeout(timer);
+        var left = shown ? since + READ - Date.now() : 0;
+        var end = function () {
+          shown = false;
+          show();
+        };
+        if (left > 0) timer = setTimeout(end, left);
+        else end();
+      },
+    };
+  }
+
   window.MB = {
+    steady: steady,
     readFile: readFile,
+    dragRows: dragRows,
     t: t,
     plural: plural,
     single: single,
+    pinButton: pinButton,
+    extensionsShape: extensionsShape,
+    eachRow: eachRow,
     percent: percent,
     applyI18n: applyI18n,
     setLocale: setLocale,
@@ -522,6 +649,7 @@
     saver: saver,
     sendDraft: sendDraft,
     applyAppearance: applyAppearance,
+    shipPicture: shipPicture,
     THEMES: THEMES,
     THEME_PREVIEW: THEME_PREVIEW,
     ACCENTS: ACCENTS,

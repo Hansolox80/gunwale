@@ -147,6 +147,7 @@ pub fn has_command(command: Shortcut) -> bool {
             | S::Escape
             // These open in a normal window.
             | S::NewTab
+            | S::NewWindow
             | S::NewPrivateWindow
             | S::OpenDownloads
             | S::OpenSettings

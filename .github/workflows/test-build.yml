@@ -1,0 +1,57 @@
+name: Windows test build
+
+# A build of a feature branch for the maintainer to try by hand. Nothing is published. It is made
+# when the certificate beside it changes, or when somebody starts it.
+#
+# Whoever has an account can download what a run of a public repository leaves, so it leaves the
+# program encrypted: only the key of that certificate opens it.
+# `openssl cms -decrypt -binary -inform DER -inkey <key>`.
+
+on:
+  push:
+    branches: ["feat/**"]
+    paths: ["packaging/windows/test-build.pem", ".github/workflows/test-build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test-build:
+    name: Encrypted program for a test by hand (x64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build the program as a release does
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Encrypt, and say what is in it
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=target/x86_64-pc-windows-msvc/release/gunwale.exe
+          mkdir sealed
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$file" -out sealed/gunwale.exe.cms \
+            packaging/windows/test-build.pem
+          echo "commit $(git rev-parse HEAD)"
+          echo "file gunwale.exe $(stat -c %s "$file") bytes $(sha256sum "$file" | cut -d' ' -f1)"
+          echo "sealed gunwale.exe.cms $(sha256sum sealed/gunwale.exe.cms | cut -d' ' -f1)"
+
+      - name: Upload the encrypted file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-build-${{ github.sha }}
+          path: sealed/
+          if-no-files-found: error
+          retention-days: 3

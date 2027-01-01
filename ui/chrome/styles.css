@@ -122,7 +122,28 @@ body {
   padding-bottom: 2px;
 }
 
-.tool-spacer {
+/* The address bar is in the middle of the window because both sides have the same width: that of the
+   fuller one (`fitBar` in app.js counts the buttons). In a window too narrow for that, the left side
+   gives way first, and the bar keeps its smallest width. */
+:root:not([data-layout="compact"]) #tool-row {
+  --side: var(--rail, 200px);
+  display: grid;
+  grid-template-columns: minmax(var(--left, 0px), var(--side)) minmax(196px, 1fr) var(--side);
+}
+
+.rail {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+}
+
+.spacer.tool-spacer {
+  min-width: 0;
+}
+
+/* It has no room, and is in the menu of `#more`. */
+.icon-btn.in-more {
   display: none;
 }
 
@@ -325,6 +346,24 @@ button.pill:hover {
   color: var(--private-tint);
 }
 
+.profile-pill {
+  max-width: 150px;
+  color: var(--text-primary);
+}
+
+.profile-pill:disabled {
+  pointer-events: none;
+}
+
+#profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-pill .icon {
+  flex: none;
+}
+
 .update-pill {
   padding: 0 2px 0 8px;
   color: var(--text-primary);
@@ -431,8 +470,52 @@ button.pill:hover {
   display: none;
 }
 
+/* A tab answers in the whole height of its row, up to the edge of the screen, and halfway to the next one
+   (`.tab::after`, which draws nothing). The strip cuts off what is too much of that area above it. */
+:root:not([data-layout="sidebarLeft"]):not([data-layout="sidebarRight"]) #tabs {
+  align-self: stretch;
+}
+
+:root[data-layout="standard"] #tabs {
+  margin: -4px 0 0 calc(-1 * var(--pad-x));
+  padding: 4px 0 0 var(--pad-x);
+}
+
+:root[data-layout="standard"][data-tab-style="attached"] #tabs {
+  align-items: flex-end;
+}
+
+.tab::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -20px -2px calc((var(--tab-h) + 4px - var(--tab-row-h)) / 2 - 1px);
+}
+
+:root[data-layout="compact"] .tab::after {
+  bottom: calc((var(--tab-h) - var(--single-row-h)) / 2);
+}
+
+:root[data-tab-style="attached"] .tab::after {
+  bottom: -1px;
+}
+
+.tab:first-child::after {
+  left: -20px;
+}
+
+/* More would be something to scroll to. */
+.tab:last-child::after {
+  right: -1px;
+}
+
+#sidebar .tab::after {
+  content: none;
+}
+
 .tab {
   position: relative;
+  isolation: isolate;
   height: var(--tab-h);
   width: 200px;
   flex: 0 1 auto;
@@ -718,8 +801,8 @@ button.pill:hover {
 /* Crisp drag-and-drop insertion indicator inside #tabs (zero reflow) */
 .tab-drop-line {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  top: 9px;
+  bottom: 6px;
   left: 0;
   width: 2px;
   border-radius: 2px;
@@ -858,7 +941,31 @@ button.pill:hover {
   pointer-events: none;
 }
 
-/* Sleeping tabs: quieter title and icon, plus a small dot cut into the icon. */
+/* The others make room where it would land. */
+#tabs.reordering > :is(.tab, .tab-group-chip):not(.dragging) {
+  transition: transform var(--ease), background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+/* It has the keyboard while a tab is dragged, for Escape. */
+#tabs:focus-visible {
+  box-shadow: none;
+}
+
+/* It would go to another window: it waits in its place. */
+.tab.dragging.leaving {
+  opacity: 0.45;
+}
+
+:root.tab-goes, :root.tab-goes * {
+  cursor: grabbing !important;
+}
+
+:root.tab-refused, :root.tab-refused * {
+  cursor: no-drop !important;
+}
+
+/* Sleeping tabs: quieter title and icon, plus a small moon cut into the icon, as on the
+   button of the Memory Saver. A plain dot looked like news from the site. */
 .tab.sleeping:not(:hover) {
   color: var(--text-tertiary);
 }
@@ -889,13 +996,13 @@ button.pill:hover {
 :root[data-sleeping-tabs="dimmed"] .tab.sleeping .tab-icon::after {
   content: "";
   position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 6px;
-  height: 6px;
+  top: -5px;
+  right: -5px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: var(--sleep-dot);
-  box-shadow: 0 0 0 2px var(--strip-bg);
+  background: var(--strip-bg);
+  box-shadow: inset 3px -1.5px 0 0 var(--sleep-dot), 0 0 0 1.5px var(--strip-bg);
 }
 
 /* Loading spinner: only in the DOM while an awake tab loads. */
@@ -914,11 +1021,17 @@ button.pill:hover {
   }
 }
 
+/* WebKitGTK draws the bar anew at each step: 60 a second took 11 % of a core while a page loaded,
+   8 a turn take 5 %. */
+:root[data-os="linux"] .spinner {
+  animation-timing-function: steps(8);
+}
+
 /* ---------- Omnibox ---------- */
 
 #omnibox {
   flex: 1 1 auto;
-  min-width: 120px;
+  min-width: 0;
   height: var(--ctl-h);
   display: flex;
   align-items: center;
@@ -973,16 +1086,8 @@ button.pill:hover {
   text-align: left;
 }
 
-:root:not([data-layout="compact"])[data-omnibox-style="centered"] .tool-spacer {
-  display: block;
-  flex: 1 1 0;
-  min-width: 8px;
-}
-
-:root:not([data-layout="compact"])[data-omnibox-style="centered"] #omnibox {
-  flex: 0 1 560px;
-  max-width: 560px;
-  min-width: 200px;
+:root:not([data-layout="compact"])[data-omnibox-style="centered"] #tool-row {
+  --side: max(var(--rail, 200px), calc((100% - 560px) / 2 - var(--gap)));
 }
 
 .security {
@@ -1054,6 +1159,12 @@ button.pill:hover {
   color: var(--text-tertiary);
 }
 
+/* Off for every site the shield is filled with grey. That of a paused site stays hollow. */
+#shield.off path:not(.shield-off) {
+  fill: currentColor;
+  fill-opacity: 0.4;
+}
+
 #shield:not(.paused) .shield-off {
   display: none;
 }
@@ -1066,12 +1177,53 @@ button.pill:hover {
   fill: currentColor;
 }
 
-/* A dot: this page has snapshots. */
-#time-machine {
+/* Two pages are side by side: one half is filled. */
+#split-btn.on .icon :last-child,
+#dark-sites.on .icon :last-child {
+  fill: currentColor;
+}
+
+/* The store page of an extension is open. */
+#add-extension {
+  color: var(--accent-text);
+}
+
+.extension-btn {
   position: relative;
 }
 
-#time-machine.has-snapshots::after {
+.extension-btn img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+/* The number that an extension puts on its button. */
+.extension-btn .badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A dot: this page has snapshots, or an extension asks for more. */
+#time-machine,
+#extensions {
+  position: relative;
+}
+
+#time-machine.has-snapshots::after,
+#extensions.asks::after {
   content: "";
   position: absolute;
   right: 5px;
@@ -1158,7 +1310,7 @@ button.pill:hover {
   color: var(--text-primary);
 }
 
-.bm > span:last-child,
+.bm-name,
 .bm-group-name {
   overflow: hidden;
   white-space: nowrap;
@@ -1169,6 +1321,29 @@ button.pill:hover {
   width: 14px;
   height: 14px;
   font-size: 9px;
+}
+
+/* Without a name: the picture alone. */
+.bm > .tab-icon:last-child {
+  margin-right: -2px;
+}
+
+.bm-more {
+  margin-left: auto;
+  padding: 0 6px;
+}
+
+.bm.drop-into {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.bm.drop-before {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.bm.drop-after {
+  box-shadow: inset -2px 0 var(--accent);
 }
 
 .bm-empty {
@@ -1220,7 +1395,7 @@ button.pill:hover {
   padding-left: calc(var(--pad-x) + var(--mac-pad-left));
 }
 
-:root[data-layout="compact"] .row {
+:root[data-layout="compact"] :is(.row, .rail) {
   display: contents;
 }
 
@@ -1237,16 +1412,17 @@ button.pill:hover {
 :root[data-layout="compact"] #tabs { order: 3; min-width: 144px; }
 :root[data-layout="compact"] #new-tab { order: 4; }
 :root[data-layout="compact"] #tab-spacer { order: 5; }
-:root[data-layout="compact"] #private-badge { order: 6; }
+:root[data-layout="compact"] :is(#private-badge, #profile-badge) { order: 6; }
 :root[data-layout="compact"] #split-controls { order: 7; }
 :root[data-layout="compact"] #energy-indicator { order: 8; }
 :root[data-layout="compact"] #update-pill { order: 9; }
 :root[data-layout="compact"] #sleep-indicator { order: 10; }
-:root[data-layout="compact"] :is(#tab-count, #tab-search, #bookmarks-btn, #split-btn, #capture, #time-machine) { order: 11; }
+:root[data-layout="compact"] :is(#tab-count, #tab-search, #bookmarks-btn, #split-btn, #capture, #time-machine, #dark-sites, #extensions, .extension-btn) { order: 11; }
 :root[data-layout="compact"] #downloads { order: 12; }
 :root[data-layout="compact"] #new-private { order: 13; }
 :root[data-layout="compact"] #stats-btn { order: 15; }
-:root[data-layout="compact"] #settings { order: 16; }
+:root[data-layout="compact"] #more { order: 15; }
+:root[data-layout="compact"] #main-menu { order: 16; }
 :root[data-layout="compact"] #window-controls { order: 20; margin-top: 0; }
 
 :root[data-layout="compact"] .tab:not(.pinned) {
@@ -1255,7 +1431,7 @@ button.pill:hover {
 
 /* ---------- Window of an installed site: back, reload, its name ---------- */
 
-:root[data-app] :is(#tabs, #new-tab, #omnibox, #status-pills, #forward:disabled, #home, #tool-row > .icon-btn:not(#downloads.active)) {
+:root[data-app] :is(#tabs, #new-tab, #omnibox, #status-pills, #forward:disabled, #home, #sidebar-toggle, #rail-right > .icon-btn:not(#downloads.active)) {
   display: none;
 }
 
@@ -1298,24 +1474,17 @@ button.pill:hover {
   height: var(--single-row-h);
   flex: 1 1 auto;
   padding-bottom: 0;
-  padding-left: calc(var(--pad-x) + var(--mac-pad-left));
 }
 
-:root[data-layout="sidebarLeft"] #tool-row .tool-spacer,
-:root[data-layout="sidebarRight"] #tool-row .tool-spacer {
-  display: block;
-  flex: 1 1 0;
-  min-width: 8px;
+/* In the rail and not beside it, or the address bar would leave the middle. */
+:root[data-layout="sidebarLeft"] #rail-left,
+:root[data-layout="sidebarRight"] #rail-left {
+  padding-left: var(--mac-pad-left);
 }
 
-:root[data-layout="sidebarLeft"][data-omnibox-style="full"] #tool-row #tool-spacer-left,
-:root[data-layout="sidebarRight"][data-omnibox-style="full"] #tool-row #tool-spacer-left {
-  display: none;
-}
-
-:root[data-layout="sidebarLeft"][data-omnibox-style="full"] #tool-row #tool-spacer-right,
-:root[data-layout="sidebarRight"][data-omnibox-style="full"] #tool-row #tool-spacer-right {
-  flex: 0 0 24px;
+/* The window is moved by it: there is always some. */
+:root[data-layout="sidebarLeft"] #tool-spacer-right,
+:root[data-layout="sidebarRight"] #tool-spacer-right {
   min-width: 16px;
 }
 
@@ -1839,12 +2008,53 @@ button.pill:hover {
   transform: translateX(var(--rail-shift));
 }
 
+/* Attached: in the sidebar a tab reaches the page beside it, as it does the bar below it in a row. */
+:root[data-layout="sidebarLeft"][data-tab-style="attached"] #sidebar-scroll {
+  padding-right: 0;
+}
+
+:root[data-layout="sidebarRight"][data-tab-style="attached"] #sidebar-scroll {
+  padding-left: 0;
+}
+
+:root[data-layout="sidebarLeft"][data-tab-style="attached"] #sidebar .tab {
+  border-radius: var(--radius) 0 0 var(--radius);
+  border-right-width: 0;
+}
+
+:root[data-layout="sidebarRight"][data-tab-style="attached"] #sidebar .tab {
+  border-radius: 0 var(--radius) var(--radius) 0;
+  border-left-width: 0;
+}
+
+/* Only icons: from there to the page, with the icon where it was. */
+:root[data-sidebar-collapsed="true"][data-tab-style="attached"] #sidebar #tabs {
+  align-self: stretch;
+  align-items: stretch;
+}
+
+:root[data-sidebar-collapsed="true"][data-tab-style="attached"] #sidebar #tabs .tab {
+  width: auto;
+}
+
+:root[data-sidebar-collapsed="true"][data-layout="sidebarLeft"][data-tab-style="attached"] #sidebar .tab {
+  padding-right: 5px;
+}
+
+:root[data-sidebar-collapsed="true"][data-layout="sidebarRight"][data-tab-style="attached"] #sidebar .tab {
+  padding-left: 5px;
+}
+
+:root[data-sidebar-rail][data-tab-style="attached"]:not([data-sidebar-open], [data-sidebar-closing]) #sidebar #tabs .tab {
+  width: 41px;
+}
+
 /* ---------- Narrow windows ----------
    The window controls, the address bar and the active tab always fit. What
    gives way is reachable elsewhere: shortcuts, Settings and the New Tab menu. */
 
 @media (max-width: 1160px) {
-  :root[data-layout="compact"] :is(#stats-btn, #new-private, #energy-indicator, #sleep-indicator, #tab-count, #bookmarks-btn, #split-btn, #capture, #time-machine) {
+  :root[data-layout="compact"] :is(#energy-indicator, #sleep-indicator) {
     display: none;
   }
 }
@@ -1860,19 +2070,15 @@ button.pill:hover {
 }
 
 @media (max-width: 800px) {
-  :root[data-layout="compact"] :is(#forward, #tab-search, #shield, #split-swap, #downloads:not(.active)),
-  #tab-count,
-  #bookmarks-btn,
-  #split-btn,
-  #capture,
-  #time-machine,
+  :root[data-layout="compact"] #split-swap,
+  #add-extension span,
   #energy-indicator,
   #sleep-indicator,
   #update-pill:not(.ready) {
     display: none;
   }
 
-  :root:not([data-layout="standard"]) #omnibox {
+  :root[data-layout="compact"] #omnibox {
     min-width: 96px;
   }
 
@@ -1884,14 +2090,86 @@ button.pill:hover {
 
 /* Side tabs leave the bar to the toolbar, so its buttons give way much later. */
 @media (max-width: 680px) {
-  :root:not([data-layout="compact"], [data-layout="standard"]) :is(#stats-btn, #new-private, #split-swap, #tab-search) {
+  :root:not([data-layout="compact"], [data-layout="standard"]) #split-swap {
     display: none;
+  }
+}
+
+/* The narrowest windows, where the window's own buttons are in the row of the address bar: closer
+   together, whatever the density. The heights stay, because Rust counts with them. */
+@media (max-width: 640px) {
+  :root:not([data-layout="standard"]) #tool-row {
+    --gap: 3px;
+  }
+
+  :root:not([data-layout="standard"]) #tool-row .icon-btn {
+    width: 28px;
+  }
+
+  :root:not([data-layout="standard"]) #tool-row .win-btn {
+    width: 40px;
   }
 }
 
 /* ---------- New Tab page (only while this view fills the window) ---------- */
 
+/* The side panel of an extension: the page of it is a view of its own, under this head. */
+:root[data-side] {
+  --side-w: min(var(--side-size), 50vw);
+}
+
+:root[data-side][data-layout="sidebarLeft"],
+:root[data-side][data-layout="sidebarRight"] {
+  --side-w: min(var(--side-size), calc((100vw - var(--sidebar-w)) / 2));
+}
+
+:root[data-fullscreen] {
+  --side-w: 0px;
+}
+
+#side-panel {
+  position: fixed;
+  top: var(--chrome-h);
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: var(--side-w);
+  border-left: 1px solid var(--border);
+  background: var(--bg-chrome);
+}
+
+:root[data-layout="sidebarRight"] #side-panel {
+  right: var(--sidebar-w);
+}
+
+:root[data-fullscreen] #side-panel {
+  display: none;
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-head img {
+  width: 16px;
+  height: 16px;
+}
+
+#side-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-sm);
+}
+
 #ntp {
+  --ntp-right: var(--side-w, 0px);
   position: absolute;
   inset: var(--chrome-h) var(--ntp-right, 0) 0 var(--ntp-left, 0);
   overflow-y: auto;
@@ -1907,7 +2185,7 @@ button.pill:hover {
 }
 
 :root[data-layout="sidebarRight"]:not([data-fullscreen]) #ntp {
-  --ntp-right: var(--sidebar-w);
+  --ntp-right: calc(var(--sidebar-w) + var(--side-w, 0px));
 }
 
 :root[data-fullscreen] #ntp {
@@ -2882,7 +3160,7 @@ button.pill:hover {
   border-top: 1px solid var(--border-subtle);
 }
 
-/* See `blinkAgain` in app.js. Engines that don't know it go on blinking. */
+/* See `blinkAgain` in app.js. */
 .caret-rests input,
 .caret-rests textarea {
   caret-animation: manual;

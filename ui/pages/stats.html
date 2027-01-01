@@ -12,6 +12,7 @@
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
   <script src="/shared/lists.js"></script>
+  <script src="/shared/question.js"></script>
   <script src="/stats.js" defer></script>
 </head>
 <body>
@@ -28,6 +29,20 @@
         <label><input type="radio" name="stats-range" value="all"><span data-i18n="stats.rangeAll"></span></label>
       </div>
     </header>
+
+    <section class="report-section" id="memory-now">
+      <h2 data-i18n="stats.memoryTitle"></h2>
+      <div class="report-cols">
+        <div>
+          <p class="figure-value one-line" id="memory-total" role="status"></p>
+          <p class="memory-text" id="memory-reserved" hidden></p>
+          <p class="memory-text" id="memory-engine"></p>
+          <p class="memory-text" id="memory-method"></p>
+          <button type="button" class="btn" id="memory-again" data-i18n="stats.memoryAgain"></button>
+        </div>
+        <dl class="facts" id="memory-parts"></dl>
+      </div>
+    </section>
 
     <p class="stats-none" id="stats-none" data-i18n="stats.emptyPeriod" hidden></p>
 
@@ -111,7 +126,6 @@
             <div><dt data-i18n="stats.peakTabs"></dt><dd id="perf-peak-tabs"></dd></div>
             <div><dt data-i18n="stats.energyTime"></dt><dd id="perf-energy-time"></dd></div>
             <div><dt data-i18n="stats.tabsNow"></dt><dd id="perf-live-ratio"></dd></div>
-            <div><dt data-i18n="stats.liveRustRam"></dt><dd id="perf-rust-ram"></dd></div>
           </dl>
         </section>
         <section>
@@ -136,16 +150,5 @@
       <button type="button" class="btn danger" id="stats-reset-btn" data-i18n="stats.resetButton"></button>
     </footer>
   </main>
-
-  <div class="modal-backdrop mb-fade-enter" id="stats-reset-modal" hidden>
-    <div class="modal mb-modal-enter" id="stats-reset-dialog" role="dialog" aria-modal="true" aria-labelledby="stats-reset-title" aria-describedby="stats-reset-body">
-      <h2 id="stats-reset-title" data-i18n="stats.resetConfirmTitle"></h2>
-      <p class="modal-desc" id="stats-reset-body" data-i18n="stats.resetConfirmBody"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn ghost" id="stats-reset-cancel" data-i18n="stats.cancel"></button>
-        <button type="button" class="btn danger" id="stats-reset-confirm"></button>
-      </div>
-    </div>
-  </div>
 </body>
 </html>

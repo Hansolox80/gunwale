@@ -33,29 +33,37 @@ use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{CursorIcon, Icon, Theme, Window, WindowBuilder, WindowId};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{
-    NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
+    NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext, WebView,
+    WebViewBuilder,
 };
 
+use crate::dark_sites::DarkSites;
+use crate::adblock::AdBlocker;
 use crate::loads::LoadSeq;
 use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
 use crate::config::Paths;
 use crate::drawer;
+use crate::extensions::id_of_address;
 use crate::favicons::SharedFavicons;
 use crate::i18n;
 use crate::ipc::Source;
 use crate::navigation;
 use crate::platform::{
     self, ClearKinds, DownloadHooks, Engine, EngineOptions, EngineSwitches, Gesture, NativeFilterFn, PrivacyRequestPolicy, TabHooks, TabSignal,
-    WebViewHost, WindowThemeColors,
+    WebViewHost, WindowEventSignal, WindowThemeColors,
 };
+use crate::privacy::PrivacySettings;
 use crate::protocol::{self, InternalPage, SavedPage};
+use crate::ship_icon::ShipIcon;
 use crate::storage::{Job, StorageHandle, unix_now};
 use crate::tabs::{SplitOrientation, SplitView, TabId};
 use crate::timemachine::library::Handle;
 use crate::timemachine::store::from_hex;
 
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icons/gunwale-48.png");
+mod extensions;
+pub use extensions::PanelNews;
+
 
 /// How long to wait for the engine of a copy that just closed, and between two tries.
 const PROFILE_BUSY_LIMIT: Duration = Duration::from_secs(10);
@@ -72,15 +80,10 @@ const OVERLAY_RESTS: Duration = Duration::from_secs(1);
 /// The same for one that was only prepared: the pointer passed and no panel was opened.
 const OVERLAY_UNUSED: Duration = Duration::from_secs(8);
 
-/// Decode the embedded 48x48 rounded-square PNG window icon once (< 1 KB compressed).
-fn window_icon() -> Option<Icon> {
-    static DECODED: OnceLock<Option<(Vec<u8>, u32, u32)>> = OnceLock::new();
-    let cached = DECODED.get_or_init(|| {
-        let img = image::load_from_memory(WINDOW_ICON_PNG).ok()?.to_rgba8();
-        let (w, h) = img.dimensions();
-        Some((img.into_raw(), w, h))
-    });
-    cached.as_ref().and_then(|(rgba, w, h)| Icon::from_rgba(rgba.clone(), *w, *h).ok())
+/// The picture of a window with at least this many pixels on a side.
+fn window_icon(style: ShipIcon, side: u32) -> Option<Icon> {
+    let picture = style.picture(side)?;
+    Icon::from_rgba(picture.rgba, picture.side, picture.side).ok()
 }
 
 /// Optional vertical tab sidebar side.
@@ -107,6 +110,8 @@ pub struct Layout {
     pub expanded: bool,
     /// It still does, over the page that replaces the New Tab page.
     pub covered: bool,
+    /// Width of the side panel of an extension, at the right of the pages. Zero: none.
+    pub docked: u32,
 }
 
 impl Layout {
@@ -121,6 +126,17 @@ impl Layout {
         } else {
             self.sidebar_width
         }
+    }
+
+    /// What the side panel takes: none where one page has the whole window.
+    pub fn docked_width(&self) -> u32 {
+        if self.fullscreen || self.alone { 0 } else { self.docked }
+    }
+
+    /// What is at the right of the pages, in logical pixels.
+    pub fn right_px(&self) -> u32 {
+        let sidebar = if self.sidebar_side == SidebarSide::Right { self.sidebar_px() } else { 0 };
+        sidebar + self.docked_width()
     }
 
     /// Where the page starts, in physical pixels: `side` is the sidebar.
@@ -147,11 +163,17 @@ pub enum ViewKind {
     Internal,
     /// Any website.
     Web,
+    /// A page of an extension of the person, and only of that one.
+    Extension,
 }
 
 impl ViewKind {
     pub fn for_url(display_url: &str) -> ViewKind {
-        if protocol::loads_in_internal_view(display_url) { ViewKind::Internal } else { ViewKind::Web }
+        match display_url {
+            url if protocol::loads_in_internal_view(url) => ViewKind::Internal,
+            url if id_of_address(url).is_some() => ViewKind::Extension,
+            _ => ViewKind::Web,
+        }
     }
 }
 
@@ -184,8 +206,41 @@ impl ViewId {
     }
 }
 
-/// The tab of a page. It can lose its page while that is still on the screen (`Views::hand_over`).
-pub type Owner = Rc<Cell<TabId>>;
+/// What a page needs from the window that it is in.
+pub struct House {
+    pub window: WindowId,
+    pub blocker: Rc<AdBlocker>,
+    pub privacy: Rc<RefCell<PrivacySettings>>,
+    pub downloads: DownloadHooks,
+}
+
+/// The tab of a page, and its window. A page looks here for everything that it tells or asks, so it can
+/// lose its tab while it is still on the screen (`Views::hand_over`), and go to another window without
+/// being loaded again (`Views::take_in`).
+pub struct Home {
+    tab: Cell<TabId>,
+    house: RefCell<Rc<House>>,
+}
+
+pub type Owner = Rc<Home>;
+
+impl Home {
+    pub fn new(tab: TabId, house: Rc<House>) -> Owner {
+        Rc::new(Self { tab: Cell::new(tab), house: RefCell::new(house) })
+    }
+
+    pub fn tab(&self) -> TabId {
+        self.tab.get()
+    }
+
+    pub fn house(&self) -> Rc<House> {
+        Rc::clone(&self.house.borrow())
+    }
+
+    pub fn window(&self) -> WindowId {
+        self.house.borrow().window
+    }
+}
 
 /// The owner of a page that outlives its tab.
 const NO_TAB: TabId = TabId::MAX;
@@ -205,10 +260,19 @@ struct TabView {
     bounds: Cell<Rect>,
     /// What is left out of it under the open sidebar.
     cut: Cell<platform::Cut>,
+    /// Whether it has the canvas of websites: [`Views::website_arrived`].
+    white: Cell<bool>,
     /// Whether it has [`crate::video_ads::script`].
     has_video_script: bool,
+    /// What was last asked of the engine, see [`Views::darken`].
+    dark: Cell<bool>,
+    /// Whether it has [`DarkSites::script`].
+    has_dark_script: bool,
     gestures: Rc<Gestures>,
 }
+
+/// The page of a tab between two windows.
+pub struct Moving(TabView);
 
 /// What a minimized window does, where the engine doesn't see it by itself
 /// (`platform::DRAWS_WHEN_MINIMIZED`).
@@ -223,6 +287,13 @@ enum Resting {
 
 /// A window that is minimized for a shorter time comes back with everything at hand.
 const REST_DEEPLY_AFTER: Duration = Duration::from_secs(30);
+
+fn physical(rect: LogicalRect, scale: f64) -> Rect {
+    Rect {
+        position: PhysicalPosition::new((rect.x * scale).round() as i32, (rect.y * scale).round() as i32).into(),
+        size: PhysicalSize::new((rect.width * scale).round() as u32, (rect.height * scale).round() as u32).into(),
+    }
+}
 
 /// Move a view that is not already there.
 fn place(view: &WebView, last: &Cell<Rect>, bounds: Rect) {
@@ -265,6 +336,17 @@ impl Overlay {
     }
 }
 
+/// What the engine does with a page that nobody sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    /// It plays something: a page whose memory was taken away would stutter.
+    Not,
+    /// It works on with little memory.
+    Light,
+    /// It stops until it is seen again.
+    Stopped,
+}
+
 /// The file with the picture of the New Tab page.
 type WallpaperSlot = Arc<RwLock<Option<PathBuf>>>;
 
@@ -277,6 +359,9 @@ pub struct Views {
     parked: Vec<WebView>,
     split: Option<SplitView>,
     overlay: Option<Overlay>,
+    panel: Option<extensions::Panel>,
+    docked: Option<extensions::Docked>,
+    helper: Option<extensions::Helper>,
     chrome: WebView,
     engine: Engine,
     /// Of every normal window.
@@ -287,10 +372,13 @@ pub struct Views {
     proxy: EventLoopProxy<UserEvent>,
     switches: EngineSwitches,
     is_private: bool,
+    dark_sites: DarkSites,
     /// What pages are told about light and dark.
     dark_pages: bool,
     /// See [`EngineOptions::remember_forms`].
     remember_forms: bool,
+    /// The icon that the window has.
+    ship: ShipIcon,
     bg_rgba: (u8, u8, u8, u8),
     language: Arc<RwLock<String>>,
     wallpaper: WallpaperSlot,
@@ -298,7 +386,6 @@ pub struct Views {
     storage: StorageHandle,
     /// Has the saved pages. `None` in a private window.
     time_machine: Option<Handle>,
-    downloads: DownloadHooks,
     /// Whether this window refuses permission requests; the open pages read it too.
     refuse_permissions: Arc<AtomicBool>,
     /// Until when new pages say that they are used (Unix milliseconds).
@@ -344,7 +431,7 @@ impl From<wry::Error> for ViewError {
 }
 
 /// 128-bit unguessable token from the OS-seeded std hasher keys.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let mut out = String::with_capacity(32);
     for salt in 0..2u64 {
         let mut h = RandomState::new().build_hasher();
@@ -405,6 +492,58 @@ const LINK_CLICK_SCRIPT: &str = r#"
   window.addEventListener("click", clicked, true);
   window.addEventListener("auxclick", clicked, true);"#;
 
+/// Part of [`shortcut_script`]. Engines put a text into a page of its own: here it gets lines that end at
+/// the window, until the person wants them whole (`data-lines`), and the colours of the theme. WebKit draws our
+/// white canvas ([`platform::website_canvas`]) under a page that is dark by its own word and names no
+/// background, and so white letters on white: that gets the colour that the page asks for. In a layer,
+/// which every rule of the site goes over.
+pub const FILE_SCRIPT: &str = r#"
+  (function () {
+    var d = document, type = d.contentType || "";
+    function sheet(css) {
+      try { var s = new CSSStyleSheet(); s.replaceSync(css); d.adoptedStyleSheets = [s].concat([].slice.call(d.adoptedStyleSheets)); } catch (_) {}
+    }
+    if (type && !/^(image|audio|video|multipart)\/|(html|xml|pdf)$/.test(type)) {
+      sheet(':root{color-scheme:light dark;background:Canvas;color:CanvasText}body{margin:0}' +
+        'pre{margin:0;padding:12px 16px;font:13px/1.5 ui-monospace,Consolas,Menlo,monospace;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}' +
+        ':root[data-lines="long"] pre{white-space:pre;overflow-wrap:normal}');
+      // WebKit reads a text that doesn't say how it is written as Windows-1252. Chromium looks first.
+      if (!window.chrome && /^(windows-1252|iso-8859-1)$/i.test(d.characterSet)) d.addEventListener("DOMContentLoaded", function () {
+        var pre = d.querySelector("pre"), text = pre ? pre.textContent : "", high = "€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ";
+        if (text.length > 4e6 || !/[^\x00-\x7f]/.test(text)) return;
+        var bytes = new Uint8Array(text.length);
+        for (var i = 0; i < text.length; i++) {
+          var at = text.charCodeAt(i) > 0xff ? high.indexOf(text[i]) : -1;
+          bytes[i] = at < 0 ? text.charCodeAt(i) : 128 + at;
+        }
+        try { pre.textContent = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) {}
+      });
+    } else if (!window.chrome && /html/.test(type)) {
+      d.addEventListener("DOMContentLoaded", function () {
+        var root = d.documentElement, look = function (e) { return e && getComputedStyle(e); };
+        var clear = function (s) { return !s || s.backgroundImage === "none" && /^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor); };
+        var meta = d.querySelector('meta[name="color-scheme" i]');
+        if (/dark/.test(look(root).colorScheme + (meta && meta.content)) && clear(look(root)) && clear(look(d.body))) sheet("@layer mb{:root{background-color:Canvas}}");
+      });
+    }
+  })();"#;
+
+/// Part of [`shortcut_script`] where the engine would ask by itself whether a site may open the links of a
+/// kind ([`platform::OWN_QUESTIONS`]). It asks after a click only, and so do we. What it was allowed to keep
+/// before goes, or nobody could take it back.
+const HANDLER_SCRIPT: &str = r#"
+  var nav = window.Navigator && window.Navigator.prototype;
+  if (nav && nav.registerProtocolHandler) {
+    var text = String, quote = JSON.stringify, Address = window.URL, forget = nav.unregisterProtocolHandler;
+    nav.registerProtocolHandler = function registerProtocolHandler(scheme, url) {
+      scheme = text(scheme).toLowerCase();
+      url = new Address(url, document.baseURI).href;
+      try { forget.call(navigator, scheme, url); } catch (_) {}
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      send('{"cmd":"askHandler","scheme":' + quote(scheme) + ',"url":' + quote(text(url)) + ',"token":"' + TOKEN + '"}');
+    };
+  }"#;
+
 /// Part of [`shortcut_script`] where the program doesn't see the clicks and keys of a page
 /// (`platform::SEES_INPUT`): the page tells, at most once in [`TOLD_EVERY`]. Scrolling counts only
 /// `until` that time (Unix milliseconds): after it no update restarts the browser by itself any more.
@@ -464,6 +603,8 @@ const GESTURE_LASTS: Duration = Duration::from_secs(5);
 struct Gestures {
     script: Cell<Option<Instant>>,
     input: Cell<Option<Instant>>,
+    /// A link was clicked so that it opens in a tab ([`LINK_CLICK_SCRIPT`]).
+    link: Cell<Option<Instant>>,
 }
 
 impl Gestures {
@@ -471,6 +612,10 @@ impl Gestures {
     fn are_ours(&self) -> bool {
         let since = |at: &Cell<Option<Instant>>| at.get().map_or(Duration::MAX, |at| at.elapsed());
         since(&self.script) < GESTURE_LASTS && since(&self.input) > GESTURE_LASTS + TOLD_EVERY
+    }
+
+    fn want_a_tab(&self) -> bool {
+        self.link.get().is_some_and(|at| at.elapsed() < Duration::from_secs(1)) || platform::link_click_now().is_some()
     }
 }
 
@@ -481,13 +626,59 @@ fn unix_millis() -> u64 {
 /// What a view does when its page asks for a new tab.
 fn new_tab_handler(
     proxy: EventLoopProxy<UserEvent>,
-    window: tao::window::WindowId,
     opener: Owner,
-) -> impl Fn(String, wry::NewWindowFeatures) -> NewWindowResponse + 'static {
+) -> impl Fn(String, NewWindowFeatures) -> NewWindowResponse + 'static {
     move |url, _| {
         let click = platform::link_click_now();
-        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener: opener.get(), url, click });
+        let (window, opener) = (opener.window(), opener.tab());
+        let _ = proxy.send_event(UserEvent::NewWindowRequested { window, opener, url, click });
         NewWindowResponse::Deny
+    }
+}
+
+/// Answers a site that asks for a window, in a tab or in a window that it got before.
+#[derive(Clone)]
+struct Opener {
+    signal: Rc<dyn Fn(TabSignal)>,
+    gestures: Rc<Gestures>,
+    new_tab: Rc<dyn Fn(String, NewWindowFeatures) -> NewWindowResponse>,
+    refuse_permissions: Arc<AtomicBool>,
+    owner: Owner,
+}
+
+impl Opener {
+    fn answer(&self, url: String, features: NewWindowFeatures) -> NewWindowResponse {
+        // One of an extension comes from its part behind the page, which nobody clicks on. The window
+        // finds out whether it is one.
+        let refused = id_of_address(&url).is_none()
+            && match platform::gesture_for(&url) {
+                Gesture::Seen => false,
+                Gesture::InPage => self.gestures.are_ours(),
+                Gesture::None => true,
+            };
+        if refused {
+            (self.signal)(TabSignal::WindowRefused(url));
+            return NewWindowResponse::Deny;
+        }
+        // A sized window.open() keeps a real popup with window.opener, and so does a sign-in without a
+        // size, unless the person wanted a tab; everything else is a tab. The popup says which site it
+        // shows, and no page can change that.
+        let answers = navigation::answers_its_opener(&url) && !self.gestures.want_a_tab();
+        if (features.size.is_some() || answers) && navigation::may_open_window(&url) {
+            (self.signal)(TabSignal::PopupOpened);
+            return platform::open_popup(&url, &features, |builder| self.rules(builder));
+        }
+        (self.new_tab)(url, features)
+    }
+
+    /// What a window of a site has from the tab that it came from, where the engine doesn't make it.
+    fn rules<'a>(&self, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
+        let opener = self.clone();
+        let builder = builder
+            .with_new_window_req_handler(move |url, features| opener.answer(url, features))
+            .with_navigation_handler(|url| !protocol::is_internal(&url))
+            .with_permission_handler(permission_answer(Arc::clone(&self.refuse_permissions)));
+        with_portable_downloads(builder, &self.owner, Rc::new(|_| {}))
     }
 }
 
@@ -499,18 +690,35 @@ fn new_tab_handler(
 /// The first key that writes in a field is told too, once for each page and without the key: the Memory
 /// Saver has to know that there may be something to lose.
 /// Where the engine doesn't say how a link was clicked, the page does ([`LINK_CLICK_SCRIPT`]).
-fn shortcut_script(token: &str, used_until: u64) -> String {
+/// `stores`: the buttons of the two stores of extensions work.
+fn shortcut_script(token: &str, used_until: u64, stores: bool) -> String {
+    let mut handlers = String::new();
+    if !platform::OWN_QUESTIONS.is_empty() {
+        handlers.push_str(HANDLER_SCRIPT);
+    }
+    if stores {
+        handlers.push_str(&crate::extensions::store_script(&crate::ipc::store_name(token)));
+    }
+    handlers.push_str(FILE_SCRIPT);
     page_script(
         token,
         if platform::TELLS_LINK_CLICKS { "" } else { LINK_CLICK_SCRIPT },
         if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" },
+        &handlers,
         &if platform::SEES_INPUT { String::new() } else { used_script(used_until) },
         if platform::PICTURE_IN_PICTURE { PICTURE_SCRIPT } else { "" },
     )
 }
 
+fn tell_window(proxy: &EventLoopProxy<UserEvent>, window: WindowId) -> Rc<dyn Fn(WindowEventSignal)> {
+    let proxy = proxy.clone();
+    Rc::new(move |signal| {
+        let _ = proxy.send_event(UserEvent::WindowSignal { window, signal });
+    })
+}
+
 /// The parts of [`shortcut_script`] share one closure, and so their names.
-fn page_script(token: &str, clicks: &str, drawn: &str, used: &str, picture: &str) -> String {
+fn page_script(token: &str, clicks: &str, drawn: &str, handlers: &str, used: &str, picture: &str) -> String {
     format!(
         r#"(function () {{
   "use strict";
@@ -540,9 +748,19 @@ fn page_script(token: &str, clicks: &str, drawn: &str, used: &str, picture: &str
       typed = true;
       send('{{"cmd":"pageTyped","token":"' + TOKEN + '"}}');
     }}
-  }}, true);{clicks}{drawn}{used}{picture}
+  }}, true);{clicks}{drawn}{handlers}{used}{picture}
 }})();"#
     )
+}
+
+/// Nothing for an engine that reads AVIF. Its version doesn't change while we run.
+fn pictures_script() -> &'static str {
+    static SCRIPT: OnceLock<&str> = OnceLock::new();
+    SCRIPT.get_or_init(|| {
+        let version = wry::webview_version().unwrap_or_default();
+        let needed = crate::page_scripts::may_lack_avif(std::env::consts::OS, &version);
+        if needed { crate::page_scripts::PICTURES_WITHOUT_AVIF } else { "" }
+    })
 }
 
 impl Views {
@@ -557,6 +775,7 @@ impl Views {
         is_private: bool,
         maximized: bool,
         theme_colors: WindowThemeColors,
+        ship: ShipIcon,
         title: &str,
         language: &str,
         favicons: SharedFavicons,
@@ -574,33 +793,29 @@ impl Views {
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
         wb = platform::configure_window_builder(wb);
-        if let Some(icon) = window_icon() {
-            wb = wb.with_window_icon(Some(icon));
-        }
         let window = wb.build(target).map_err(ViewError::Window)?;
         let window_id = window.id();
         platform::apply_window_theme(&window, theme_colors);
-        {
-            let win_proxy = proxy.clone();
-            platform::install_window_hooks(
-                &window,
-                std::rc::Rc::new(move |signal| {
-                    let _ = win_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
-                }),
-            );
-        }
+        platform::set_window_icon(&window, ship, |side| window_icon(ship, side));
+        platform::install_window_hooks(&window, tell_window(&proxy, window_id));
         // After the hooks, which follow the state of the window, and before anything is drawn.
         if maximized {
             window.set_maximized(true);
         }
         let host = WebViewHost::new(&window);
         // A window of the same profile uses the engine that runs already.
-        let (context, language, wallpaper) = match beside {
-            Some(other) => (Rc::clone(&other.context), Arc::clone(&other.language), Arc::clone(&other.wallpaper)),
+        let (context, language, wallpaper, refuse_permissions) = match beside {
+            Some(other) => (
+                Rc::clone(&other.context),
+                Arc::clone(&other.language),
+                Arc::clone(&other.wallpaper),
+                Arc::clone(&other.refuse_permissions),
+            ),
             None => (
                 Rc::new(RefCell::new(WebContext::new(Some(web_data_dir)))),
                 Arc::new(RwLock::new(language.to_string())),
                 WallpaperSlot::default(),
+                Arc::new(AtomicBool::new(true)),
             ),
         };
 
@@ -608,6 +823,7 @@ impl Views {
             let options = EngineOptions {
                 switches,
                 is_chrome: true,
+                is_ours: true,
                 is_private,
                 dark_pages: theme_colors.dark_pages,
                 remember_forms: true,
@@ -620,7 +836,7 @@ impl Views {
             // still be putting the profile away.
             let give_up = Instant::now() + PROFILE_BUSY_LIMIT;
             loop {
-                let ipc_proxy = proxy.clone();
+                let (ipc_proxy, drop_proxy) = (proxy.clone(), proxy.clone());
                 let mut context = context.borrow_mut();
                 let register = !context.is_custom_protocol_registered(PROTOCOL_SCHEME);
                 let builder = WebViewBuilder::new_with_web_context(&mut context);
@@ -647,8 +863,15 @@ impl Views {
                             body: req.into_body(),
                         });
                     })
-                    // The top bar never navigates anywhere else.
-                    .with_navigation_handler(|url| protocol::page_of(&url) == Some(InternalPage::Chrome))
+                    // The top bar never navigates anywhere else. The engine tries it with a file that is
+                    // dropped there.
+                    .with_navigation_handler(move |url| {
+                        if crate::files::local_path(&url).is_some() {
+                            let _ = drop_proxy.send_event(UserEvent::FileDropped { window: window_id, url });
+                            return false;
+                        }
+                        protocol::page_of(&url) == Some(InternalPage::Chrome)
+                    })
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
                 let mut builder = platform::configure_builder(builder, options);
                 if let Some(other) = beside {
@@ -663,20 +886,18 @@ impl Views {
                 }
             }
         };
-        let engine = Engine::new(&chrome, paths, downloads.clone(), filter_rules);
-        {
-            let sig_proxy = proxy.clone();
-            engine.set_window_signal_handler(std::rc::Rc::new(move |signal| {
-                let _ = sig_proxy.send_event(UserEvent::WindowSignal { window: window_id, signal });
-            }));
-        }
-        engine.watch_keys(&chrome);
+        let engine = Engine::new(&chrome, paths, downloads, filter_rules, beside.map(|other| &other.engine));
+        platform::watch_keys(&chrome, tell_window(&proxy, window_id));
+        platform::watch_scale(&chrome, tell_window(&proxy, window_id));
 
         let views = Self {
             tabs: HashMap::new(),
             parked: Vec::new(),
             split: None,
             overlay: None,
+            panel: None,
+            docked: None,
+            helper: None,
             chrome,
             engine,
             context,
@@ -686,16 +907,17 @@ impl Views {
             proxy,
             switches,
             is_private,
+            dark_sites: DarkSites::default(),
             dark_pages: theme_colors.dark_pages,
             remember_forms: true,
             bg_rgba,
+            ship,
             language,
             wallpaper,
             favicons,
             storage,
             time_machine,
-            downloads,
-            refuse_permissions: Arc::new(AtomicBool::new(true)),
+            refuse_permissions,
             used_until: 0,
             tidy_at: Some(Instant::now() + TIDY_AFTER_START),
             chrome_bounds: Cell::default(),
@@ -707,9 +929,16 @@ impl Views {
             resting: Resting::No,
             placed_in: None,
         };
+        views.read_scale();
+        place(&views.chrome, &views.chrome_bounds, chrome_rect(&views.window, layout));
         // The New Tab page asks for a wallpaper.
         platform::attach_file_inputs(&views.chrome, views.text());
         Ok(views)
+    }
+
+    /// How large the engine draws our pages now ([`platform::scale_of`]).
+    pub fn read_scale(&self) {
+        platform::read_scale(&self.window, &self.chrome);
     }
 
     pub fn window_id(&self) -> WindowId {
@@ -721,13 +950,20 @@ impl Views {
         self.used_until = unix_millis() + time.as_millis() as u64;
     }
 
+    /// Nothing happens when the window has this icon already.
+    pub fn set_icon(&mut self, ship: ShipIcon) {
+        if std::mem::replace(&mut self.ship, ship) != ship {
+            platform::set_window_icon(&self.window, ship, |side| window_icon(ship, side));
+        }
+    }
+
     pub fn set_window_theme(&mut self, colors: WindowThemeColors) {
         self.dark_pages = colors.dark_pages;
         self.text_color = colors.text;
         self.bg_rgba = (colors.bg.0, colors.bg.1, colors.bg.2, 255);
         self.window.set_theme(Some(if colors.dark { Theme::Dark } else { Theme::Light }));
         platform::apply_window_theme(&self.window, colors);
-        platform::set_page_theme(&self.chrome, colors.dark_pages);
+        self.one_of_each_profile().for_each(|view| platform::set_page_theme(view, colors.dark_pages));
         if platform::PAGE_THEME_PER_VIEW {
             for t in self.tabs.values().filter(|t| t.kind == ViewKind::Web) {
                 platform::set_page_theme(&t.view, colors.dark_pages);
@@ -810,6 +1046,43 @@ impl Views {
         }
     }
 
+    /// The person changed which websites are dark: the open ones follow at once.
+    pub fn change_dark_sites(&mut self, sites: &DarkSites) {
+        self.dark_sites = sites.clone();
+        let script = sites.script();
+        let websites: Vec<TabId> = self.tabs.iter().filter(|(_, tab)| tab.kind == ViewKind::Web).map(|(id, _)| *id).collect();
+        for id in websites {
+            if platform::DARKENS_BY_ITSELF {
+                let url = self.tabs.get(&id).and_then(|tab| tab.view.url().ok()).unwrap_or_default();
+                self.darken(id, &url);
+                continue;
+            }
+            if sites.on {
+                self.darken(id, "");
+            }
+            if let Some(tab) = self.tabs.get_mut(&id).filter(|tab| sites.on || tab.has_dark_script) {
+                let now = sites.change(!tab.has_dark_script);
+                if sites.on {
+                    platform::run_at_start(&tab.view, &script);
+                    tab.has_dark_script = true;
+                }
+                self.eval_tab(id, &now);
+            }
+            // After the script, which reads whether the style is there. Its older copies end at that.
+            self.darken(id, "");
+        }
+    }
+
+    /// Tell the engine whether to darken the page at `url`, if that isn't what it does already. WebKit
+    /// is told once for all pages, and the script knows for which.
+    pub fn darken(&self, id: TabId, url: &str) {
+        let Some(tab) = self.tabs.get(&id).filter(|tab| tab.kind == ViewKind::Web) else { return };
+        let on = if platform::DARKENS_BY_ITSELF { self.dark_sites.covers(url) } else { self.dark_sites.on };
+        if tab.dark.replace(on) != on {
+            platform::darken(&tab.view, on);
+        }
+    }
+
     pub fn chrome(&self) -> &WebView {
         &self.chrome
     }
@@ -871,7 +1144,7 @@ impl Views {
         } else {
             content_rect(&self.window, layout)
         };
-        let scale = self.window.scale_factor().max(0.5);
+        let scale = platform::scale_of(&self.window).max(0.5);
         let pos = rect.position.to_logical::<f64>(scale);
         (pos.x, pos.y)
     }
@@ -896,12 +1169,16 @@ impl Views {
         inject_login_detector: bool,
     ) -> Result<(), ViewError> {
         let kind = ViewKind::for_url(display_url);
+        let extension = id_of_address(display_url).map(str::to_string);
         let view_id = ViewId::next();
         let token = new_token();
-        let shortcuts = shortcut_script(&token, self.used_until);
+        let stores = platform::EXTENSIONS && kind == ViewKind::Web && !self.is_private;
+        let shortcuts = shortcut_script(&token, self.used_until, stores);
+        let dark_script = if platform::DARKENS_BY_ITSELF { String::new() } else { self.dark_sites.script() };
         let options = EngineOptions {
             switches: self.switches,
             is_chrome: false,
+            is_ours: kind == ViewKind::Internal,
             is_private: self.is_private,
             dark_pages: self.dark_pages,
             remember_forms: self.remember_forms,
@@ -912,10 +1189,10 @@ impl Views {
         };
         let bounds = content_rect(&self.window, layout);
         let load_url = protocol::to_load_url(display_url);
-        let window_id = self.window_id;
 
         let gestures = Rc::<Gestures>::default();
         let (seen, page_used) = (Rc::clone(&gestures), format!(r#"{{"cmd":"pageUsed","token":"{token}"}}"#));
+        let link_clicked = format!(r#"{{"cmd":"linkClicked","token":"{token}""#);
         let (ipc_proxy, ipc_owner) = (self.proxy.clone(), Rc::clone(&owner));
         let (title_proxy, title_owner) = (self.proxy.clone(), Rc::clone(&owner));
         let (load_proxy, load_owner, fresh) = (self.proxy.clone(), Rc::clone(&owner), Rc::clone(&gestures));
@@ -928,9 +1205,6 @@ impl Views {
         let context = Rc::clone(&self.context);
         let mut context = context.borrow_mut();
         let builder = WebViewBuilder::new_with_web_context(&mut context);
-        // External websites use the standard white canvas (#FFFFFF) so pages
-        // without an explicit body background-color never become unreadable on dark chrome.
-        let view_bg = if kind == ViewKind::Web { (255, 255, 255, 255) } else { self.bg_rgba };
         let mut builder = with_protocol(
             builder,
             Arc::clone(&self.language),
@@ -944,22 +1218,29 @@ impl Views {
             .with_bounds(bounds)
             .with_visible(visible)
             .with_focused(visible)
-            .with_background_color(view_bg)
-            .with_clipboard(true)
+            .with_background_color(match kind {
+                ViewKind::Web => platform::before_website(self.bg_rgba),
+                ViewKind::Internal => self.bg_rgba,
+                ViewKind::Extension => (255, 255, 255, 255),
+            })
+            // A site asks before it reads what was copied. (It can always write there after a click.)
+            .with_clipboard(kind != ViewKind::Web)
             .with_ipc_handler(move |req| {
                 if *req.body() == page_used {
                     seen.input.set(Some(Instant::now()));
+                } else if req.body().starts_with(&link_clicked) {
+                    seen.link.set(Some(Instant::now()));
                 }
                 let _ = ipc_proxy.send_event(UserEvent::Ipc {
-                    window: window_id,
-                    source: Source::Tab(ipc_owner.get()),
+                    window: ipc_owner.window(),
+                    source: Source::Tab(ipc_owner.tab()),
                     url: req.uri().to_string(),
                     body: req.into_body(),
                 });
             })
             .with_document_title_changed_handler(move |title| {
-                let tab = title_owner.get();
-                let changed = UserEvent::TitleChanged { window: window_id, tab, view: view_id, title };
+                let (window, tab) = (title_owner.window(), title_owner.tab());
+                let changed = UserEvent::TitleChanged { window, tab, view: view_id, title };
                 let _ = title_proxy.send_event(changed);
             })
             .with_on_page_load_handler(move |event, url| {
@@ -968,8 +1249,8 @@ impl Views {
                     // The click that led here was for the page before.
                     fresh.input.set(None);
                 }
-                let tab = load_owner.get();
-                let load = UserEvent::PageLoad { window: window_id, tab, view: view_id, finished, url };
+                let (window, tab) = (load_owner.window(), load_owner.tab());
+                let load = UserEvent::PageLoad { window, tab, view: view_id, finished, url };
                 let _ = load_proxy.send_event(load);
             });
 
@@ -978,15 +1259,24 @@ impl Views {
                 let builder = builder
                     .with_devtools(cfg!(debug_assertions))
                     .with_initialization_script_for_main_only(shortcuts, true)
-                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner)));
+                    .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), Rc::clone(&owner)));
                 platform::relate_to_chrome(builder, &self.chrome)
             }
+            ViewKind::Extension => builder
+                .with_devtools(true)
+                .with_initialization_script_for_main_only(shortcuts, true)
+                .with_initialization_script(privacy_script)
+                .with_new_window_req_handler(new_tab_handler(self.proxy.clone(), Rc::clone(&owner))),
             ViewKind::Web => {
                 let mut builder =
                     builder.with_devtools(true).with_initialization_script_for_main_only(shortcuts, true);
                 // Performance rule: inject zero bytes when a script is empty. In frames too.
-                for script in [privacy_script, video_script].into_iter().filter(|script| !script.is_empty()) {
+                for script in [privacy_script, video_script, platform::HIDE_PASSKEYS, platform::OWN_QUESTIONS, pictures_script()].into_iter().filter(|script| !script.is_empty()) {
                     builder = builder.with_initialization_script(script);
+                }
+                if !dark_script.is_empty() {
+                    // Each frame is dark by itself.
+                    builder = builder.with_initialization_script_for_main_only(&dark_script, false);
                 }
                 if !self.is_private && inject_login_detector {
                     let login_js = crate::autofill::build_login_detector_script(&crate::ipc::login_token(&token));
@@ -995,50 +1285,37 @@ impl Views {
                     }
                 }
                 if !platform::NATIVE_POPUPS {
-                    let signal = Rc::clone(&hooks.signal);
-                    let new_tab = new_tab_handler(self.proxy.clone(), window_id, Rc::clone(&owner));
-                    let gestures = Rc::clone(&gestures);
-                    builder = builder.with_new_window_req_handler(move |url, features| {
-                        let refused = match platform::gesture_for(&url) {
-                            Gesture::Seen => false,
-                            Gesture::InPage => gestures.are_ours(),
-                            Gesture::None => true,
-                        };
-                        if refused {
-                            signal(TabSignal::WindowRefused(url));
-                            return NewWindowResponse::Deny;
-                        }
-                        // A sized window.open() (sign-in popups) keeps a real
-                        // popup with window.opener; everything else is a tab. WebView2 writes the
-                        // address of the page above it, which no page can change.
-                        if features.size.is_some()
-                            && cfg!(target_os = "windows")
-                            && navigation::may_open_window(&url)
-                        {
-                            signal(TabSignal::PopupOpened);
-                            return NewWindowResponse::Allow;
-                        }
-                        new_tab(url, features)
-                    });
+                    let opener = Opener {
+                        signal: Rc::clone(&hooks.signal),
+                        gestures: Rc::clone(&gestures),
+                        new_tab: Rc::new(new_tab_handler(self.proxy.clone(), Rc::clone(&owner))),
+                        refuse_permissions: Arc::clone(&self.refuse_permissions),
+                        owner: Rc::clone(&owner),
+                    };
+                    builder = builder.with_new_window_req_handler(move |url, features| opener.answer(url, features));
                 }
                 if !platform::NATIVE_PERMISSIONS {
                     builder = builder.with_permission_handler(permission_answer(self.refuse_permissions.clone()));
                 }
                 if !platform::NATIVE_DOWNLOADS {
-                    builder = with_portable_downloads(builder, &self.downloads, hooks.signal.clone());
+                    builder = with_portable_downloads(builder, &owner, hooks.signal.clone());
                 }
                 builder
             }
         };
         let may_load: Rc<dyn Fn(&str) -> bool> = match kind {
-            // Internal views only ever show internal pages; anything else (a link to a website, the
-            // New Tab page) moves the tab to a fresh view of the right kind.
-            ViewKind::Internal => Rc::new(move |url| {
-                if protocol::loads_in_internal_view(url) || url == "about:blank" {
+            // Internal views only ever show internal pages, and those of an extension its own; anything
+            // else (a link to a website, the New Tab page) moves the tab to a fresh view of the right kind.
+            ViewKind::Internal | ViewKind::Extension => Rc::new(move |url| {
+                let stays = match &extension {
+                    Some(id) => id_of_address(url) == Some(id),
+                    None => protocol::loads_in_internal_view(url),
+                };
+                if stays || url == "about:blank" {
                     return true;
                 }
-                let url = url.to_string();
-                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window: window_id, tab: nav_owner.get(), url });
+                let (window, tab, url) = (nav_owner.window(), nav_owner.tab(), url.to_string());
+                let _ = nav_proxy.send_event(UserEvent::CrossNavigate { window, tab, url });
                 false
             }),
             // Websites can never navigate to our internal pages.
@@ -1055,13 +1332,20 @@ impl Views {
         platform::attach_file_inputs(&view, Rc::clone(&hooks.text));
         let loads = ViewLoads(hooks.loads.clone());
         let address = platform::watch_address(&view, Rc::clone(&hooks.signal));
-        self.engine.watch_keys(&view);
+        let (key_proxy, key_owner) = (self.proxy.clone(), Rc::clone(&owner));
+        platform::watch_keys(
+            &view,
+            Rc::new(move |signal| {
+                let _ = key_proxy.send_event(UserEvent::WindowSignal { window: key_owner.window(), signal });
+            }),
+        );
         match kind {
-            ViewKind::Web => self.engine.attach_tab(&view, hooks),
+            ViewKind::Web | ViewKind::Extension => self.engine.attach_tab(&view, hooks, Rc::clone(&owner)),
             ViewKind::Internal => self.engine.attach_menu(&view, hooks.signal),
         }
+        let id = owner.tab();
         self.tabs.insert(
-            owner.get(),
+            id,
             TabView {
                 id: view_id,
                 owner,
@@ -1072,11 +1356,15 @@ impl Views {
                 loads,
                 shown: Cell::new(visible),
                 cut: Cell::default(),
+                white: Cell::new(false),
                 bounds: Cell::new(bounds),
                 has_video_script: !video_script.is_empty(),
+                dark: Cell::new(false),
+                has_dark_script: !dark_script.is_empty(),
                 gestures,
             },
         );
+        self.darken(id, display_url);
         if let Some(o) = &mut self.overlay {
             o.covered = true;
         }
@@ -1098,7 +1386,7 @@ impl Views {
         let removed = view.is_some();
         if let Some(TabView { owner, view, .. }) = view {
             if platform::has_downloads(&view) {
-                owner.set(NO_TAB);
+                owner.tab.set(NO_TAB);
                 platform::set_background(&view, true, false);
                 if let Err(e) = view.set_visible(false).and_then(|()| view.load_url("about:blank")) {
                     tracing::warn!("a page could not be put away for its download: {e}");
@@ -1133,9 +1421,38 @@ impl Views {
     /// The page of a tab goes to another id, with all that it still tells: the tab gets another view.
     pub fn hand_over(&mut self, id: TabId, to: TabId) -> bool {
         let Some(view) = self.tabs.remove(&id) else { return false };
-        view.owner.set(to);
+        view.owner.tab.set(to);
         self.tabs.insert(to, view);
         true
+    }
+
+    /// The page of a tab leaves for another window, as it is.
+    pub fn give_away(&mut self, id: TabId) -> Option<Moving> {
+        let moving = self.tabs.remove(&id)?;
+        if moving.shown.replace(false)
+            && let Err(e) = moving.view.set_visible(false)
+        {
+            tracing::warn!("a page that leaves the window stays on it: {e}");
+        }
+        platform::left_window(&moving.view, &self.window);
+        self.tidy_at = Some(Instant::now() + TIDY_AFTER_CLOSE);
+        Some(Moving(moving))
+    }
+
+    /// The page of a tab comes from another window of the profile, out of sight. The engine doesn't load
+    /// it again, so all that is in it stays: what was typed, a film, its history. When it can't come, the
+    /// tab gets a new view with the next look at it.
+    pub fn take_in(&mut self, id: TabId, Moving(moving): Moving, house: Rc<House>) {
+        if let Err(e) = self.host.take_in(&self.window, &moving.view) {
+            tracing::error!("a page could not change its window: {e}");
+            return;
+        }
+        moving.owner.house.replace(house);
+        moving.bounds.set(Rect::default());
+        self.tabs.insert(id, moving);
+        if let Some(o) = &mut self.overlay {
+            o.covered = true;
+        }
     }
 
     /// The browser is about to load something else: failures reported until then are old news.
@@ -1145,19 +1462,31 @@ impl Views {
         }
     }
 
-    pub fn set_tab_visible(&self, id: TabId, visible: bool, can_suspend: bool) {
+    pub fn set_tab_visible(&self, id: TabId, visible: bool) {
         let Some(t) = self.tabs.get(&id) else { return };
         if visible {
             self.wake(id, t);
             platform::raise(&t.view);
             platform::focus_view(&t.view);
-        } else {
-            if t.shown.replace(false)
-                && let Err(e) = t.view.set_visible(false)
-            {
-                tracing::warn!("set_visible failed for tab {id}: {e}");
-            }
-            platform::set_background(&t.view, true, can_suspend);
+        } else if t.shown.replace(false)
+            && let Err(e) = t.view.set_visible(false)
+        {
+            tracing::warn!("set_visible failed for tab {id}: {e}");
+        }
+    }
+
+    /// How a page rests that nobody sees.
+    pub fn rest_tab(&self, id: TabId, rest: Rest) {
+        if let Some(t) = self.tabs.get(&id) {
+            platform::set_background(&t.view, rest != Rest::Not, rest == Rest::Stopped);
+        }
+    }
+
+    /// A page that nobody sees gives memory back, unless it is one of ours: they share the process of the
+    /// top bar.
+    pub fn trim_tab(&self, id: TabId) {
+        if let Some(t) = self.tabs.get(&id).filter(|t| !t.shown.get() && t.kind == ViewKind::Web) {
+            platform::trim_page(&t.view);
         }
     }
 
@@ -1179,7 +1508,7 @@ impl Views {
             let overlay = self.overlay.iter().filter(|o| o.visible).map(|o| &o.view);
             let chrome = self.chrome_shown.then_some(&self.chrome);
             let tabs = self.tabs.values().filter(|t| t.shown.get()).map(|t| &t.view);
-            for view in tabs.chain(chrome).chain(overlay) {
+            for view in tabs.chain(chrome).chain(overlay).chain(self.docked_shown()) {
                 platform::set_drawn(view, !minimized);
             }
         }
@@ -1220,15 +1549,20 @@ impl Views {
 
     /// Leave out what the open sidebar covers of a page.
     fn cut(&self, t: &TabView) {
-        let (position, size) = (t.bounds.get().position.to_physical::<i32>(1.0), t.bounds.get().size.to_physical::<u32>(1.0));
+        self.cut_view(&t.view, t.bounds.get(), &t.cut);
+    }
+
+    /// Leave out of a view what is under the open sidebar.
+    fn cut_view(&self, view: &WebView, bounds: Rect, last: &Cell<platform::Cut>) {
+        let (position, size) = (bounds.position.to_physical::<i32>(1.0), bounds.size.to_physical::<u32>(1.0));
         let (left, right) = drawer::covered(position.x, size.width, self.drawer.get());
         let cut = if left + right == 0 {
             platform::Cut::default()
         } else {
             platform::Cut { left, right, width: size.width, height: size.height }
         };
-        if t.cut.replace(cut) != cut {
-            platform::cut(&t.view, cut);
+        if last.replace(cut) != cut {
+            platform::cut(view, cut);
         }
     }
 
@@ -1240,6 +1574,9 @@ impl Views {
             return;
         }
         self.tabs.values().filter(|t| t.shown.get()).for_each(|t| self.cut(t));
+        if let Some(docked) = self.docked.as_ref().filter(|docked| docked.shown.get()) {
+            self.cut_view(&docked.view, docked.bounds.get(), &docked.cut);
+        }
         self.draw_edge(layout);
     }
 
@@ -1257,7 +1594,7 @@ impl Views {
             let look = drawer::EdgeLook {
                 left,
                 height: h.saturating_sub(top).max(1),
-                scale: self.window.scale_factor(),
+                scale: platform::scale_of(&self.window),
                 line: self.text_color,
             };
             *edge = platform::DrawerEdge::new(&self.window, &look);
@@ -1297,6 +1634,7 @@ impl Views {
     /// Put a tab that is drawn over all the others. One without a view shows the New Tab page.
     pub fn bring_to_front(&self, id: TabId) {
         platform::raise(self.tabs.get(&id).map_or(&self.chrome, |t| &t.view));
+        self.raise_docked();
     }
 
     /// Keep the `leaving` tabs over the others, the first one on top, and `next` right under them.
@@ -1310,6 +1648,17 @@ impl Views {
             }
             above = Some(view);
         }
+        self.raise_docked();
+    }
+
+    /// The first website of a view is there, and gets the white canvas that it expects. Where a view shows it
+    /// before the page has drawn, this has to wait for that: a dark site was white for 66 ms, once in a while.
+    pub fn website_arrived(&self, id: TabId) {
+        if let Some(t) = self.tabs.get(&id).filter(|t| t.kind == ViewKind::Web && !t.white.replace(true))
+            && let Err(e) = platform::website_canvas(&t.view)
+        {
+            tracing::debug!("tab {id} has no white canvas: {e}");
+        }
     }
 
     pub fn focus_tab(&self, id: TabId) {
@@ -1322,8 +1671,47 @@ impl Views {
         platform::focus_view(&self.chrome);
     }
 
-    pub fn set_split(&mut self, split: Option<SplitView>) {
-        self.split = split;
+    /// Whether what is typed goes to the top bar.
+    pub fn chrome_has_keyboard(&self) -> bool {
+        platform::has_keyboard(&self.window, &self.chrome)
+    }
+
+    pub fn overlay_has_keyboard(&self) -> bool {
+        self.overlay.as_ref().is_some_and(|o| platform::has_keyboard(&self.window, &o.view))
+    }
+
+    /// Where the page of `tab` is, or goes, in the window.
+    pub fn page_area(&self, layout: Layout, tab: TabId) -> LogicalRect {
+        let half = self.split.filter(|sv| sv.has(tab) && !layout.alone).map(|sv| {
+            let (first, second) = split_rects(&self.window, layout, sv);
+            if sv.primary == tab { first } else { second }
+        });
+        let area = half.unwrap_or_else(|| content_rect(&self.window, layout));
+        let scale = platform::scale_of(&self.window);
+        let (at, size) = (area.position.to_logical::<f64>(scale), area.size.to_logical::<f64>(scale));
+        LogicalRect { x: at.x, y: at.y, width: size.width, height: size.height }
+    }
+
+    /// The answers about sites that the engine keeps by itself: `tab` gets them as an event.
+    pub fn engine_answers(&mut self, tab: TabId) {
+        let (proxy, window) = (self.proxy.clone(), self.window_id);
+        if let Ok((needed, view)) = self.lasting_site_view() {
+            platform::engine_answers(view, move |answers| {
+                let _ = proxy.send_event(UserEvent::EngineAnswers { window, tab, answers });
+                drop(needed);
+            });
+        }
+    }
+
+    pub fn forget_answer(&mut self, origin: &str, name: &str) {
+        if let Ok((_, view)) = self.lasting_site_view() {
+            platform::forget_answer(view, origin, name);
+        }
+    }
+
+    /// The two tabs that share the window from now on. Returns the ones that did until now.
+    pub fn set_split(&mut self, split: Option<SplitView>) -> Option<SplitView> {
+        std::mem::replace(&mut self.split, split)
     }
 
     /// Whether the pointer is on the bar between the two split tabs.
@@ -1382,6 +1770,11 @@ impl Views {
         platform::pick_folder(&self.window, initial)
     }
 
+    /// A file with an extension.
+    pub fn pick_package(&self) -> Option<PathBuf> {
+        platform::pick_package(&self.window)
+    }
+
     pub fn pick_save_file(&self, default_dir: Option<&std::path::Path>, suggested_name: &str) -> Option<PathBuf> {
         platform::pick_save_file(&self.window, default_dir, suggested_name)
     }
@@ -1397,7 +1790,7 @@ impl Views {
             return;
         }
         // Some systems count from the bottom of the window: the same place is another one then.
-        let window = (self.window.inner_size(), self.window.scale_factor());
+        let window = (self.window.inner_size(), platform::scale_of(&self.window));
         if self.placed_in != Some(window) {
             self.placed_in = Some(window);
             for last in self.tabs.values().map(|t| &t.bounds).chain([&self.chrome_bounds]) {
@@ -1436,6 +1829,7 @@ impl Views {
         let (w, _, _, side) = physical_layout(&self.window, layout);
         self.drawer.set(layout.drawer_span(w, side));
         self.tabs.values().filter(|t| t.shown.get()).for_each(|t| self.cut(t));
+        self.place_docked(layout);
         // Its height is another one after a change of the window.
         self.drawer_edge.take();
         self.draw_edge(layout);
@@ -1472,6 +1866,12 @@ impl Views {
         if let Err(e) = self.chrome.evaluate_script(js) {
             tracing::warn!("chrome script failed: {e}");
         }
+    }
+
+    /// Call the function of `extensions/store.js` in a tab.
+    pub fn tell_store(&self, id: TabId, values: &serde_json::Value) {
+        let Some(name) = self.tabs.get(&id).map(|t| crate::ipc::store_name(&t.token)) else { return };
+        self.eval_tab(id, &format!("window[\"{name}\"]&&window[\"{name}\"].apply(null,{values})"));
     }
 
     pub fn eval_tab(&self, id: TabId, js: &str) {
@@ -1533,13 +1933,25 @@ impl Views {
     /// Whether the engine keeps what is typed in the forms of websites.
     pub fn set_remember_forms(&mut self, on: bool) {
         if std::mem::replace(&mut self.remember_forms, on) != on {
-            platform::remember_forms(&self.chrome, on);
+            self.one_of_each_profile().for_each(|view| platform::remember_forms(view, on));
         }
     }
 
     /// Clear what the engine keeps. `done` may run on any thread.
-    pub fn clear_data(&self, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
-        self.engine.clear_data(&self.chrome, kinds, done);
+    pub fn clear_data(&mut self, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+        let needed = match self.lasting_site_view() {
+            Ok((needed, _)) => needed,
+            Err(e) => {
+                tracing::error!("the data of the websites was not cleared: {e}");
+                return done(false);
+            }
+        };
+        let view = self.helper.as_ref().map_or(&self.chrome, |(_, view)| view);
+        let done = move |ok| {
+            done(ok);
+            drop(needed);
+        };
+        self.engine.clear_data(view, kinds, Box::new(done));
     }
 
     // ------------------------------------------------------------------
@@ -1570,6 +1982,7 @@ impl Views {
         let options = EngineOptions {
             switches: self.switches,
             is_chrome: true,
+            is_ours: true,
             is_private: self.is_private,
             dark_pages: self.dark_pages,
             remember_forms: self.remember_forms,
@@ -1618,7 +2031,7 @@ impl Views {
         let builder = platform::share_engine(builder, &self.chrome);
         let builder = platform::configure_builder(builder, options);
         let view = self.host.build(&self.window, builder)?;
-        self.engine.watch_keys(&view);
+        platform::watch_keys(&view, tell_window(&self.proxy, self.window_id));
         self.overlay = Some(Overlay {
             view,
             bounds: Cell::default(),
@@ -1633,17 +2046,14 @@ impl Views {
 
     /// Place the overlay (logical pixels) and show it above everything else.
     pub fn show_overlay(&mut self, rect: LogicalRect, focus: bool) {
-        let scale = self.window.scale_factor();
+        let scale = platform::scale_of(&self.window);
         let (w, h) = window_logical_size(&self.window);
         let Some(o) = &mut self.overlay else { return };
         let x = rect.x.clamp(0.0, (w - 1.0).max(0.0));
         let y = rect.y.clamp(0.0, (h - 1.0).max(0.0));
         let width = rect.width.min(w - x).max(1.0);
         let height = rect.height.min(h - y).max(1.0);
-        let bounds = Rect {
-            position: PhysicalPosition::new((x * scale).round() as i32, (y * scale).round() as i32).into(),
-            size: PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32).into(),
-        };
+        let bounds = physical(LogicalRect { x, y, width, height }, scale);
         o.wake();
         place(&o.view, &o.bounds, bounds);
         if !o.visible {
@@ -1796,17 +2206,25 @@ fn permission_answer(refuse: Arc<AtomicBool>) -> impl Fn(PermissionKind) -> Perm
 /// wry's portable download handlers (macOS).
 fn with_portable_downloads<'a>(
     builder: WebViewBuilder<'a>,
-    hooks: &DownloadHooks,
+    owner: &Owner,
     signal: Rc<dyn Fn(TabSignal)>,
 ) -> WebViewBuilder<'a> {
-    let start = hooks.clone();
-    let done = hooks.clone();
+    // A download stays with the window that it started in, wherever its page goes.
+    let running: Rc<RefCell<HashMap<u64, Rc<House>>>> = Rc::default();
+    let (owner, started) = (Rc::clone(owner), Rc::clone(&running));
     builder
         .with_download_started_handler(move |url, path| {
             let suggested = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match (start.start)(&url, &suggested) {
+            if crate::files::local_path(&url).is_some() {
+                // It is here already: no copy of it.
+                signal(TabSignal::NotShown { url, declared: String::new() });
+                return false;
+            }
+            let house = owner.house();
+            match (house.downloads.start)(&url, &suggested) {
                 Some((id, dest)) => {
-                    platform::name_download(&url, id, dest.clone());
+                    platform::name_download(&url, id, dest.clone(), Rc::clone(&house.downloads.progress));
+                    started.borrow_mut().insert(id, house);
                     *path = dest;
                     signal(TabSignal::BecameDownload);
                     true
@@ -1815,23 +2233,28 @@ fn with_portable_downloads<'a>(
             }
         })
         .with_download_completed_handler(move |url, path, success| {
-            if let Some(id) = platform::ending_download().or_else(|| (done.by_url)(&url)) {
-                (done.finish)(id, success, path);
+            let of_url = || running.borrow().values().find_map(|house| (house.downloads.by_url)(&url));
+            let Some(id) = platform::ending_download().or_else(of_url) else { return };
+            let house = running.borrow_mut().remove(&id);
+            if let Some(house) = house {
+                (house.downloads.finish)(id, success, path);
             }
         })
 }
 
 fn window_logical_size(window: &Window) -> (f64, f64) {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let size = window.inner_size().to_logical::<f64>(platform::scale_of(window));
     (size.width.max(1.0), size.height.max(1.0))
 }
 
 /// Physical window size and the physical top of the content area. Working
 /// in physical pixels avoids 1px gaps from rounding at fractional scales.
 fn physical_layout(window: &Window, layout: Layout) -> (u32, u32, u32, u32) {
-    let size = window.inner_size();
+    layout_in(window.inner_size(), platform::scale_of(window), layout)
+}
+
+fn layout_in(size: PhysicalSize<u32>, scale: f64, layout: Layout) -> (u32, u32, u32, u32) {
     let (w, h) = (size.width.max(1), size.height.max(1));
-    let scale = window.scale_factor();
     let top = (f64::from(layout.content_top()) * scale).round() as u32;
     let side = (f64::from(layout.sidebar_px()) * scale).round() as u32;
     (w, h, top.min(h.saturating_sub(1)), side.min(w.saturating_sub(200)))
@@ -1839,7 +2262,8 @@ fn physical_layout(window: &Window, layout: Layout) -> (u32, u32, u32, u32) {
 
 fn chrome_rect(window: &Window, layout: Layout) -> Rect {
     let (w, h, top, side) = physical_layout(window, layout);
-    let height = if layout.expanded || layout.covered || side > 0 { h } else { top.max(1) };
+    // It draws the head of the side panel too.
+    let height = if layout.expanded || layout.covered || side > 0 || layout.docked_width() > 0 { h } else { top.max(1) };
     Rect { position: PhysicalPosition::new(0, 0).into(), size: PhysicalSize::new(w, height).into() }
 }
 
@@ -1847,14 +2271,35 @@ fn content_rect(window: &Window, layout: Layout) -> Rect {
     let (w, h, top, side) = physical_layout(window, layout);
     Rect {
         position: PhysicalPosition::new(layout.content_x(side), top as i32).into(),
-        size: PhysicalSize::new((w - side).max(1), (h - top).max(1)).into(),
+        size: PhysicalSize::new((w - side - taken(window, layout, w - side)).max(1), (h - top).max(1)).into(),
+    }
+}
+
+/// The height of the head of the side panel, which the top bar draws.
+pub const DOCKED_HEAD: u32 = 32;
+
+/// What the side panel and the line before it take from `room`, in physical pixels: half of it at most.
+fn taken(window: &Window, layout: Layout, room: u32) -> u32 {
+    let scale = platform::scale_of(window);
+    ((f64::from(layout.docked_width()) * scale).round() as u32).min(room / 2)
+}
+
+/// Where the page of the side panel goes: under its head, after a line.
+fn docked_rect(window: &Window, layout: Layout) -> Rect {
+    let (w, h, top, side) = physical_layout(window, layout);
+    let scale = platform::scale_of(window);
+    let (width, head, line) = (taken(window, layout, w - side), (f64::from(DOCKED_HEAD) * scale).round() as u32, scale.round().max(1.0) as u32);
+    let x = layout.content_x(side) + (w - side - width + line) as i32;
+    Rect {
+        position: PhysicalPosition::new(x, (top + head) as i32).into(),
+        size: PhysicalSize::new(width.saturating_sub(line).max(1), (h - top).saturating_sub(head).max(1)).into(),
     }
 }
 
 /// The bar between two split tabs, in physical pixels. It is window background, not a view, so
 /// the window itself gets the mouse there and can resize the split.
 fn split_gap(window: &Window) -> u32 {
-    (6.0 * window.scale_factor()).round().max(3.0) as u32
+    (6.0 * platform::scale_of(window)).round().max(3.0) as u32
 }
 
 /// Share of the first tab when the bar is centred on `pos`, along an axis that starts at `start`
@@ -1868,7 +2313,7 @@ fn split_rects(window: &Window, layout: Layout, sv: SplitView) -> (Rect, Rect) {
     let (w, h, top, side) = physical_layout(window, layout);
     let gap = split_gap(window);
     let x0 = layout.content_x(side);
-    let cw = (w - side).max(2);
+    let cw = (w - side - taken(window, layout, w - side)).max(2);
     let ch = (h - top).max(2);
     let ratio = f64::from(sv.ratio.clamp(0.25, 0.75));
     match sv.orientation {
@@ -1924,6 +2369,43 @@ mod tests {
         assert!(split_ratio_at(0.0, 0, 0, 6).is_finite());
     }
 
+    /// #68, #17 and #56: the page began where our bar still was, and left a gap beside the sidebar.
+    #[test]
+    fn the_page_touches_the_bar_and_the_sidebar_and_never_covers_them() {
+        // Maximized on a full HD monitor, on the one of #68, restored, and each step of a drag.
+        let mut sizes = vec![(1920, 1032), (1536, 976), (1280, 820)];
+        sizes.extend((0..200).map(|step| (560 + step * 7, 360 + step * 3)));
+        for (bar, sidebar_side, sidebar) in [(82, SidebarSide::None, 0), (72, SidebarSide::None, 0), (44, SidebarSide::Left, 224), (44, SidebarSide::Right, 224), (44, SidebarSide::Left, 48)] {
+            let layout = Layout {
+                chrome_height: bar,
+                sidebar_side,
+                sidebar_width: sidebar,
+                drawer: 0,
+                fullscreen: false,
+                alone: false,
+                expanded: false,
+                covered: false,
+                docked: 0,
+            };
+            for (monitor, text) in [(1.0, 1.0), (1.25, 1.0), (1.5, 1.0), (1.0, 1.5), (1.25, 1.25), (1.5, 2.25)] {
+                let scale = monitor * text;
+                for (width, height) in &sizes {
+                    let (w, h, top, side) = layout_in(PhysicalSize::new(*width, *height), scale, layout);
+                    let shown = format!("{width}x{height} at {scale}, bar {bar}, {sidebar_side:?}");
+                    // What the engine draws at this scale, to the nearest pixel.
+                    assert!((f64::from(top) - f64::from(bar) * scale).abs() <= 0.5, "{shown}: the page begins at {top}");
+                    let room = f64::from(sidebar) * scale;
+                    if f64::from(*width) - room >= 200.0 {
+                        assert!((f64::from(side) - room).abs() <= 0.5, "{shown}: {side} for the sidebar");
+                    }
+                    let x = layout.content_x(side) as u32;
+                    assert_eq!(x, if matches!(sidebar_side, SidebarSide::Left) { side } else { 0 }, "{shown}");
+                    assert!(side < w && top < h, "{shown}: no page left");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_page_keeps_its_place_under_the_open_sidebar() {
         let layout = |sidebar_side, drawer| Layout {
@@ -1935,6 +2417,7 @@ mod tests {
             alone: false,
             expanded: false,
             covered: false,
+            docked: 0,
         };
         for drawer in [0, 60, 176] {
             assert_eq!(layout(SidebarSide::Left, drawer).content_x(48), 48);
@@ -1948,6 +2431,25 @@ mod tests {
     }
 
     #[test]
+    fn a_side_panel_counts_at_the_right_of_the_pages() {
+        let layout = |sidebar_side, alone| Layout {
+            chrome_height: 44,
+            sidebar_side,
+            sidebar_width: 224,
+            drawer: 0,
+            fullscreen: false,
+            alone,
+            expanded: false,
+            covered: false,
+            docked: 360,
+        };
+        assert_eq!(layout(SidebarSide::None, false).right_px(), 360);
+        assert_eq!(layout(SidebarSide::Left, false).right_px(), 360);
+        assert_eq!(layout(SidebarSide::Right, false).right_px(), 584);
+        assert_eq!(layout(SidebarSide::None, true).right_px(), 0, "one page has the whole window");
+    }
+
+    #[test]
     fn tokens_are_unique_hex() {
         let a = new_token();
         let b = new_token();
@@ -1958,7 +2460,7 @@ mod tests {
 
     #[test]
     fn shortcut_script_embeds_the_token() {
-        let s = shortcut_script("abc123", 0);
+        let s = shortcut_script("abc123", 0, false);
         assert!(s.contains("\"abc123\""));
         assert!(s.contains("isTrusted"));
         assert!(s.contains("window.opener"), "popups get no shortcuts");
@@ -2004,7 +2506,7 @@ mod tests {
             clock += 5000;
             said.push(fire("pointerover", body, false), fire("pointerover", frame, false));
             JSON.stringify(said);"#;
-        let script = page_script("t", LINK_CLICK_SCRIPT, DRAWN_SCRIPT, &used_script(0), PICTURE_SCRIPT);
+        let script = page_script("t", LINK_CLICK_SCRIPT, DRAWN_SCRIPT, HANDLER_SCRIPT, &used_script(0), PICTURE_SCRIPT);
         let context = Context::new();
         let mut answer = String::new();
         for code in [PAGE, "var clock = 1e6; Date.now = function () { return clock; };", &script, TEST] {
@@ -2016,10 +2518,54 @@ mod tests {
         assert_eq!(answer, r#"["","","","pageUsed","","pageUsed"]"#);
     }
 
+    /// The engine never hears of it, or it would ask in a window of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_site_that_wants_the_links_of_a_kind_asks_us() {
+        use javascriptcore::{Context, ContextExt, ExceptionExt};
+        const PAGE: &str = r#"
+            var sent = [], engine = [];
+            function Navigator() { this.userActivation = { isActive: false }; }
+            Navigator.prototype.registerProtocolHandler = function () { engine.push("asked"); };
+            Navigator.prototype.unregisterProtocolHandler = function (scheme, url) { engine.push(scheme + " " + url); };
+            var navigator = new Navigator(), document = { baseURI: "https://mail.example/inbox/" };
+            function URL(url, base) { this.href = base + url; }
+            var window = {
+              Navigator: Navigator, URL: URL,
+              addEventListener: function () {},
+              webkit: { messageHandlers: { ipc: { postMessage: function (text) { sent.push(text); } } } }
+            };"#;
+        const TEST: &str = r#"
+            navigator.registerProtocolHandler("mailto", "?to=%s");
+            var quiet = sent.length;
+            navigator.userActivation.isActive = true;
+            navigator.registerProtocolHandler("MAILTO", "?\"to=%s");
+            JSON.stringify([quiet, sent.map(JSON.parse), engine]);"#;
+        let script = page_script("t", "", "", HANDLER_SCRIPT, "");
+        let context = Context::new();
+        let mut answer = String::new();
+        for code in [PAGE, &script, TEST] {
+            answer = context.evaluate(code).map(|a| a.to_string()).unwrap_or_default();
+            if let Some(e) = context.exception() {
+                panic!("{}", e.report().unwrap_or_default());
+            }
+        }
+        let answer: serde_json::Value = serde_json::from_str(&answer).expect("an answer");
+        assert_eq!(answer[0], 0, "without a click nobody is asked");
+        assert_eq!(answer[1], serde_json::json!([{
+            "cmd": "askHandler", "scheme": "mailto", "url": "https://mail.example/inbox/?\"to=%s", "token": "t",
+        }]));
+        let of_the_engine = answer[2].as_array().expect("a list");
+        assert!(of_the_engine.iter().all(|call| call != "asked"), "{of_the_engine:?}");
+        assert_eq!(of_the_engine.len(), 2, "what it kept from before goes: {of_the_engine:?}");
+    }
+
     #[test]
     fn a_script_of_ours_is_no_gesture_of_the_person() {
         let (now, ago) = (Instant::now(), |secs| Instant::now().checked_sub(Duration::from_secs(secs)));
-        let ours = |script, input| Gestures { script: Cell::new(script), input: Cell::new(input) }.are_ours();
+        let ours = |script, input| {
+            Gestures { script: Cell::new(script), input: Cell::new(input), ..Gestures::default() }.are_ours()
+        };
         assert!(ours(Some(now), None));
         assert!(ours(Some(now), ago(60)), "a click long ago");
         assert!(!ours(Some(now), ago(8)), "it may have been told up to 4 s before the last one");
@@ -2037,7 +2583,7 @@ mod tests {
         strict.apply_profile(PrivacyProfile::Strict);
         let look = crate::link_preview::Look::of(WindowThemeColors::default());
         let scripts = [
-            shortcut_script("abc123", unix_millis() + 60_000),
+            shortcut_script("abc123", unix_millis() + 60_000, true),
             crate::link_preview::script(look, false),
             crate::autofill::build_login_detector_script("abc123"),
             build_protection_script(&strict, None, 1),
@@ -2056,12 +2602,12 @@ mod tests {
     #[test]
     fn fullscreen_layout_hides_chrome() {
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, drawer: 0, fullscreen: true, alone: false, expanded: false, covered: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, drawer: 0, fullscreen: true, alone: false, expanded: false, covered: false, docked: 0 }
                 .content_top(),
             0
         );
         assert_eq!(
-            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, drawer: 0, fullscreen: false, alone: false, expanded: false, covered: false }
+            Layout { chrome_height: 82, sidebar_side: SidebarSide::None, sidebar_width: 0, drawer: 0, fullscreen: false, alone: false, expanded: false, covered: false, docked: 0 }
                 .content_top(),
             82
         );
@@ -2076,13 +2622,17 @@ mod tests {
         assert_eq!(ViewKind::for_url(&page(InternalPage::Chrome)), ViewKind::Web);
         assert_eq!(ViewKind::for_url(&page(InternalPage::NewTab)), ViewKind::Web);
         assert_eq!(ViewKind::for_url("https://example.com/"), ViewKind::Web);
+        // Neither one of our pages, with their rights, nor a website, with what goes into those.
+        let extension = "chrome-extension://lideodimondhipgomnpaiiffgmhkhnaf/options.html";
+        assert_eq!(ViewKind::for_url(extension), ViewKind::Extension);
+        assert_eq!(ViewKind::for_url("chrome-extension://settings/"), ViewKind::Web);
         assert_eq!(ViewKind::for_url(&format!("https://{PROTOCOL_SCHEME}.netlify.app/")), ViewKind::Web);
         // Unknown internal pages show the "not found" page in an internal view.
         assert_eq!(ViewKind::for_url(&format!("{PROTOCOL_SCHEME}://nope")), ViewKind::Internal);
     }
 
     #[test]
-    fn window_icon_decodes_cleanly() {
-        assert!(window_icon().is_some());
+    fn every_window_icon_can_be_read() {
+        assert!(ShipIcon::ALL.iter().all(|&style| window_icon(style, 48).is_some()));
     }
 }

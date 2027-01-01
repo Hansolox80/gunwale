@@ -15,6 +15,7 @@
 //! bookmarks        (id, url UNIQUE, title, added_at, position, folder_id, import_batch_id) idx folder_id, import_batch_id
 //! import_batches   (id PRIMARY KEY, source_name, created_at, *_count)
 //! zoom             (host PRIMARY KEY, level)
+//! site_answers     (origin, name, allow, url, decided_at) PRIMARY KEY (origin, name)
 //! favicons         (origin PRIMARY KEY, key UNIQUE, mime, data BLOB, fetched_at)
 //! downloads        (id, url, path, file_name, state, received, total, started_at, finished_at)
 //! stats_daily      (day PRIMARY KEY, ads_blocked, trackers_blocked, ..., tod_0..tod_3)
@@ -34,8 +35,9 @@ use serde::{Deserialize, Serialize};
 use crate::autocomplete::{Candidates, Typed};
 use crate::favicons::{self, FaviconCache, SharedFavicons};
 use crate::navigation::{lower_host, without_credentials};
+use crate::prompts::Known;
 
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 
 /// A time from another program or a file (Unix seconds). Nothing was visited before 1970 or in the
 /// future, and the pages can't show a year far from now.
@@ -202,6 +204,15 @@ pub struct DownloadRecord {
     pub finished_at: Option<i64>,
 }
 
+/// What the person decided about a site for good ([`crate::prompts`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SiteAnswer {
+    pub origin: String,
+    /// See [`crate::prompts::Ask::names`].
+    pub name: String,
+    pub allow: bool,
+}
+
 /// What to clear from "Clear browsing data".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClearSelection {
@@ -210,6 +221,8 @@ pub struct ClearSelection {
     pub zoom: bool,
     pub favicons: bool,
     pub bookmarks: bool,
+    /// What the person answered to sites ([`SiteAnswer`]).
+    pub permissions: bool,
     /// When set, only entries at or after this Unix timestamp are deleted.
     pub since: Option<i64>,
 }
@@ -538,6 +551,21 @@ impl Store {
                 return Err(e);
             }
         }
+        if version < 6 {
+            self.conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE IF NOT EXISTS site_answers (
+                     origin TEXT NOT NULL,
+                     name TEXT NOT NULL,
+                     allow INTEGER NOT NULL,
+                     url TEXT NOT NULL DEFAULT '',
+                     decided_at INTEGER NOT NULL,
+                     PRIMARY KEY (origin, name)
+                 ) WITHOUT ROWID;
+                 PRAGMA user_version = 6;
+                 COMMIT;",
+            )?;
+        }
         Ok(())
     }
 
@@ -567,14 +595,15 @@ impl Store {
         self.prune_history()
     }
 
-    /// Titles usually arrive after the visit was recorded.
-    pub fn set_title(&self, url: &str, title: &str) -> rusqlite::Result<()> {
+    /// Titles usually arrive after the visit was recorded. A bookmark that was added before it has its address
+    /// as its name; one without a name stays so. True when a bookmark got one.
+    pub fn set_title(&self, url: &str, title: &str) -> rusqlite::Result<bool> {
         if title.is_empty() || !is_recordable(url) {
-            return Ok(());
+            return Ok(false);
         }
         self.conn.execute("UPDATE history SET title = ?2 WHERE url = ?1", params![url, title])?;
-        self.conn.execute("UPDATE bookmarks SET title = ?2 WHERE url = ?1 AND title = ''", params![url, title])?;
-        Ok(())
+        let named = "UPDATE bookmarks SET title = ?2 WHERE url = ?1 AND title = url AND title <> ?2";
+        Ok(self.conn.execute(named, params![url, title])? > 0)
     }
 
     fn prune_history(&self) -> rusqlite::Result<()> {
@@ -743,6 +772,19 @@ impl Store {
         Ok(self.conn.execute(sql, params![url, title, address])? > 0)
     }
 
+    /// Put a bookmark right before the one of `next_to`, or after it. Its folder stays the same.
+    pub fn place_bookmark(&self, url: &str, next_to: &str, after: bool) -> rusqlite::Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
+        let place = "SELECT position + ?2 FROM bookmarks WHERE url = ?1";
+        let Some(place) = tx.query_row(place, params![next_to, after], |r| r.get::<_, i64>(0)).optional()? else {
+            return Ok(false);
+        };
+        tx.execute("UPDATE bookmarks SET position = position + 1 WHERE position >= ?1", params![place])?;
+        let moved = tx.execute("UPDATE bookmarks SET position = ?2 WHERE url = ?1", params![url, place])? > 0;
+        tx.commit()?;
+        Ok(moved)
+    }
+
     pub fn remove_bookmark(&self, url: &str) -> rusqlite::Result<bool> {
         Ok(self.conn.execute("DELETE FROM bookmarks WHERE url = ?1", params![url])? > 0)
     }
@@ -772,7 +814,8 @@ impl Store {
 
     pub fn list_bookmark_folders(&self) -> Vec<BookmarkFolder> {
         let mut stmt = match self.conn.prepare_cached(
-            "SELECT id, name, parent_id, position, is_toolbar
+            // Up to 1.0-b8 a folder made on the page could say that it is the bar: only an imported one is.
+            "SELECT id, name, parent_id, position, is_toolbar AND import_batch_id IS NOT NULL
              FROM bookmark_folders
              ORDER BY parent_id IS NOT NULL ASC, parent_id ASC, position ASC, id ASC",
         ) {
@@ -856,7 +899,7 @@ impl Store {
         }
     }
 
-    pub fn create_bookmark_folder(&self, name: &str, parent_id: Option<i64>, is_toolbar: bool) -> Option<BookmarkFolder> {
+    pub fn create_bookmark_folder(&self, name: &str, parent_id: Option<i64>) -> Option<BookmarkFolder> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return None;
@@ -871,15 +914,15 @@ impl Store {
             .unwrap_or(1);
         match self.conn.execute(
             "INSERT INTO bookmark_folders (name, parent_id, position, is_toolbar, import_batch_id)
-             VALUES (?1, ?2, ?3, ?4, NULL)",
-            params![trimmed, parent_id, position, i64::from(is_toolbar)],
+             VALUES (?1, ?2, ?3, 0, NULL)",
+            params![trimmed, parent_id, position],
         ) {
             Ok(_) => Some(BookmarkFolder {
                 id: self.conn.last_insert_rowid(),
                 name: trimmed.to_string(),
                 parent_id,
                 position,
-                is_toolbar,
+                is_toolbar: false,
             }),
             Err(e) => {
                 tracing::warn!("create_bookmark_folder failed for '{trimmed}': {e}");
@@ -942,6 +985,51 @@ impl Store {
         rows.collect()
     }
 
+    // ----------------------------------------------------------- site answers
+
+    /// Keep an answer about `origin`. One site opens the links of a kind: another one takes its place.
+    pub fn set_site_answers(&self, origin: &str, names: &[String], allow: bool, url: &str, at: i64) -> rusqlite::Result<()> {
+        for name in names {
+            if allow && name.starts_with("handler:") {
+                self.conn.execute("DELETE FROM site_answers WHERE name = ?1 AND allow", params![name])?;
+            }
+            self.conn.execute(
+                "INSERT OR REPLACE INTO site_answers (origin, name, allow, url, decided_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![origin, name, allow, url, at],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// What is known about `origin`, and which site opens the links of the kind `scheme`.
+    pub fn known_answers(&self, origin: &str, scheme: Option<&str>) -> rusqlite::Result<Known> {
+        let mut stmt = self.conn.prepare("SELECT name, allow, url FROM site_answers WHERE origin = ?1")?;
+        let answers = stmt.query_map([origin], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        let handler = match scheme {
+            Some(scheme) => self
+                .conn
+                .query_row(
+                    "SELECT url FROM site_answers WHERE name = ?1 AND allow",
+                    [format!("handler:{scheme}")],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        Ok(Known { answers, handler })
+    }
+
+    pub fn site_answers(&self) -> rusqlite::Result<Vec<SiteAnswer>> {
+        let mut stmt = self.conn.prepare("SELECT origin, name, allow FROM site_answers ORDER BY origin, name LIMIT 2000")?;
+        let rows = stmt.query_map([], |r| Ok(SiteAnswer { origin: r.get(0)?, name: r.get(1)?, allow: r.get(2)? }))?;
+        rows.collect()
+    }
+
+    pub fn forget_site_answer(&self, origin: &str, name: &str) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM site_answers WHERE origin = ?1 AND name = ?2", params![origin, name])?;
+        Ok(())
+    }
+
     // --------------------------------------------------------------- favicons
 
     /// Store (or replace) the icon of `origin`. Returns its opaque key, which
@@ -983,6 +1071,15 @@ impl Store {
         Ok(map)
     }
 
+    /// What `work` writes stays only if all of it worked. One can be inside another.
+    fn all_or_nothing<T>(&self, work: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        self.conn.execute_batch("SAVEPOINT work")?;
+        let done = work().and_then(|value| self.conn.execute_batch("RELEASE work").map(|()| value));
+        done.inspect_err(|_| {
+            let _ = self.conn.execute_batch("ROLLBACK TO work; RELEASE work");
+        })
+    }
+
     /// Import a nested folder tree and bookmarks inside one transaction, tagging
     /// newly created folders and bookmarks with `batch_id`.
     /// Returns `(bookmarks_added, folders_added, duplicates_skipped)`.
@@ -992,21 +1089,16 @@ impl Store {
         bookmarks: &[ImportBookmark],
         batch_id: &str,
         duplicate_policy: DuplicatePolicy,
-    ) -> (usize, usize, usize) {
+    ) -> rusqlite::Result<(usize, usize, usize)> {
         if folders.is_empty() && bookmarks.is_empty() {
-            return (0, 0, 0);
+            return Ok((0, 0, 0));
         }
         let batch_opt = (!batch_id.is_empty()).then_some(batch_id);
         let mut bookmarks_added = 0usize;
         let mut folders_added = 0usize;
         let mut duplicates_skipped = 0usize;
 
-        if let Err(e) = self.conn.execute_batch("BEGIN") {
-            tracing::warn!("import_bookmarks_with_folders BEGIN failed: {e}");
-            return (0, 0, bookmarks.len());
-        }
-
-        let res = (|| -> rusqlite::Result<()> {
+        self.all_or_nothing(|| -> rusqlite::Result<()> {
             let mut resolved: Vec<Option<i64>> = vec![None; folders.len()];
             // 0 = unvisited, 1 = visiting (cycle guard), 2 = resolved
             let mut state: Vec<u8> = vec![0; folders.len()];
@@ -1112,30 +1204,15 @@ impl Store {
                 }
             }
             Ok(())
-        })();
-
-        match res {
-            Ok(()) => {
-                if let Err(e) = self.conn.execute_batch("COMMIT") {
-                    tracing::warn!("import_bookmarks_with_folders COMMIT failed: {e}");
-                    let _ = self.conn.execute_batch("ROLLBACK");
-                    return (0, 0, bookmarks.len());
-                }
-                (bookmarks_added, folders_added, duplicates_skipped)
-            }
-            Err(e) => {
-                tracing::warn!("import_bookmarks_with_folders failed: {e}");
-                let _ = self.conn.execute_batch("ROLLBACK");
-                (0, 0, bookmarks.len())
-            }
-        }
+        })?;
+        Ok((bookmarks_added, folders_added, duplicates_skipped))
     }
 
     /// Batch-import history entries tagged with an optional `batch_id`,
     /// merging visit counts and latest timestamps on duplicates while leaving
     /// existing rows' `import_batch_id` untouched.
     /// Returns `(added, skipped)`.
-    pub fn import_history_with_batch(&self, entries: &[HistoryEntry], batch_id: Option<&str>) -> (usize, usize) {
+    pub fn import_history_with_batch(&self, entries: &[HistoryEntry], batch_id: Option<&str>) -> rusqlite::Result<(usize, usize)> {
         self.import_history_with_batch_policy(entries, batch_id, DuplicatePolicy::Merge)
     }
 
@@ -1146,20 +1223,15 @@ impl Store {
         entries: &[HistoryEntry],
         batch_id: Option<&str>,
         duplicate_policy: DuplicatePolicy,
-    ) -> (usize, usize) {
+    ) -> rusqlite::Result<(usize, usize)> {
         if entries.is_empty() {
-            return (0, 0);
+            return Ok((0, 0));
         }
         let batch_opt = batch_id.filter(|s| !s.is_empty());
         let mut added = 0usize;
         let mut skipped = 0usize;
 
-        if let Err(e) = self.conn.execute_batch("BEGIN") {
-            tracing::warn!("import_history_with_batch BEGIN failed: {e}");
-            return (0, entries.len());
-        }
-
-        let res = (|| -> rusqlite::Result<()> {
+        self.all_or_nothing(|| -> rusqlite::Result<()> {
             let mut exists_stmt = self.conn.prepare_cached("SELECT 1 FROM history WHERE url = ?1")?;
             let mut insert_stmt = self.conn.prepare_cached(
                 "INSERT INTO history (url, title, visit_count, last_visit, import_batch_id)
@@ -1194,23 +1266,8 @@ impl Store {
             }
             self.prune_history()?;
             Ok(())
-        })();
-
-        match res {
-            Ok(()) => {
-                if let Err(e) = self.conn.execute_batch("COMMIT") {
-                    tracing::warn!("import_history_with_batch COMMIT failed: {e}");
-                    let _ = self.conn.execute_batch("ROLLBACK");
-                    return (0, entries.len());
-                }
-                (added, skipped)
-            }
-            Err(e) => {
-                tracing::warn!("import_history_with_batch failed: {e}");
-                let _ = self.conn.execute_batch("ROLLBACK");
-                (0, entries.len())
-            }
-        }
+        })?;
+        Ok((added, skipped))
     }
 
     pub fn record_import_batch(&self, summary: &ImportBatchSummary) {
@@ -1735,7 +1792,6 @@ impl Store {
             top_visited_domains,
             search_engines,
             download_categories,
-            live_rust_ram_bytes: 0,
             live_awake_tabs: 0,
             live_sleeping_tabs: 0,
         })
@@ -1790,6 +1846,12 @@ impl Store {
         }
         if what.zoom {
             self.conn.execute("DELETE FROM zoom", [])?;
+        }
+        if what.permissions {
+            self.conn.execute(
+                "DELETE FROM site_answers WHERE ?1 IS NULL OR decided_at >= ?1",
+                params![what.since],
+            )?;
         }
         if what.favicons {
             match what.since {
@@ -1852,6 +1914,12 @@ pub enum Query {
         limit: usize,
     },
     ZoomLevels,
+    /// What the person decided about a site, and who opens the links of a kind.
+    KnownAnswers {
+        origin: String,
+        scheme: Option<String>,
+    },
+    SiteAnswers,
     /// Favicon keys for these origins (tabs restored from the session).
     FaviconKeys {
         origins: Vec<String>,
@@ -1886,6 +1954,8 @@ pub enum Answer {
     },
     Downloads(Vec<DownloadRecord>),
     ZoomLevels(Vec<(String, f64)>),
+    KnownAnswers(Known),
+    SiteAnswers(Vec<SiteAnswer>),
     /// `origin -> key` for every origin that has a stored icon.
     FaviconKeys(Vec<(String, String)>),
     /// A favicon was stored (after a download) under this key.
@@ -1956,12 +2026,27 @@ pub enum Job {
         title: String,
         address: String,
     },
+    PlaceBookmark {
+        url: String,
+        next_to: String,
+        after: bool,
+    },
     RemoveBookmark {
         url: String,
     },
     SetZoom {
         host: String,
         level: f64,
+    },
+    SetSiteAnswers {
+        origin: String,
+        names: Vec<String>,
+        allow: bool,
+        url: String,
+    },
+    ForgetSiteAnswer {
+        origin: String,
+        name: String,
     },
     /// Favicons downloaded by the favicon fetcher.
     PutFavicon {
@@ -2012,7 +2097,6 @@ pub enum Job {
         tag: Tag,
         name: String,
         parent_id: Option<i64>,
-        is_toolbar: bool,
     },
     RenameBookmarkFolder {
         id: i64,
@@ -2040,6 +2124,8 @@ pub enum Job {
         duplicate_policy: DuplicatePolicy,
         quick_links_count: usize,
         search_engines_count: usize,
+        /// They go into a workspace, and make an import that can be undone too.
+        tabs_count: usize,
     },
     UndoImportBatch {
         tag: Tag,
@@ -2176,7 +2262,7 @@ fn run(
             continue;
         }
         let asked = match &job {
-            Job::Query { tag, .. } => Some(*tag),
+            Job::Query { tag, .. } | Job::ImportBatch { tag, .. } => Some(*tag),
             Job::QueryStats { .. } => Some(0),
             _ => None,
         };
@@ -2212,7 +2298,11 @@ fn handle(
     let now = unix_now();
     match job {
         Job::RecordVisit { url, title } => store.record_visit(&url, &title, now)?,
-        Job::SetTitle { url, title } => store.set_title(&url, &title)?,
+        Job::SetTitle { url, title } => {
+            if store.set_title(&url, &title)? {
+                sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+            }
+        }
         Job::DeleteHistory { url } => store.delete_history_url(&url)?,
         Job::Query { tag, query } => {
             let answer = match query {
@@ -2232,6 +2322,10 @@ fn handle(
                 }
                 Query::Downloads { limit } => Answer::Downloads(store.downloads(limit)?),
                 Query::ZoomLevels => Answer::ZoomLevels(store.zoom_levels()?),
+                Query::KnownAnswers { origin, scheme } => {
+                    Answer::KnownAnswers(store.known_answers(&origin, scheme.as_deref())?)
+                }
+                Query::SiteAnswers => Answer::SiteAnswers(store.site_answers()?),
                 Query::FaviconKeys { origins } => {
                     let mut out = Vec::new();
                     for o in origins {
@@ -2261,11 +2355,19 @@ fn handle(
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
             done?;
         }
+        Job::PlaceBookmark { url, next_to, after } => {
+            store.place_bookmark(&url, &next_to, after)?;
+            sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
+        }
         Job::RemoveBookmark { url } => {
             store.remove_bookmark(&url)?;
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
         }
         Job::SetZoom { host, level } => store.set_zoom(&host, level)?,
+        Job::SetSiteAnswers { origin, names, allow, url } => {
+            store.set_site_answers(&origin, &names, allow, &url, now)?;
+        }
+        Job::ForgetSiteAnswer { origin, name } => store.forget_site_answer(&origin, &name)?,
         Job::PutFavicon { origin, mime, data } => {
             let key = store.put_favicon(&origin, &mime, &data, now)?;
             if let Ok(mut c) = cache.lock() {
@@ -2309,8 +2411,8 @@ fn handle(
             // Without an answer the page would wait for ever, and nothing could be cleared again.
             sink(StorageEvent { tag, answer: Answer::Cleared(cleared.is_ok()) });
         }
-        Job::CreateBookmarkFolder { tag, name, parent_id, is_toolbar } => {
-            let _ = store.create_bookmark_folder(&name, parent_id, is_toolbar);
+        Job::CreateBookmarkFolder { tag, name, parent_id } => {
+            let _ = store.create_bookmark_folder(&name, parent_id);
             sink(StorageEvent { tag: 0, answer: Answer::BookmarksChanged });
             sink(StorageEvent { tag, answer: Answer::BookmarkFolders(store.list_bookmark_folders()) });
         }
@@ -2344,13 +2446,16 @@ fn handle(
             duplicate_policy,
             quick_links_count,
             search_engines_count,
+            tabs_count,
         } => {
-            let (bm_added, folders_added, duplicates_skipped) =
-                store.import_bookmarks_with_folders(&folders, &bookmarks, &batch_id, duplicate_policy);
-            let (hist_added, hist_skipped) =
-                store.import_history_with_batch_policy(&history, Some(&batch_id), duplicate_policy);
+            let ((bm_added, folders_added, duplicates_skipped), (hist_added, hist_skipped)) = store.all_or_nothing(|| {
+                Ok((
+                    store.import_bookmarks_with_folders(&folders, &bookmarks, &batch_id, duplicate_policy)?,
+                    store.import_history_with_batch_policy(&history, Some(&batch_id), duplicate_policy)?,
+                ))
+            })?;
             if !batch_id.is_empty()
-                && (bm_added > 0 || folders_added > 0 || hist_added > 0 || quick_links_count > 0 || search_engines_count > 0)
+                && (bm_added > 0 || folders_added > 0 || hist_added > 0 || quick_links_count + search_engines_count + tabs_count > 0)
             {
                 store.record_import_batch(&ImportBatchSummary {
                     id: batch_id.clone(),
@@ -2504,9 +2609,9 @@ mod tests {
             last_visit,
             favicon: None,
         };
-        s.import_history_with_batch(&[entry("HTTPS://B.Test/Path", "B", far), entry("https://u:p@c.test/", "C", -5)], None);
+        s.import_history_with_batch(&[entry("HTTPS://B.Test/Path", "B", far), entry("https://u:p@c.test/", "C", -5)], None).unwrap();
         let github = ImportBookmark { url: "https://GitHub.com/".into(), title: "G".into(), added_at: far, folder_index: None };
-        s.import_bookmarks_with_folders(&[], &[github], "", DuplicatePolicy::Skip);
+        s.import_bookmarks_with_folders(&[], &[github], "", DuplicatePolicy::Skip).unwrap();
         s.add_download("https://me:secret@a.test/f.zip", "/tmp/f.zip", "f.zip", now).unwrap();
         let all = s.history("", 10, 0).unwrap();
         let urls: Vec<&str> = all.iter().map(|e| e.url.as_str()).collect();
@@ -2665,8 +2770,9 @@ mod tests {
         let s = store();
         assert!(s.add_bookmark("https://a.com/", "A", 1).unwrap());
         assert!(!s.add_bookmark("https://a.com/", "A again", 2).unwrap(), "no duplicates");
-        assert!(s.add_bookmark("https://b.com/", "", 3).unwrap());
-        s.set_title("https://b.com/", "Bee").unwrap();
+        assert!(s.add_bookmark("https://b.com/", "https://b.com/", 3).unwrap());
+        assert!(s.set_title("https://b.com/", "Bee").unwrap(), "it was added before the page had a title");
+        assert!(!s.set_title("https://b.com/", "Bee 2").unwrap());
         assert!(s.rename_bookmark("https://a.com/", "Alpha", "https://a.com/").unwrap());
         let all = s.bookmarks("").unwrap();
         assert_eq!(all.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), vec!["Alpha", "Bee"]);
@@ -2678,6 +2784,9 @@ mod tests {
         assert_eq!(moved[0], ("https://c.com/".into(), "Moved".into()), "in the same place");
         assert!(s.rename_bookmark("https://c.com/", "Alpha", "https://a.com/").unwrap());
         assert!(s.is_bookmarked("https://a.com/").unwrap());
+        assert!(s.rename_bookmark("https://a.com/", "", "https://a.com/").unwrap());
+        assert!(!s.set_title("https://a.com/", "Alpha").unwrap());
+        assert_eq!(s.bookmarks("").unwrap()[0].title, "", "a name that somebody took away doesn't come back");
         assert!(s.remove_bookmark("https://a.com/").unwrap());
         assert!(!s.is_bookmarked("https://a.com/").unwrap());
         assert!(!s.remove_bookmark("https://a.com/").unwrap());
@@ -2829,7 +2938,7 @@ mod tests {
         let s = store();
         let page =
             |url: &str| HistoryEntry { url: url.into(), title: String::new(), visit_count: 1, last_visit: 5, favicon: None };
-        s.import_history_with_batch(&[page("https://a.example/"), page("https://b.example/")], Some("one"));
+        s.import_history_with_batch(&[page("https://a.example/"), page("https://b.example/")], Some("one")).unwrap();
         s.record_visit("https://a.example/", "A", 50).unwrap();
         s.undo_import_batch("one");
         let left: Vec<String> = s.history("", 10, 0).unwrap().into_iter().map(|e| e.url).collect();
@@ -2871,6 +2980,37 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_about_a_site_is_kept_until_it_is_taken_back() {
+        let s = store();
+        let set = |origin: &str, name: &str, allow, url: &str, at| {
+            s.set_site_answers(origin, &[name.to_string()], allow, url, at).unwrap();
+        };
+        let (mail, other) = ("https://mail.example", "https://other.example");
+        set(mail, "camera", true, "", 10);
+        set(mail, "camera", false, "", 20);
+        set("http://mail.example", "camera", true, "", 20);
+        set(mail, "handler:mailto", true, "https://mail.example/?u=%s", 30);
+        let known = s.known_answers(mail, None).unwrap();
+        assert_eq!(known.answers.len(), 2);
+        assert!(known.answers.contains(&("camera".into(), false, String::new())), "the last answer counts");
+        assert_eq!(known.handler, None, "only asked for with a kind of link");
+        assert_eq!(s.known_answers(other, Some("mailto")).unwrap().handler.as_deref(), Some("https://mail.example/?u=%s"));
+
+        set(other, "handler:mailto", true, "https://other.example/%s", 40);
+        let mailto = |s: &Store| s.site_answers().unwrap().into_iter().filter(|a| a.name == "handler:mailto").map(|a| a.origin).collect::<Vec<_>>();
+        assert_eq!(mailto(&s), [other], "one site opens them");
+        set(mail, "handler:mailto", false, "", 50);
+        assert_eq!(s.known_answers(mail, Some("mailto")).unwrap().handler.as_deref(), Some("https://other.example/%s"));
+
+        s.forget_site_answer(other, "handler:mailto").unwrap();
+        assert_eq!(s.known_answers(mail, Some("mailto")).unwrap().handler, None);
+        s.clear(ClearSelection { permissions: true, since: Some(30), ..Default::default() }).unwrap();
+        assert_eq!(s.site_answers().unwrap().len(), 2, "what is older stays");
+        s.clear(ClearSelection { permissions: true, ..Default::default() }).unwrap();
+        assert_eq!(s.site_answers().unwrap(), []);
+    }
+
+    #[test]
     fn worker_answers_queries_and_saves_files() {
         let dir = tempfile::tempdir().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -2908,6 +3048,22 @@ mod tests {
 
     #[test]
     fn a_question_that_fails_is_answered_too() {
+        let import = |tag| {
+            let url = "https://a.example/".to_string();
+            let mark = ImportBookmark { url: url.clone(), title: "A".into(), added_at: 1, folder_index: None };
+            Job::ImportBatch {
+                tag,
+                batch_id: "one".into(),
+                source_name: String::new(),
+                folders: Vec::new(),
+                bookmarks: vec![mark],
+                history: vec![HistoryEntry { url, title: "A".into(), visit_count: 1, last_visit: 1, favicon: None }],
+                duplicate_policy: DuplicatePolicy::Skip,
+                quick_links_count: 0,
+                search_engines_count: 0,
+                tabs_count: 0,
+            }
+        };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db.sqlite3");
         let (tx, rx) = mpsc::channel();
@@ -2924,6 +3080,20 @@ mod tests {
         assert!(matches!(answer(), StorageEvent { tag: 2, answer: Answer::Failed }));
         assert!(matches!(answer(), StorageEvent { tag: 0, answer: Answer::Failed }));
         assert!(matches!(answer(), StorageEvent { tag: 3, answer: Answer::Bookmarks(_) }), "the others go on");
+        // Tabs alone are an import that can be undone too: they went into a workspace.
+        let mut tabs = import(7);
+        if let Job::ImportBatch { bookmarks, history, tabs_count, .. } = &mut tabs {
+            (*bookmarks, *history, *tabs_count) = (Vec::new(), Vec::new(), 2);
+        }
+        worker.handle.send(tabs);
+        answer();
+        worker.handle.send(Job::Query { tag: 8, query: Query::LatestImportBatch });
+        assert!(matches!(answer(), StorageEvent { answer: Answer::LatestImportBatch(Some(batch)), .. } if batch.id == "one"));
+        // The bookmarks could be written and the history not: the import failed, and leaves nothing behind.
+        worker.handle.send(import(5));
+        assert!(matches!(answer(), StorageEvent { tag: 5, answer: Answer::Failed }));
+        worker.handle.send(Job::Query { tag: 6, query: Query::Bookmarks { text: String::new() } });
+        assert!(matches!(answer(), StorageEvent { tag: 6, answer: Answer::Bookmarks(list) } if list.is_empty()));
         worker.shutdown();
 
         // A folder where the file should be: nothing can be opened.
@@ -2932,8 +3102,11 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut worker = spawn(folder, favicons::shared_cache(), move |e| drop(tx.send(e)), |_, _| {});
         worker.handle.send(Job::Query { tag: 4, query: history() });
-        let event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        assert!(matches!(event, StorageEvent { tag: 4, answer: Answer::Failed }));
+        worker.handle.send(import(5));
+        for tag in [4, 5] {
+            let event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert!(matches!(event, StorageEvent { tag: t, answer: Answer::Failed } if t == tag));
+        }
         worker.shutdown();
     }
 
@@ -2987,12 +3160,35 @@ mod tests {
     }
 
     #[test]
+    fn a_bookmark_goes_next_to_another_and_all_the_others_stay() {
+        let s = store();
+        let folder = s.create_bookmark_folder("Work", None).unwrap().id;
+        for name in ["a", "b", "c", "d"] {
+            s.add_bookmark(&format!("https://{name}.test/"), name, 1).unwrap();
+        }
+        assert!(s.move_bookmark_url_to_folder("https://d.test/", Some(folder)));
+        let order = |moved: &str, next_to: &str, after| {
+            let done = s.place_bookmark(&format!("https://{moved}.test/"), &format!("https://{next_to}.test/"), after).unwrap();
+            (done, s.bookmarks("").unwrap().into_iter().map(|b| b.title).collect::<String>())
+        };
+        assert_eq!(order("d", "b", false), (true, "adbc".into()));
+        assert_eq!(order("a", "c", true), (true, "dbca".into()));
+        assert_eq!(order("b", "b", true), (true, "dbca".into()), "next to itself");
+        assert_eq!(order("b", "gone", true), (false, "dbca".into()));
+        assert_eq!(order("gone", "b", true), (false, "dbca".into()));
+        assert_eq!(s.bookmarks("").unwrap()[0].folder_id, Some(folder), "in the same folder");
+        s.add_bookmark("https://e.test/", "e", 2).unwrap();
+        assert_eq!(s.bookmarks("").unwrap()[4].title, "e", "a new one is the last");
+    }
+
+    #[test]
     fn bookmark_folder_crud_and_move() {
         let s = store();
-        let root = s.create_bookmark_folder("Dev", None, true).unwrap();
-        assert!(root.is_toolbar);
+        let root = s.create_bookmark_folder("Dev", None).unwrap();
+        s.conn.execute("UPDATE bookmark_folders SET is_toolbar = 1", []).unwrap();
+        assert!(!s.list_bookmark_folders()[0].is_toolbar, "1.0-b8 wrote that for folders of the person");
         assert_eq!(root.parent_id, None);
-        let child = s.create_bookmark_folder("Rust", Some(root.id), false).unwrap();
+        let child = s.create_bookmark_folder("Rust", Some(root.id)).unwrap();
         assert_eq!(child.parent_id, Some(root.id));
         assert!(s.rename_bookmark_folder(child.id, "Rust Lang"));
         assert!(!s.rename_bookmark_folder(child.id, "   "));
@@ -3018,7 +3214,7 @@ mod tests {
     fn import_folders_duplicate_policies_and_undo() {
         let s = store();
         // Pre-existing user data that must survive undo.
-        let user_folder = s.create_bookmark_folder("My Folder", None, false).unwrap();
+        let user_folder = s.create_bookmark_folder("My Folder", None).unwrap();
         s.add_bookmark_in_folder("https://existing.example/", "Old Title", 10, Some(user_folder.id)).unwrap();
         s.record_visit("https://keep-hist.example/", "Keep", 50).unwrap();
 
@@ -3034,7 +3230,7 @@ mod tests {
         ];
 
         // First import with Skip keeps existing bookmark title/folder unchanged.
-        let (added, folders_added, skipped) = s.import_bookmarks_with_folders(&folders, &bms, "batch-1", DuplicatePolicy::Skip);
+        let (added, folders_added, skipped) = s.import_bookmarks_with_folders(&folders, &bms, "batch-1", DuplicatePolicy::Skip).unwrap();
         assert_eq!(added, 2);
         assert_eq!(folders_added, 2, "My Folder is reused and not re-created");
         assert_eq!(skipped, 1);
@@ -3047,7 +3243,7 @@ mod tests {
             HistoryEntry { url: "https://hist-new.example/".into(), title: "Hist New".into(), visit_count: 4, last_visit: 90, favicon: None },
             HistoryEntry { url: "https://keep-hist.example/".into(), title: "Keep Alt".into(), visit_count: 9, last_visit: 100, favicon: None },
         ];
-        let (h_added, h_skipped) = s.import_history_with_batch(&hist_items, Some("batch-1"));
+        let (h_added, h_skipped) = s.import_history_with_batch(&hist_items, Some("batch-1")).unwrap();
         assert_eq!(h_added, 1);
         assert_eq!(h_skipped, 1);
 
@@ -3065,7 +3261,7 @@ mod tests {
 
         // User creates a subfolder inside an imported folder and moves their own bookmark into it.
         let bar_id = s.list_bookmark_folders().into_iter().find(|f| f.name == "Bookmarks bar").unwrap().id;
-        let user_sub = s.create_bookmark_folder("User Sub", Some(bar_id), false).unwrap();
+        let user_sub = s.create_bookmark_folder("User Sub", Some(bar_id)).unwrap();
 
         // Undo removes 100% of batch-1 folders, bookmarks, and history while preserving user data & subfolder.
         let undone = s.undo_import_batch("batch-1");
@@ -3088,7 +3284,7 @@ mod tests {
             &[bms[0].clone()],
             "batch-2",
             DuplicatePolicy::Merge,
-        );
+        ).unwrap();
         assert_eq!(m_added, 0);
         assert_eq!(m_skipped, 0);
         let merged = s.bookmarks("existing.example").unwrap();
@@ -3099,7 +3295,7 @@ mod tests {
     #[test]
     fn clear_bookmarks_also_clears_folders() {
         let s = store();
-        let f = s.create_bookmark_folder("Temp", None, false).unwrap();
+        let f = s.create_bookmark_folder("Temp", None).unwrap();
         s.add_bookmark_in_folder("https://t.example/", "T", 1, Some(f.id)).unwrap();
         s.clear(ClearSelection { bookmarks: true, ..Default::default() }).unwrap();
         assert!(s.bookmarks("").unwrap().is_empty());

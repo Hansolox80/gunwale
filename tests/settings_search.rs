@@ -65,6 +65,9 @@ fn accents_case_and_spaces_make_no_difference() {
         ("Œuvre", "oeuvre"),
         ("Чёрная ТЁМНАЯ", "черная темная"),
         ("20\u{a0}%", "20 %"),
+        ("Işık IŞIK İZLEYİCİ ağ", "isik isik izleyici ag"),
+        // The signs of the vowels are part of the word.
+        ("कुकी  और इतिहास", "कुकी और इतिहास"),
     ] {
         assert_eq!(eval("en", &format!("S.normalize({})", serde_json::json!(text))), same);
     }
@@ -85,6 +88,10 @@ fn each_language_finds_its_words() {
         ("ru", "зашифрованные", "settings.privacy.httpsOnly"),
         ("ru", "темный", "settings.appearance.colorMode"),
         ("ru", "тёмный", "settings.appearance.colorMode"),
+        ("tr", "donanım", "settings.performance.hardware"),
+        ("tr", "DONANİM", "settings.performance.hardware"),
+        ("tr", "donanim", "settings.performance.hardware"),
+        ("hi", "हार्डवेयर", "settings.performance.hardware"),
     ] {
         let found = eval(lang, &format!("titles({})", serde_json::json!(query)));
         assert_eq!(found.split('|').next(), Some(&*title(lang, key)), "{lang}: {query}: {found}");
@@ -158,6 +165,7 @@ fn real_rows() -> String {
 fn the_words_that_people_know_find_the_row() {
     let rows = real_rows();
     let (safety, ads) = ("settings.privacy.smartScreen", "settings.privacy.adBlockerToggle");
+    let extensions = "settings.nav.extensions";
     let (scripts, memory) = ("settings.nav.scripts", "settings.performance.memorySaverToggle");
     for (lang, query, first) in [
         ("en", "smartscreen", safety),
@@ -176,12 +184,32 @@ fn the_words_that_people_know_find_the_row() {
         ("fr", "pub youtube", "settings.adblock.blockAds"),
         ("ru", "адблок", ads),
         ("en", "tampermonkey", scripts),
-        ("pt-BR", "extensão", scripts),
+        ("pt-BR", "extensão", extensions),
+        ("en", "addon", extensions),
+        ("ru", "плагин", extensions),
+        ("en", "touch id", "settings.autofill.passkeys"),
+        ("pt-BR", "passkey", "settings.autofill.passkeys"),
         ("en", "ram", memory),
         // Not "enquadramento".
         ("pt-BR", "ram", memory),
         ("fr", "ram", memory),
         ("ru", "озу", memory),
+        ("en", "donate", "settings.support.free"),
+        ("pt-BR", "doar", "settings.support.free"),
+        ("fr", "soutenir", "settings.support.free"),
+        ("ru", "донат", "settings.support.free"),
+        ("pt-BR", "patreon", "settings.support.free"),
+        ("tr", "virüs", safety),
+        ("tr", "reklam engelleyici", ads),
+        // Turkish adds its endings to the word, so both rows start with it: the switch comes first.
+        ("tr", "youtube reklam", ads),
+        ("tr", "eklenti", extensions),
+        ("tr", "ram", memory),
+        ("hi", "वायरस", safety),
+        ("hi", "विज्ञापन ब्लॉकर", ads),
+        ("hi", "youtube विज्ञापन", ads),
+        ("hi", "एक्सटेंशन", extensions),
+        ("hi", "रैम", memory),
     ] {
         let found = eval(lang, &format!("{rows} titles({})", serde_json::json!(query)));
         assert_eq!(found.split('|').next(), Some(first), "{lang}: {query}: {found}");

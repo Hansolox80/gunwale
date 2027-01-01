@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -251,6 +251,7 @@ const COMMANDS: &[(Shortcut, &str, Option<&str>)] = &[
     (Shortcut::Tab8, "Mod+8", None),
     (Shortcut::LastTab, "Mod+9", None),
     (Shortcut::TabSearch, "Mod+Shift+A", None),
+    (Shortcut::NewWindow, "Mod+N", None),
     (Shortcut::NewPrivateWindow, "Mod+Shift+N", None),
     (Shortcut::CloseWindow, "", None),
     (Shortcut::ToggleFullscreen, "F11", Some("Ctrl+Mod+F F11")),
@@ -277,7 +278,10 @@ const COMMANDS: &[(Shortcut, &str, Option<&str>)] = &[
     (Shortcut::OpenPasswords, "", None),
     (Shortcut::OpenTimeMachine, "", None),
     (Shortcut::OpenWorkspaces, "", None),
+    (Shortcut::OpenProfiles, "", None),
     (Shortcut::SaveSnapshot, "", None),
+    // Chrome's and Edge's. On macOS Option writes letters, and the menu bar is there.
+    (Shortcut::OpenMenu, "Alt+F", Some("")),
     (Shortcut::OpenSettings, "Mod+Comma", None),
     (Shortcut::SearchSettings, "", None),
 ];
@@ -289,40 +293,88 @@ fn usual(command: Shortcut, mac: bool) -> impl Iterator<Item = Combo> {
     keys.split_ascii_whitespace().filter_map(move |text| Combo::parse(text, mac))
 }
 
+/// A command that an extension declares. Its name is `ext:<id>:<command>`, as in the settings file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionKeys {
+    pub name: String,
+    /// What it says of itself, and what its extension is called.
+    pub label: String,
+    pub extension: String,
+    /// The keys that it asks for, as Chrome writes them, or none.
+    pub suggested: String,
+}
+
+/// Whether a name of the settings file is of a command of an extension.
+fn of_extension(name: &str) -> bool {
+    name.strip_prefix("ext:").is_some_and(|rest| rest.split_once(':').is_some_and(|(id, c)| !id.is_empty() && !c.is_empty()))
+}
+
+/// The keys that an extension asks for, when they are keys that a command may have.
+fn suggested(text: &str, mac: bool) -> Option<Combo> {
+    Combo::parse(text, mac).filter(|combo| combo.refusal_on(mac).is_none())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Bound {
+    Command(Shortcut),
+    Extension(Arc<str>),
+}
+
 /// What each combination does. The first one of a command is its main one.
-struct Keymap(Vec<(Combo, Shortcut)>);
+struct Keymap(Vec<(Combo, Bound)>);
 
 impl Keymap {
-    /// The keys that the person chose, then the usual ones that are still free.
-    fn new(changes: &Changes, mac: bool) -> Self {
+    /// The keys that the person chose, then the usual ones that are still free, then those that
+    /// extensions ask for and nothing else has.
+    fn new(changes: &Changes, extensions: &[ExtensionKeys], mac: bool) -> Self {
         let mut map = Self(Vec::new());
         for (name, text) in changes {
-            if let (Some(command), Some(combo)) = (Shortcut::named(name), Combo::parse(text, mac)) {
-                map.add(combo, command);
+            let bound = Shortcut::named(name)
+                .map(Bound::Command)
+                .or_else(|| extensions.iter().find(|e| e.name == *name).map(|e| Bound::Extension(e.name.as_str().into())));
+            if let (Some(bound), Some(combo)) = (bound, Combo::parse(text, mac)) {
+                map.add(combo, bound);
             }
         }
         for &(command, ..) in COMMANDS {
+            let add = |combo| map.add(combo, Bound::Command(command));
             match changes.get(&command.name()).map(String::as_str) {
-                None => usual(command, mac).for_each(|combo| map.add(combo, command)),
+                None => usual(command, mac).for_each(add),
                 Some("") => {}
-                Some(_) => usual(command, mac).skip(1).for_each(|combo| map.add(combo, command)),
+                Some(_) => usual(command, mac).skip(1).for_each(add),
+            }
+        }
+        for extension in extensions.iter().filter(|e| !changes.contains_key(&e.name)) {
+            if let Some(combo) = suggested(&extension.suggested, mac) {
+                map.add(combo, Bound::Extension(extension.name.as_str().into()));
             }
         }
         map
     }
 
-    fn add(&mut self, combo: Combo, command: Shortcut) {
-        if self.command(combo).is_none() {
-            self.0.push((combo, command));
+    fn add(&mut self, combo: Combo, bound: Bound) {
+        if self.bound(combo).is_none() {
+            self.0.push((combo, bound));
         }
     }
 
+    fn bound(&self, combo: Combo) -> Option<&Bound> {
+        self.0.iter().find(|(c, _)| *c == combo).map(|(_, bound)| bound)
+    }
+
     fn command(&self, combo: Combo) -> Option<Shortcut> {
-        self.0.iter().find(|(c, _)| *c == combo).map(|&(_, command)| command)
+        match self.bound(combo) {
+            Some(Bound::Command(command)) => Some(*command),
+            _ => None,
+        }
     }
 
     fn keys_of(&self, command: Shortcut) -> impl Iterator<Item = Combo> {
-        self.0.iter().filter(move |(_, c)| *c == command).map(|&(combo, _)| combo)
+        self.keys_bound(Bound::Command(command))
+    }
+
+    fn keys_bound(&self, bound: Bound) -> impl Iterator<Item = Combo> {
+        self.0.iter().filter(move |(_, b)| *b == bound).map(|&(combo, _)| combo)
     }
 }
 
@@ -340,10 +392,14 @@ fn tidy_on(changes: &mut Changes, mac: bool) {
             && (PICTURE_IN_PICTURE || *c != Shortcut::PictureInPicture)
     };
     changes.retain(|name, text| {
-        let Some(command) = Shortcut::named(name).filter(exists) else { return false };
-        let main = usual(command, mac).next();
+        let command = Shortcut::named(name).filter(exists);
+        // Which extensions there are isn't known here. An empty value takes their keys away.
+        if command.is_none() && !of_extension(name) {
+            return false;
+        }
+        let main = command.and_then(|command| usual(command, mac).next());
         if text.is_empty() {
-            return main.is_some();
+            return main.is_some() || of_extension(name);
         }
         let Some(combo) = Combo::parse(text, mac).filter(|c| c.refusal_on(mac).is_none() && !taken.contains(c)) else {
             return false;
@@ -354,12 +410,32 @@ fn tidy_on(changes: &mut Changes, mac: bool) {
     });
 }
 
-static CURRENT: LazyLock<RwLock<Keymap>> = LazyLock::new(|| RwLock::new(Keymap::new(&Changes::new(), MAC_KEYS)));
+static CURRENT: LazyLock<RwLock<Keymap>> = LazyLock::new(|| RwLock::new(Keymap::new(&Changes::new(), &[], MAC_KEYS)));
+/// What the map is made of.
+static CHOSEN: RwLock<(Changes, Vec<ExtensionKeys>)> = RwLock::new((Changes::new(), Vec::new()));
 static RECORDING: AtomicBool = AtomicBool::new(false);
+/// The window with the keyboard runs no extensions: their keys go to its pages.
+static NO_EXTENSIONS: AtomicBool = AtomicBool::new(false);
+
+fn choose(change: impl FnOnce(&mut (Changes, Vec<ExtensionKeys>))) {
+    let mut chosen = CHOSEN.write().unwrap_or_else(PoisonError::into_inner);
+    change(&mut chosen);
+    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Keymap::new(&chosen.0, &chosen.1, MAC_KEYS);
+}
 
 /// From now on, in every window.
 pub fn use_changes(changes: &Changes) {
-    *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Keymap::new(changes, MAC_KEYS);
+    choose(|chosen| chosen.0 = changes.clone());
+}
+
+/// The commands of the extensions that are on.
+pub fn use_extensions(extensions: Vec<ExtensionKeys>) {
+    choose(|chosen| chosen.1 = extensions);
+}
+
+/// The window that has the keyboard now runs extensions, or doesn't.
+pub fn extensions_here(run: bool) {
+    NO_EXTENSIONS.store(!run, Ordering::Relaxed);
 }
 
 /// While Settings waits for the new keys of a command, they don't give another one.
@@ -367,10 +443,12 @@ pub fn record(on: bool) {
     RECORDING.store(on, Ordering::Relaxed);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pressed {
     Command(Shortcut),
     Recorded(Combo),
+    /// A command of an extension, by its name.
+    Extension(Arc<str>),
 }
 
 /// What these keys do in the browser. `None`: they go to the page.
@@ -378,7 +456,10 @@ pub fn pressed(combo: Combo) -> Option<Pressed> {
     if RECORDING.load(Ordering::Relaxed) {
         return (combo.refusal() != Some(Refusal::Writes)).then_some(Pressed::Recorded(combo));
     }
-    command(combo).map(Pressed::Command)
+    match CURRENT.read().unwrap_or_else(PoisonError::into_inner).bound(combo)? {
+        Bound::Command(command) => Some(Pressed::Command(*command)),
+        Bound::Extension(name) => (!NO_EXTENSIONS.load(Ordering::Relaxed)).then(|| Pressed::Extension(name.clone())),
+    }
 }
 
 pub fn command(combo: Combo) -> Option<Shortcut> {
@@ -406,18 +487,27 @@ pub fn labels(lang: &str) -> Value {
 /// usual main ones.
 pub fn list(lang: &str) -> Value {
     let map = CURRENT.read().unwrap_or_else(PoisonError::into_inner);
-    let rows = COMMANDS.iter().map(|&(command, ..)| {
-        let keys: Vec<Combo> = map.keys_of(command).collect();
-        let usual = usual(command, MAC_KEYS).next();
-        let row = json!({
+    let row = |keys: Vec<Combo>, usual: Option<Combo>| {
+        json!({
             "keys": keys.iter().map(Combo::to_string).collect::<Vec<_>>(),
             "labels": keys.iter().map(|k| k.label(lang)).collect::<Vec<_>>(),
             "usual": usual.map(|k| k.to_string()).unwrap_or_default(),
             "usualLabel": usual.map(|k| k.label(lang)).unwrap_or_default(),
-        });
-        (command.name(), row)
+        })
+    };
+    let ours = COMMANDS.iter().map(|&(command, ..)| {
+        (command.name(), row(map.keys_of(command).collect(), usual(command, MAC_KEYS).next()))
     });
-    Value::Object(rows.collect())
+    let mut rows: serde_json::Map<String, Value> = ours.collect();
+    for extension in &CHOSEN.read().unwrap_or_else(PoisonError::into_inner).1 {
+        let keys = map.keys_bound(Bound::Extension(extension.name.as_str().into())).collect();
+        let asked = suggested(&extension.suggested, MAC_KEYS);
+        let mut row = row(keys, asked);
+        row["name"] = extension.label.as_str().into();
+        row["extension"] = extension.extension.as_str().into();
+        rows.insert(extension.name.clone(), row);
+    }
+    Value::Object(rows)
 }
 
 #[cfg(test)]
@@ -439,7 +529,7 @@ mod tests {
     #[test]
     fn the_usual_keys_are_right_on_each_system() {
         for mac in [false, true] {
-            let map = Keymap::new(&Changes::new(), mac);
+            let map = Keymap::new(&Changes::new(), &[], mac);
             let mut count = 0;
             for &(command, keys, on_mac) in COMMANDS {
                 assert_eq!(Shortcut::named(&command.name()), Some(command));
@@ -454,13 +544,16 @@ mod tests {
             }
             assert_eq!(count, map.0.len());
         }
-        let map = Keymap::new(&Changes::new(), false);
+        let map = Keymap::new(&Changes::new(), &[], false);
         assert_eq!(does(&map, "Ctrl+Shift+Tab", false), Some(Shortcut::PreviousTab));
         assert_eq!(does(&map, "Alt+Shift+S", false), Some(Shortcut::ToggleSplit));
         assert_eq!(does(&map, "Shift+F6", false), None);
-        let map = Keymap::new(&Changes::new(), true);
+        assert_eq!(does(&map, "Ctrl+N", false), Some(Shortcut::NewWindow));
+        assert_eq!(does(&map, "Ctrl+Shift+N", false), Some(Shortcut::NewPrivateWindow));
+        let map = Keymap::new(&Changes::new(), &[], true);
         assert_eq!(does(&map, "Ctrl+Tab", true), Some(Shortcut::NextTab));
         assert_eq!(does(&map, "Mod+Y", true), Some(Shortcut::OpenHistory));
+        assert_eq!((does(&map, "Mod+N", true), does(&map, "Ctrl+N", true)), (Some(Shortcut::NewWindow), None));
         assert_eq!(does(&map, "Alt+Left", true), None, "moves a word back in a text");
     }
 
@@ -475,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_change_takes_its_keys_from_the_command_that_had_them() {
-        let map = Keymap::new(&changes(&[("home", "Mod+R"), ("new-tab", "Mod+Alt+T"), ("reopen-closed-tab", "")]), false);
+        let map = Keymap::new(&changes(&[("home", "Mod+R"), ("new-tab", "Mod+Alt+T"), ("reopen-closed-tab", "")]), &[], false);
         assert_eq!(does(&map, "Mod+R", false), Some(Shortcut::Home));
         assert_eq!(does(&map, "Alt+Home", false), None);
         assert_eq!(main_of(&map, Shortcut::Reload), "F5", "the next of its own");
@@ -483,7 +576,7 @@ mod tests {
         assert_eq!(main_of(&map, Shortcut::NewTab), "Mod+Alt+T");
         assert_eq!(main_of(&map, Shortcut::ReopenClosedTab), "");
         // The other ones of a command stay, unless it should have none.
-        let map = Keymap::new(&changes(&[("reload", "Mod+Shift+R"), ("find", "")]), false);
+        let map = Keymap::new(&changes(&[("reload", "Mod+Shift+R"), ("find", "")]), &[], false);
         assert_eq!(map.keys_of(Shortcut::Reload).map(|c| c.to_string()).collect::<Vec<_>>()[..2], ["Mod+Shift+R", "F5"]);
         assert_eq!(does(&map, "F3", false), None);
     }
@@ -548,7 +641,7 @@ mod tests {
         assert_eq!(label("Mod+Shift+T", "fr", true), "⇧⌘T");
         assert_eq!(label("Ctrl+Mod+F", "en", true), "⌃⌘F");
         assert_eq!(label("Shift+F11", "pt-BR", false), "Shift+F11");
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for (lang, _) in crate::i18n::available_languages() {
             for (name, _) in NAMED {
                 let text = label(&format!("Mod+{name}"), lang, false);
                 assert!(!text.contains("keys."), "{lang}: {text}");
@@ -604,5 +697,35 @@ mod tests {
         let mut names: Vec<String> = COMMANDS.iter().map(|(c, ..)| c.name()).filter(numbers).collect();
         names.sort_unstable();
         assert_eq!(rows, names);
+    }
+
+    #[test]
+    fn keys_of_extensions_come_after_ours_and_the_person_changes_them() {
+        let one = |name: &str, suggested: &str| ExtensionKeys {
+            name: format!("ext:abc:{name}"),
+            label: name.into(),
+            extension: "Probe".into(),
+            suggested: suggested.into(),
+        };
+        // The first asks for what a new tab has, the last for keys that write.
+        let extensions = [one("taken", "Ctrl+T"), one("free", "Alt+Shift+K"), one("writes", "Shift+K")];
+        let bound = |map: &Keymap, keys: &str| map.bound(Combo::parse(keys, false).unwrap()).cloned();
+        let extension = |name: &str| Some(Bound::Extension(format!("ext:abc:{name}").into()));
+
+        let map = Keymap::new(&Changes::new(), &extensions, false);
+        assert_eq!(bound(&map, "Mod+T"), Some(Bound::Command(Shortcut::NewTab)));
+        assert_eq!(bound(&map, "Alt+Shift+K"), extension("free"));
+        assert_eq!(bound(&map, "Shift+K"), None);
+
+        // The person gives the keys of a new tab to the extension, and takes those of the other away.
+        let chosen = changes(&[("ext:abc:taken", "Mod+T"), ("ext:abc:free", "")]);
+        let map = Keymap::new(&chosen, &extensions, false);
+        assert_eq!(bound(&map, "Mod+T"), extension("taken"));
+        assert_eq!(bound(&map, "Alt+Shift+K"), None);
+
+        // Kept in the settings file also while nobody knows which extensions there are.
+        let mut found = changes(&[("ext:abc:free", ""), ("ext:abc:taken", "Ctrl+Shift+Y"), ("ext:abc", "Mod+J")]);
+        tidy_on(&mut found, false);
+        assert_eq!(found, changes(&[("ext:abc:free", ""), ("ext:abc:taken", "Mod+Shift+Y")]));
     }
 }

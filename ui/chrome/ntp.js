@@ -35,7 +35,8 @@
   var searchTab = null; // the tab whose search the box shows
   var clockTimer = null;
   var saveTimer = null;
-  var lastNotes = "";
+  var lastNotes = ""; // as Rust has it, for all this page knows
+  var notesEdit = 0; // number of the last one that was sent
   var notesTimer = null;
   var notesDirty = false;
   var dragIndex = -1;
@@ -552,7 +553,22 @@
     notesTimer = null;
     if (!notesDirty) return;
     notesDirty = false;
-    MB.send({ cmd: "saveNotes", text: notes.input.value });
+    var text = notes.input.value;
+    MB.send({ cmd: "saveNotes", text: text, known: lastNotes, edit: ++notesEdit });
+    lastNotes = text;
+  }
+
+  // Another window changed the note. While somebody writes here the two are joined when this one is
+  // saved, and what was sent before the last save doesn't know of it yet.
+  function takeNotes(text, edit) {
+    if (notesDirty || edit < notesEdit || text === lastNotes) return;
+    lastNotes = text;
+    if (!notes) return;
+    var input = notes.input;
+    var at = input.selectionStart;
+    if (at === input.value.length) at = text.length;
+    input.value = text;
+    if (document.activeElement === input) input.setSelectionRange(at, at);
   }
 
   function showNotes(on) {
@@ -567,7 +583,6 @@
       notes.toggle.addEventListener("click", function () { savePrefs({ notesCollapsed: !prefs.notesCollapsed }); });
       notes.input.addEventListener("input", function () {
         notesDirty = true;
-        lastNotes = notes.input.value;
         clearTimeout(notesTimer);
         notesTimer = setTimeout(flushNotesSave, 400);
       });
@@ -887,12 +902,7 @@
         showPrivate(isPrivate);
         if (isPrivate) closeDrawer();
       }
-      if (!isPrivate) {
-        lastNotes = typeof info.notes === "string" ? info.notes : "";
-        if (notes && !notesDirty && document.activeElement !== notes.input && notes.input.value !== lastNotes) {
-          notes.input.value = lastNotes;
-        }
-      }
+      if (!isPrivate) takeNotes(info.notes || "", info.notesEdit || 0);
       syncEngines(info.engines || []);
       applyPrefs();
       if (!isPrivate) {

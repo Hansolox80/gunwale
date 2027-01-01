@@ -303,7 +303,7 @@
 .hint.error,
 .footnote.error,
 .label.error,
-.modal-status.error {
+.modal .note.error {
   color: var(--danger);
 }
 
@@ -494,6 +494,10 @@ a.kv {
   gap: 8px;
 }
 
+.checks label.disabled {
+  color: var(--text-tertiary);
+}
+
 .color-picker,
 .color-input {
   position: relative;
@@ -507,7 +511,13 @@ a.kv {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: conic-gradient(#ff6b6b, #f5a524, #4cc38a, #5e8bff, #c678dd, #ff6b6b);
+}
+
+/* Never a conic-gradient: the graphics process took 200 ms to prepare it, at the first opening of
+   Settings after each start (Windows 11, RTX 4060). */
+.color-picker svg {
+  position: absolute;
+  inset: 0;
 }
 
 .color-picker.selected {
@@ -606,6 +616,78 @@ a.kv {
 
 #appearance .theme-card.selected .theme-name {
   color: var(--text-primary);
+}
+
+/* The icon styles: one picture and the name in each cell. */
+#appearance .theme-grid.icon-grid {
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.icon-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-secondary);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease);
+}
+
+.icon-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.icon-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: rgba(var(--accent-rgb), 0.08);
+  color: var(--text-primary);
+}
+
+.icon-card.selected::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.icon-card:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* The chosen icon at the size of a taskbar, on a light one and on a dark one. */
+.icon-bar {
+  display: flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+}
+
+.icon-bar > span {
+  display: flex;
+  padding: 8px 20px;
+}
+
+.icon-bar > .light {
+  background: #f3f3f3;
+}
+
+.icon-bar > .dark {
+  background: #202020;
 }
 
 @media (max-width: 900px) {
@@ -1231,6 +1313,12 @@ a.kv {
   overflow-wrap: anywhere;
 }
 
+.site-answer {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+}
+
 .machine-add {
   display: flex;
   gap: 8px;
@@ -1350,6 +1438,74 @@ a.kv {
 
 .setting.off .label {
   color: var(--text-secondary);
+}
+
+/* ---------- Extensions ---------- */
+.extension {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.extension > :first-child {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.extension.off > :first-child {
+  opacity: 0.45;
+}
+
+/* Pinned: the pin is filled, too. */
+.row-action[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+
+.row-action[aria-pressed="true"] .icon {
+  fill: currentColor;
+}
+
+.rights {
+  margin-top: 8px;
+  padding-left: 16px;
+}
+
+.rights li + li {
+  margin-top: 4px;
+}
+
+.granted {
+  margin-top: 8px;
+}
+
+.granted-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.granted-row .rights {
+  flex: 1;
+  margin-top: 0;
+}
+
+.extension-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 8px;
+}
+
+.extension-choice .hint {
+  grid-column: 2;
+}
+
+#extensions-wait {
+  margin-bottom: 24px;
 }
 
 /* ---------- Import ---------- */
@@ -1495,11 +1651,6 @@ a.kv {
 }
 
 /* ---------- Dialogs ---------- */
-.modal-items {
-  margin: 0;
-  padding-left: 20px;
-}
-
 /* What a file with settings would change. */
 .modal.wide {
   width: min(560px, 100%);
@@ -1570,23 +1721,13 @@ a.kv {
   color: var(--warning);
 }
 
-.modal-ack {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.modal-ack .check {
-  margin-top: 1px;
-}
-
-.modal-sub {
+/* Under the label of the box above it. */
+.modal .under-check {
   margin: -8px 0 0 24px;
-  color: var(--text-secondary);
   font-size: var(--text-sm);
 }
 
-.modal-warning {
+.danger-part {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1594,12 +1735,11 @@ a.kv {
   border-top: 1px solid var(--border-subtle);
 }
 
-.modal-warning p {
-  margin: 0;
-  color: var(--danger);
+.danger-part[hidden] {
+  display: none;
 }
 
-.modal-status {
+.danger-part p {
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--danger);
 }

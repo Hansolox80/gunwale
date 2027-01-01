@@ -25,8 +25,10 @@ function fire(target, type, init) {
   }
   call(window, path.length ? true : null);
   if (path.length === 2) call(document, true);
-  path.forEach(function (node, i) { call(node, i === 0 ? null : false); });
-  if (path.length) call(window, false);
+  // These two stay with their element.
+  var bubbles = type !== "focus" && type !== "blur";
+  path.forEach(function (node, i) { if (!i || bubbles) call(node, i === 0 ? null : false); });
+  if (path.length && bubbles) call(window, false);
   return e;
 }
 
@@ -70,11 +72,15 @@ Object.assign(Element.prototype, {
   setAttribute: function (k, v) { this.attrs[k] = String(v); },
   getAttribute: function (k) { return k in this.attrs ? this.attrs[k] : null; },
   removeAttribute: function (k) { delete this.attrs[k]; },
-  // Only what the tooltips need: everything with a `title` or a `data-tip`.
+  // Only what the scripts ask for: everything with a `title`, a `data-tip` or a class, and names of elements.
   querySelectorAll: function (q) {
     var out = [];
     this.children.forEach(function (c) {
-      if (q === "[title]" ? c.title : q === "[data-tip]" && "tip" in (c.dataset || {})) out.push(c);
+      var has = q.split(/, */).some(function (q) {
+        return q === "[title]" ? c.title : q === "[data-tip]" ? "tip" in (c.dataset || {})
+          : q[0] === "." ? (" " + c.className + " ").indexOf(" " + q.slice(1) + " ") >= 0 || (!!c.classList && c.classList.contains(q.slice(1))) : c.tagName === q.toUpperCase();
+      });
+      if (has) out.push(c);
       if (c.querySelectorAll) out = out.concat(c.querySelectorAll(q));
     });
     return out;
@@ -93,6 +99,7 @@ Object.assign(Element.prototype, {
     c.parentNode = this;
     return c;
   },
+  before: function (c) { this.parentNode.insertBefore(c, this); },
   replaceChildren: function () { this.children = []; this.append.apply(this, arguments); },
   insertAdjacentElement: function (where, el) { ids[el.id] = el; return el; },
   remove: function () {
@@ -106,6 +113,7 @@ Object.assign(Element.prototype, {
   closest: function () { return null; },
   matches: function (q) { return q === ":hover" && document.hovered === this; },
   querySelector: function (q) { return (this.found = this.found || {})[q] || (this.found[q] = new Element("div")); },
+  getClientRects: function () { return this.hidden ? [] : [this.getBoundingClientRect()]; },
   getBoundingClientRect: function () { return { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 }; },
   scrollIntoView: function () {},
   setPointerCapture: function () {},
@@ -115,6 +123,11 @@ Object.assign(Element.prototype, {
     document.activeElement = this;
     if (old !== document.body && document.focused) fire(old, "blur");
     if (document.focused) { fire(this, "focus"); fire(this, "focusin"); }
+  },
+  click: function () {
+    if (this.disabled) return;
+    if (this.type === "checkbox") { this.checked = !this.checked; fire(this, "change"); }
+    fire(this, "click");
   },
   blur: function () {
     if (document.activeElement !== this) return;
@@ -153,8 +166,15 @@ Object.defineProperty(Element.prototype, "innerHTML", {
     }
   },
 });
+Object.defineProperty(Element.prototype, "textContent", {
+  get: function () { return this.words; },
+  set: function (text) { this.children = []; this.words = String(text); },
+});
 // The one observer the top bar has, told at once.
 var observer = null;
+var watchers = [];
+window.ResizeObserver = function (fn) { watchers.push(fn); this.observe = function () {}; };
+window.resized = function () { watchers.forEach(function (fn) { fn([]); }); };
 window.MutationObserver = function (fn) {
   this.observe = function () { observer = fn; };
   this.disconnect = function () { observer = null; };
@@ -210,6 +230,8 @@ window.cancelAnimationFrame = clearTimeout;
 window.matchMedia = function () { return { matches: false, addEventListener: function () {} }; };
 window.getComputedStyle = function () { return { colorScheme: "dark", getPropertyValue: function () { return ""; } }; };
 window.navigator = { platform: "Linux" };
+window.CSS = { supports: function () { return false; } };
+window.Image = function () { return new Element("img"); };
 window.innerWidth = 1280;
 window.innerHeight = 800;
 window.ipc = { postMessage: function (body) { sent.push(JSON.parse(body)); } };
@@ -260,10 +282,12 @@ function paste(text) {
 function leave() {
   fire(document.activeElement, "blur");
   document.focused = false;
+  fire(win, "blur");
 }
 function enter() {
   document.focused = true;
   if (document.activeElement !== document.body) fire(document.activeElement, "focus");
+  fire(win, "focus");
 }
 function messages(cmd) {
   return sent.filter(function (m) { return m.cmd === cmd; });

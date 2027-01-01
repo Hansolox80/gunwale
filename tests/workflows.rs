@@ -52,3 +52,19 @@ fn commands_never_hold_what_someone_typed() {
         assert!(!text.contains("GITHUB_ENV"), "{file}: one step would set the environment of the next");
     }
 }
+
+/// A release publishes only files that were opened first: Windows, then Linux, then macOS.
+#[test]
+fn nothing_is_published_before_every_file_was_opened() {
+    let (_, text) = workflows().into_iter().find(|(file, _)| file == "release.yml").unwrap();
+    // Git checks the file out with CRLF on Windows.
+    let text = text.replace("\r\n", "\n");
+    let needs = |job: &str| {
+        let body = text.split_once(&format!("\n  {job}:\n")).unwrap_or_else(|| panic!("no job {job}")).1;
+        body.lines().find_map(|line| line.trim().strip_prefix("needs: ")).unwrap_or_default()
+    };
+    assert!(needs("test-windows").contains("sums"), "{}", needs("test-windows"));
+    assert!(needs("test-linux").contains("test-windows"), "{}", needs("test-linux"));
+    assert!(needs("test-macos").contains("test-linux"), "{}", needs("test-macos"));
+    assert!(needs("release").contains("test-macos"), "{}", needs("release"));
+}

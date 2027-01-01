@@ -38,12 +38,14 @@ static BEING_CLEANED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static OURS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The last cleanup, once every window is closed: the threads of [`PrivateProfile::cleanup_async`]
-/// end with the program. Over at once when no private window was closed recently.
+/// end with the program. Without a private window it only waits for the engine, where that is known: a page
+/// in an endless loop went on for 10 s without us, with a whole core.
 ///
 /// The engine needs the event loop of this process to end (WebView2 waits for it when a site had
 /// opened a window of its own), so call [`Self::step`] from the loop instead of blocking it.
 pub struct Ending {
     dirs: Vec<PathBuf>,
+    over: bool,
     quiet: Duration,
     limit: Duration,
     start: Instant,
@@ -62,7 +64,7 @@ impl Ending {
 
     fn of(dirs: Vec<PathBuf>, quiet: Duration, limit: Duration) -> Self {
         let start = Instant::now();
-        Self { dirs, quiet, limit, start, last_seen: start, next: start }
+        Self { dirs, over: false, quiet, limit, start, last_seen: start, next: start }
     }
 
     /// Remove the folders until the engine has ended or, when that is not known, until none has
@@ -70,7 +72,7 @@ impl Ending {
     ///
     /// `engine_ended` is [`crate::platform::engine_ended`].
     pub fn step(&mut self, engine_ended: impl Fn(Duration) -> Option<bool>) -> Option<Instant> {
-        if self.dirs.is_empty() {
+        if self.over {
             return None;
         }
         if Instant::now() < self.next {
@@ -84,16 +86,16 @@ impl Ending {
         }
         let done = match ended {
             Some(ended) => ended && !self.dirs.iter().any(|d| d.exists()),
-            None => self.last_seen.elapsed() >= self.quiet,
+            None => self.dirs.is_empty() || self.last_seen.elapsed() >= self.quiet,
         };
         if !done && self.start.elapsed() < self.limit {
             self.next = Instant::now() + Duration::from_millis(20);
             return Some(self.next);
         }
-        if !done {
+        if !done && !self.dirs.is_empty() {
             tracing::warn!("a private profile is still in use; the next start removes it");
         }
-        self.dirs.clear();
+        self.over = true;
         None
     }
 
@@ -622,6 +624,17 @@ mod tests {
     }
 
     #[test]
+    fn a_normal_window_waits_for_the_engine_too() {
+        let mut ending = Ending::of(Vec::new(), GONE_FOR, MS(60_000));
+        assert_eq!(ending.step(|_| Some(false)), Some(ending.next), "a page still runs");
+        ending.next = ending.start;
+        assert_eq!(ending.step(|_| Some(true)), None);
+        // Where the system doesn't tell, nothing is waited for.
+        assert_eq!(Ending::of(Vec::new(), GONE_FOR, MS(60_000)).step(|_| None), None);
+        assert!(!finish(&[], GONE_FOR, MS(50), |_| Some(false)), "an engine that never ends doesn't hold the program");
+    }
+
+    #[test]
     fn ending_waits_until_the_engine_has_ended() {
         let base = tempfile::tempdir().unwrap();
         // Quiet for longer than a folder has to stay gone, and then it writes.
@@ -638,8 +651,7 @@ mod tests {
         let (start, long) = (Instant::now(), MS(60_000));
         assert!(finish(std::slice::from_ref(&dir), long, long, |_| Some(true)));
         assert!(!dir.exists() && start.elapsed() < MS(5_000));
-        // No private window was closed: nobody is even asked, let alone killed.
-        assert!(finish(&[], long, long, |_| unreachable!()));
+        assert!(finish(&[], long, long, |_| Some(true)));
     }
 
     #[test]
