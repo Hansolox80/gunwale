@@ -130,7 +130,7 @@ mod tests {
         let program = r#""/home/a/Meus Programas/Gunwale 100%%\\$.AppImage""#;
         assert!(lines.contains(&format!("Exec={program} %U").as_str()), "{entry}");
         assert!(lines.contains(&format!("Exec={program} --private").as_str()), "{entry}");
-        assert!(lines.contains(&format!("Exec={program}").as_str()), "{entry}");
+        assert!(lines.contains(&format!("Exec={program} --new-window").as_str()), "{entry}");
         assert!(lines.contains(&"Icon=/home/a/i.png"));
         assert!(entry.contains("x-scheme-handler/http;x-scheme-handler/https;"));
         assert!(!entry.contains("Exec=gunwale"));

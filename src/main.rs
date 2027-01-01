@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use gunwale::app::tab_drag::{self, Lands, TabDrag, Under};
-use gunwale::app::{Browser, UserEvent, waiting_session, window_of};
+use gunwale::app::{Browser, UserEvent, new_tab_session, waiting_session, window_of};
 use gunwale::config::{self, Config, Paths, Session};
 use gunwale::favicons::{self, Fetcher, SharedFavicons};
 use gunwale::launch::{self, Launch, LaunchRequest};
@@ -216,14 +216,15 @@ fn open_app(
     true
 }
 
-/// A normal window that is open answers, see [`launch::window_for`]. Else one is created, as for private ones.
+/// A normal window that is open answers, see [`launch::window_for`]. Else one is created, as for private ones
+/// and for who asks for a new one.
 fn open_request(
     target: &EventLoopWindowTarget<UserEvent>,
     profile: &mut Profile,
     windows: &mut HashMap<WindowId, Browser>,
     primary: &mut Option<WindowId>,
     focused: &mut WindowId,
-    LaunchRequest { urls, private, app, activation, .. }: LaunchRequest,
+    LaunchRequest { urls, private, new_window, app, activation, .. }: LaunchRequest,
 ) {
     if let Some(id) = app.filter(|_| !private)
         && open_app(target, profile, windows, focused, &id, activation.as_deref())
@@ -235,6 +236,7 @@ fn open_request(
     let others = windows.iter().filter(|(id, b)| b.is_normal() && Some(**id) != normal).map(|(id, _)| *id);
     let open: Vec<_> = normal.into_iter().chain(others).map(|id| (id, windows[&id].is_on_this_desktop())).collect();
     if !private
+        && !new_window
         && let Some(b) = launch::window_for(&open, !urls.is_empty()).and_then(|id| windows.get_mut(&id))
     {
         b.open_links(&urls);
@@ -246,7 +248,13 @@ fn open_request(
         let config = front.map_or_else(|| saved_config(&profile.paths), |b| b.config().clone());
         Browser::new_private(target, profile.proxy.clone(), profile.paths.clone(), &config, &urls)
     } else if let Some(beside) = normal.and_then(|id| windows.get(&id)) {
-        profile.window(target, beside.config().clone(), Session::default(), &urls, Some(beside), None)
+        // As with "New window" of the menu, the pages of the start don't open again. An address takes the empty tab.
+        let session = match (new_window, urls.is_empty()) {
+            (false, _) => Session::default(),
+            (true, true) => new_tab_session(beside.config()),
+            (true, false) => waiting_session(),
+        };
+        profile.window(target, beside.config().clone(), session, &urls, Some(beside), None)
     } else {
         let beside = any_of_profile(windows);
         let config = beside.map_or_else(|| saved_config(&profile.paths), |b| b.config().clone());
@@ -254,6 +262,9 @@ fn open_request(
     };
     match opened {
         Ok(b) => {
+            if new_window && !private && let Some(beside) = normal.and_then(|id| windows.get(&id)) {
+                b.show_beside(beside);
+            }
             if activation.is_some() || !private {
                 b.raise(activation.as_deref());
             }
@@ -459,7 +470,7 @@ fn main() {
     let mut instance = match launch::start(&paths.data_dir, &request) {
         Launch::First(instance) => instance,
         Launch::HandedOver(other) => {
-            if let Some(other) = other.filter(|_| std::env::args_os().len() == 1) {
+            if let Some(other) = other.filter(|_| std::env::args_os().skip(1).all(|arg| arg == launch::NEW_WINDOW)) {
                 launch::tell_of_other_copy(&other);
             }
             return;
@@ -666,7 +677,7 @@ fn main() {
                         let config = beside.config().clone();
                         let session = match user_event {
                             UserEvent::OpenWindow { session } => *session,
-                            _ => gunwale::app::new_tab_session(&config),
+                            _ => new_tab_session(&config),
                         };
                         match profile.window(target, config, session, &[], Some(beside), None) {
                             Ok(b) => {

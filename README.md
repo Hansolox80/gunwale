@@ -440,6 +440,7 @@ cd gunwale
 cargo run                 # debug build (DevTools enabled)
 cargo run --release       # optimized build
 cargo run -- --private    # launch straight into a Private window
+cargo run -- --new-window # another window of the running copy
 cargo run -- example.com  # open an address (in the running window, if there is one)
 ```
 
