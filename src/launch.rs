@@ -7,7 +7,7 @@
 //! exit, so two processes never write the same session and database.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -82,12 +82,29 @@ fn strip_os_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
     Some(unsafe { OsStr::from_encoded_bytes_unchecked(rest) })
 }
 
+fn resolve_symlink(path: &mut PathBuf) {
+    for _ in 0..16 {
+        let Ok(meta) = fs::symlink_metadata(&*path) else { break };
+        if !meta.file_type().is_symlink() {
+            break;
+        }
+        let Ok(target) = fs::read_link(&*path) else { break };
+        let next = if target.is_absolute() {
+            target
+        } else {
+            path.parent().map_or_else(|| target.clone(), |p| p.join(&target))
+        };
+        *path = normalize_path(&next);
+    }
+}
+
 fn normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
+                resolve_symlink(&mut out);
                 if matches!(out.components().next_back(), Some(Component::Normal(_))) {
                     out.pop();
                 } else if !out.has_root() {
@@ -470,10 +487,19 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::symlink;
             let mut raw = OsString::from("--user-data-dir=");
             raw.push(OsStr::from_bytes(b"dir-\xff"));
             let (Command::Open(req), unknown) = parse_args([raw], dir.path()) else { panic!() };
             assert_eq!((req.user_data_dir, unknown.len()), (Some(dir.path().join(OsStr::from_bytes(b"dir-\xff"))), 0));
+
+            let target = dir.path().join("elsewhere/deep");
+            std::fs::create_dir_all(&target).unwrap();
+            symlink(&target, dir.path().join("link")).unwrap();
+            let (Command::Open(sym), unknown) = parse(&["--user-data-dir=link/../portable"], dir.path()) else {
+                panic!()
+            };
+            assert_eq!((sym.user_data_dir, unknown.len()), (Some(dir.path().join("elsewhere/portable")), 0));
         }
 
         for empty in ["--user-data-dir=", "--user-data-dir=  ", "--user-data-dir"] {
