@@ -974,6 +974,10 @@ body::after {
   background: var(--bg-active);
 }
 
+.menu-item.drop-before { box-shadow: inset 0 2px var(--accent); }
+.menu-item.drop-after { box-shadow: inset 0 -2px var(--accent); }
+.menu-item.drop-into { background: var(--bg-active); box-shadow: inset 0 0 0 1px var(--accent); }
+
 .menu-item:focus-visible {
   box-shadow: none;
 }

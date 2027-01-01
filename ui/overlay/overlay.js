@@ -1256,7 +1256,15 @@
         return;
       }
       var row = button("row menu-item" + (item.danger ? " is-danger" : "") + (item.page ? " is-page" : ""));
-      if (item.page) row.title = item.page;
+      if (item.page) {
+        row.title = item.page;
+        if (item.draggable) {
+          row.dataset.url = item.page;
+          row.draggable = true;
+        }
+      } else if (item.action === "bookmarksMenu" && item.icon === "folder") {
+        row.dataset.folder = item.value;
+      }
       row.tabIndex = -1;
       row.setAttribute("role", typeof item.checked === "boolean" ? "menuitemcheckbox" : "menuitem");
       if (typeof item.checked === "boolean") row.setAttribute("aria-checked", String(item.checked));
@@ -1406,6 +1414,16 @@
   function isMenuOpen() {
     return current && refs && current.panel === "contextMenu";
   }
+
+  // Only bookmarks can start a drag. A folder takes the bookmark, a page sets its position.
+  MB.dragRows(panel, ".is-page[data-url], .menu-item[data-folder]", false, function (row, target, after) {
+    if (!isMenuOpen()) return;
+    if (target.dataset.folder) {
+      MB.send({ cmd: "moveBookmarkToFolder", url: row.dataset.url, folderId: Number(target.dataset.folder) });
+    } else {
+      MB.send({ cmd: "placeBookmark", url: row.dataset.url, nextTo: target.dataset.url, after: after });
+    }
+  });
 
   // mousemove, not mouseover: rows that slide under a still pointer while the
   // keyboard is in use must not take the highlight.

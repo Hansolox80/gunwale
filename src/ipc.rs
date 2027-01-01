@@ -1660,6 +1660,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::CloseTab { .. }
                 | M::ReopenClosedAt { .. }
                 | M::ContextMenuAction { .. }
+                | M::PlaceBookmark { .. }
+                | M::MoveBookmarkToFolder { .. }
                 | M::PasswordPromptAction { .. }
                 | M::PromptAnswer { .. }
                 | M::CloseWindowNow { .. }
@@ -2104,6 +2106,17 @@ mod tests {
         }
         assert!(authorize(Capability::Web, &asks("accept", "t"), Some("t")).is_err(), "the person says yes in our box");
         assert_ne!(store_name("t"), login_token("t"));
+    }
+
+    #[test]
+    fn bookmark_drops_are_allowed_in_the_overlay_but_not_on_websites() {
+        for message in [
+            r#"{"cmd":"placeBookmark","url":"https://a.test/","nextTo":"https://b.test/","after":true}"#,
+            r#"{"cmd":"moveBookmarkToFolder","url":"https://a.test/","folderId":7}"#,
+        ] {
+            assert!(authorize(Capability::Overlay, message, None).is_ok());
+            assert_eq!(authorize(Capability::Web, message, None), Err(Denied::NotAllowed));
+        }
     }
 
     #[test]

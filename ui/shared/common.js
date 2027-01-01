@@ -564,6 +564,7 @@
     }
     box.addEventListener("dragstart", function (e) {
       row = rowOf(e);
+      if (row && !row.dataset.url) row = null;
       if (row && e.dataTransfer) e.dataTransfer.setData("text/plain", row.dataset.url);
     });
     box.addEventListener("dragover", function (e) {
@@ -580,7 +581,10 @@
     box.addEventListener("drop", function (e) {
       if (!row || !over) return;
       e.preventDefault();
-      drop(row, over, side === "drop-after");
+      var source = row, target = over, after = side === "drop-after";
+      mark(null, "");
+      row = null;
+      drop(source, target, after);
     });
     box.addEventListener("dragend", function () {
       mark(null, "");

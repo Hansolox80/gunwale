@@ -393,6 +393,7 @@ impl Browser {
                 _ => {
                     self.bookmark_urls = list.iter().map(|b| b.url.clone()).collect();
                     self.bookmarks = list;
+                    self.refresh_bookmark_menu();
                     self.chrome_dirty = true;
                 }
             },

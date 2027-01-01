@@ -119,6 +119,8 @@ pub(super) struct OverlayState {
     pub(super) menu_keyboard: bool,
     /// And with the keyboard on its button, which gets it back with Esc.
     pub(super) return_to_button: bool,
+    /// The folder currently shown, distinct from the one the menu started in.
+    menu_folder: Option<i64>,
     /// Where the suggestion list goes (under the address bar).
     anchor_hint: Option<LogicalRect>,
     /// The tab that the hover card is about.
@@ -233,6 +235,7 @@ impl Browser {
         if std::mem::take(&mut self.overlay.in_main_menu) {
             self.chrome_dirty = true;
         }
+        self.overlay.menu_folder = None;
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
         self.overlay.from_right = self.views.window_size().0 - anchor.x - anchor.width;
@@ -488,6 +491,7 @@ impl Browser {
             self.views.eval_chrome("window.mb && window.mb.suggestionsClosed();");
         }
         self.overlay.question = None;
+        self.overlay.menu_folder = None;
         let Some(kind) = self.overlay.panel.take() else { return };
         self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.opened_at = None;
@@ -1066,7 +1070,9 @@ impl Browser {
             Entry::Folder(f) => {
                 json!({ "label": f.name, "icon": "folder", "action": "bookmarksMenu", "value": f.id.to_string() })
             }
-            Entry::Page(b) => json!({ "label": b.title, "page": b.url, "favicon": self.bookmark_icon(b) }),
+            Entry::Page(b) => json!({
+                "label": b.title, "page": b.url, "favicon": self.bookmark_icon(b), "draggable": folder.is_some()
+            }),
         }));
         if items.len() == before && folder.is_some() {
             items.push(json!({ "label": text("bookmarks.emptyFolder"), "disabled": true }));
@@ -1090,6 +1096,25 @@ impl Browser {
         self.show_context_menu(x, y, json!(items));
         self.overlay.in_main_menu = in_main;
         self.chrome_dirty |= in_main;
+        self.overlay.menu_folder = folder;
+    }
+
+    /// The overlay also hosts unrelated menus. Only entries in the open folder can be dragged.
+    pub(super) fn can_drop_bookmark(&self, url: &str, next_to: Option<&str>, into: Option<i64>) -> bool {
+        let Some(folder) = self.overlay.menu_folder else { return false };
+        let inside = |url: &str| self.bookmarks.iter().any(|b| b.folder_id == Some(folder) && b.url == url);
+        inside(url)
+            && match (next_to, into) {
+                (Some(other), None) => other != url && inside(other),
+                (None, Some(id)) => self.bookmark_folders.iter().any(|f| f.id == id && f.parent_id == Some(folder)),
+                _ => false,
+            }
+    }
+
+    pub(super) fn refresh_bookmark_menu(&mut self) {
+        if let Some(folder) = self.overlay.menu_folder {
+            self.change_bookmarks_menu(Some(folder), None);
+        }
     }
 
     /// The popover of the star, for the bookmark whose menu was open.

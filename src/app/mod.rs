@@ -5003,9 +5003,15 @@ impl Browser {
             IpcMessage::CreateBookmarkFolder { name, parent_id } => self.create_bookmark_folder(&name, parent_id),
             IpcMessage::RenameBookmarkFolder { id, name } => self.rename_bookmark_folder(id, &name),
             IpcMessage::DeleteBookmarkFolder { id } => self.delete_bookmark_folder(id),
-            IpcMessage::MoveBookmarkToFolder { url, folder_id } => self.move_bookmark_to_folder(&url, folder_id),
+            IpcMessage::MoveBookmarkToFolder { url, folder_id } => {
+                if source != Source::Overlay || self.can_drop_bookmark(&url, None, folder_id) {
+                    self.move_bookmark_to_folder(&url, folder_id);
+                }
+            }
             IpcMessage::PlaceBookmark { url, next_to, after } => {
-                self.storage.send(Job::PlaceBookmark { url, next_to, after });
+                if source != Source::Overlay || self.can_drop_bookmark(&url, Some(&next_to), None) {
+                    self.storage.send(Job::PlaceBookmark { url, next_to, after });
+                }
             }
             IpcMessage::RenameBookmark { url, title, address } => {
                 let error = self.rename_bookmark(&url, &title, address.as_deref()).err();
