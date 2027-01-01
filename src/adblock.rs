@@ -262,6 +262,12 @@ impl AdBlockConfig {
         self.block_annoyances || self.tier == AdBlockTier::Full
     }
 
+    /// Whether there is something to hide without the downloaded lists.
+    fn hides_by_itself(&self) -> bool {
+        self.cosmetic_hiding
+            && (self.block_ads || self.effective_block_annoyances() || has_cosmetic_rules(&self.custom_rules))
+    }
+
     /// The settings pages send back the whole configuration, as it was when they opened. What the
     /// checks of the lists wrote since then stays.
     pub fn accept_choices(&self, from_page: &Self) -> Self {
@@ -950,10 +956,8 @@ impl RuleEngine {
         if !cfg.enabled {
             return Self::from_rules("");
         }
-        let parse_cosmetic = cfg.cosmetic_hiding
-            && (cfg.effective_block_annoyances()
-                || has_cosmetic_rules(&cfg.custom_rules)
-                || override_rules.as_deref().is_some_and(has_cosmetic_rules));
+        let parse_cosmetic =
+            cfg.hides_by_itself() || cfg.cosmetic_hiding && override_rules.as_deref().is_some_and(has_cosmetic_rules);
         let mut compiler = Compiler::new(parse_cosmetic);
         for part in builtin_parts(cfg) {
             compiler.add(part);
@@ -1879,9 +1883,7 @@ impl AdBlocker {
 
     /// True if `cfg` can produce cosmetic hide selectors without scanning empty engines.
     pub fn has_cosmetic_for(&self, cfg: &AdBlockConfig) -> bool {
-        cfg.enabled
-            && cfg.cosmetic_hiding
-            && (cfg.effective_block_annoyances() || has_cosmetic_rules(&cfg.custom_rules))
+        cfg.enabled && cfg.hides_by_itself()
     }
 
     /// Counts active non-comment rules in the active tier plus any on-disk
@@ -2569,10 +2571,11 @@ mod tests {
         let late = Rc::clone(&answers);
         blocker.when_loaded(Box::new(move || late.borrow_mut().push(None)));
         blocker.configure(&AdBlockConfig { block_ads: false, ..AdBlockConfig::default() }, &[]);
-        while !blocker.loaded() {
+        // A quick load has answered already. Nobody waits then, and nothing is loaded before the next one asks.
+        while answers.borrow().len() < 3 {
             woken.recv_timeout(Duration::from_secs(30)).unwrap();
+            blocker.loaded();
         }
-        assert_eq!(answers.borrow().len(), 3, "answered with the new ones");
         assert!(!blocker.check(ad, PAGE, ResourceType::Script), "ads are not blocked any more");
 
         // The blocker is turned off while a request waits.
@@ -3048,6 +3051,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_lists_block_as_in_the_matcher() {
+        crate::public_suffix::install();
         let rules = fs::read_to_string(std::env::var("MB_LISTS").unwrap()).unwrap();
         let mut urls = Vec::new();
         for (i, line) in rules.lines().enumerate() {
@@ -3141,6 +3145,20 @@ mod tests {
         assert!(e_standard.should_block("https://cdn.pendo.io/agent/static/pendo.js", PAGE, ResourceType::Script));
         assert!(!e_standard.should_block("https://consent.cookiebot.com/uc.js", PAGE, ResourceType::Script));
         assert!(e_standard.cosmetic_css_for("https://site.example/").is_none());
+
+        // The ads between the videos of YouTube come from its own servers: hidden in every tier, also
+        // before a list has come, and only with the ads.
+        let hidden = |cfg: &AdBlockConfig, page: &str| {
+            let blocker = AdBlocker::new(true, &["paused.youtube.com".to_string()]);
+            blocker.configure(cfg, &["paused.youtube.com".to_string()]);
+            blocker.cosmetic_css_for(page).is_some_and(|css| css.contains("ytd-ad-slot-renderer {"))
+        };
+        for cfg in [&compact_cfg, &standard_cfg, &full_cfg] {
+            assert!(hidden(cfg, "https://www.youtube.com/") && hidden(cfg, "https://m.youtube.com/watch?v=1"));
+            assert!(!hidden(cfg, "https://site.example/") && !hidden(cfg, "https://paused.youtube.com/"));
+            assert!(!hidden(&AdBlockConfig { block_ads: false, ..cfg.clone() }, "https://www.youtube.com/"));
+            assert!(!hidden(&AdBlockConfig { cosmetic_hiding: false, ..cfg.clone() }, "https://www.youtube.com/"));
+        }
 
         // Full automatically enables annoyances network + cosmetic hiding even when block_annoyances == false.
         let e_full = RuleEngine::from_config(&full_cfg);

@@ -30,6 +30,7 @@
     shortcuts: {},
   };
   var update = { stage: "idle" }; // the last "updateStatus" from Rust
+  var updateWait = MB.steady();
 
   var SECTIONS = {};
   var mounted = {};
@@ -70,6 +71,9 @@
     edit: ["m10.6 3.2 2.2 2.2-7 7H3.6v-2.2Z"],
     restore: ["M3.5 6.2A5 5 0 1 1 3 8.6M3.2 3v3.4h3.4"],
     remove: ["M3 4.5h10M6 4.5V3.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3"],
+    info: ["M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z", "M8 7.3v3.5M8 5.2v.01"],
+    puzzle: ["M3 5.4h2.9a1.7 1.7 0 1 1 3.2 0H12v2.9a1.7 1.7 0 1 1 0 3.2v2H3v-2.3a1.5 1.5 0 1 0 0-3Z"],
+    pin: ["M5.5 2.8h5l-.8 3.7 1.8 1.8v1.2h-7V8.3l1.8-1.8Z", "M8 9.5v4.2"],
     search: ["M7 2.75a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5Z", "m10.2 10.2 3.3 3.3"],
   };
 
@@ -105,6 +109,12 @@
     setText(node, text || "");
     node.classList.toggle("error", tone === "error");
     node.classList.toggle("ok", tone === "ok");
+  }
+
+  // A check that the person asked for: it says at once that it runs, and long enough to be read.
+  function settle(wait, checking, show) {
+    if (checking) wait.wait(show, 0);
+    else wait.done(show);
   }
 
   function getPath(obj, path) {
@@ -408,123 +418,6 @@
     save();
   });
 
-  // ------------------------------------------------------------------
-  // Dialogs: focus starts on the safe control, stays inside, and returns
-  // ------------------------------------------------------------------
-
-  var openDialog = null; // { root, close, returnTo }
-
-  function mountDialogs() {
-    var template = $("dialogs");
-    if (!template) return;
-    template.replaceWith(template.content);
-    ["modal-backdrop", "uninstall-modal"].forEach(function (id) {
-      var root = $(id);
-      MB.applyI18n(root);
-      root.addEventListener("mousedown", function (e) {
-        // Not with the second press of a double click, which opened the dialog.
-        if (e.target !== root || !openDialog) return;
-        if (e.detail < 2) openDialog.close();
-        else e.preventDefault(); // the focus stays in the dialog
-      });
-    });
-    wireConfirmDialog();
-    wireUninstallDialog();
-  }
-
-  function showDialog(root, focusTarget, close) {
-    openDialog = { root: root, close: close, returnTo: document.activeElement };
-    root.hidden = false;
-    root.classList.add("mb-fade-enter");
-    root.firstElementChild.classList.add("mb-modal-enter");
-    focusTarget.focus();
-  }
-
-  function hideDialog() {
-    if (!openDialog) return;
-    var closing = openDialog;
-    openDialog = null;
-    closing.root.hidden = true;
-    if (closing.returnTo && document.contains(closing.returnTo)) closing.returnTo.focus();
-  }
-
-  document.addEventListener("keydown", function (e) {
-    if (!openDialog) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      openDialog.close();
-    } else if (e.key === "Tab") {
-      var stops = Array.prototype.filter.call(openDialog.root.querySelectorAll("button, input, .import-sum"), function (node) {
-        return !node.disabled && node.offsetParent !== null;
-      });
-      if (!stops.length) return e.preventDefault();
-      var edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
-      if (document.activeElement === edge || !openDialog.root.contains(document.activeElement)) {
-        e.preventDefault();
-        (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
-      }
-    }
-  });
-
-  var confirmation = null;
-
-  // opts: title, desc, confirmLabel, onConfirm; optional onCancel, items (list), extra (a node that
-  // scrolls), and one of ack (tick a box first) or word (type it first). `safe` marks a harmless action.
-  function confirmAction(opts) {
-    mountDialogs();
-    confirmation = opts;
-    $("modal-title").textContent = opts.title;
-    $("modal-desc").textContent = opts.desc || "";
-    $("modal-desc").hidden = !opts.desc;
-
-    var list = $("modal-list");
-    list.textContent = "";
-    (opts.items || []).forEach(function (text) { list.appendChild(el("li", "", text)); });
-    list.hidden = !list.childNodes.length;
-
-    $("modal-extra").replaceChildren();
-    if (opts.extra) $("modal-extra").appendChild(opts.extra);
-    $("modal-extra").hidden = !opts.extra;
-    $("modal").classList.toggle("wide", !!opts.extra);
-
-    $("modal-check-row").hidden = !opts.ack;
-    $("modal-ack").checked = false;
-    $("modal-ack-label").textContent = opts.ack || "";
-
-    $("modal-type-row").hidden = !opts.word;
-    $("modal-type-label").textContent = opts.word ? MB.t("modal.typeToConfirm", { word: opts.word }) : "";
-    $("modal-type-input").value = "";
-
-    $("modal-confirm").textContent = opts.confirmLabel;
-    $("modal-confirm").className = "btn " + (opts.safe ? "primary" : "confirm");
-    updateConfirmButton();
-    showDialog($("modal-backdrop"), $(opts.word ? "modal-type-input" : "modal-cancel"), cancelConfirm);
-  }
-
-  function cancelConfirm() {
-    hideDialog();
-    if (confirmation.onCancel) confirmation.onCancel();
-  }
-
-  function updateConfirmButton() {
-    $("modal-confirm").disabled =
-      (!!confirmation.ack && !$("modal-ack").checked) ||
-      (!!confirmation.word && $("modal-type-input").value.trim() !== confirmation.word);
-  }
-
-  function wireConfirmDialog() {
-    var confirm = $("modal-confirm");
-    $("modal-ack").addEventListener("change", updateConfirmButton);
-    $("modal-type-input").addEventListener("input", updateConfirmButton);
-    onEnter($("modal-type-input"), function () { confirm.click(); });
-    onClick("modal-cancel", cancelConfirm);
-    confirm.addEventListener("click", function () {
-      hideDialog();
-      confirmation.onConfirm();
-    });
-  }
-
   // The name of a setting, as its row says it. The rows of a section that was not opened yet are in
   // its template.
   function nameOf(path) {
@@ -585,7 +478,7 @@
     }
 
     function answer(accept) { MB.send({ cmd: "answerImport", number: msg.number, accept: accept }); }
-    confirmAction({
+    MB.confirm({
       title: text(msg.whole ? "title" : "titleLook"),
       desc: text("text"),
       extra: sum,
@@ -596,49 +489,62 @@
     });
   };
 
-  var uninstalling = false;
+  // ------------------------------------------------------------------
+  // Uninstall
+  // ------------------------------------------------------------------
 
-  function setUninstalling(on, message, isError) {
-    uninstalling = on;
-    setStatus($("uninstall-status"), message, isError ? "error" : "");
-    updateUninstallDialog();
-  }
-
-  function updateUninstallDialog() {
-    var erase = $("uninstall-delete-data");
-    var sure = $("uninstall-confirm-wipe");
-    if (!erase.checked) sure.checked = false;
-    $("uninstall-danger-box").hidden = !erase.checked;
-    erase.disabled = sure.disabled = $("btn-uninstall-cancel").disabled = uninstalling;
-    $("btn-uninstall-confirm").disabled = uninstalling || (erase.checked && !sure.checked);
-  }
+  var uninstall = null; // the dialog: { set(message, isError), busy }
 
   function openUninstallDialog() {
-    mountDialogs();
-    $("uninstall-delete-data").checked = false;
-    setUninstalling(false, "");
-    showDialog($("uninstall-modal"), $("btn-uninstall-cancel"), closeUninstallDialog);
-  }
+    function tick(key) {
+      var input = el("input", "check"), row = el("label", "check-row");
+      input.type = "checkbox";
+      row.append(input, el("span", "", MB.t(key)));
+      input.addEventListener("change", function () { set(""); });
+      return { input: input, row: row };
+    }
+    var erase = tick("uninstall.deleteDataLabel"), sure = tick("uninstall.confirmSecondStep");
+    var danger = el("div", "danger-part"), warning = el("p", "", MB.t("uninstall.deleteDataWarning"));
+    warning.setAttribute("role", "alert");
+    danger.append(warning, sure.row);
+    var status = el("p", "note");
+    status.setAttribute("role", "status");
+    var me = { busy: false, set: set };
 
-  function closeUninstallDialog() {
-    if (!uninstalling) hideDialog();
-  }
-
-  function wireUninstallDialog() {
-    $("uninstall-delete-data").addEventListener("change", function () { setUninstalling(false, ""); });
-    $("uninstall-confirm-wipe").addEventListener("change", function () { setUninstalling(false, ""); });
-    onClick("btn-uninstall-cancel", closeUninstallDialog);
-    onClick("btn-uninstall-confirm", function () {
-      setUninstalling(true, MB.t("uninstall.starting"));
-      MB.send({ cmd: "uninstallApp", deleteData: $("uninstall-delete-data").checked });
+    function set(message, isError) {
+      if (!erase.input.checked) sure.input.checked = false;
+      danger.hidden = !erase.input.checked;
+      setStatus(status, message, isError ? "error" : "");
+      erase.input.disabled = sure.input.disabled = dialog.buttons[0].disabled = me.busy;
+      dialog.buttons[1].disabled = me.busy || (erase.input.checked && !sure.input.checked);
+    }
+    var dialog = MB.dialog({
+      title: MB.t("uninstall.title"),
+      content: [MB.t("uninstall.body"), erase.row, el("p", "note under-check", MB.t("uninstall.deleteDataDesc")), danger, status],
+      stays: function () { return me.busy; },
+      no: function () { uninstall = null; },
+      answers: [
+        { label: MB.t("uninstall.cancel") },
+        {
+          label: MB.t("uninstall.confirm"), kind: "confirm", stays: true,
+          run: function () {
+            me.busy = true;
+            set(MB.t("uninstall.starting"));
+            MB.send({ cmd: "uninstallApp", deleteData: erase.input.checked });
+          },
+        },
+      ],
     });
+    set("");
+    uninstall = me;
   }
 
   handlers.uninstallResult = function (msg) {
-    if (msg.ok || !uninstalling) return;
+    if (msg.ok || !uninstall || !uninstall.busy) return;
     var key = msg.private ? "settings.privacy.privateNotice" : msg.errorKey;
     var text = key ? MB.t(key) : MB.t("uninstall.error", { error: msg.error || "" });
-    setUninstalling(false, text, true);
+    uninstall.busy = false;
+    uninstall.set(text, true);
   };
 
   // ------------------------------------------------------------------
@@ -731,6 +637,26 @@
     var renderZoom = bindRange("default-zoom", "defaultZoom", MB.percent);
     var renderMinSize = bindRange("web-font-min-size", "appearance.webFonts.minSize", function (v) { return v + " px"; });
 
+    // The websites that keep their own colours. They are added from the menu of a page.
+    function renderLightSites() {
+      var list = $("light-sites");
+      list.textContent = "";
+      config.darkSites.except.forEach(function (host) {
+        var row = el("li");
+        row.appendChild(el("span", "", host));
+        row.appendChild(button("btn ghost", MB.t("settings.appearance.darkenAgain"), function () {
+          config.darkSites.except = config.darkSites.except.filter(function (h) { return h !== host; });
+          renderLightSites();
+          save();
+        }));
+        list.appendChild(row);
+      });
+      list.hidden = !list.childNodes.length;
+      var hint = $("light-sites-hint");
+      hint.hidden = !list.hidden;
+      setText(hint, MB.t("settings.appearance.noLightSites"));
+    }
+
     // The whole customization in a file, and the way back to the first appearance.
     function lookStatus(text, isError) {
       setStatus($("look-status"), text, isError ? "error" : "ok");
@@ -751,7 +677,7 @@
       else lookStatus(MB.t("settings.customization.imported"));
     };
     onClick("look-restore", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("settings.customization.restoreTitle"),
         desc: MB.t("settings.customization.restoreText"),
         confirmLabel: MB.t("settings.customization.restoreConfirm"),
@@ -786,6 +712,68 @@
       theme: themeGrid($("dark-themes"), "theme", MB.THEMES.dark),
       lightTheme: themeGrid($("light-themes"), "lightTheme", MB.THEMES.light),
     };
+
+    // The icon: one picture for each style, and below it the chosen one as the system's bar shows it.
+    function pictureFor(style, pixels) {
+      var need = pixels * (window.devicePixelRatio || 1);
+      return MB.shipPicture(style, [32, 48, 64].find(function (side) { return side >= need; }) || 256);
+    }
+    var icons = MB.meta.icons.map(function (style) {
+      var card = button("icon-card", null, function () {
+        if (!config || config.appearance.icon === style) return;
+        config.appearance.icon = style;
+        shortcutsSaid = "";
+        apply();
+        save();
+      });
+      var img = el("img");
+      img.alt = "";
+      img.width = img.height = 48;
+      img.src = pictureFor(style, 48);
+      card.dataset.icon = style;
+      card.setAttribute("role", "radio");
+      card.appendChild(img);
+      card.appendChild(label("span", "icon-name", "settings.appearance.icons." + style));
+      $("icon-styles").appendChild(card);
+      return card;
+    });
+
+    var shortcutsRow = $("icon-shortcuts-row");
+    if (shortcutsRow && !MB.meta.iconShortcuts) {
+      shortcutsRow.remove();
+      shortcutsRow = null;
+    }
+    var shortcutsSaid = "";
+    if (shortcutsRow) {
+      onClick("icon-shortcuts", MB.single(function () { MB.send({ cmd: "setShortcutIcons" }); }));
+      handlers.shortcutIcons = function (msg) {
+        var done = msg.done;
+        var parts = [];
+        if (done && done.changed) parts.push(MB.t("settings.appearance.iconChanged", { count: done.changed }));
+        if (done && done.refused) parts.push(MB.t("settings.appearance.iconRefused", { count: done.refused }));
+        if (!parts.length) parts.push(MB.t(done ? "settings.appearance.iconNone" : "settings.appearance.iconFailed"));
+        shortcutsSaid = parts.join(" ");
+        renderIcon();
+      };
+    }
+
+    function renderIcon() {
+      icons.forEach(function (card) {
+        var on = card.dataset.icon === config.appearance.icon;
+        card.classList.toggle("selected", on);
+        card.setAttribute("aria-checked", on ? "true" : "false");
+      });
+      // The pictures of the taskbar are the ones of 32 px shown at 24, as the system does it.
+      var bar = pictureFor(config.appearance.icon, 32);
+      document.querySelectorAll("#icon-bar img").forEach(function (img) {
+        if (img.getAttribute("src") !== bar) img.src = bar;
+      });
+      if (!shortcutsRow) return;
+      var hint = MB.meta.platform === "windows" ? "iconShortcutsWindows" : "iconShortcutsLinux";
+      $("icon-shortcuts-hint").textContent = shortcutsSaid || MB.t("settings.appearance." + hint);
+      var classic = config.appearance.icon === "classic";
+      $("icon-shortcuts").textContent = MB.t("settings.appearance." + (classic ? "iconRestore" : "iconUse"));
+    }
 
     function usesCustom() {
       return resolvedTheme(config.appearance) === "custom";
@@ -986,6 +974,7 @@
       applyLocalAppearance();
       renderControls($("appearance"));
       renderTheme();
+      renderIcon();
     }
 
     function renderTheme() {
@@ -1052,8 +1041,10 @@
         renderLanguage();
         renderZoom();
         renderMinSize();
+        renderLightSites();
         renderFrom();
         renderTheme();
+        renderIcon();
       },
     };
   };
@@ -1077,6 +1068,7 @@
     splitView: "btnSplitView",
     capture: "btnCapture",
     timeMachine: "btnTimeMachine",
+    darkSites: "btnDarkSites",
     downloads: "btnDownloads",
     privateWindow: "btnPrivate",
     stats: "btnStats",
@@ -1091,6 +1083,8 @@
       check.type = "checkbox";
       check.dataset.bind = "appearance.toolbarButtons." + name;
       row.appendChild(check);
+      // Its button is not on the bar while it is off: the choice waits.
+      if (name === "timeMachine") row.dataset.requires = "timeMachine.enabled";
       row.appendChild(label("span", "", "settings.appearance." + TOOLBAR_BUTTONS[name]));
       $("toolbar-buttons").appendChild(row);
     });
@@ -1439,7 +1433,7 @@
     }
 
     function removeEngine(engine) {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.deleteItemTitle", { name: engine.name }),
         confirmLabel: MB.t("modal.delete"),
         onConfirm: function () {
@@ -1557,7 +1551,11 @@
       Object.keys(changes).forEach(function (other) {
         if (keys && changes[other] === keys) delete changes[other];
       });
-      if (keys === state.shortcuts[id].usual) delete changes[id];
+      // The keys that an extension asks for come after all others: taking them from one has to be written.
+      var taken = state.shortcuts[id].extension && Object.keys(state.shortcuts).some(function (other) {
+        return other !== id && state.shortcuts[other].keys.indexOf(keys) !== -1;
+      });
+      if (keys === state.shortcuts[id].usual && !taken) delete changes[id];
       else changes[id] = keys;
       save();
     }
@@ -1567,7 +1565,7 @@
         return other !== id && state.shortcuts[other].keys.indexOf(keys) !== -1;
       })[0];
       if (!holder) return change(id, keys);
-      confirmAction({
+      MB.confirm({
         safe: true,
         title: MB.t("settings.shortcuts.takenTitle", { keys: label }),
         desc: MB.t("settings.shortcuts.takenText", { command: nameOf(holder), other: nameOf(id) }),
@@ -1588,7 +1586,7 @@
     function onKey(e) {
       if (waiting !== this.closest("[data-command]").dataset.command) return;
       var held = e.ctrlKey || e.metaKey || e.altKey;
-      if (e.key === "Tab" && !held) return;
+      if (MB.isTab(e) && !held) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Escape") stop();
@@ -1597,7 +1595,9 @@
       }
     }
 
-    document.querySelectorAll("#shortcut-list [data-command]").forEach(function (node) {
+    document.querySelectorAll("#shortcut-list [data-command]").forEach(setUp);
+
+    function setUp(node) {
       var id = node.dataset.command;
       var text = node.querySelector(".text");
       var row = rows[id] = { name: text.querySelector(".label"), hint: el("div", "hint") };
@@ -1617,7 +1617,34 @@
       row.button.addEventListener("keydown", onKey);
       row.button.addEventListener("blur", stop);
       [row.restore, row.remove, row.button].forEach(function (b) { tools.appendChild(b); });
-    });
+    }
+
+    // The commands of the extensions come and go with them.
+    function renderExtensions() {
+      var group = $("extension-shortcuts");
+      if (!group) return;
+      var card = group.querySelector(".card");
+      var ids = Object.keys(state.shortcuts).filter(function (id) { return state.shortcuts[id].extension; });
+      card.querySelectorAll("[data-command]").forEach(function (node) {
+        if (ids.indexOf(node.dataset.command) !== -1) return;
+        delete rows[node.dataset.command];
+        node.remove();
+      });
+      ids.forEach(function (id, n) {
+        if (!rows[id]) {
+          var node = el("div", "setting"), text = el("div", "text"), name = el("div", "label");
+          node.dataset.command = id;
+          name.id = "extension-command-" + n + "-" + card.childElementCount;
+          text.appendChild(name);
+          node.appendChild(text);
+          card.appendChild(node);
+          setUp(node);
+        }
+        var now = state.shortcuts[id];
+        setText(rows[id].name, now.extension + ": " + (now.name || MB.t("settings.shortcuts.activate")));
+      });
+      group.hidden = !ids.length;
+    }
 
     function renderRow(id) {
       var row = rows[id];
@@ -1640,7 +1667,7 @@
     }
 
     onClick("shortcuts-restore", function () {
-      confirmAction({
+      MB.confirm({
         safe: true,
         title: MB.t("settings.shortcuts.restoreAll"),
         desc: MB.t("settings.shortcuts.restoreAllText"),
@@ -1655,6 +1682,7 @@
     return {
       stop: stop,
       render: function () {
+        renderExtensions();
         Object.keys(rows).forEach(renderRow);
         $("shortcuts-restore").disabled = !Object.keys(config.shortcuts).length;
       },
@@ -1723,9 +1751,16 @@
       choosingPages = false;
       MB.send({ cmd: "useOpenPagesForStartup" });
     });
-    autostart.addEventListener("change", function () {
-      MB.send({ cmd: "setAutostart", enabled: autostart.checked });
-    });
+    if (MB.meta.profiles) onClick("open-profiles", function () { MB.send({ cmd: "profile", act: "show" }); });
+    // Both are of the program, and set in the main profile.
+    var defaultBrowser = null;
+    if (autostart) {
+      autostart.addEventListener("change", function () {
+        MB.send({ cmd: "setAutostart", enabled: autostart.checked });
+      });
+      defaultBrowser = MB.defaultBrowser($("default-browser-state"), $("default-browser"));
+      handlers.defaultBrowser = defaultBrowser.receive;
+    }
 
     function render() {
       var mode = choosingPages ? "pages" : config.startupBehavior;
@@ -1742,8 +1777,10 @@
       });
       if (!config.startupPages.length) list.appendChild(el("p", "hint", MB.t("settings.startup.emptyPages")));
 
+      if (!autostart) return;
       autostart.checked = state.autostartEnabled && !state.autostartBlocked;
       setStatus($("start-with-os-hint"), state.autostartBlocked ? MB.t("settings.startup.startWithOsBlocked") : "");
+      defaultBrowser.render();
     }
 
     return { render: render };
@@ -1871,7 +1908,10 @@
   SECTIONS.privacy = function () {
     var rules = $("adblock-custom-rules");
     var clearError = false;
+    var listWait = MB.steady();
     var listResult = ""; // of the last check: "" | updated | upToDate | updatedPartly | updateError
+    var ours = null; // what was decided for each site, and what the engine keeps itself (Windows)
+    var engines = [];
 
     // Filter lists
     rules.addEventListener("input", function () {
@@ -1881,9 +1921,11 @@
     });
     onClick("update-adblock-lists", function () { MB.send({ cmd: "updateAdblockLists" }); });
     handlers.adblockLists = function (msg) {
-      state.adblockLists = msg.lists;
-      listResult = msg.lists.checking ? "" : msg.result || listResult;
-      renderLists();
+      settle(listWait, msg.lists.checking, function () {
+        state.adblockLists = msg.lists;
+        listResult = msg.lists.checking ? "" : msg.result || listResult;
+        renderLists();
+      });
     };
 
     function renderLists() {
@@ -1929,6 +1971,57 @@
       setText($("paused-sites-hint"), MB.t(list.hidden ? "settings.adblock.noAllowedSites" : "settings.privacy.pausedSitesHint"));
     }
 
+    // Permissions of sites
+    var askedForAnswers = false;
+    function askForAnswers() {
+      if (!config || document.hidden || activeSection !== "privacy" || state.isPrivate) return;
+      askedForAnswers = true;
+      MB.send({ cmd: "getSiteAnswers" });
+    }
+    document.addEventListener("visibilitychange", askForAnswers);
+    handlers.siteAnswers = function (msg) {
+      if (msg.engine) engines = msg.answers;
+      else ours = msg.answers;
+      renderAnswers();
+    };
+
+    // The name of an answer is a right ("camera") or a kind of link ("handler:mailto", "outside:zoommtg").
+    function nameOf(answer) {
+      var parts = answer.name.split(":"), scheme = parts[1];
+      return MB.t("settings.permissions.names." + parts[0] + (scheme === "mailto" ? "Mail" : ""), { scheme: scheme });
+    }
+
+    function renderAnswers() {
+      if (!ours) return;
+      var list = $("site-answers"), seen = {};
+      list.textContent = "";
+      ours.concat(engines).filter(function (answer) {
+        var key = answer.origin + " " + answer.name;
+        return !seen[key] && (seen[key] = true);
+      }).sort(function (a, b) {
+        return a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0;
+      }).forEach(function (answer) {
+        var site = answer.origin.replace("https://", ""), right = nameOf(answer);
+        var row = el("li"), text = el("span", "site-answer", site);
+        text.appendChild(el("span", "hint", MB.t("settings.permissions." + (answer.allow ? "allowed" : "blocked"), { right: right })));
+        var remove = iconButton("remove", "settings.permissions.remove", function () {
+          var other = function (a) { return a.origin !== answer.origin || a.name !== answer.name; };
+          ours = ours.filter(other);
+          engines = engines.filter(other);
+          MB.send({ cmd: "forgetSiteAnswer", origin: answer.origin, name: answer.name });
+          var next = Array.prototype.indexOf.call(list.children, row);
+          renderAnswers();
+          var rows = list.children;
+          (rows.length ? rows[Math.min(next, rows.length - 1)].querySelector("button") : $("refuse-rights").querySelector("input")).focus();
+        });
+        remove.setAttribute("aria-label", MB.t("settings.permissions.removeOf", { right: right, site: site }));
+        row.append(text, remove);
+        list.appendChild(row);
+      });
+      list.hidden = !list.childNodes.length;
+      setText($("site-answers-hint"), MB.t(list.hidden ? "settings.permissions.none" : "settings.permissions.hint"));
+    }
+
     // Browsing data
     function renderClearHint() {
       $("clear-hint").classList.toggle("error", clearError);
@@ -1949,7 +2042,7 @@
       clearError = !items.length;
       renderClearHint();
       if (clearError) return;
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.clearTitle"),
         desc: MB.t("modal.clearSummary", { range: MB.t("settings.privacy.ranges." + message.range) }),
         items: items,
@@ -1960,7 +2053,7 @@
     });
 
     onClick("delete-all-bookmarks", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.dangerTitleBookmarks"),
         desc: MB.t("modal.dangerDescBookmarks"),
         word: MB.t("modal.confirmWordDelete"),
@@ -1969,7 +2062,7 @@
       });
     });
     onClick("factory-reset", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.dangerTitleFactory"),
         desc: MB.t("modal.dangerDescFactory"),
         word: MB.t("modal.confirmWordReset"),
@@ -1991,7 +2084,10 @@
         renderClearHint();
         renderLists();
         renderAllowedSites();
+        renderAnswers();
+        if (!askedForAnswers) askForAnswers();
       },
+      show: askForAnswers,
     };
   };
 
@@ -2041,7 +2137,7 @@
     }
 
     onClick("machine-clear", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("settings.machine.clearTitle"),
         desc: MB.t("settings.machine.clearDesc", { count: usage ? usage.snapshots - usage.pinned : 0 }),
         confirmLabel: MB.t("settings.machine.clearYes"),
@@ -2436,7 +2532,7 @@
           });
         });
         var remove = iconButton("remove", "settings.autofill.delete", function () {
-          confirmAction({
+          MB.confirm({
             title: MB.t("modal.deleteItemTitle", { name: info.title }),
             desc: MB.t("modal.deleteVaultItemDesc"),
             confirmLabel: MB.t("modal.delete"),
@@ -2517,7 +2613,7 @@
       MB.readFile(file, function (csv) { MB.send({ cmd: "vaultImportPasswordsCsv", csv: csv }); }, vaultImportFailed);
     });
     onClick("vp-export-csv", function () {
-      confirmAction({
+      MB.confirm({
         safe: true,
         title: MB.t("modal.exportPasswordsTitle"),
         desc: MB.t("settings.autofill.exportCsvWarning"),
@@ -2527,7 +2623,7 @@
       });
     });
     onClick("vp-clear-all", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.deletePasswordsTitle"),
         desc: MB.t("modal.deletePasswordsDesc"),
         word: MB.t("modal.confirmWordDelete"),
@@ -2536,7 +2632,7 @@
       });
     });
     onClick("vault-wipe-all", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.eraseVaultTitle"),
         desc: MB.t("modal.eraseVaultDesc"),
         word: MB.t("modal.confirmWordReset"),
@@ -2678,7 +2774,7 @@
 
     onClick("open-downloads-page", function () { MB.send({ cmd: "openPage", page: "downloads" }); });
     onClick("clear-downloads-history", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.clearDownloadsTitle"),
         desc: MB.t("modal.clearDownloadsDesc"),
         ack: MB.t("modal.clearAcknowledge"),
@@ -2700,7 +2796,171 @@
   };
 
   // ------------------------------------------------------------------
-  // 11. Site scripts & styles
+  // 11. Extensions
+  // ------------------------------------------------------------------
+
+  SECTIONS.extensions = function () {
+    var known = null; // what Rust said last
+    var open = null; // the one whose rights are shown
+    var pins = new Map(), shape = "";
+
+    function act(what, id) { MB.send({ cmd: "extension", act: what, id: id || "", mark: "" }); }
+    function mb(n) { return { mb: n < 1 ? "< 1" : Math.round(n) }; }
+
+    function buildRow(e) {
+      var row = el("div", "setting extension");
+      row.classList.toggle("off", !e.enabled);
+      var text = el("div", "text");
+      text.appendChild(el("div", "label", e.name));
+      var facts = [
+        MB.t("extensions.version", { version: e.version }),
+        MB.t("extensions.from." + e.source),
+        MB.t("settings.extensions.disk", mb(e.bytes / 1e6)),
+      ];
+      if (e.memory != null) facts.push(MB.t("settings.extensions.memory", mb(e.memory)));
+      text.appendChild(el("div", "hint", facts.join(" · ")));
+      if (e.failed) text.appendChild(el("div", "hint warn", MB.t("extensions.refused")));
+      if (e.hasNewTab && e.enabled) text.appendChild(choice(e, "newTab", e.newTab));
+      if (e.hasSide && e.enabled) text.appendChild(choice(e, "side", e.side));
+      if (e.asks) {
+        text.appendChild(button("text-btn", MB.t("extensions.reviewUpdate", { name: e.name }), MB.single(function () {
+          act("review", e.id);
+        })));
+      }
+      if (open === e.id) {
+        text.appendChild(rights(e.may));
+        if (e.lacks.length) {
+          var lacks = el("div", "hint granted", MB.t("extensions.lack"));
+          lacks.appendChild(rights(e.lacks.map(function (what) { return { text: what, names: [] }; }), "lacks"));
+          text.appendChild(lacks);
+        }
+        if (e.granted.length) text.appendChild(granted(e));
+      }
+
+      var tools = el("div", "row-tools");
+      var what = iconButton("info", "settings.extensions.what", function () {
+        open = open === e.id ? null : e.id;
+        render();
+      });
+      what.setAttribute("aria-expanded", String(open === e.id));
+      tools.appendChild(what);
+      if (e.enabled) {
+        var pin = button("row-action");
+        pin.appendChild(icon("pin"));
+        pins.set(e.id, MB.pinButton(pin, e.name, e.pinned, function (on) {
+          MB.send({ cmd: "extension", act: "pin", id: e.id, mark: on ? "on" : "off" });
+        }));
+        tools.appendChild(pin);
+        if (e.options && known.runs) {
+          tools.appendChild(iconButton("edit", "settings.extensions.options", function () { act("options", e.id); }));
+        }
+      }
+      tools.appendChild(iconButton("remove", "settings.extensions.remove", function () {
+        MB.confirm({
+          title: MB.t("settings.extensions.removeTitle", { name: e.name }),
+          desc: MB.t("settings.extensions.removeDesc"),
+          confirmLabel: MB.t("settings.extensions.remove"),
+          onConfirm: function () { act("remove", e.id); },
+        });
+      }));
+      var toggle = el("input", "switch");
+      toggle.type = "checkbox";
+      toggle.checked = e.enabled;
+      toggle.setAttribute("aria-label", e.name);
+      toggle.addEventListener("change", function () { act(toggle.checked ? "enable" : "disable", e.id); });
+      tools.appendChild(toggle);
+
+      var picture = e.icon ? new Image() : icon("puzzle");
+      if (e.icon) {
+        picture.alt = "";
+        picture.src = e.icon;
+      }
+      row.append(picture, text, tools);
+      return row;
+    }
+
+    // Its page for new tabs is used only when the person turns it on here.
+    // Something of its own that costs memory: off until the person turns it on, with the cost beside it.
+    function choice(e, act, on) {
+      var row = el("label", "extension-choice"), text = el("span", "", MB.t("settings.extensions." + act));
+      var box = el("input", "switch");
+      box.type = "checkbox";
+      box.checked = on;
+      box.addEventListener("change", function () {
+        MB.send({ cmd: "extension", act: act, id: e.id, mark: box.checked ? "on" : "off" });
+      });
+      row.append(box, text, el("span", "hint", MB.t("settings.extensions." + act + "Hint")));
+      return row;
+    }
+
+    // What the person allowed later, each with a way back.
+    function granted(e) {
+      var box = el("div", "hint granted", MB.t("settings.extensions.granted"));
+      e.granted.forEach(function (given) {
+        var row = el("div", "granted-row"), text = rights(given.may);
+        text.id = "granted-" + box.childElementCount;
+        var back = button("text-btn", MB.t("settings.extensions.takeBack"), MB.single(function () {
+          MB.send({ cmd: "extension", act: "takeBack", id: e.id, mark: given.right });
+        }));
+        back.setAttribute("aria-describedby", text.id);
+        row.append(text, back);
+        box.appendChild(row);
+      });
+      return box;
+    }
+
+    function rights(lines, kind) {
+      if (!lines.length) return el("div", "hint", MB.t("extensions.canNothing"));
+      var list = el("ul", "hint rights");
+      lines.forEach(function (line) {
+        var names = line.names.join(", ") + (line.more ? " " + MB.plural("extensions.namesMore", line.more) : "");
+        list.appendChild(el("li", "", MB.t("extensions." + (kind || "may") + "." + line.text) + (names ? " " + names : "")));
+      });
+      return list;
+    }
+
+    function render() {
+      if (!known) return; // a private window is told nothing
+      $("extension-group").hidden = false;
+      var list = $("extension-list");
+      pins.clear();
+      list.replaceChildren.apply(list, known.items.map(buildRow));
+      if (!known.items.length) list.appendChild(el("p", "empty", MB.t("settings.extensions.empty")));
+      $("extensions-wait").hidden = !known.waits;
+      $("extensions-wait-private").hidden = !known.privateWindows;
+      $("extensions-wait-downloads").hidden = !known.downloads;
+      var all = known.memory;
+      setStatus($("extensions-memory"), all == null || !known.items.length ? "" : MB.t("settings.extensions.memoryAll", { mb: Math.round(all) }));
+      $("extension-updates").hidden = !known.items.some(function (e) { return e.source !== "own"; });
+      $("extension-update").disabled = known.checking;
+      var said = known.checking ? "checking" : known.result;
+      setStatus($("extension-update-result"), said ? MB.t("settings.extensions." + said) : "", said === "noAnswer" ? "error" : "");
+    }
+
+    onClick("chrome-store", function (e) { MB.openLink(e, "https://chromewebstore.google.com/"); });
+    onClick("edge-store", function (e) { MB.openLink(e, "https://microsoftedge.microsoft.com/addons/"); });
+    onClick("extension-file", MB.single(function () { act("getFile"); }));
+    onClick("extension-folder", MB.single(function () { act("getFolder"); }));
+    onClick("extension-update", MB.single(function () { act("update"); }));
+    onClick("extensions-restart", MB.single(function () { act("restart"); }));
+
+    var updateWait = MB.steady();
+    handlers.extensions = function (msg) {
+      settle(updateWait, msg.extensions && msg.extensions.checking, function () {
+        known = msg.extensions;
+        var next = MB.extensionsShape(known);
+        // Only pins changed: every row stays, with the focus that it has.
+        if (shape === next) known.items.forEach(function (e) { if (pins.has(e.id)) pins.get(e.id)(e.pinned); });
+        else render();
+        shape = next;
+      });
+    };
+
+    return { render: render, show: function () { act("measure"); } };
+  };
+
+  // ------------------------------------------------------------------
+  // 12. Site scripts & styles
   // ------------------------------------------------------------------
 
   SECTIONS.userscripts = function () {
@@ -2740,7 +3000,7 @@
       var tools = el("div", "row-tools");
       tools.appendChild(iconButton("edit", "settings.scripts.edit", function () { openEditor(rule); }));
       tools.appendChild(iconButton("remove", "settings.scripts.delete", function () {
-        confirmAction({
+        MB.confirm({
           title: MB.t("modal.deleteItemTitle", { name: name }),
           desc: MB.t("modal.deleteRuleDesc"),
           confirmLabel: MB.t("modal.delete"),
@@ -2818,18 +3078,20 @@
   };
 
   // ------------------------------------------------------------------
-  // 12. Import & export
+  // 13. Import & export
   // ------------------------------------------------------------------
 
   SECTIONS.migration = function () {
     var browsers = [];
     var selectedId = "";
-    var scanning = false;
+    var scanning = false; // the question is on its way
+    var saysScanning = false; // and it takes so long that the page says so
     var scanned = false;
     var preview = null;
     var previewWarning = "";
-    var loadingPreview = false;
+    var saysLoading = false;
     var importing = false;
+    var scanWait = MB.steady(), previewWait = MB.steady(), importWait = MB.steady();
     var pendingFile = null; // "html" | "json"
     var undoArmed = null;
 
@@ -2838,8 +3100,9 @@
     var impHistory = $("imp-history");
     var impQuickLinks = $("imp-quicklinks");
     var impEngines = $("imp-search-engines");
+    var impTabs = $("imp-tabs");
     var historyRange = $("imp-history-range");
-    var kinds = [impBookmarks, impHistory, impQuickLinks, impEngines];
+    var kinds = [impBookmarks, impHistory, impQuickLinks, impEngines, impTabs];
 
     document.querySelector('input[name="imp-dup"][value="skip"]').checked = true;
     bindTabs($("migration-tabs"), function (tab) {
@@ -2888,6 +3151,8 @@
         folders: batch.foldersCount || 0,
         history: batch.historyCount || 0,
       }));
+      // Links, search engines or tabs alone: three times zero would say that nothing came.
+      $("undo-import-text").hidden = !(batch.bookmarksCount || batch.foldersCount || batch.historyCount);
       setText($("undo-import-btn"), MB.t(undoArmed ? "settings.migration.undoConfirm" : "settings.migration.undoLast"));
       $("undo-import-btn").classList.toggle("confirm", !!undoArmed);
     }
@@ -2898,8 +3163,12 @@
     }
 
     function scan() {
+      if (scanning) return;
       scanned = scanning = true;
-      renderBrowsers();
+      scanWait.wait(function () {
+        saysScanning = true;
+        renderBrowsers();
+      });
       MB.send({ cmd: "detectBrowsers" });
     }
     onClick("scan-browsers", scan);
@@ -2919,22 +3188,24 @@
         row.firstChild.checked = b.id === selectedId;
         list.appendChild(row);
       });
-      list.hidden = scanning || !browsers.length;
-      setStatus($("browsers-hint"), scanning
+      list.hidden = !browsers.length;
+      setText($("browsers-hint"), saysScanning
         ? MB.t("settings.migration.detecting")
-        : scanned && !browsers.length ? MB.t("settings.migration.noBrowsers") : "");
-      $("scan-browsers").disabled = scanning;
-      $("wiz-next-1").disabled = scanning || !selected();
+        : scanned && !scanning && !browsers.length ? MB.t("settings.migration.noBrowsers") : "");
+      $("scan-browsers").disabled = saysScanning;
+      $("wiz-next-1").disabled = saysScanning || !selected();
     }
 
     handlers.browsers = function (msg) {
-      scanning = false;
-      browsers = Array.isArray(msg.browsers) ? msg.browsers : [];
-      if (!selected()) {
-        selectedId = browsers.length ? browsers[0].id : "";
-        preview = null;
-      }
-      renderBrowsers();
+      scanWait.done(function () {
+        scanning = saysScanning = false;
+        browsers = Array.isArray(msg.browsers) ? msg.browsers : [];
+        if (!selected()) {
+          selectedId = browsers.length ? browsers[0].id : "";
+          preview = null;
+        }
+        renderBrowsers();
+      });
     };
 
     onClick("wiz-next-1", function () {
@@ -2948,8 +3219,12 @@
 
     // Step 2: pick what to bring over
     function requestPreview() {
-      loadingPreview = true;
-      preview = null;
+      if (preview && preview.browserId !== selectedId) preview = null;
+      previewWait.wait(function () {
+        saysLoading = true;
+        preview = null;
+        renderPreview();
+      });
       renderPreview();
       MB.send({ cmd: "previewBrowser", browserId: selectedId, historyRange: historyRange.value });
     }
@@ -2958,10 +3233,12 @@
     handlers.browserPreview = function (msg) {
       // The answer about what was chosen before can come last.
       if (msg.preview.browserId !== selectedId || msg.preview.historyRange !== historyRange.value) return;
-      loadingPreview = false;
-      preview = msg.preview;
-      previewWarning = msg.warning || "";
-      renderPreview();
+      previewWait.done(function () {
+        saysLoading = false;
+        preview = msg.preview;
+        previewWarning = msg.warning || "";
+        renderPreview();
+      });
     };
 
     function renderPreview() {
@@ -2970,9 +3247,10 @@
       setText($("wiz-selected-name"), b.profileName && b.profileName !== b.name ? b.name + " (" + b.profileName + ")" : b.name);
       var engineName = preview && preview.detectedDefaultSearch && preview.detectedDefaultSearch.name;
       if (preview && previewWarning) setStatus($("wiz-preview-hint"), previewWarning, "error");
-      else setStatus($("wiz-preview-hint"), loadingPreview
+      else setStatus($("wiz-preview-hint"), saysLoading
         ? MB.t("settings.migration.previewLoading")
         : engineName ? MB.t("settings.migration.previewEngine", { name: engineName }) : "");
+      $("wiz-preview-hint").hidden = false; // its place stays
       $("import-kinds").querySelectorAll("[data-count]").forEach(function (node) {
         setText(node, preview ? (preview[node.dataset.count] || 0).toLocaleString(MB.meta.language || undefined) : "");
       });
@@ -2985,6 +3263,7 @@
         history,
         preview ? preview.quickLinksCount > 0 : b.hasTopSites !== false || bookmarks || history,
         preview ? preview.searchEnginesCount > 0 : !!b.hasSearchEngines,
+        !preview || preview.tabsCount > 0,
       ].forEach(function (available, i) {
         kinds[i].disabled = !available;
         if (!available) kinds[i].checked = false;
@@ -3003,29 +3282,24 @@
     $("import-kinds").addEventListener("change", renderImportButton);
 
     // Step 3: progress, then the result
-    var PROGRESS_TEXT = {
-      history: "progressHistory",
-      search: "progressSearch",
-      saving: "progressSaving",
-    };
-
-    function showProgress(stage, percent) {
+    function showProgress(percent) {
       var pct = clamp(percent, 0, 100);
-      setStep(3);
-      $("wiz-progress-area").hidden = false;
-      $("wiz-result-area").hidden = true;
-      setText($("wiz-progress-label"), MB.t("settings.migration." + (PROGRESS_TEXT[stage] || "progressReading")));
       setText($("wiz-progress-pct"), MB.percent(pct));
       $("wiz-progress-bar").style.transform = "scaleX(" + pct / 100 + ")";
     }
-    handlers.importProgress = function (msg) { showProgress(msg.stage, msg.percent); };
+    handlers.importProgress = function (msg) { showProgress(msg.percent); };
 
     onClick("import-browser", function () {
       if (!selected() || importing) return;
       pendingFile = null;
       importing = true;
       renderImportButton();
-      showProgress("reading", 5);
+      showProgress(5);
+      importWait.wait(function () {
+        setStep(3);
+        $("wiz-progress-area").hidden = false;
+        $("wiz-result-area").hidden = true;
+      });
       MB.send({
         cmd: "importFromBrowser",
         browserId: selectedId,
@@ -3035,6 +3309,7 @@
         historyRange: historyRange.value,
         quickLinks: chosen(impQuickLinks),
         searchEngines: chosen(impEngines),
+        tabs: chosen(impTabs),
         duplicatePolicy: document.querySelector('input[name="imp-dup"]:checked').value,
       });
     });
@@ -3079,7 +3354,9 @@
         return;
       }
       if (kind === "html") {
-        setStatus($("files-status"), MB.t("settings.migration.htmlImported", { count: pick(msg.bookmarksImported, msg.count) }), "ok");
+        var imported = MB.t("settings.migration.htmlImported", { count: pick(msg.bookmarksImported, msg.count) });
+        if (msg.bookmarksSkipped) imported += " " + MB.t("settings.migration.duplicatesSkipped") + ": " + msg.bookmarksSkipped + ".";
+        setStatus($("files-status"), imported, "ok");
         return;
       }
       if (fromFile) {
@@ -3090,16 +3367,19 @@
         MB.send({ cmd: "getUserscripts" });
         return;
       }
-      showResult(msg.warning || "", "error", [
+      showResult(msg.warning || (msg.workspace ? MB.t("settings.migration.tabsIn", { name: msg.workspace }) : ""), msg.warning ? "error" : "ok", [
         ["importBookmarks", pick(msg.bookmarksImported, msg.bookmarksAdded)],
         ["foldersAdded", msg.foldersAdded || 0],
         ["importHistory", pick(msg.historyImported, msg.historyAdded)],
         ["importQuickLinks", msg.quickLinksAdded || 0],
         ["searchEnginesFound", msg.searchEnginesFound || 0],
+        ["importTabs", msg.tabsAdded || 0],
         ["duplicatesSkipped", pick(msg.bookmarksSkipped, msg.duplicatesSkipped)],
       ]);
     }
-    handlers.importResult = handleImport;
+    handlers.importResult = function (msg) {
+      importWait.done(function () { handleImport(msg); });
+    };
     handlers.portableImported = function (msg) { handleImport(Object.assign({ kind: "json" }, msg)); };
     handlers.importUndone = function () {
       state.latestImportBatch = null;
@@ -3158,7 +3438,7 @@
       });
     });
 
-    if (!MB.meta.fromStore) onClick("btn-open-uninstall-data", openUninstallDialog);
+    if (!MB.meta.fromStore && !MB.meta.otherProfile) onClick("btn-open-uninstall-data", openUninstallDialog);
 
     return {
       render: function () {
@@ -3185,13 +3465,14 @@
   SECTIONS.about = function () {
     var renderLanguage = bindLanguage($("language"));
 
-    $("about-version").textContent = MB.meta.displayVersion || MB.meta.version || "";
+    $("about-version").textContent = (MB.meta.displayVersion || MB.meta.version || "") + (MB.meta.build ? " · " + MB.meta.build : "");
     $("about-version").title = MB.meta.version || "";
     $("about-repo").textContent = (MB.meta.repository || "").replace(/^https?:\/\//, "");
     $("about-repo").href = MB.meta.repository || "#";
+    $("support-link").href = MB.meta.support || "#";
 
     onClick("reset", function () {
-      confirmAction({
+      MB.confirm({
         title: MB.t("modal.dangerTitleReset"),
         desc: MB.t("modal.dangerDescReset"),
         word: MB.t("modal.confirmWordReset"),
@@ -3202,8 +3483,8 @@
         },
       });
     });
-    // The Store updates and removes its own copy.
-    if (MB.meta.fromStore) return { render: renderLanguage };
+    // The Store updates and removes its own copy, and the main profile that of all.
+    if (MB.meta.fromStore || MB.meta.otherProfile) return { render: renderLanguage };
 
     var channel = $("update-channel");
     onClick("btn-open-uninstall", openUninstallDialog);
@@ -3322,8 +3603,10 @@
   };
 
   handlers.updateStatus = function (msg) {
-    update = msg;
-    rerender("about");
+    settle(updateWait, msg.stage === "checking", function () {
+      update = msg;
+      rerender("about");
+    });
   };
 
   // ------------------------------------------------------------------
@@ -3506,7 +3789,7 @@
   });
 
   function focusSearch() {
-    if (openDialog) return;
+    if (MB.dialogOpen()) return;
     window.scrollTo(0, window.innerWidth > 720 ? window.scrollY : 0);
     searchField.focus();
     searchField.select();
@@ -3528,7 +3811,7 @@
 
   window.mbOnLocaleChange = function () {
     document.title = MB.t("settings.title");
-    if (openDialog) openDialog.close();
+    MB.closeDialog();
     // What was said about a file or a past change was in the other language.
     ["files-status", "import-status"].forEach(function (id) { if ($(id)) setStatus($(id), ""); });
     if (saidLater) toast(MB.t("settings.saved"));
@@ -3568,13 +3851,19 @@
 
   // What this copy or its system doesn't have is neither shown nor found.
   var store = MB.meta.fromStore ? "yes" : "no";
-  Object.keys(SECTIONS).forEach(function (id) {
-    sectionRoot(id).querySelectorAll("[data-os], [data-store]").forEach(function (row) {
+  var profile = MB.meta.otherProfile ? "other" : "main";
+  function dropForeign(root) {
+    root.querySelectorAll("[data-os], [data-store], [data-profile], [data-profiles]").forEach(function (row) {
       var data = row.dataset;
       var elsewhere = data.os && data.os.split(" ").indexOf(MB.meta.platform) < 0;
-      if (elsewhere || (data.store && data.store !== store)) row.remove();
+      var other = (data.profile && data.profile !== profile) || ("profiles" in data && !MB.meta.profiles);
+      if (!elsewhere && !other && (!data.store || data.store === store)) return;
+      row.remove();
+      delete SECTIONS[row.id];
     });
-  });
+  }
+  dropForeign(document);
+  Object.keys(SECTIONS).forEach(function (id) { dropForeign(sectionRoot(id)); });
 
   document.title = MB.t("settings.title");
   MB.applyI18n();

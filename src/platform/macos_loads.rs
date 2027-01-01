@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::{Once, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::{Block, RcBlock};
 use objc2::ffi::class_addMethod;
@@ -25,8 +25,9 @@ use objc2_foundation::{
 use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationActionPolicy, WKNavigationType, WKWebView};
 use wry::{WebView, WebViewExtMacOS};
 
-use super::{LinkClick, TabHooks, TabSignal};
+use super::{DownloadProgressFn, LinkClick, TabHooks, TabSignal};
 use crate::loads::{LoadEnd, LoadTracker, wkwebview_error_code};
+use crate::prompts::{self, Ask, Question};
 
 struct TabLoads {
     view: Weak<WKWebView>,
@@ -45,10 +46,16 @@ struct Running {
     download: Weak<WKDownload>,
     /// Once it has a place on disk.
     named: Option<(u64, PathBuf)>,
+    progress: Option<DownloadProgressFn>,
 }
+
+/// How often to look how far the downloads are, while there is one: WebKit doesn't tell.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 thread_local! {
     static TABS: RefCell<Vec<TabLoads>> = const { RefCell::new(Vec::new()) };
+    /// The windows share the downloads, and each of them asks.
+    static NEXT_LOOK: Cell<Option<Instant>> = const { Cell::new(None) };
     static LINKS: RefCell<Vec<TabLinks>> = const { RefCell::new(Vec::new()) };
     static DOWNLOADS: RefCell<Vec<Running>> = const { RefCell::new(Vec::new()) };
     static ENDING: Cell<Option<u64>> = const { Cell::new(None) };
@@ -207,7 +214,7 @@ pub fn watch_address(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) -> AddressWa
 ///
 /// # Safety
 /// `ours` must have the signature of the method.
-unsafe fn put_in_front(class: &AnyClass, name: Sel, ours: Imp, keep: impl FnOnce(Imp) -> bool) {
+pub(super) unsafe fn put_in_front(class: &AnyClass, name: Sel, ours: Imp, keep: impl FnOnce(Imp) -> bool) {
     let Some(method) = class.instance_method(name) else {
         tracing::warn!("the navigation delegate has no {name:?}");
         return;
@@ -279,6 +286,7 @@ unsafe extern "C-unwind" fn download_done(delegate: &AnyObject, method: Sel, dow
         tracing::warn!("a download could not be marked as coming from the Internet: {e}");
     }
     ENDING.set(named.map(|(id, _)| id));
+    forget_download(download, true);
     if let Some(wrys) = WRY_DOWNLOAD_DONE.get() {
         // SAFETY: the arguments that WebKit gave us, on the same thread.
         unsafe { wrys(delegate, method, download) };
@@ -294,6 +302,7 @@ unsafe extern "C-unwind" fn download_failed(
     data: *mut AnyObject,
 ) {
     ENDING.set(named(download).map(|(id, _)| id));
+    forget_download(download, false);
     if let Some(wrys) = WRY_DOWNLOAD_FAILED.get() {
         // SAFETY: the arguments that WebKit gave us, on the same thread.
         unsafe { wrys(delegate, method, download, error, data) };
@@ -315,12 +324,12 @@ pub fn ending_download() -> Option<u64> {
 fn remember_download(download: &WKDownload) {
     DOWNLOADS.with_borrow_mut(|list| {
         list.retain(|d| d.download.load().is_some());
-        list.push(Running { download: Weak::new(download), named: None });
+        list.push(Running { download: Weak::new(download), named: None, progress: None });
     });
 }
 
 /// The download of `url` got its place on disk and an id.
-pub fn name_download(url: &str, id: u64, path: PathBuf) {
+pub fn name_download(url: &str, id: u64, path: PathBuf, progress: DownloadProgressFn) {
     DOWNLOADS.with_borrow_mut(|list| {
         let asked = |d: &Running| {
             let download = d.download.load()?;
@@ -328,9 +337,52 @@ pub fn name_download(url: &str, id: u64, path: PathBuf) {
             address(&*unsafe { download.originalRequest() }?.URL()?)
         };
         if let Some(download) = list.iter_mut().find(|d| d.named.is_none() && asked(d).as_deref() == Some(url)) {
-            download.named = Some((id, path));
+            (download.named, download.progress) = (Some((id, path)), Some(progress));
         }
     });
+}
+
+/// The bytes that a download has, and all of its bytes when the server said how many.
+fn how_far(download: &WKDownload) -> (u64, Option<u64>) {
+    // SAFETY: a download has an `NSProgress`, and these are plain properties of it, on the main thread.
+    let (done, all): (i64, i64) = unsafe {
+        let progress: Option<Retained<AnyObject>> = msg_send![download, progress];
+        let Some(progress) = progress else { return (0, None) };
+        (msg_send![&progress, completedUnitCount], msg_send![&progress, totalUnitCount])
+    };
+    (u64::try_from(done).unwrap_or_default(), u64::try_from(all).ok().filter(|&all| all > 0))
+}
+
+/// Tell how far the running downloads are. Returns when to look again.
+pub fn check_downloads(now: Instant) -> Option<Instant> {
+    let running: Vec<(u64, Retained<WKDownload>, DownloadProgressFn)> = DOWNLOADS.with_borrow(|list| {
+        let one = |d: &Running| Some((d.named.as_ref()?.0, d.download.load()?, Rc::clone(d.progress.as_ref()?)));
+        list.iter().filter_map(one).collect()
+    });
+    if running.is_empty() {
+        NEXT_LOOK.set(None);
+        return None;
+    }
+    if let Some(next) = NEXT_LOOK.get().filter(|&next| now < next) {
+        return Some(next);
+    }
+    NEXT_LOOK.set(Some(now + LOOK_EVERY));
+    for (id, download, progress) in running {
+        let (done, all) = how_far(&download);
+        progress(id, done, all);
+    }
+    NEXT_LOOK.get()
+}
+
+/// Nobody looks at this one any more. `whole`: all of its bytes came, also those after the last look.
+fn forget_download(download: &WKDownload, whole: bool) {
+    let is_it = |d: &Running| d.download.load().is_some_and(|of| std::ptr::eq(&*of, download));
+    let found = DOWNLOADS.with_borrow_mut(|list| Some(list.swap_remove(list.iter().position(is_it)?)));
+    if let (true, Some(Running { named: Some((id, _)), progress: Some(progress), .. })) = (whole, found)
+        && let (_, Some(all)) = how_far(download)
+    {
+        progress(id, all, Some(all));
+    }
 }
 
 /// Stop a download, and remove what it wrote so far.
@@ -362,14 +414,14 @@ unsafe extern "C-unwind" fn decide(
     action: &WKNavigationAction,
     answer: &Block<dyn Fn(WKNavigationActionPolicy)>,
 ) {
-    if let Some(own_tab) = own_tab(action) {
+    if let Some(told) = own_tab(action).or_else(|| other_program(view, action)) {
         let signal = LINKS.with_borrow(|links| {
             let tab = links.iter().find(|t| t.view.load().is_some_and(|v| std::ptr::eq(&*v, view)))?;
             Some(Rc::clone(&tab.signal))
         });
         if let Some(signal) = signal {
             answer.call((WKNavigationActionPolicy::Cancel,));
-            signal(own_tab);
+            signal(told);
             return;
         }
     }
@@ -380,14 +432,28 @@ unsafe extern "C-unwind" fn decide(
     }
 }
 
+/// A person was at work a moment ago.
+fn is_click() -> bool {
+    super::last_input().is_some_and(|at| at.elapsed() < CLICK_LOADS_WITHIN)
+}
+
+/// An address for another program. WebKit would only say that it can't show it.
+fn other_program(view: &WKWebView, action: &WKNavigationAction) -> Option<TabSignal> {
+    // SAFETY: plain properties of live objects, on the main thread.
+    let (request, page) = unsafe { (action.request(), view.URL()) };
+    let url = address(&*request.URL()?).filter(|url| prompts::outside_address(url).is_some())?;
+    let address = page.and_then(|page| address(&page)).unwrap_or_default();
+    let ask = Ask::Outside { url, clicked: is_click() };
+    Some(TabSignal::Asks(Question { id: prompts::hold(|_| {}), address, ask }))
+}
+
 /// What a click on a link asks for, unless it is to follow it in the same tab.
 fn own_tab(action: &WKNavigationAction) -> Option<TabSignal> {
     // SAFETY: plain properties of a live object, on the main thread.
     let (kind, button, keys, request) =
         unsafe { (action.navigationType(), action.buttonNumber(), action.modifierFlags(), action.request()) };
     // A page can make up a click with any key, but not the person who clicks.
-    let clicked = super::last_input().is_some_and(|at| at.elapsed() < CLICK_LOADS_WITHIN);
-    if kind != WKNavigationType::LinkActivated || !clicked {
+    if kind != WKNavigationType::LinkActivated || !is_click() {
         return None;
     }
     let url = address(&*request.URL()?).filter(|url| super::opens_in_tab(url))?;

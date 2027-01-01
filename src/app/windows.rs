@@ -4,14 +4,16 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::extensions::Shared;
 use super::{Browser, UserEvent, session_of};
 use crate::adblock::AdBlockConfig;
 use crate::config::{Config, Session};
 use crate::memory::Cleanup;
-use crate::storage::StorageEvent;
+use crate::storage::{Job, StorageEvent};
 use crate::userscripts::UserScriptRule;
 
 /// The windows that are open, in the order they were opened, and what each of them shows.
@@ -20,6 +22,9 @@ pub(super) struct Open {
     windows: BTreeMap<u32, Shown>,
     opened: u32,
     cleanup: Cleanup,
+    pub extensions: Shared,
+    /// The note of the New Tab page, once a window showed it. One text for all of them.
+    notes: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -28,6 +33,8 @@ struct Shown {
     downloads: usize,
     /// A page of it loads or plays.
     busy: bool,
+    /// What its hidden tabs take, in MB.
+    hidden: f32,
 }
 
 pub(super) type SharedWindows = Rc<RefCell<Open>>;
@@ -39,6 +46,20 @@ impl Open {
         self.windows.insert(self.opened, Shown::default());
         self.used(Instant::now());
         self.opened
+    }
+
+    /// Before the first window opens: the engine has to know whether there are any.
+    pub fn with(extensions: Shared) -> SharedWindows {
+        Rc::new(RefCell::new(Self { extensions, ..Self::default() }))
+    }
+
+    pub fn notes(&self) -> &str {
+        self.notes.as_deref().unwrap_or_default()
+    }
+
+    /// The file is read once: what was saved since may still be on its way to the disk.
+    pub fn read_notes(&mut self, file: &Path) -> &mut String {
+        self.notes.get_or_insert_with(|| std::fs::read_to_string(file).unwrap_or_default())
     }
 
     pub fn len(&self) -> usize {
@@ -59,6 +80,14 @@ impl Open {
 
     pub fn downloads(&self) -> usize {
         self.windows.values().map(|w| w.downloads).sum()
+    }
+
+    /// The hidden tabs of window `number` take `mb`. Answers what those of the others take.
+    pub fn hidden_elsewhere(&mut self, number: u32, mb: f32) -> f32 {
+        if let Some(window) = self.windows.get_mut(&number) {
+            window.hidden = mb;
+        }
+        self.windows.iter().filter(|(other, _)| **other != number).map(|(_, window)| window.hidden).sum()
     }
 
     /// Something was done or loaded in one of them.
@@ -95,12 +124,37 @@ pub enum News {
     Settings(Box<Config>),
     Scripts(Vec<UserScriptRule>),
     Zoom { host: String, level: f64 },
+    /// The number on the button of an extension is another one.
+    Badges,
     /// The browsing data was cleared.
     ForgetVisits,
     /// The stored list of downloads changed. `cleared`: what is over left it.
     Downloads { cleared: bool },
     /// The vault is gone: a window that has it open must not write to it any more.
     VaultErased,
+    /// The person took back what was decided for this site, or for all.
+    ForgetAnswers(Option<String>),
+    /// The list of extensions is another one.
+    Extensions,
+    /// The note of the New Tab page has another text.
+    Notes,
+}
+
+/// The note after a window saved `new`, which it wrote over `known`, when it is `now` by that time:
+/// another window may have changed it. What somebody wrote stays, also when both changed the same words.
+fn merge_notes(known: &str, now: &str, new: &str) -> String {
+    if now == known || now.is_empty() {
+        return new.to_string();
+    }
+    if new == known || new == now || new.is_empty() {
+        return now.to_string();
+    }
+    let (theirs, ours) = (now.split_once(known), new.split_once(known));
+    match (theirs, ours) {
+        (Some((before, after)), _) if !known.is_empty() => [before, new, after].concat(),
+        (_, Some((before, after))) if !known.is_empty() => [before, now, after].concat(),
+        _ => format!("{now}\n{new}"),
+    }
 }
 
 impl Browser {
@@ -139,7 +193,9 @@ impl Browser {
     }
 
     pub(super) fn leave_list(&self) {
-        self.windows.borrow_mut().windows.remove(&self.number);
+        let mut open = self.windows.borrow_mut();
+        open.windows.remove(&self.number);
+        open.extensions.window_closes(self.number);
     }
 
     /// The other normal windows follow.
@@ -154,7 +210,12 @@ impl Browser {
             News::Settings(config) => {
                 let asked = |blocker: &AdBlockConfig| (blocker.lists_checked, blocker.lists_missing.clone());
                 let lists_came = asked(&config.adblock) != asked(&self.config.adblock);
+                let shield_changed = config.adblock.enabled != self.config.adblock.enabled
+                    || config.privacy.paused_sites != self.config.privacy.paused_sites;
                 self.take_config(*config, false);
+                if shield_changed {
+                    self.settings_pages_follow();
+                }
                 if lists_came {
                     self.after_lists();
                 }
@@ -170,7 +231,14 @@ impl Browser {
             }
             News::ForgetVisits => self.forget_visits(),
             News::Downloads { cleared } => self.read_downloads_again(cleared),
+            News::ForgetAnswers(origin) => self.prompts.forget(origin.as_deref()),
             News::VaultErased => self.close_erased_vault(),
+            News::Notes => self.chrome_dirty = true,
+            News::Badges => self.chrome_dirty = true,
+            News::Extensions => {
+                self.show_extensions_again();
+                self.plan_extension_check();
+            }
         }
     }
 
@@ -182,11 +250,35 @@ impl Browser {
         }
     }
 
+    /// `edit` numbers what this window saves, see `NewTabInfo::notes_edit`.
+    pub(super) fn save_notes(&mut self, text: &str, known: &str, edit: u32) {
+        if self.is_private() {
+            return;
+        }
+        self.notes_edit = edit;
+        let path = self.paths.notes_file();
+        let mut open = self.windows.borrow_mut();
+        let now = open.read_notes(&path);
+        *now = merge_notes(known, now, text);
+        self.chrome_dirty |= now != text;
+        self.storage.send(Job::SaveFile { path, bytes: now.clone().into_bytes() });
+        drop(open);
+        self.tell_windows(News::Notes);
+    }
+
+    pub(super) fn forget_notes(&mut self) {
+        self.windows.borrow_mut().notes = Some(String::new());
+        // After the last words that may still wait to be saved.
+        self.storage.send(Job::RemoveFile { path: self.paths.notes_file() });
+        self.tell_windows(News::Notes);
+    }
+
     /// The window that looked for updates closed. This one does it from now on.
     pub fn lead(&mut self) {
         self.leads = true;
         self.start_lists();
         self.schedule_update_check(crate::updater::STARTUP_DELAY_SECS);
+        self.plan_extension_check();
     }
 
     pub fn leads(&self) -> bool {
@@ -233,6 +325,54 @@ mod tests {
         open.set_downloads(b, 2);
         open.set_downloads(a, 7);
         assert_eq!(open.downloads(), 2);
+    }
+
+    #[test]
+    fn the_hidden_tabs_of_all_windows_share_a_limit() {
+        let mut open = Open::default();
+        let (a, b) = (open.add(), open.add());
+        assert_eq!(open.hidden_elsewhere(a, 800.0), 0.0);
+        assert_eq!(open.hidden_elsewhere(b, 300.0), 800.0);
+        assert_eq!(open.hidden_elsewhere(a, 500.0), 300.0);
+        open.windows.remove(&a);
+        assert_eq!(open.hidden_elsewhere(b, 300.0), 0.0, "a closed window takes nothing");
+    }
+
+    #[test]
+    fn a_note_written_in_two_windows_loses_nothing() {
+        // Known to the window that saves, as it is by now, what it saves, and what comes out.
+        for (known, now, new, all) in [
+            ("milk", "milk", "milk, eggs", "milk, eggs"),
+            ("", "", "milk", "milk"),
+            ("milk", "milk", "", ""),
+            // Another window wrote meanwhile.
+            ("milk", "milk\neggs", "milk\nbread", "milk\nbread\neggs"),
+            ("milk", "eggs, milk", "milk, bread", "eggs, milk, bread"),
+            ("", "milk", "bread", "milk\nbread"),
+            ("milk", "MILK", "milk\nbread", "MILK\nbread"),
+            ("milk", "2 milk", "mill", "2 mill"),
+            ("milk", "Milk", "mill", "Milk\nmill"),
+            // It took everything out, or this one did.
+            ("milk", "", "milk\nbread", "milk\nbread"),
+            ("milk", "milk\neggs", "", "milk\neggs"),
+            ("milk", "milk\neggs", "milk", "milk\neggs"),
+            ("milk", "eggs", "eggs", "eggs"),
+        ] {
+            assert_eq!(merge_notes(known, now, new), all, "{known:?} {now:?} {new:?}");
+        }
+    }
+
+    #[test]
+    fn the_note_is_read_once_and_is_the_same_for_every_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "milk").unwrap();
+        let mut open = Open::default();
+        assert_eq!(open.notes(), "", "no window shows it");
+        assert_eq!(open.read_notes(&file), "milk");
+        // Taken out by one window, and not yet written, when another one opens.
+        open.read_notes(&file).clear();
+        assert_eq!((&*open.read_notes(&file).clone(), open.notes()), ("", ""));
     }
 
     #[test]

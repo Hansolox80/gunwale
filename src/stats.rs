@@ -195,7 +195,6 @@ pub struct StatsSnapshot {
     pub top_visited_domains: Vec<DomainStat>,
     pub search_engines: Vec<NamedCount>,
     pub download_categories: Vec<NamedCount>,
-    pub live_rust_ram_bytes: u64,
     pub live_awake_tabs: usize,
     pub live_sleeping_tabs: usize,
 }
@@ -502,79 +501,6 @@ impl StatsRecorder {
     }
 }
 
-/// Lightweight on-demand reader of the current Rust process working set / RSS in bytes.
-#[cfg(target_os = "windows")]
-pub fn current_process_ram_bytes() -> u64 {
-    #[repr(C)]
-    #[allow(non_snake_case)]
-    struct ProcessMemoryCountersEx {
-        cb: u32,
-        PageFaultCount: u32,
-        PeakWorkingSetSize: usize,
-        WorkingSetSize: usize,
-        QuotaPeakPagedPoolUsage: usize,
-        QuotaPagedPoolUsage: usize,
-        QuotaPeakNonPagedPoolUsage: usize,
-        QuotaNonPagedPoolUsage: usize,
-        PagefileUsage: usize,
-        PeakPagefileUsage: usize,
-        PrivateUsage: usize,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut core::ffi::c_void;
-        fn K32GetProcessMemoryInfo(
-            process: *mut core::ffi::c_void,
-            ppsmem_counters: *mut ProcessMemoryCountersEx,
-            cb: u32,
-        ) -> i32;
-    }
-
-    let mut pmc = std::mem::MaybeUninit::<ProcessMemoryCountersEx>::zeroed();
-    let cb = std::mem::size_of::<ProcessMemoryCountersEx>() as u32;
-    // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for the current process,
-    // and `pmc` points to a valid writable `ProcessMemoryCountersEx` buffer of size `cb`.
-    let ok = unsafe {
-        (*pmc.as_mut_ptr()).cb = cb;
-        K32GetProcessMemoryInfo(GetCurrentProcess(), pmc.as_mut_ptr(), cb)
-    };
-    if ok != 0 {
-        // SAFETY: `K32GetProcessMemoryInfo` succeeded and initialized `pmc`.
-        let info = unsafe { pmc.assume_init() };
-        let bytes = if info.WorkingSetSize > 0 { info.WorkingSetSize } else { info.PrivateUsage };
-        bytes as u64
-    } else {
-        0
-    }
-}
-
-/// Lightweight on-demand reader of the current Rust process RSS in bytes (Linux).
-#[cfg(target_os = "linux")]
-pub fn current_process_ram_bytes() -> u64 {
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("VmRSS:")
-                && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
-            {
-                return kb.saturating_mul(1024);
-            }
-        }
-    }
-    if let Ok(statm) = std::fs::read_to_string("/proc/self/statm")
-        && let Some(pages) = statm.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok())
-    {
-        return pages.saturating_mul(4096);
-    }
-    0
-}
-
-/// Fallback process RAM reader for platforms without a lightweight proc/PSAPI query.
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-pub fn current_process_ram_bytes() -> u64 {
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,14 +625,5 @@ mod tests {
         assert_eq!(delta.blocked_domains, vec![("doubleclick.net".to_string(), 2)]);
         assert_eq!(delta.search_engines, vec![("Kagi".to_string(), 1)]);
         assert_eq!(delta.download_categories, vec![("archives".to_string(), 1)]);
-    }
-
-    #[test]
-    fn current_process_ram_bytes_succeeds() {
-        let ram = current_process_ram_bytes();
-        #[cfg(any(target_os = "windows", target_os = "linux"))]
-        assert!(ram > 0, "process RAM should be non-zero on Windows/Linux");
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = ram;
     }
 }

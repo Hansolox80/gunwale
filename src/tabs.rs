@@ -8,9 +8,12 @@
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{BuildHasher, BuildHasherDefault};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+use crate::protocol::{self, InternalPage};
 
 pub type TabId = u64;
 pub type TabGroupId = u64;
@@ -36,6 +39,9 @@ pub fn cut(text: &str, max: usize) -> &str {
     }
     &text[..end]
 }
+
+/// After so many questions without an answer a hidden tab isn't asked for its memory any more.
+const MOST_MISSES: u8 = 3;
 
 /// The addresses in which the person wrote something. Only a number of each is kept.
 #[derive(Debug, Clone, Default)]
@@ -149,7 +155,7 @@ pub enum SplitOrientation {
     Vertical,
 }
 
-/// Active split-view pair reusing two existing tab WebViews.
+/// Two tabs that the person put side by side, in the views that they have.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitView {
@@ -157,6 +163,12 @@ pub struct SplitView {
     pub secondary: TabId,
     pub ratio: f32,
     pub orientation: SplitOrientation,
+}
+
+impl SplitView {
+    pub fn has(&self, id: TabId) -> bool {
+        self.primary == id || self.secondary == id
+    }
 }
 
 /// Matching open tab returned by [`TabManager::search`].
@@ -234,11 +246,15 @@ pub struct Tab {
     /// Where the person wrote something, also in pages before it. Back, Forward and a reload bring the
     /// text back, and the page doesn't tell.
     pub typed_at: TypedAt,
+    /// The engine shows a text file. `Some(true)`: with its long lines, not wrapped.
+    pub long_lines: Option<bool>,
     /// The page had a reason not to sleep: it isn't asked again until then.
     pub stays_awake_until: Option<Instant>,
     /// What the processes of the page take while the tab is hidden, in MB, once the engine was asked. 0 if
     /// that says nothing: another tab shares them, or there was no answer.
     pub hidden_mb: Option<f32>,
+    /// How often the engine could not tell it.
+    pub memory_misses: u8,
     /// Goes up with every start and end of a load: an answer that was asked for before is of another page.
     pub loads: u32,
     /// Scroll position saved when the tab went to sleep, restored on wake.
@@ -269,9 +285,35 @@ pub struct Tab {
     pub load_pending: bool,
 }
 
+/// From the end of the sound of a page until it may be stopped or put to sleep: the next video of a list
+/// comes meanwhile, or somebody in a call speaks again.
+pub const SOUND_MAY_COME_BACK: Duration = Duration::from_secs(60);
+
 impl Tab {
     pub fn is_awake(&self) -> bool {
         self.state != TabState::Sleeping
+    }
+
+    /// What its page takes isn't known any more.
+    pub fn forget_memory(&mut self) {
+        self.hidden_mb = None;
+        self.memory_misses = 0;
+    }
+
+    /// The answer of the engine about a hidden tab. Without one it is asked again at the next looks, and
+    /// then no more: it counts as nothing.
+    pub fn keep_memory(&mut self, mb: Option<f32>) {
+        self.memory_misses = if mb.is_some() { 0 } else { self.memory_misses.saturating_add(1) };
+        self.hidden_mb = mb.or((self.memory_misses >= MOST_MISSES).then_some(0.0));
+    }
+
+    /// The engine says whether the page makes sound. It says no after 2 s of silence, also in the middle
+    /// of a film.
+    pub fn set_playing_audio(&mut self, playing: bool, now: Instant) {
+        if self.playing_audio && !playing {
+            self.stays_awake_until = self.stays_awake_until.max(Some(now + SOUND_MAY_COME_BACK));
+        }
+        self.playing_audio = playing;
     }
 
     /// Record a navigation from `from` to `to` in the unified stack, clearing
@@ -385,7 +427,7 @@ pub struct TabManager {
     groups: Vec<TabGroup>,
     next_group_id: TabGroupId,
     mru: Vec<TabId>,
-    split_view: Option<SplitView>,
+    pair: Option<SplitView>,
 }
 
 impl Default for TabManager {
@@ -424,8 +466,16 @@ impl TabManager {
             groups: Vec::new(),
             next_group_id: 1,
             mru: Vec::new(),
-            split_view: None,
+            pair: None,
         }
+    }
+
+    /// For one of several windows: a tab keeps its id when it goes to another one, so no two windows give
+    /// the same. Pages of ours read ids as numbers, which are whole up to 2^53.
+    pub fn of_window() -> Self {
+        static WINDOWS: AtomicU64 = AtomicU64::new(0);
+        let number = WINDOWS.fetch_add(1, Ordering::Relaxed);
+        Self { next_id: (number << 32) + 1, ..Self::new() }
     }
 
     pub fn tabs(&self) -> &[Tab] {
@@ -527,8 +577,10 @@ impl TabManager {
             load_pending: false,
             typed: false,
             typed_at: TypedAt::default(),
+            long_lines: None,
             stays_awake_until: None,
             hidden_mb: None,
+            memory_misses: 0,
             loads: 0,
         };
         let raw_index = match placement {
@@ -569,17 +621,19 @@ impl TabManager {
     pub fn activate(&mut self, id: TabId, now: Instant) -> Option<Activation> {
         self.get(id)?;
         let previous = self.active.filter(|&p| p != id);
-        if let Some(prev) = previous.and_then(|p| self.get_mut(p)) {
-            if prev.state == TabState::Active {
-                prev.state = TabState::Background;
+        let halves = self.split_view().map(|sv| [sv.primary, sv.secondary]);
+        for left in previous.into_iter().chain(halves.into_iter().flatten()) {
+            let Some(tab) = self.get_mut(left) else { continue };
+            if tab.state == TabState::Active {
+                tab.state = TabState::Background;
             }
-            prev.last_active_at = now;
+            tab.last_active_at = now;
         }
         let tab = self.get_mut(id)?;
         let needs_wake = tab.state == TabState::Sleeping;
         tab.state = TabState::Active;
         tab.last_active_at = now;
-        tab.hidden_mb = None;
+        tab.forget_memory();
         self.active = Some(id);
         self.mru.retain(|&tid| tid != id);
         self.mru.push(id);
@@ -591,7 +645,7 @@ impl TabManager {
     pub fn next_after_closing(&self, closing: &[TabId]) -> Option<TabId> {
         let stays = |id: TabId| !closing.contains(&id);
         let active = self.active?;
-        if let Some(split) = self.split_view.filter(|_| self.is_in_split(active)) {
+        if let Some(split) = self.split_view() {
             let other = if split.primary == active { split.secondary } else { split.primary };
             if stays(other) {
                 return Some(other);
@@ -633,9 +687,7 @@ impl TabManager {
             self.closed.pop_front();
         }
         self.mru.retain(|&tid| tid != id);
-        if self.is_in_split(id) {
-            self.split_view = None;
-        }
+        self.pair.take_if(|pair| pair.has(id));
         if let Some(gid) = tab.group_id {
             self.prune_empty_group(gid);
         }
@@ -654,6 +706,53 @@ impl TabManager {
             self.groups.shrink_to_fit();
         }
         Some(CloseOutcome { closed: id, activation })
+    }
+
+    /// The tabs that go to another window when `id` does: a pair stays together.
+    pub fn leaves_with(&self, id: TabId) -> Vec<TabId> {
+        let pair = self.pair.filter(|pair| pair.has(id));
+        self.tabs.iter().map(|t| t.id).filter(|&t| t == id || pair.is_some_and(|pair| pair.has(t))).collect()
+    }
+
+    /// Give tabs to another window. They leave their group, and are not among the closed ones. Returns
+    /// them with the pair that they are, and which tab is active now when it was one of them.
+    pub fn take(&mut self, ids: &[TabId], now: Instant) -> (Vec<Tab>, Option<SplitView>, Option<Activation>) {
+        let next = self.next_after_closing(ids);
+        let (mut gone, stay): (Vec<Tab>, Vec<Tab>) =
+            std::mem::take(&mut self.tabs).into_iter().partition(|t| ids.contains(&t.id));
+        self.tabs = stay;
+        self.mru.retain(|id| !ids.contains(id));
+        let pair = self.pair.take_if(|pair| ids.contains(&pair.primary) || ids.contains(&pair.secondary));
+        for tab in &mut gone {
+            if let Some(group) = tab.group_id.take() {
+                self.prune_empty_group(group);
+            }
+        }
+        let mut activation = None;
+        if self.active.is_some_and(|id| ids.contains(&id)) {
+            self.active = None;
+            activation = next.and_then(|next| self.activate(next, now));
+        }
+        let pair = pair.filter(|pair| ids.contains(&pair.primary) && ids.contains(&pair.secondary));
+        (gone, pair, activation)
+    }
+
+    /// Tabs of another window, from `index` on (`None`: at the end). None of them is active yet. Pinned
+    /// ones stay pinned, among the others that are.
+    pub fn put(&mut self, tabs: Vec<Tab>, pair: Option<SplitView>, index: Option<usize>) {
+        let at = index.unwrap_or(self.tabs.len()).min(self.tabs.len());
+        for (i, mut tab) in tabs.into_iter().enumerate() {
+            if tab.state == TabState::Active {
+                tab.state = TabState::Background;
+            }
+            let pinned = self.pinned_count();
+            let at = if tab.pinned { (at + i).min(pinned) } else { (at + i).max(pinned) };
+            self.tabs.insert(at, tab);
+        }
+        self.keep_groups_together();
+        if pair.is_some() {
+            self.pair = pair;
+        }
     }
 
     /// Pop the most recently closed tab and reinsert it (inactive).
@@ -745,7 +844,7 @@ impl TabManager {
     pub fn left_screen(&mut self, id: TabId, now: Instant) {
         if let Some(tab) = self.get_mut(id).filter(|t| t.state == TabState::Background) {
             tab.last_active_at = now;
-            tab.hidden_mb = None;
+            tab.forget_memory();
         }
     }
 
@@ -852,7 +951,7 @@ impl TabManager {
         if let Some(t) = self.get_mut(id) {
             t.loading = loading;
             // Another page, or the same with more in it.
-            t.hidden_mb = None;
+            t.forget_memory();
             t.loads = t.loads.wrapping_add(1);
         }
     }
@@ -1066,8 +1165,17 @@ impl TabManager {
 
     // ── Split View ──────────────────────────────────────────────────────
 
+    /// The two tabs that belong together until the person ends it, or closes one of them.
+    pub fn pair(&self) -> Option<SplitView> {
+        self.pair
+    }
+
+    /// The pair while it is on the screen: with one of its tabs in front. Any other tab has the window
+    /// alone, and so has a New Tab page, which the top bar draws in the whole of it.
     pub fn split_view(&self) -> Option<SplitView> {
-        self.split_view
+        let pair = self.pair.filter(|pair| self.active.is_some_and(|id| pair.has(id)))?;
+        let has_page = |id| self.get(id).is_some_and(|t| protocol::page_of(&t.url) != Some(InternalPage::NewTab));
+        (has_page(pair.primary) && has_page(pair.secondary)).then_some(pair)
     }
 
     pub fn enter_split(
@@ -1079,7 +1187,7 @@ impl TabManager {
         if primary == secondary || self.get(primary).is_none() || self.get(secondary).is_none() {
             return false;
         }
-        self.split_view = Some(SplitView { primary, secondary, ratio: 0.5, orientation });
+        self.pair = Some(SplitView { primary, secondary, ratio: 0.5, orientation });
         true
     }
 
@@ -1090,11 +1198,11 @@ impl TabManager {
     }
 
     pub fn exit_split(&mut self) -> bool {
-        self.split_view.take().is_some()
+        self.pair.take().is_some()
     }
 
     pub fn swap_split(&mut self) -> bool {
-        let Some(sv) = self.split_view.as_mut() else {
+        let Some(sv) = self.pair.as_mut() else {
             return false;
         };
         std::mem::swap(&mut sv.primary, &mut sv.secondary);
@@ -1105,7 +1213,7 @@ impl TabManager {
         if ratio.is_nan() {
             return false;
         }
-        let Some(sv) = self.split_view.as_mut() else {
+        let Some(sv) = self.pair.as_mut() else {
             return false;
         };
         sv.ratio = ratio.clamp(0.25, 0.75);
@@ -1113,7 +1221,7 @@ impl TabManager {
     }
 
     pub fn set_split_orientation(&mut self, orientation: SplitOrientation) -> bool {
-        let Some(sv) = self.split_view.as_mut() else {
+        let Some(sv) = self.pair.as_mut() else {
             return false;
         };
         sv.orientation = orientation;
@@ -1121,7 +1229,7 @@ impl TabManager {
     }
 
     pub fn is_in_split(&self, id: TabId) -> bool {
-        self.split_view.is_some_and(|sv| sv.primary == id || sv.secondary == id)
+        self.split_view().is_some_and(|sv| sv.has(id))
     }
 
     // ── Tab Search ──────────────────────────────────────────────────────
@@ -1216,6 +1324,59 @@ mod tests {
 
     /// Whatever a person does with tabs, and however fast, the strip stays in order.
     #[test]
+    fn tabs_that_go_to_another_window_stay_what_they_are() {
+        let now = Instant::now();
+        let mut from = TabManager::of_window();
+        let ids = ["a", "b", "c", "d"]
+            .map(|name| from.open(&format!("https://{name}.test/"), name, Placement::End, name == "a", false, now));
+        let [a, b, c, d] = ids;
+        from.activate(b, now);
+        let group = from.create_group("g", TabGroupColor::Blue, Some(b), false);
+        assert!(from.set_tab_group(c, Some(group)));
+        from.get_mut(b).unwrap().push_history("https://old.test/", "https://b.test/");
+        let mut to = TabManager::of_window();
+        let x = to.open("https://x.test/", "x", Placement::End, true, false, now);
+        let y = to.open("https://y.test/", "y", Placement::End, false, false, now);
+        assert!(!ids.contains(&x) && !ids.contains(&y));
+        to.activate(y, now);
+
+        // Out of its group, with its history. The one on its right takes its place, and nothing was closed.
+        assert_eq!(from.leaves_with(b), [b]);
+        let (tabs, pair, next) = from.take(&[b], now);
+        assert_eq!((pair, next.map(|act| act.current), from.closed_count()), (None, Some(c), 0));
+        assert!(from.group(group).is_some());
+        to.put(tabs, pair, Some(0));
+        let order = |m: &TabManager| m.tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!((order(&to), to.active_id()), (vec![x, b, y], Some(y)));
+        let moved = to.get(b).unwrap();
+        assert_eq!((moved.group_id, moved.back_stack.len(), moved.state), (None, 1, TabState::Background));
+
+        // The last one of a group takes the group with it. A pinned one stays pinned.
+        let (tabs, ..) = from.take(&[c], now);
+        assert!(from.group(group).is_none());
+        to.put(tabs, None, None);
+        let (tabs, ..) = from.take(&[a], now);
+        to.put(tabs, None, None);
+        assert_eq!(order(&to), [x, a, b, y, c]);
+        assert!(to.get(a).unwrap().pinned);
+
+        // The last tab leaves nothing to show.
+        assert_eq!(from.active_id(), Some(d));
+        let (tabs, _, next) = from.take(&[d], now);
+        assert!(from.is_empty() && next.is_none() && from.active_id().is_none());
+        // A pair goes as one, also while another tab is in front.
+        to.put(tabs, None, None);
+        assert!(to.enter_split(c, d, SplitOrientation::Vertical));
+        to.activate(x, now);
+        assert_eq!(to.leaves_with(d), [c, d]);
+        let (tabs, pair, next) = to.take(&[c, d], now);
+        assert_eq!((next, to.pair()), (None, None));
+        from.put(tabs, pair, Some(9));
+        from.activate(d, now);
+        assert!(from.split_view().is_some_and(|sv| (sv.primary, sv.secondary) == (c, d)));
+    }
+
+    #[test]
     fn any_order_of_actions_keeps_the_strip_whole() {
         let now = Instant::now();
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -1275,7 +1436,7 @@ mod tests {
                 assert!(g.pinned_to_bookmarks || m.tabs().iter().any(|t| t.group_id == Some(g.id)), "step {step}: {g:?}");
             }
             assert!(m.active_id().is_none_or(|id| m.get(id).is_some()), "step {step}");
-            assert!(m.split_view().is_none_or(|s| m.get(s.primary).is_some() && m.get(s.secondary).is_some()), "step {step}");
+            assert!(m.pair().is_none_or(|s| m.get(s.primary).is_some() && m.get(s.secondary).is_some()), "step {step}");
             assert!(m.next_id_mru().is_none_or(|id| m.get(id).is_some()), "step {step}");
         }
     }
@@ -1335,6 +1496,15 @@ mod tests {
         [a, b].iter().for_each(|&id| m.left_screen(id, later));
         assert_eq!((m.get(b).unwrap().last_active_at, m.get(b).unwrap().hidden_mb), (later, None));
         assert_eq!(m.get(a).unwrap().last_active_at, start, "the active one is still there");
+
+        let tab = m.get_mut(b).unwrap();
+        for left in [None, None, Some(0.0)] {
+            tab.keep_memory(None);
+            assert_eq!(tab.hidden_mb, left, "asked three times, then no more");
+        }
+        tab.forget_memory();
+        tab.keep_memory(None);
+        assert_eq!(tab.hidden_mb, None);
     }
 
     #[test]
@@ -1868,12 +2038,49 @@ mod tests {
     }
 
     #[test]
+    fn a_split_view_waits_while_another_tab_has_the_window() {
+        let now = Instant::now();
+        let later = |secs| now + Duration::from_secs(secs);
+        let mut m = TabManager::new();
+        let [c, a, b] = ["c", "a", "b"].map(|url| open(&mut m, url, now));
+        m.activate(a, now);
+        assert!(m.enter_split(a, b, SplitOrientation::Horizontal) && m.set_split_ratio(0.3));
+        let pair = m.split_view();
+        assert!(pair.is_some());
+
+        // A tab that is open, a new one, and back by either half.
+        m.activate(c, later(10));
+        assert_eq!((m.split_view(), m.pair(), m.is_in_split(a)), (None, pair, false));
+        // Both were on the screen until then: the page beside the active one is not older.
+        assert_eq!([a, b].map(|id| m.get(id).unwrap().last_active_at), [later(10); 2]);
+        m.activate(b, later(20));
+        assert_eq!(m.split_view(), pair);
+        let new = m.open("gunwale://newtab", "", Placement::End, false, false, later(30));
+        m.activate(new, later(30));
+        assert_eq!(m.split_view(), None);
+        m.close(new, later(40));
+        assert_eq!(m.split_view(), pair, "the nearest tab is one of the two");
+
+        // The New Tab page takes the whole window, and gives it back.
+        m.set_url(b, "gunwale://newtab");
+        assert_eq!((m.split_view(), m.pair()), (None, pair));
+        m.set_url(b, "b");
+        assert_eq!(m.split_view(), pair);
+
+        // Only one of the two, or the person, ends it.
+        m.activate(c, later(50));
+        m.close(a, later(60));
+        assert_eq!(m.pair(), None);
+    }
+
+    #[test]
     fn split_view_lifecycle_and_auto_exit_on_close() {
         let now = Instant::now();
         let mut m = TabManager::new();
         let a = open(&mut m, "a", now);
         let b = open(&mut m, "b", now);
         let c = open(&mut m, "c", now);
+        m.activate(a, now);
 
         assert_eq!(m.split_view(), None);
         assert!(!m.enter_split(a, a, SplitOrientation::Horizontal));
@@ -1925,7 +2132,7 @@ mod tests {
         let d = open(&mut m, "d", now);
         assert!(m.enter_split(b, d, SplitOrientation::Horizontal));
         assert!(m.exit_split());
-        assert_eq!(m.split_view(), None);
+        assert_eq!(m.pair(), None);
     }
 
     #[test]

@@ -7,13 +7,15 @@
   var TEXT = "[data-title], [data-label], [data-i18n], option, [data-search]";
 
   // Accents, case, "ё", ligatures and repeated spaces make no difference. "й" is a letter
-  // of its own, not an "и" with an accent.
+  // of its own, not an "и" with an accent. The Turkish "ı" is found with "i", which is what
+  // other keyboards type. The signs of Hindi vowels are not accents and stay.
   function normalize(text) {
     return String(text)
       .normalize("NFD")
       .toLowerCase()
       .replace(/и\u0306/g, "й")
       .replace(/[\u0300-\u036f]/g, "")
+      .replace(/ı/g, "i")
       .replace(/œ/g, "oe")
       .replace(/æ/g, "ae")
       .replace(/[’ʼ]/g, "'")

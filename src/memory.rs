@@ -228,6 +228,11 @@ pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, is_hidden: impl Fn(Ta
         .collect()
 }
 
+/// What the hidden tabs take together, as far as it is known, in MB.
+pub fn hidden_total(tabs: &[Tab], on_screen: impl Fn(TabId) -> bool) -> f32 {
+    tabs.iter().filter(|t| t.state == TabState::Background && !on_screen(t.id)).filter_map(|t| t.hidden_mb).sum()
+}
+
 /// The tabs to put to sleep because the hidden ones take more than their share together: those that
 /// nobody used for longest go first, and small ones stay. `on_screen` is true for both halves of a
 /// split view.
@@ -238,7 +243,7 @@ pub fn tabs_over_memory(tabs: &[Tab], policy: &SleepPolicy, on_screen: impl Fn(T
         .filter(|t| t.state == TabState::Background && !on_screen(t.id))
         .filter_map(|t| Some((t, t.hidden_mb?)))
         .collect();
-    let mut over = hidden.iter().map(|(_, mb)| mb).sum::<f32>() - limit;
+    let mut over = hidden_total(tabs, &on_screen) - limit;
     hidden.retain(|(t, mb)| {
         *mb >= WORTH_IT
             && !t.loading
@@ -347,7 +352,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::tabs::{Placement, TabManager};
+    use crate::tabs::{Placement, SOUND_MAY_COME_BACK, TabManager};
 
     const MIN: Duration = Duration::from_secs(60);
 
@@ -521,9 +526,11 @@ mod tests {
         let p = policy(SleepAfter::Minutes5);
         assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![c]);
         assert_eq!(tabs_to_sleep_now(m.tabs(), &p), vec![c], "Sleep Now also spares it");
-        // Once the sound stops, the normal rules apply again.
-        m.get_mut(b).unwrap().playing_audio = false;
-        assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![b, c]);
+        // Once the sound stops, the next video may be on its way; after that the normal rules apply again.
+        let ends = t0 + 600 * MIN;
+        m.get_mut(b).unwrap().set_playing_audio(false, ends);
+        assert_eq!(due(&m, &p, ends + SOUND_MAY_COME_BACK / 2), vec![c]);
+        assert_eq!(due(&m, &p, ends + SOUND_MAY_COME_BACK), vec![b, c]);
     }
 
     #[test]

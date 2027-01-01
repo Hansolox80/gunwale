@@ -7,6 +7,8 @@
 //! * It reads only what a page of YouTube gets, in the page itself. Elsewhere it ends at its first
 //!   line, and it is in a player of YouTube on another site too.
 //! * It sends nothing, and changes nothing that is sent.
+//! * It is in the empty frames that a page of YouTube makes as well: one of them has functions of its own,
+//!   and a page that reads an answer with those got its ads.
 //! * It leaves alone whatever only looks alike: YouTube reads samples such as `{"adPlacements":true}`
 //!   to see whether they arrive as they were, and holds the video back for longer when they don't.
 //! * YouTube makes some videos wait for a few seconds when no ad ran. That is done by its servers and
@@ -45,29 +47,36 @@ fn works_here(paused_sites: &[String]) -> String {
     format!("({WORKS_HERE})({})", serde_json::to_string(&paused).unwrap_or_else(|_| "[]".into()))
 }
 
-const WORKS_HERE: &str = r#"function(paused){var here=location.hostname,above=location.ancestorOrigins;
+/// An empty frame has no host, but the origin of the page that made it.
+const WORKS_HERE: &str = r#"function(paused){function host(origin){return origin.replace(/^[a-z]+:\/\/|:\d+$/g,"");}
+var here=location.hostname||host(String(self.origin)),above=location.ancestorOrigins;
 if(!/^(www\.|m\.|music\.)?youtube(-nocookie)?\.com$/.test(here))return;
-var top=above&&above.length?above[above.length-1].replace(/^[a-z]+:\/\/|:\d+$/g,""):here;
+var top=above&&above.length?host(above[above.length-1]):here;
 return paused.indexOf(top.replace(/^www\./,""))<0;}"#;
 
 const TAKE_OUT: &str = r#"function(mark,on){"use strict";
 if(on===undefined)return;
 function works(){var said=document[mark];return said===undefined?on:said;}
-function strip(video){
+function strip(video){if(!video||typeof video!=="object")return;
 ["adPlacements","adSlots","playerAds"].forEach(function(list){if(Array.isArray(video[list]))delete video[list];});
 if(typeof video.adBreakHeartbeatParams==="string")delete video.adBreakHeartbeatParams;}
+function ahead(way){["watchEndpoint","reelWatchEndpoint"].forEach(function(kind){var to=way&&way[kind];
+if(to&&to.unserializedPrefetchData)strip(to.unserializedPrefetchData.playerResponse);});}
 function isAd(entry){var reel=entry&&entry.command&&entry.command.reelWatchEndpoint;
 return!!(reel&&reel.adClientParams&&reel.adClientParams.isAd===true);}
 function clean(data){if(works())try{
 if(Array.isArray(data))data.forEach(function(part){if(part&&part.playerResponse)clean(part);});
-else if(data&&typeof data==="object"){strip(data);
-if(data.playerResponse&&typeof data.playerResponse==="object")strip(data.playerResponse);
-if(Array.isArray(data.entries)&&data.entries.some(isAd))data.entries=data.entries.filter(function(entry){return!isAd(entry);});}
+else if(data&&typeof data==="object"){strip(data);strip(data.playerResponse);ahead(data.endpoint);
+if(Array.isArray(data.entries)){if(data.entries.some(isAd))data.entries=data.entries.filter(function(entry){return!isAd(entry);});
+data.entries.forEach(function(entry){ahead(entry&&entry.command);});}}
 }catch(_){}return data;}
 ["ytInitialPlayerResponse","ytInitialReelWatchSequenceResponse"].forEach(function(name){var value;
 Object.defineProperty(window,name,{configurable:true,enumerable:true,get:function(){return value;},set:function(data){value=clean(data);}});});
 JSON.parse=new Proxy(JSON.parse,{apply:function(parse,self,args){return clean(Reflect.apply(parse,self,args));}});
-Response.prototype.json=new Proxy(Response.prototype.json,{apply:function(json,self,args){return Reflect.apply(json,self,args).then(clean);}});}"#;
+Response.prototype.json=new Proxy(Response.prototype.json,{apply:function(json,self,args){return Reflect.apply(json,self,args).then(clean);}});
+var asked=XMLHttpRequest.prototype,answer=Object.getOwnPropertyDescriptor(asked,"response"),read=answer.get;
+answer.get=function(){var data=read.call(this);return this.responseType==="json"?clean(data):data;};
+Object.defineProperty(asked,"response",answer);}"#;
 
 #[cfg(test)]
 mod tests {

@@ -23,16 +23,17 @@ too_new="$(printf '%s\n' "${wanting}" | sed -n 's/.*version .\([A-Z]*_[0-9.]*\).
 system="$( (. /etc/os-release && printf '%s %s' "${ID:-}" "${ID_LIKE:-}") 2>/dev/null || true)"
 install="" web="" openssl=""
 case " ${system} " in
-  *" arch "*) install="pacman -S --needed" web="webkit2gtk-4.1" openssl="openssl-3" ;;
+  *" arch "*) install="pacman -S --needed" web="webkit2gtk-4.1 gst-plugins-good" openssl="openssl-3" ;;
   *" debian "* | *" ubuntu "*) install="apt install" web="libwebkit2gtk-4.1-0" openssl="libssl3" ;;
   *" fedora "*)
     install="dnf install" web="webkit2gtk4.1" openssl="openssl3-libs"
     # Silverblue, Kinoite, Bazzite: the system is one image.
     if [ -e /run/ostree-booted ]; then install="rpm-ostree install"; fi
     ;;
-  *" suse "* | *" opensuse "*) install="zypper install" web="libwebkit2gtk-4_1-0" openssl="libopenssl3" ;;
+  *" suse "* | *" opensuse "*) install="zypper install" web="libwebkit2gtk-4_1-0 gstreamer-plugins-good" openssl="libopenssl3" ;;
 esac
-# The engine brings the rest with it, but for OpenSSL 3: newer systems have the version after it.
+# The engine brings the rest with it, but for OpenSSL 3 (newer systems have the version after it) and,
+# on Arch and openSUSE, what plays sound: any page with a video ends without it.
 case "${libraries}" in
   *libwebkit2gtk*libssl* | *libssl*libwebkit2gtk*) packages="${web} ${openssl}" ;;
   *libssl* | *libcrypto*) packages="${openssl}" ;;
@@ -67,6 +68,24 @@ case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
     with_any="Установите пакеты вашей системы, в которых есть недостающее, и снова откройте Gunwale."
     missing="Не хватает:"
     old="Этому файлу нужен Linux новее, чем на этом компьютере:"
+    ;;
+  tr*)
+    title="Gunwale henüz açılamıyor"
+    engine="Gunwale siteleri sisteminizin web motoru olan WebKitGTK 4.1 ile gösterir ve bu bilgisayarda kurulu değil."
+    library="Gunwale bu bilgisayarda kurulu olmayan kitaplıklar kullanıyor."
+    with_command="Eksik olanı bu komutla kurun, ardından Gunwale’i yeniden açın:"
+    with_any="Eksik olanı sağlayan sistem paketlerini kurun, ardından Gunwale’i yeniden açın."
+    missing="Eksik:"
+    old="Bu dosya, bu bilgisayardakinden daha yeni bir Linux gerektiriyor:"
+    ;;
+  hi*)
+    title="Gunwale अभी खुल नहीं सकता"
+    engine="Gunwale साइटें आपके सिस्टम के वेब इंजन WebKitGTK 4.1 से दिखाता है, और वह इस कंप्यूटर पर इंस्टॉल नहीं है।"
+    library="Gunwale ऐसी लाइब्रेरी इस्तेमाल करता है जो इस कंप्यूटर पर इंस्टॉल नहीं हैं।"
+    with_command="जो कमी है उसे इस कमांड से इंस्टॉल करें, फिर Gunwale दोबारा खोलें:"
+    with_any="अपने सिस्टम के वे पैकेज इंस्टॉल करें जिनमें कमी वाली चीज़ें हैं, फिर Gunwale दोबारा खोलें।"
+    missing="कमी:"
+    old="इस फ़ाइल को इस कंप्यूटर से नया Linux चाहिए:"
     ;;
   *)
     title="Gunwale can't open yet"

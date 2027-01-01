@@ -27,7 +27,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compare the tag with Cargo.toml
         if: github.ref_type == 'tag'
@@ -48,7 +48,7 @@ jobs:
       VERSION: ${{ needs.check-version.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -109,7 +109,7 @@ jobs:
           }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: artifacts-windows-x64
           path: dist/*
@@ -126,7 +126,7 @@ jobs:
       DEB_ARCH: amd64
     steps: &linux_steps
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux dependencies
         run: |
@@ -179,7 +179,7 @@ jobs:
             --out-dir dist
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: artifacts-linux-${{ env.ARCH }}
           path: dist/*
@@ -207,7 +207,7 @@ jobs:
       VERSION: ${{ needs.check-version.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -236,23 +236,282 @@ jobs:
           package x86_64-apple-darwin x86_64
 
       - name: Upload macOS artifacts (arm64)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: artifacts-macos-arm64
           path: dist/arm64/*
           if-no-files-found: error
 
       - name: Upload macOS artifacts (x86_64)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: artifacts-macos-x86_64
           path: dist/x86_64/*
           if-no-files-found: error
 
+  # Nothing is published before every file was checked against its SHA-256 and opened on a fresh
+  # machine: Windows first, then Linux, then macOS.
+  sums:
+    name: SHA256SUMS
+    needs: [build-windows, build-linux, build-linux-arm64, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the Windows and Linux files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-artifacts
+          pattern: artifacts-{windows,linux}-*
+          merge-multiple: true
+
+      - name: Download the macOS files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: macos-artifacts
+          pattern: artifacts-macos-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          mkdir sums
+          (cd release-artifacts && sha256sum -- * | sort -k2) > sums/SHA256SUMS.txt
+          (cd macos-artifacts && sha256sum -- * | sort -k2) > sums/SHA256SUMS-macos.txt
+          cat sums/*
+
+      - name: Upload the checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: sums/*
+          if-no-files-found: error
+
+  test-windows:
+    name: Test the Windows files
+    needs: [check-version, sums]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      PREVIOUS: "1.0.0-beta.8"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the Windows files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          name: artifacts-windows-x64
+
+      - name: Download the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sums
+          name: checksums
+
+      - name: Every file against SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist
+          grep -- '-windows-' ../sums/SHA256SUMS.txt | sha256sum -c -
+          test "$(ls | wc -l)" = "$(grep -c -- '-windows-' ../sums/SHA256SUMS.txt)"
+
+      - name: The program and the portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "dist/gunwale-v$($env:VERSION)-windows-x64.exe"
+          python packaging/release_check.py $env:VERSION --commit $env:GITHUB_SHA $exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Expand-Archive "dist/gunwale-v$($env:VERSION)-windows-x64-portable.zip" portable
+          $inside = Get-ChildItem portable -Directory | Select-Object -First 1
+          foreach ($name in "gunwale.exe", "LICENSE", "THIRD-PARTY-NOTICES.md", "PORTABLE.txt") {
+            if (-not (Test-Path "$inside/$name")) { throw "the ZIP has no $name" }
+          }
+          if ((Get-FileHash "$inside/gunwale.exe").Hash -ne (Get-FileHash $exe).Hash) { throw "another program in the ZIP" }
+          python packaging/release_check.py $env:VERSION --commit $env:GITHUB_SHA "$inside/gunwale.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: The installer, new and over 1.0-b8
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = (Resolve-Path "dist/gunwale-v$($env:VERSION)-windows-x64-setup.exe").Path
+          $dir = "$env:LOCALAPPDATA\Programs\Gunwale"
+          function Run($file, $words) {
+            $done = Start-Process -FilePath $file -ArgumentList $words -Wait -PassThru
+            if ($done.ExitCode -ne 0) { throw "$file $words ended with $($done.ExitCode)" }
+          }
+          function Listed {
+            Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" |
+              Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -eq "Gunwale" }
+          }
+          function Remove-Gunwale {
+            Start-Process -FilePath "$dir\uninstall.exe" -ArgumentList "/CurrentUser", "/S" -Wait
+            foreach ($second in 1..90) {
+              if (-not (Test-Path "$dir\gunwale.exe") -and -not (Listed)) { return }
+              Start-Sleep 1
+            }
+            throw "the uninstaller left the program"
+          }
+          function Check($version, $words) {
+            python packaging/release_check.py $version @words "$dir\gunwale.exe"
+            if ($LASTEXITCODE -ne 0) { throw "the installed program failed" }
+            if ((Listed).DisplayVersion -ne $version) { throw "Windows lists $((Listed).DisplayVersion)" }
+          }
+
+          Run $setup @("/S", "/CurrentUser")
+          Check $env:VERSION @("--commit", $env:GITHUB_SHA)
+          Remove-Gunwale
+
+          gh release download "v$($env:PREVIOUS)" --repo $env:GITHUB_REPOSITORY --dir previous `
+            --pattern "*-windows-x64-setup.exe" --pattern SHA256SUMS.txt
+          $old = "gunwale-v$($env:PREVIOUS)-windows-x64-setup.exe"
+          $wanted = ((Select-String -Path previous/SHA256SUMS.txt -SimpleMatch $old).Line -split "\s+")[0]
+          if ((Get-FileHash "previous/$old").Hash -ne $wanted) { throw "$old is not the published one" }
+          Run (Resolve-Path "previous/$old").Path @("/S", "/CurrentUser")
+          Check $env:PREVIOUS @("--profile", "$env:RUNNER_TEMP\upgrade", "--path", "/before")
+          # The words with which the updater of that version runs the installer.
+          Run $setup @("/S", "/UPDATE", "/CurrentUser")
+          Check $env:VERSION @("--commit", $env:GITHUB_SHA, "--profile", "$env:RUNNER_TEMP\upgrade",
+            "--path", "/after", "--kept", "/before")
+          Remove-Gunwale
+
+  test-linux:
+    name: Test the Linux files (${{ matrix.arch }})
+    needs: [check-version, test-windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, deb: amd64, system: ubuntu-latest }
+          - { arch: aarch64, deb: arm64, system: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      PREVIOUS: "1.0.0-beta.8"
+      ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.deb }}
+      GDK_BACKEND: x11
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the Linux files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          name: artifacts-linux-${{ matrix.arch }}
+
+      - name: Download the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sums
+          name: checksums
+
+      - name: Every file against SHA256SUMS.txt
+        run: |
+          cd dist
+          grep -E -- "-linux-${ARCH}|_${DEB_ARCH}\.deb" ../sums/SHA256SUMS.txt | sha256sum -c -
+          test "$(ls | wc -l)" = "$(grep -cE -- "-linux-${ARCH}|_${DEB_ARCH}\.deb" ../sums/SHA256SUMS.txt)"
+
+      # Only what opens a screen: the engine has to come with the package.
+      - name: Install a screen to draw on
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
+
+      - name: The Debian package, new and over 1.0-b8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          check() { dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" python3 packaging/release_check.py "$@"; }
+          new="./dist/gunwale_${VERSION}_${DEB_ARCH}.deb"
+          sudo apt-get install -y "$new"
+          check "$VERSION" --commit "$GITHUB_SHA" /usr/bin/gunwale
+          sudo apt-get remove -y gunwale
+
+          old="gunwale_${PREVIOUS}_${DEB_ARCH}.deb"
+          gh release download "v${PREVIOUS}" --repo "$GITHUB_REPOSITORY" --dir previous --pattern "$old" --pattern SHA256SUMS.txt
+          (cd previous && grep -F " $old" SHA256SUMS.txt | sha256sum -c -)
+          sudo apt-get install -y "./previous/$old"
+          check "$PREVIOUS" --profile "$RUNNER_TEMP/upgrade" --path /before /usr/bin/gunwale
+          sudo apt-get install -y "$new"
+          check "$VERSION" --commit "$GITHUB_SHA" --profile "$RUNNER_TEMP/upgrade" --path /after --kept /before /usr/bin/gunwale
+
+      - name: The program, the archive and the AppImage
+        run: |
+          check() { dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" python3 packaging/release_check.py "$VERSION" --commit "$GITHUB_SHA" "$@"; }
+          name="gunwale-v${VERSION}-linux-${ARCH}"
+          mkdir archive
+          tar -xzf "dist/${name}.tar.gz" -C archive
+          for file in LICENSE THIRD-PARTY-NOTICES.md gunwale.desktop gunwale.png; do test -s "archive/$name/$file"; done
+          cmp "archive/$name/gunwale" "dist/$name"
+          check "archive/$name/gunwale"
+          chmod +x "dist/$name" "dist/Gunwale-v${VERSION}-linux-${ARCH}.AppImage"
+          check "dist/$name"
+          APPIMAGE_EXTRACT_AND_RUN=1 check "dist/Gunwale-v${VERSION}-linux-${ARCH}.AppImage"
+
+  test-macos:
+    name: Test the macOS files
+    needs: [check-version, test-linux]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the macOS files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: artifacts-macos-*
+          merge-multiple: true
+
+      - name: Download the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sums
+          name: checksums
+
+      - name: Every file against SHA256SUMS.txt
+        run: |
+          cd dist
+          shasum -a 256 -c ../sums/SHA256SUMS-macos.txt
+          test "$(ls | wc -l | tr -d ' ')" = "$(wc -l < ../sums/SHA256SUMS-macos.txt | tr -d ' ')"
+
+      # The Intel programs run through Apple's translator on this machine.
+      - name: Open the app of every archive and disk image
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          for arch in arm64 x86_64; do
+            mkdir -p "work/$arch" "work/$arch-dmg" "work/$arch-volume"
+            ditto -x -k "dist/Gunwale-v${VERSION}-macos-${arch}.zip" "work/$arch"
+            bash packaging/macos/smoke_test.sh "work/$arch/Gunwale.app" "smoke/$arch"
+            python3 packaging/release_check.py "$VERSION" --commit "$GITHUB_SHA" --kill "work/$arch/Gunwale.app/Contents/MacOS/gunwale"
+            hdiutil attach -nobrowse -readonly -mountpoint "work/$arch-volume" "dist/Gunwale-v${VERSION}-macos-${arch}.dmg"
+            cp -R "work/$arch-volume/Gunwale.app" "work/$arch-dmg/"
+            hdiutil detach "work/$arch-volume"
+            codesign --verify --deep --strict "work/$arch-dmg/Gunwale.app"
+            python3 packaging/release_check.py "$VERSION" --commit "$GITHUB_SHA" --kill "work/$arch-dmg/Gunwale.app/Contents/MacOS/gunwale"
+          done
+
+      - name: Keep the pictures of the windows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-smoke-macos
+          path: smoke/
+          if-no-files-found: ignore
+
   release:
     name: Publish GitHub Release
-    # macOS is not waited for: its machines are often late. `release-macos` adds those files afterwards.
-    needs: [build-windows, build-linux, build-linux-arm64]
+    # Windows and Linux files first; `release-macos` adds the macOS ones right after.
+    needs: [check-version, test-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -260,22 +519,29 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download all release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-artifacts
           # Without the pattern, a macOS build that finished first would slip in.
           pattern: artifacts-{windows,linux}-*
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Download the checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sums
+          name: checksums
+
+      # The same files that were tested, under the same sums.
+      - name: Check the files against SHA256SUMS.txt
         run: |
+          cp sums/SHA256SUMS.txt release-artifacts/
           cd release-artifacts
-          sha256sum -- * | sort -k2 > /tmp/SHA256SUMS.txt
-          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(ls | wc -l)" = "$(( $(wc -l < SHA256SUMS.txt) + 1 ))"
 
       # Signed proof that this workflow built each file from this commit.
       # To check one: gh attestation verify <file> --repo Hansolox80/gunwale
@@ -285,16 +551,9 @@ jobs:
         with:
           subject-path: release-artifacts/*
 
-      - name: Hand the checksums to the macOS job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: checksums
-          path: release-artifacts/SHA256SUMS.txt
-          if-no-files-found: error
-
       - name: Upload consolidated artifacts (workflow_dispatch)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle
           path: release-artifacts/*
@@ -310,7 +569,7 @@ jobs:
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         # By its commit: nobody can change what runs with the right to publish.
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           name: ${{ steps.notes.outputs.title }}
           body_path: ${{ runner.temp }}/release-notes.md
@@ -329,14 +588,14 @@ jobs:
       attestations: write
     steps:
       - name: Download macOS artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-artifacts
           pattern: artifacts-macos-*
           merge-multiple: true
 
       - name: Download the published checksums
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: checksums
           path: published
@@ -344,7 +603,8 @@ jobs:
       - name: Add macOS to SHA256SUMS.txt
         run: |
           cd release-artifacts
-          { cat ../published/SHA256SUMS.txt; sha256sum -- *; } | sort -k2 > /tmp/SHA256SUMS.txt
+          sha256sum -c ../published/SHA256SUMS-macos.txt
+          cat ../published/SHA256SUMS.txt ../published/SHA256SUMS-macos.txt | sort -k2 > /tmp/SHA256SUMS.txt
           mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -356,7 +616,7 @@ jobs:
 
       - name: Upload consolidated artifacts (workflow_dispatch)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle-macos
           path: release-artifacts/*
@@ -368,3 +628,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/* --clobber --repo "${GITHUB_REPOSITORY}"
+
+  # What a person downloads: every published file against the published sums and its proof of origin.
+  check-published:
+    name: Check the published files
+    needs: release-macos
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Download the release and check it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir published
+          cd published
+          sha256sum -c SHA256SUMS.txt
+          test "$(ls | wc -l)" = "$(( $(wc -l < SHA256SUMS.txt) + 1 ))"
+          for file in *; do
+            [ "$file" = SHA256SUMS.txt ] || gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
+          done
+          ls -l

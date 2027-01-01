@@ -53,6 +53,10 @@ const WATCHED_COOLDOWN: i64 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TimeMachinePrefs {
+    /// Off, nothing is saved: no page, no session, no look at a page, and nothing on a timer. What was
+    /// saved before stays until the person deletes it. A field of its own and not a value of `mode`: an
+    /// older version would take an unknown mode for `Smart`.
+    pub enabled: bool,
     pub mode: CaptureMode,
     pub cooldown_minutes: u32,
     pub limit_mb: u32,
@@ -67,6 +71,7 @@ pub struct TimeMachinePrefs {
 impl Default for TimeMachinePrefs {
     fn default() -> Self {
         Self {
+            enabled: false,
             mode: CaptureMode::Smart,
             cooldown_minutes: 60,
             limit_mb: 250,
@@ -98,7 +103,7 @@ impl TimeMachinePrefs {
     /// Whether and how a page is saved by itself: what kind of snapshot it is, and how many seconds
     /// have to pass between two.
     pub fn automatic(&self, url: &str) -> Option<(store::Kind, i64)> {
-        if address::refusal(url, &self.never).is_some() {
+        if !self.enabled || address::refusal(url, &self.never).is_some() {
             return None;
         }
         let watched = address::domain_of(url).is_some_and(|d| address::is_listed(&d, &self.watched));
@@ -122,8 +127,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nothing_is_saved_until_somebody_turns_it_on() {
+        let mut prefs = TimeMachinePrefs::default();
+        assert!(!prefs.enabled, "a new profile");
+        // Off beats every other choice, also a site with a star.
+        prefs.watched = vec!["news.example".into()];
+        for mode in [CaptureMode::Smart, CaptureMode::Watched, CaptureMode::Manual] {
+            prefs.mode = mode;
+            assert_eq!(prefs.automatic("https://news.example/"), None, "{mode:?}");
+            assert_eq!(prefs.automatic("https://a.example/"), None, "{mode:?}");
+        }
+        prefs.mode = CaptureMode::Smart;
+        prefs.enabled = true;
+        assert!(prefs.automatic("https://a.example/").is_some());
+    }
+
+    #[test]
+    fn whoever_had_it_before_keeps_the_choices_and_finds_it_off() {
+        // As beta.8 wrote it: there was no switch, so nobody ever turned it on.
+        let old = r#"{"mode":"watched","cooldownMinutes":180,"limitMb":500,"never":["bank.example"],"watched":["news.example"],"sessions":false}"#;
+        let prefs: TimeMachinePrefs = serde_json::from_str(old).unwrap();
+        assert!(!prefs.enabled);
+        assert_eq!((prefs.mode, prefs.cooldown_minutes, prefs.limit_mb, prefs.sessions), (CaptureMode::Watched, 180, 500, false));
+        assert_eq!((prefs.never, prefs.watched), (vec!["bank.example".to_string()], vec!["news.example".to_string()]));
+    }
+
+    #[test]
+    fn the_switch_stays_through_a_save() {
+        for enabled in [false, true] {
+            let prefs = TimeMachinePrefs { enabled, ..Default::default() };
+            let back: TimeMachinePrefs = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+            assert_eq!(back, prefs);
+        }
+    }
+
+    #[test]
     fn when_a_page_is_saved_by_itself() {
-        let mut prefs = TimeMachinePrefs { watched: vec!["news.example".into()], never: vec!["bank.example".into()], ..Default::default() };
+        let mut prefs = TimeMachinePrefs {
+            enabled: true,
+            watched: vec!["news.example".into()],
+            never: vec!["bank.example".into()],
+            ..Default::default()
+        };
         let auto = |prefs: &TimeMachinePrefs, url| prefs.automatic(url);
         assert_eq!(auto(&prefs, "https://a.example/"), Some((store::Kind::Auto, 3600)));
         assert_eq!(auto(&prefs, "https://www.news.example/x"), Some((store::Kind::Watched, 60)));

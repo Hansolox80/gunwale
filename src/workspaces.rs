@@ -21,6 +21,10 @@ pub struct Workspace {
     pub name: String,
     #[serde(deserialize_with = "known")]
     pub session: Session,
+    /// The import that brought these tabs from another browser, so that undoing it takes them away. Not of
+    /// a workspace that the person has saved since.
+    #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
+    pub import: Option<String>,
 }
 
 /// What `workspaces.json` has, in the order they were made.
@@ -58,14 +62,43 @@ impl Workspaces {
         // A window has one. The name is that of the workspace itself.
         (session.windows, session.workspace) = (Vec::new(), None);
         if let Some(old) = self.list.iter_mut().find(|w| same(&w.name, &name)) {
-            *old = Workspace { name, session };
+            *old = Workspace { name, session, import: None };
             return true;
         }
         if self.list.len() >= LIMIT {
             return false;
         }
-        self.list.push(Workspace { name, session });
+        self.list.push(Workspace { name, session, import: None });
         true
+    }
+
+    /// Whether these tabs are kept already, whatever the name.
+    pub fn has_tabs(&self, session: &Session) -> bool {
+        let same = |w: &Workspace| w.session.tabs.iter().map(|t| &t.url).eq(session.tabs.iter().map(|t| &t.url));
+        self.list.iter().any(same)
+    }
+
+    /// Puts the tabs that `import` brought under `name`, or "name 2" when that is taken: nothing that is
+    /// there changes. Returns the name, or `None` as [`save`](Self::save) does.
+    pub fn add_imported(&mut self, name: &str, session: Session, import: &str) -> Option<String> {
+        let name = clean_name(name);
+        let numbered = |n: usize| {
+            let short: String = name.chars().take(NAME_LIMIT - 4).collect();
+            format!("{} {n}", short.trim_end())
+        };
+        let free = std::iter::once(name.clone()).chain((2..).map(numbered)).find(|name| self.find(name).is_none())?;
+        if !self.save(&free, session) {
+            return None;
+        }
+        self.list.last_mut()?.import = Some(import.to_string());
+        Some(free)
+    }
+
+    /// Takes away what `import` brought. False when nothing is left of it.
+    pub fn undo_import(&mut self, import: &str) -> bool {
+        let before = self.list.len();
+        self.list.retain(|w| w.import.as_deref() != Some(import));
+        self.list.len() < before
     }
 
     pub fn remove(&mut self, name: &str) -> bool {
@@ -119,5 +152,27 @@ mod tests {
         let again: Workspaces = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
         assert_eq!(again, all);
         assert_eq!(again.list[0].session, tabs(&["https://a.example/"]));
+    }
+
+    #[test]
+    fn imported_tabs_change_nothing_and_can_go_again() {
+        let mut all = Workspaces::default();
+        all.save("Brave", tabs(&["https://mine.example/"]));
+        let came = tabs(&["https://a.example/", "https://b.example/"]);
+        assert!(!all.has_tabs(&came));
+        assert_eq!(all.add_imported("Brave", came.clone(), "one").as_deref(), Some("Brave 2"));
+        assert!(all.has_tabs(&came), "a second import brings nothing new");
+        assert_eq!(all.find("brave").map(|w| w.session.tabs.len()), Some(1), "the person's own stays");
+        let long = "é".repeat(80);
+        let names = [0, 1].map(|_| all.add_imported(&long, came.clone(), "two").unwrap());
+        assert!(names[0] != names[1] && names.iter().all(|n| clean_name(n) == *n), "{names:?}");
+        all = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+        assert!(all.undo_import("one") && !all.undo_import("one"));
+        assert_eq!(all.list.len(), 3);
+        // Saved again by the person: it is theirs now.
+        all.save(&names[0], came.clone());
+        assert!(all.undo_import("two"));
+        assert_eq!(all.list.iter().map(|w| &*w.name).collect::<Vec<_>>(), ["Brave", &*names[0]]);
+        assert_eq!(all.add_imported(" ", came, "three"), None);
     }
 }

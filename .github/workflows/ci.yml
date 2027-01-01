@@ -28,7 +28,7 @@ jobs:
 
     steps: &steps
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -79,6 +79,90 @@ jobs:
           python packaging/windows/test_installer.py $makensis target/debug/gunwale.exe
           exit $LASTEXITCODE
 
+      # With no tab open the engine has the processes that an empty program needs, and no other one.
+      - name: Processes and memory with no tab open
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          # Just opened, before it gives memory back: only to read.
+          benchmarks/idle.ps1 -Binary target/debug/gunwale.exe -Rounds 1 -Wait 8
+          benchmarks/idle.ps1 -Binary target/debug/gunwale.exe
+
+      # Where the processes of the engine hang, and how the Task Manager groups them. Only to read.
+      - name: How Windows groups the processes
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          cargo build --example bare
+          benchmarks/grouping.ps1 -Binary target/debug/gunwale.exe -Bare target/debug/examples/bare.exe
+
+      # Reads the screen while dark pages open. For reading, as the engine checks: it depends on the desktop.
+      - name: What the window shows while a page opens
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: python benchmarks/first_paint.py target/debug/gunwale.exe
+
+      # With the real mouse and keyboard, so for reading as well.
+      - name: New windows, and tabs that change their window
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: python benchmarks/move_tabs.py target/debug/gunwale.exe
+
+      # Closes a tab, a window and the program, and looks for processes of the engine that stay.
+      - name: Nothing stays after the browser
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: python benchmarks/leftovers.py target/debug/gunwale.exe
+
+      # Two profiles and two windows at once: sign-ins, history, bookmarks and extensions stay apart.
+      - name: Profiles
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        run: python benchmarks/profiles.py target/debug/gunwale.exe
+
+      # The switch of the Time Machine: off, its file is not written; on and off again without a restart.
+      - name: The Time Machine turned off
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        run: python benchmarks/time_machine.py target/debug/gunwale.exe
+
+      # Each interface font keeps its name in the language picked, in what the closed field shows too.
+      - name: Font names while the language changes
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        run: python benchmarks/settings_language.py target/debug/gunwale.exe
+
+      # What the engine itself gives an extension: badges, commands, side panel, New Tab.
+      - name: What the engine gives an extension
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 18
+        shell: bash
+        run: python benchmarks/extensions_engine.py target/debug/gunwale.exe
+
+      # A picture of the taskbar for each icon style, printed for a person to look at.
+      - name: The icon of a style in the taskbar
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        run: python benchmarks/taskbar_icon.py target/debug/gunwale.exe
+
       # Opens a window with the engine of the system. Its result is for reading: it depends on
       # the desktop and the engine version of the runner, so it does not decide the build.
       - name: Engine checks (scroll bars, theme, clipboard, page menu)
@@ -88,12 +172,42 @@ jobs:
         shell: bash
         run: MB_ENGINE_TESTS=1 cargo test --test engine
 
+      # WebView2 reads it at the start. The runner has it at 100 % otherwise.
+      - name: Engine checks with larger text in Windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $key = "HKCU:\Software\Microsoft\Accessibility"
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name TextScaleFactor -Type DWord -Value 150
+          try {
+            $env:MB_ENGINE_TESTS = "1"
+            $env:MB_WINDOWS_HAS_TEXT_SIZE = "150"
+            cargo test --test engine
+          } finally {
+            Remove-ItemProperty -Path $key -Name TextScaleFactor
+          }
+
+      # Reads from the screen where a page begins in every layout and density, at 100 and 150 % (issue #17).
+      - name: Every layout with larger text in Windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 7
+        shell: bash
+        run: python benchmarks/layouts.py target/debug/gunwale.exe 100,150
+
       - name: Engine checks on Linux (also links, addresses and the windows of sites)
         if: runner.os == 'Linux'
         continue-on-error: true
         timeout-minutes: 6
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 xclip
+          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 xclip xdotool
+          cargo build
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1300x900x24" python3 benchmarks/leftovers.py target/debug/gunwale || true
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/profiles.py target/debug/gunwale || true
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/time_machine.py target/debug/gunwale || true
           MB_ENGINE_TESTS=1 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" cargo test --test engine
 
       - name: Verify every locale against en.json

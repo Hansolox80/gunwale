@@ -58,6 +58,8 @@ pub enum LoadEnd {
     Done,
     /// Stopped on purpose, by the user or by another load.
     Cancelled,
+    /// The server wants a password. The engine loads the address again after the answer, whatever that is.
+    SignIn,
     /// Either stopped on purpose or cut by the network: the engine uses one word for both.
     /// Only the second one brings up the engine's error page (see [`LoadTracker::error_page`]).
     Aborted,
@@ -147,7 +149,7 @@ impl LoadTracker {
     pub fn finished(&mut self, engine_id: u64, end: LoadEnd) -> Option<(String, LoadId)> {
         let load = self.current.take_if(|l| l.engine_id == engine_id)?;
         let failed = match end {
-            LoadEnd::Done | LoadEnd::Cancelled => false,
+            LoadEnd::Done | LoadEnd::Cancelled | LoadEnd::SignIn => false,
             LoadEnd::Aborted => load.error_page,
             LoadEnd::Failed => true,
         };
@@ -157,6 +159,19 @@ impl LoadTracker {
             (failed && load.id.is_current()).then_some((load.url, load.id))
         };
         self.failed.clone()
+    }
+}
+
+/// The code shown when the process of a page ended by itself in WebKitGTK. Only the engine's own word
+/// for it makes it a matter of memory: a graphics driver that fails ends the process just the same.
+pub fn webkitgtk_end_code(over_memory_limit: bool, answered: bool, plays_sound: bool) -> &'static str {
+    match (over_memory_limit, answered) {
+        (true, _) => "ERR_OUT_OF_MEMORY",
+        (false, _) if !plays_sound => "ERR_NO_SOUND_PLUGINS",
+        // WebKit also ends it when a site redirects to a file, and says no more than this: before
+        // the first answer was shown that is by far the likely reason.
+        (false, false) => "ERR_BLOCKED_BY_RESPONSE",
+        (false, true) => "ERR_PAGE_CRASHED",
     }
 }
 
@@ -171,6 +186,8 @@ pub fn wkwebview_error_code(domain: &str, code: isize) -> Option<&'static str> {
         ("NSURLErrorDomain", -1005) => "ERR_CONNECTION_RESET",
         ("NSURLErrorDomain", -1007) => "ERR_TOO_MANY_REDIRECTS",
         ("NSURLErrorDomain", -1009) => "ERR_INTERNET_DISCONNECTED",
+        // Never sent: macOS lets the app open http only in a network of one's own (Info.plist).
+        ("NSURLErrorDomain", -1022) => "ERR_HTTP_BLOCKED_BY_SYSTEM",
         ("NSURLErrorDomain", -1200) => "ERR_SSL_PROTOCOL_ERROR",
         ("NSURLErrorDomain", -1201 | -1204) => "ERR_CERT_DATE_INVALID",
         ("NSURLErrorDomain", -1202 | -1203) => "ERR_CERT_AUTHORITY_INVALID",
@@ -185,6 +202,16 @@ mod tests {
     use super::*;
 
     const PAGE: &str = "https://example.com/";
+
+    #[test]
+    fn a_page_that_crashed_is_not_said_to_have_used_too_much_memory() {
+        assert_eq!(webkitgtk_end_code(false, true, true), "ERR_PAGE_CRASHED");
+        assert_eq!(webkitgtk_end_code(true, true, true), "ERR_OUT_OF_MEMORY");
+        assert_eq!(webkitgtk_end_code(true, false, false), "ERR_OUT_OF_MEMORY");
+        assert_eq!(webkitgtk_end_code(false, false, true), "ERR_BLOCKED_BY_RESPONSE");
+        // Arch installs the engine without what plays sound, and any page with a video ends so.
+        assert_eq!(webkitgtk_end_code(false, true, false), "ERR_NO_SOUND_PLUGINS");
+    }
 
     #[test]
     fn a_real_failure_is_reported_once() {
@@ -293,6 +320,20 @@ mod tests {
         assert!(!t.is_own_retry(5, PAGE));
     }
 
+    /// The engine shows an empty page of its own under the question and loads the address again after it.
+    /// Refused as a retry of its own, the right password brought no page.
+    #[test]
+    fn the_load_after_a_password_is_not_refused() {
+        let mut t = LoadTracker::default();
+        t.started(1, PAGE);
+        t.error_page(1);
+        assert!(t.finished(1, LoadEnd::SignIn).is_none(), "nothing failed yet");
+        assert!(!t.is_own_retry(2, PAGE));
+        t.started(2, PAGE);
+        t.error_page(2);
+        assert!(t.finished(2, LoadEnd::Failed).is_some(), "refused, and the server has nothing to show");
+    }
+
     #[test]
     fn only_a_new_load_is_told() {
         let mut t = LoadTracker::default();
@@ -353,6 +394,7 @@ mod tests {
         assert_eq!(url(-1006), Some("ERR_NAME_NOT_RESOLVED"));
         assert_eq!(url(-1007), Some("ERR_TOO_MANY_REDIRECTS"));
         assert_eq!(url(-1009), Some("ERR_INTERNET_DISCONNECTED"));
+        assert_eq!(url(-1022), Some("ERR_HTTP_BLOCKED_BY_SYSTEM"), "the server was never asked");
         assert_eq!(url(-1201), Some("ERR_CERT_DATE_INVALID"));
         assert_eq!(url(-1200), Some("ERR_SSL_PROTOCOL_ERROR"), "also a server without TLS");
         assert_eq!([-1202, -1203].map(url), [Some("ERR_CERT_AUTHORITY_INVALID"); 2]);

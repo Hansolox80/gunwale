@@ -6,7 +6,7 @@ use serde_json::json;
 use super::overlay::PanelKind;
 use super::timemachine::commit_of;
 use super::{Browser, is_new_tab, session_of};
-use crate::config::{load_json_or_default, save_json};
+use crate::config::{Session, load_json_or_default, save_json};
 use crate::ipc::WorkspaceAct;
 use crate::timemachine::ask::RestoreTo;
 use crate::workspaces::Workspaces;
@@ -64,14 +64,36 @@ impl Browser {
             WorkspaceAct::Save => all.save(name, commit_of(session_of(&self.tabs, false, false))),
             WorkspaceAct::Remove => all.remove(name),
         };
-        let written = changed
-            && save_json(&self.paths.workspaces_file(), &all)
-                .inspect_err(|e| tracing::error!("the workspaces were not written: {e}"))
-                .is_ok();
+        let written = changed && self.write_workspaces(&all);
         if written && act == WorkspaceAct::Save {
             self.workspace = Some(crate::workspaces::clean_name(name));
             self.session_dirty = true;
         }
         self.show_workspaces(!written);
+    }
+
+    fn write_workspaces(&self, all: &Workspaces) -> bool {
+        save_json(&self.paths.workspaces_file(), all)
+            .inspect_err(|e| tracing::error!("the workspaces were not written: {e}"))
+            .is_ok()
+    }
+
+    /// The tabs that an import found in another browser, unless they are here already.
+    pub(super) fn new_tabs_of_import(&self, found: Session) -> Option<Session> {
+        let session = commit_of(found);
+        (!session.tabs.is_empty() && !self.workspaces().has_tabs(&session)).then_some(session)
+    }
+
+    /// They get a workspace with the name of that browser. Returns the name.
+    pub(super) fn keep_imported_tabs(&self, from: &str, session: Session, import: &str) -> Option<String> {
+        let mut all = self.workspaces();
+        all.add_imported(from, session, import).filter(|_| self.write_workspaces(&all))
+    }
+
+    pub(super) fn forget_imported_tabs(&self, import: &str) {
+        let mut all = self.workspaces();
+        if all.undo_import(import) {
+            self.write_workspaces(&all);
+        }
     }
 }

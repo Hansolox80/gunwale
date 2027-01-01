@@ -80,7 +80,7 @@ fn every_text_that_is_asked_for_exists() {
                         // The rest of a name can come when it runs: `"pages." + name`.
                         settings.contains(word) || texts.range(word.to_owned()..).next().is_some_and(|name| name.starts_with(word))
                     };
-                    let is_file = [".rs", ".html", ".json", ".csv", ".exe", ".com", ".invalid", ".webview"].iter().any(|end| word.ends_with(end));
+                    let is_file = [".rs", ".html", ".json", ".csv", ".exe", ".com", ".invalid", ".webview", ".lock", ".ini"].iter().any(|end| word.ends_with(end));
                     if !known && !is_file {
                         missing.push(format!("{}: {word}", path.strip_prefix(root).unwrap().display()));
                     }
@@ -112,5 +112,33 @@ fn the_packages_speak_each_language() {
     let languages = i18n::available_languages().len();
     for text in ["title", "engine", "library", "with_command", "with_any", "missing", "old"] {
         assert_eq!(start.matches(&format!("\n    {text}=\"")).count(), languages, "{text}");
+    }
+}
+
+/// #58: with the sidebar these could be chosen and did nothing. The styles say which choices leave a layout out.
+#[test]
+fn a_choice_that_a_layout_has_no_use_for_is_off_there() {
+    let (page, styles) = (include_str!("../ui/pages/settings.html"), include_str!("../ui/chrome/styles.css"));
+    let without_sidebar = r#":not([data-layout="sidebarLeft"]):not([data-layout="sidebarRight"])"#;
+    for (choice, attribute, layouts) in [
+        ("tabWidth", "data-tab-width", "standard|compact"),
+        ("tabOverflow", "data-tab-overflow", "standard|compact"),
+        ("omniboxStyle", "data-omnibox-style", "standard|sidebarLeft|sidebarRight"),
+    ] {
+        let row = page.lines().find(|line| line.contains(&format!("data-segmented=\"appearance.{choice}\""))).expect("its row");
+        assert!(row.contains(&format!("data-requires=\"appearance.layout={layouts}\"")), "{choice}");
+        assert!(row.contains("data-hint="), "{choice} says why");
+        for rule in styles.lines().filter(|line| line.contains(attribute)) {
+            let left_out = if layouts.contains("sidebar") {
+                rule.contains(r#":not([data-layout="compact"])"#) || rule.contains(r#"[data-layout="sidebar"#)
+            } else {
+                rule.contains(without_sidebar)
+            };
+            assert!(left_out, "{choice} acts elsewhere too: {rule}");
+        }
+    }
+    // This one has a form for each layout.
+    for layout in ["standard", "compact", "sidebarLeft", "sidebarRight"] {
+        assert!(styles.contains(&format!(r#"[data-layout="{layout}"][data-tab-style="attached"]"#)), "{layout}");
     }
 }

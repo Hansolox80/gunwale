@@ -97,6 +97,46 @@ body::after {
   color: var(--warning);
 }
 
+.note.quiet {
+  color: var(--text-tertiary);
+}
+
+/* A row right above takes the gap already. */
+.switch-row + .note.quiet {
+  margin-top: -10px;
+}
+
+/* Without a button after it, the title ends where the text under it does. */
+.title:last-child {
+  margin-right: 7px;
+}
+
+/* A title of two lines keeps the room under it that one line has. */
+#panel[role="alertdialog"] .title {
+  padding: 5px 0;
+}
+
+/* The words of a site, which nobody checked: set apart, so that they never pass for a text of ours. */
+.said {
+  max-height: 240px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg-page);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.said.address {
+  max-height: 84px;
+  font-size: var(--text-sm);
+}
+
 .section {
   padding: 12px 15px;
   border-top: 1px solid var(--border-subtle);
@@ -957,6 +997,23 @@ body::after {
   overflow-wrap: anywhere;
 }
 
+/* A bookmark, whose name can be long. */
+.is-page .menu-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-icon img {
+  width: 16px;
+  height: 16px;
+}
+
+.menu-item > .icon.pinned {
+  fill: currentColor;
+  color: var(--accent-text);
+}
+
 .menu-shortcut {
   flex: none;
   margin-left: 6px;
@@ -987,6 +1044,74 @@ body::after {
   display: flex;
   flex-direction: column;
   padding-left: 26px;
+}
+
+/* The three quick actions at the top of the main menu: an icon over its name. */
+.menu-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  flex: none;
+}
+
+.menu-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.menu-action .menu-label {
+  flex: none;
+  padding: 0;
+  line-height: 16px;
+}
+
+.menu-zoom {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  min-height: 32px;
+  padding-left: 36px;
+}
+
+.menu-zoom-label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+}
+
+.zoom-step,
+.zoom-value,
+.zoom-full {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.zoom-value {
+  width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-full {
+  margin-left: 6px;
 }
 
 /* ---------- Login popups ---------- */
@@ -1110,6 +1235,49 @@ body::after {
 }
 
 .workspace .btn,
-.workspace .btn:hover {
+.workspace .btn:hover,
+.profile-question .btn.danger {
   color: var(--danger);
+}
+
+.workspace-form.in-list {
+  padding: 4px;
+}
+
+.profile-question {
+  padding: 12px;
+}
+
+.profile-question .note {
+  margin: 6px 0 12px;
+}
+
+/* ---------- Extensions ---------- */
+
+.rights {
+  max-height: 260px;
+  overflow-y: auto;
+  margin: -4px 0 0;
+  padding: 0 0 0 16px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.rights li + li {
+  margin-top: 6px;
+}
+
+.rights .names {
+  display: block;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Pinned: the pin is filled, too. */
+.workspace .icon-btn.on {
+  color: var(--accent-text);
+}
+
+.workspace .icon-btn.on .icon {
+  fill: currentColor;
 }

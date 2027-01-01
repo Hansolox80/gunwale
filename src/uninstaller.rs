@@ -12,8 +12,7 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use aes_gcm::aead::OsRng;
-use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::Generate;
 
 use crate::branding;
 use crate::config::Paths;
@@ -27,6 +26,8 @@ pub enum UninstallError {
     Refused,
     /// The program belongs to the system or to somebody else.
     NotAllowed,
+    /// Another profile is open, or this is one: its process would hold the program.
+    OtherProfile,
     Failed(String),
 }
 
@@ -36,6 +37,7 @@ impl UninstallError {
         match self {
             Self::Refused => Some("uninstall.refused"),
             Self::NotAllowed => Some("uninstall.notAllowed"),
+            Self::OtherProfile => Some("uninstall.otherProfile"),
             Self::Failed(_) => None,
         }
     }
@@ -46,6 +48,7 @@ impl std::fmt::Display for UninstallError {
         match self {
             Self::Refused => f.write_str("no administrator rights"),
             Self::NotAllowed => f.write_str("this program may not remove its own file"),
+            Self::OtherProfile => f.write_str("another profile is open"),
             Self::Failed(text) => f.write_str(text),
         }
     }
@@ -62,6 +65,9 @@ fn failed(e: std::io::Error) -> UninstallError {
 pub fn launch_uninstall(delete_data: bool, paths: &Paths) -> Result<(), UninstallError> {
     if branding::FROM_STORE {
         return Err(UninstallError::Failed("Windows removes this copy, in its own settings".into()));
+    }
+    if crate::profiles::here().is_some() || crate::profiles::other_open(paths) {
+        return Err(UninstallError::OtherProfile);
     }
     let (install, program) = update_install::detect().map_err(failed)?;
     match install {
@@ -238,7 +244,7 @@ fn start_cleanup(cleanup: Cleanup) -> Result<PathBuf, UninstallError> {
     let ending = if cfg!(windows) { "cmd" } else { "sh" };
     // Everybody can write to that folder on some systems: nobody knows the name before the file is
     // there, and nobody else can read or change it then.
-    let name = format!("{}-uninstall-{:016x}.{ending}", env!("CARGO_PKG_NAME"), OsRng.next_u64());
+    let name = format!("{}-uninstall-{:016x}.{ending}", env!("CARGO_PKG_NAME"), u64::generate());
     let file = std::env::temp_dir().join(&name);
     let (text, mut command) = if cfg!(windows) {
         let mut command = Command::new(system32("cmd.exe"));
@@ -319,8 +325,16 @@ fn unix_script(cleanup: &Cleanup) -> Result<String, UninstallError> {
         "  sleep 1".into(),
         "  i=$((i + 1))".into(),
         "done".into(),
-        // Made by the person or by a tool for AppImages.
+        // Made by the person, by a tool for AppImages or when this copy became the default browser.
         format!("rm -f -- \"$HOME/.local/share/applications/{app_id}.desktop\" 2>/dev/null"),
+        // The same for XFCE, which then goes back to the browser of the system.
+        format!("rm -f -- \"$HOME/.local/share/xfce4/helpers/{app_id}.desktop\" 2>/dev/null"),
+        format!("sed -i '/^WebBrowser={app_id}$/d' \"$HOME/.config/xfce4/helpers.rc\" 2>/dev/null"),
+        format!("rm -f -- \"$HOME/.local/share/icons/hicolor/256x256/apps/{app_id}.png\" 2>/dev/null"),
+        // The icon of another style in the menu, which ends with this name (`platform::linux_icons`).
+        "for f in \"$HOME\"/.local/share/icons/hicolor/*/apps/gunwale.png; do".into(),
+        format!("  tail -c {} \"$f\" 2>/dev/null | grep -qF '{app_id}' && rm -f -- \"$f\"", app_id.len()),
+        "done".into(),
     ];
     for item in &cleanup.items {
         let (path, remove) = match item {
@@ -392,7 +406,7 @@ pub fn is_safe_removal_path(path: &Path) -> bool {
     true
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let plain = |path: &Path| {
         let text = path.to_string_lossy();
         text.strip_prefix(r"\\?\").unwrap_or(&text).trim_end_matches(['\\', '/']).to_ascii_lowercase()
@@ -547,6 +561,16 @@ mod tests {
             assert!(script.contains(word), "{word}");
         }
         assert!(!script.contains("MULTIUSER_EXECUTIONLEVEL") && !script.contains("RequestExecutionLevel highest"));
+    }
+
+    #[test]
+    fn windows_can_always_choose_this_browser() {
+        let script = include_str!("../packaging/windows/installer.nsi");
+        let listed = script.find(r#"WriteRegStr SHCTX "Software\RegisteredApplications""#).expect("the installer lists it");
+        let section = script[..listed].rfind("\nSection ").map(|start| script[start..].trim_start());
+        // A hidden section: there is no box to leave it out with.
+        assert!(section.is_some_and(|section| section.starts_with(r#"Section "-"#)));
+        assert!(script.contains(r#"DeleteRegValue SHCTX "Software\RegisteredApplications""#), "it goes when removed");
     }
 
     #[test]

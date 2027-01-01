@@ -11,9 +11,14 @@ on:
     branches: [main, "feat/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_build:
+        description: "Only make the encrypted app for a test by hand (nothing is published)"
+        type: boolean
+        default: false
 
 concurrency:
-  group: macos-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha }}
+  group: macos-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha }}${{ inputs.test_build && 'test-build' }}
   cancel-in-progress: false
 
 permissions:
@@ -26,11 +31,12 @@ jobs:
   # `check` is part of the key of the cache.
   check:
     name: Build & Test (macos-latest)
+    if: ${{ !inputs.test_build }}
     runs-on: macos-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -75,9 +81,68 @@ jobs:
 
       - name: Upload GUI smoke evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-smoke-${{ github.sha }}
           path: smoke-out/
           if-no-files-found: warn
           retention-days: 14
+
+  # Started by hand only. The files are those of a release, made in the same way, and go nowhere else.
+  # Whoever has an account can download what a run of a public repository leaves, so it leaves them
+  # encrypted: only the key of the maintainer opens them. `openssl cms -decrypt -binary -inform DER`.
+  test-build:
+    name: Encrypted app for a test by hand (arm64 + x86_64)
+    if: ${{ inputs.test_build }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build both programs
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+
+      - name: Package and open the app (arm64)
+        shell: bash
+        run: |
+          package() {
+            bash packaging/macos/build_app.sh --binary "target/$1/release/gunwale" \
+              --arch "$2" --out-dir "dist/$2" --dmg
+          }
+          package aarch64-apple-darwin arm64
+          package x86_64-apple-darwin x86_64
+          bash packaging/macos/smoke_test.sh dist/arm64/Gunwale.app smoke-out
+
+      - name: Encrypt, and say what is in it
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir sealed
+          echo "commit $(git rev-parse HEAD)"
+          echo "runner macOS $(sw_vers -productVersion) $(uname -m)"
+          for arch in arm64 x86_64; do
+            lipo -archs "dist/$arch/Gunwale.app/Contents/MacOS/gunwale"
+            for file in "dist/$arch"/*.dmg "dist/$arch"/*.zip; do
+              name=$(basename "$file")
+              openssl cms -encrypt -binary -aes256 -outform DER -in "$file" -out "sealed/$name.cms" \
+                packaging/macos/test-build.pem
+              echo "file $name $(stat -f %z "$file") bytes $(shasum -a 256 "$file" | cut -d' ' -f1)"
+              echo "sealed $name.cms $(stat -f %z "sealed/$name.cms") bytes $(shasum -a 256 "sealed/$name.cms" | cut -d' ' -f1)"
+            done
+          done
+          spctl --assess --type execute --verbose=2 dist/arm64/Gunwale.app 2>&1 || true
+
+      - name: Upload the encrypted files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-test-build-${{ github.sha }}
+          path: sealed/
+          if-no-files-found: error
+          retention-days: 3

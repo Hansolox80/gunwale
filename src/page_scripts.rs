@@ -207,12 +207,57 @@ pub fn parse_find(json: &str) -> Option<FindResult> {
 ///
 /// [`IpcMessage::PageTyped`]: crate::ipc::IpcMessage::PageTyped
 pub fn sleep_probe(typed: bool) -> String {
-    format!("({SLEEP_PROBE_BODY})({typed})")
+    format!("(function(){{{HEARD}return ({SLEEP_PROBE_BODY})({typed})}})()")
+}
+
+/// Whether a video or a call goes on in an element, also when nothing is heard at the moment.
+const HEARD: &str = "function heard(e){return !e.paused&&!e.ended&&\
+(!!(e.srcObject&&e.srcObject.active)||(!e.muted&&e.volume>0&&e.readyState>2));}";
+
+/// Asks a page that went out of sight whether it plays something: stopping it would pause that, and the
+/// engine doesn't go on with it by itself when the person is back. What plays without sound, as many sites
+/// do for decoration, may stop meanwhile, and then the page itself goes on with it.
+pub fn plays_probe() -> String {
+    format!(
+        "(function(){{{HEARD}var d=document;\
+function all(){{return [].filter.call(d.querySelectorAll('video,audio'),function(e){{return !e.paused&&!e.ended;}});}}\
+try{{if(d.pictureInPictureElement||all().some(heard))return true;\
+if(all().length)d.addEventListener('freeze',function(){{var was=all();d.addEventListener('resume',function(){{\
+was.forEach(function(e){{Promise.resolve(e.play()).catch(function(){{}});}});}},{{once:true}});}},{{once:true}});}}catch(_){{}}\
+return false;}})()"
+    )
+}
+
+/// Asks a page whether it is a file that the engine put into a page of its own: a text, or a picture that
+/// is broken, which engines show as a white page with a small sign.
+pub const FILE_PROBE: &str = r#"(function(){var t=document.contentType||"",i=document.images[0];
+if(/^image\/(?!svg)/.test(t))return i&&!i.naturalWidth?"damaged":"";
+return t&&!/^(image|audio|video|multipart)\/|(html|xml|pdf)$/.test(t)?"text":"";})()"#;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageFile {
+    No,
+    Text,
+    Damaged,
+}
+
+/// Read the answer of [`FILE_PROBE`].
+pub fn page_file(json: &str) -> PageFile {
+    match json.trim().trim_matches('"') {
+        "text" => PageFile::Text,
+        "damaged" => PageFile::Damaged,
+        _ => PageFile::No,
+    }
+}
+
+/// Read the answer of [`plays_probe`].
+pub fn plays(json: &str) -> bool {
+    json.trim() == "true"
 }
 
 const SLEEP_PROBE_BODY: &str = r#"function(typed){var d=document,p=false,u=false;
 try{p=!!d.pictureInPictureElement;var m=d.querySelectorAll('video,audio');
-for(var i=0;i<m.length&&!p;i++){var e=m[i];if(!e.paused&&!e.ended)p=!!(e.srcObject&&e.srcObject.active)||(!e.muted&&e.volume>0&&e.readyState>2);}}catch(_){}
+for(var i=0;i<m.length&&!p;i++)p=heard(m[i]);}catch(_){}
 function own(a){while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;
 if(a&&a.tagName==='IFRAME'){var f=null;try{f=a.contentDocument;}catch(_){}return f?own(f.activeElement):null;}return a;}
 function written(e,used){if(!e||e.nodeType!==1)return false;
@@ -386,6 +431,77 @@ pub fn parse_sleep_probe(json: &str) -> Option<SleepProbe> {
 pub const LEAVE_FULL_SCREEN: &str = "(function(d){if(d.fullscreenElement)d.exitFullscreen().catch(function(){});\
 else if(d.webkitFullscreenElement)d.webkitExitFullscreen()})(document)";
 
+/// WebKit on macOS shows passkeys and security keys to every site, and refuses each request without a word in a
+/// program that Apple has not approved as a browser for them. The site takes that for a "no" of the person and
+/// waits. One that finds none offers its other ways, and one that asks anyway is told that there are none.
+pub const HIDE_PASSKEYS: &str = r#"(function(){"use strict";
+["PublicKeyCredential","AuthenticatorResponse","AuthenticatorAttestationResponse","AuthenticatorAssertionResponse"]
+.forEach(function(name){delete window[name]});
+var way=window.CredentialsContainer&&CredentialsContainer.prototype;
+if(way)["get","create"].forEach(function(name){var own=way[name];way[name]=function(options){
+return options&&options.publicKey?Promise.reject(new DOMException("The operation is not supported.","NotSupportedError"))
+:own.apply(this,arguments)}})})()"#;
+
+/// WebKit without compositing leaves a `<video>` that fills the screen black: it counts on a layer
+/// that nobody draws then (`RenderVideo::paintReplaced`). An element around a video is drawn, and most
+/// sites use one; the engine's own controls and an address of a video don't. While such a video fills the
+/// screen it is transparent, and its picture is in a canvas under it: the page notices nothing.
+pub const FULL_SCREEN_PICTURE: &str = r#"(function(){"use strict";var video=null,canvas,sheet,root,frames,next;
+function paint(){var w=video.videoWidth,h=video.videoHeight,s=Math.min(1,innerWidth*devicePixelRatio/w);if(!w)return;
+w=Math.round(w*s);h=Math.round(h*s);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+canvas.getContext("2d").drawImage(video,0,0,w,h)}
+function follow(){var n=video.getVideoPlaybackQuality().totalVideoFrames;if(!n||n!==frames){frames=n;paint()}
+cancelAnimationFrame(next);if(!video.paused)next=requestAnimationFrame(follow)}
+var turns={play:follow,seeked:paint,loadeddata:paint};
+document.addEventListener("fullscreenchange",function(){var on,at=document,k;
+while((on=at.fullscreenElement)&&on.shadowRoot&&on.shadowRoot.fullscreenElement)at=on.shadowRoot;
+if(on===video)return;
+if(video){cancelAnimationFrame(next);for(k in turns)video.removeEventListener(k,turns[k]);canvas.remove();
+root.adoptedStyleSheets=root.adoptedStyleSheets.filter(function(s){return s!==sheet});video=canvas=null}
+if(!(on instanceof HTMLVideoElement))return;
+video=on;root=at;frames=-1;canvas=document.createElement("canvas");
+canvas.style.cssText="all:initial;position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:2147483647";
+document.documentElement.appendChild(canvas);sheet=new CSSStyleSheet;
+sheet.replaceSync("video:fullscreen:not(#a#a#a),video:fullscreen:not(#a#a#a)::backdrop{background:none!important}");
+root.adoptedStyleSheets=[].concat(root.adoptedStyleSheets,sheet);for(k in turns)video.addEventListener(k,turns[k]);follow()},true)})()"#;
+
+/// Sites that write AVIF into `srcset` without asking (no `type`, no negotiation) leave empty boxes in an
+/// engine that can't read it, although the same `<img>` often names a JPEG too: an engine that has chosen
+/// one picture never tries the others. The first such failure asks the engine for an AVIF of one pixel.
+/// Only when that fails are the AVIF names of the image taken out, and the engine chooses again. Nothing
+/// happens before a picture fails, no address is made up, and an image with no other name stays as it is.
+pub const PICTURES_WITHOUT_AVIF: &str = concat!(r#"(function(){"use strict";var reads,wait=[],avif=/\bavif\b/i;
+function names(el){return(el.getAttribute("srcset")||"").match(/[^\s,]\S*(\s+[\d.]+[wxh])*/g)||[]}
+function other(img){var el,box=img.parentNode,all=[img],src=img.getAttribute("src");
+if(box instanceof HTMLPictureElement)all=Array.from(box.querySelectorAll("source")).concat(img);
+all=all.map(function(el){return[el,names(el).filter(function(n){return!avif.test(n)})]});
+if(!all.some(function(e){return e[1].length})&&(!src||avif.test(src)))return false;
+all.forEach(function(e){el=e[0];if(!avif.test(el.getAttribute("srcset")))return;
+if(e[1].length)el.setAttribute("srcset",e[1].map(function(n){return n.replace(/,$/,"")}).join(", "));else el.removeAttribute("srcset")});
+// Beside names with `1x` or `2x` the engine counts `src` as one of them.
+if(src&&avif.test(src))img.setAttribute("src",names(all.find(function(e){return e[1].length})[0])[0].split(/\s/)[0].replace(/,$/,""));return true}
+function told(img){if(reads||!other(img))img.dispatchEvent(new Event("error"))}
+addEventListener("error",function(e){var img=e.target,test;
+if(reads||!e.isTrusted||!(img instanceof HTMLImageElement)||!avif.test(img.currentSrc))return;
+if(reads===false){if(other(img))e.stopImmediatePropagation();return}
+e.stopImmediatePropagation();if(wait.push(img)>1)return;
+test=new Image;test.onload=test.onerror=function(e){reads=e.type==="load";wait.splice(0).forEach(told)};
+test.src="data:image/avif;base64,"#,"AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAIgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAQAAAAEAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAKm1kYXQSAAoIGAAGyAhoNCAyFB/3h4UVwAAsAAAAkDWOPC5R9tz8",r#""},true)})()"#);
+
+/// Whether the engine of this version may be one that can't read AVIF. `version` is what the system says:
+/// `17613.3.9.1.16` of WebKit on macOS (the first two digits are the system's), `159.0.4100.4` of WebView2,
+/// `2.54.1` of WebKitGTK, where it depends on how the distribution built it.
+pub fn may_lack_avif(system: &str, version: &str) -> bool {
+    let first = version.split('.').next().and_then(|n| n.parse::<u32>().ok());
+    match system {
+        // Safari 16.0 on macOS 13. An older macOS got it with Safari 16.4, and keeps its first WebKit for
+        // the other programs.
+        "macos" => first.is_none_or(|n| n % 1000 < 614),
+        "windows" => first.is_some_and(|n| n < 121),
+        _ => true,
+    }
+}
+
 /// How far down the page is.
 pub const SCROLL_TOP: &str = "window.scrollY||0";
 
@@ -425,6 +541,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_page_says_whether_it_is_a_file() {
+        assert_eq!(page_file("\"text\""), PageFile::Text);
+        assert_eq!(page_file("\"damaged\""), PageFile::Damaged);
+        for other in ["\"\"", "null", "", "\"texts\"", "{}"] {
+            assert_eq!(page_file(other), PageFile::No);
+        }
+    }
+
+    #[test]
     fn an_unclear_answer_about_a_page_counts_as_unsaved() {
         assert!(!has_unsaved("0") && !has_unsaved(" 0 "));
         for other in ["1", "", "null", "\"0\"", "-1", "{}"] {
@@ -432,6 +557,18 @@ mod tests {
         }
         assert!(unsaved_probe(true).contains("if(!true)return 0") && unsaved_probe(false).contains("if(!false)return 0"));
         assert!(!unsaved_probe(true).contains("userActivation"), "our own scripts count there");
+    }
+
+    /// WebKit announces by itself what it reads, but a page that writes AVIF into its HTML never asks.
+    #[test]
+    fn only_engines_that_may_not_read_avif_get_the_script() {
+        let may = |system, versions: &[&str]| versions.iter().map(|v| may_lack_avif(system, v)).collect::<Vec<_>>();
+        // macOS 11, 12.0 and 12.7, then 13.0, 13.3 and 15.
+        assert_eq!(may("macos", &["16611.3.10.1.3", "17612.1.29.41.4", "17613.3.9.1.16"]), [true; 3]);
+        assert_eq!(may("macos", &["18614.2.9.1.12", "18615.1.26.11.22", "20619.1.26"]), [false; 3]);
+        assert_eq!(may("windows", &["120.0.2210.144", "121.0.2277.83", "159.0.4100.4", ""]), [true, false, false, false]);
+        assert_eq!(may("linux", &["2.44.0", "2.54.1", ""]), [true; 3], "it depends on the build");
+        assert_eq!(may("macos", &["", "x"]), [true; 2], "nobody knows: the script asks the engine itself");
     }
 
     #[test]
@@ -467,6 +604,8 @@ mod tests {
         assert_eq!((p.scroll, p.playing_media, p.unsaved), ((0.0, 1840.5), true, false));
         assert!(parse_sleep_probe("[0,0,false,true]").unwrap().unsaved);
         assert_eq!(parse_sleep_probe("[1,2]"), None);
+        assert!(plays("true") && plays(" true\n"));
+        assert!(!plays("false") && !plays("null") && !plays(""), "a page without an answer has nothing to play");
         assert_eq!(parse_string(r#""https://a.com/i.png""#).as_deref(), Some("https://a.com/i.png"));
     }
 

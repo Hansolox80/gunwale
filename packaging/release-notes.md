@@ -1,80 +1,99 @@
-# Gunwale 1.0-b8 — Keel (Open Sea)
+# Gunwale 1.0-b9 — Keel (Open Sea)
 
-**Gunwale 1.0-b8** can be shaped to your taste, from the keyboard shortcuts to the New Tab page. On Windows it installs and uninstalls without asking for administrator rights. It also corrects more than a hundred defects, some of them important: read *Fixes* below.
+**Gunwale 1.0-b9** brings extensions on Windows, a main menu, Turkish and Hindi, and dark colors for websites. It is also in the Microsoft Store, where Microsoft signs it.
 
-> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.8`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
+> **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.9`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
 
 ---
 
 ## Highlights
 
+### Extensions on Windows
+- **Extensions of Chrome and Edge:** from both stores, a file or a folder. You read what each one may do before it is added.
+- **What they can have:** a button on the toolbar with its number, their keyboard shortcuts, a New Tab page and a side panel. The last two stay off until you turn them on. An open side panel costs about 20 MB of RAM, plus what its own page needs.
+- **More access is asked for:** a newer version or an extension that wants more waits for your answer.
+- **What doesn't work:** scripts that you add to an extension never run, so Tampermonkey installs and opens but runs nothing; the browser says so before you add it. Extensions don't run in private windows, and the first one needs a restart. A side panel shows the same page on every tab. Picking a screen to record, signing in through the browser's identity window and accepting a download marked as dangerous aren't available to extensions, nor is a request made from a frame inside their own pages.
+
 ### Time Machine
-- **See what changed in a page:** Gunwale can keep copies of the pages you visit, only on your computer, and compare two of them: the text line by line, the appearance side by side, the links and the images.
-- **Get back what is gone:** read a saved page offline, copy its text, save its images, or export it.
-- **Bring back your tabs:** open the tabs of another day, or only some of them, in a new window.
-- **You decide:** save pages by itself, only the sites you watch, or only when you ask, under a limit of disk space. What you type, sign-in and payment pages and private windows are never saved.
+- **Off until you turn it on:** also if you used it before. Going back to 1.0-b8 makes it save again.
+- **What you saved stays:** you can read and delete it while saving is off.
 
-### Make it yours
-- **Themes:** 18 instead of 10, with one for light and one for dark that follow the system while the browser is open. Pick an accent colour for any theme, or start from one and save up to 30 of your own.
-- **Keyboard shortcuts you can change:** 47 commands in `Settings → Search & shortcuts`, with a warning when two would use the same keys.
-- **Search engines with a keyword:** type `yt rust` in the address bar to search YouTube, or add engines of your own.
-- **New Tab page:** patterns, gradients or a photo with blur and dimming; clock, greeting, notes and a summary; three complete pages to start from; or a blank page or any address instead.
-- **Layout:** three densities, a narrow sidebar of icons that opens over the page under the pointer, more toolbar buttons, corners, interface size and animations.
-- **Tabs:** choose what a double click or the wheel does, and whether the browser asks before it closes a window with several tabs.
-- **One file for all of it:** export and import your customization. Passwords, cookies, history and privacy choices are never in it.
+### Main menu and looks
+- **A main menu:** the button with three lines opens tabs, windows, bookmarks, history, downloads, zoom, print and settings.
+- **Dark colors on websites:** off until you turn it on, with exceptions by site and an optional toolbar button. Photos and videos keep their colors.
+- **Twenty icon styles** for the browser, all with the ship of the logo.
+- **The address bar is in the middle** of the window; buttons without room go into a menu.
+- **Larger text in Windows** no longer makes the page cover the toolbar or cuts the panels.
 
-### Workspaces and sites as apps
-- **Workspaces:** save the tabs and groups of a window under a name with *Workspaces…*, in the menu of a tab or of the New Tab page. They come back asleep and load when you click them.
-- **Install a site as an app (first phase, Windows):** *Install site as app…* gives a site a window of its own, with shortcuts on the desktop and in the Start menu. Nothing runs while it is closed. Its own button in the taskbar isn't there yet.
-- **Bookmarks:** a right click on the bookmarks bar opens a menu, and the address of a bookmark can be edited.
-- **A click on the open tab** goes to the top of its page, and a third one goes back to where you were.
+### Languages
+- **Turkish and Hindi:** the browser now speaks six languages.
 
-### Links
-- **Links open behind the page you are reading:** middle click, `Ctrl`+click and *Open link in new tab* work the same on Windows, Linux and macOS. Add `Shift` to go to the new tab.
-- **The address of a link** shows in a corner while the pointer is over it.
+### Microsoft Store
+- **Signed by Microsoft:** Gunwale is in the [Microsoft Store](https://apps.microsoft.com/detail/9ncj4p9cd14q). That copy is updated by the Store; the installer here stays for who prefers it.
 
-### Windows
-- **No administrator rights:** a copy in your own folder installs, updates and uninstalls without a question from Windows. Only an installation for everyone still asks.
-- **Less RAM at rest:** 20 s after the last use, the browser gives back to Windows what it doesn't need at that moment. A New Tab at rest holds 23 MB instead of 95, and four real websites 156 MB instead of 288. It takes more while you use it, and the memory that Windows reserves for it (private bytes) stays about the same: [how it was measured](https://github.com/Hansolox80/gunwale#benchmarks-windows).
-- **More ways to keep fewer tabs awake** in `Settings → Performance & memory`.
+### Tabs, windows and profiles
+- **A tab leaves its window:** drag it out or into another window without loading it again. `Ctrl+N` opens a window on Windows.
+- **Profiles:** keep work and home apart, each with its own sign-ins, history, passwords and extensions.
+- **Bring your open tabs:** the import saves the tabs of your other browser as a workspace, and finds Helium, Arc on macOS and the new folder of Zen.
+- **Default browser:** Settings shows what the system says, and Windows lets you choose it again after a refusal.
 
-### Linux
-- **Files for ARM64 computers:** a `.deb`, an AppImage and a tarball. New versions are installed by hand there for now.
-- **Sites that need a database work**, WhatsApp Web among them. A switch in Settings turns that off.
-- **An animated change of page** no longer closes the browser on computers without a graphics card.
+### Files and downloads
+- **Files open by what they are:** a PDF, picture, text, sound or video with the wrong label opens in a tab, and a file the browser can't show is no longer copied without a word.
+- **Downloads no longer stand at 1 %** when a server falls silent: the browser asks once more or says why it ended.
+
+### Privacy and control
+- **Automatic updates off means off:** a download under way stops and nothing waits to be installed. *Check now* still works.
+- **One switch for the ad blocker** on every site, in the shield.
+- **Questions of sites** come in one panel of the browser, and Settings lists your answers so you can take them back.
+- **Memory in the statistics** now counts every process of the browser and says how.
 
 ### Fixes
-- **Full screen fills the whole screen** on Windows, for videos and with `F11`.
-- **Netflix, YouTube and Google on Windows:** protected films play instead of stopping with `D7701-1003`, the ads in YouTube videos are blocked, and a protection of ours no longer makes Google refuse the sign-in in private windows or with *Strict* privacy.
-- **A stronger ad blocker:** the uBlock list came only in part, and a list that failed was asked for again a week later without a word. Lists that are missing are named now, with the reason. On Windows, the ads in frames were never stopped.
-- **Sites can't open tabs and windows by themselves** on Windows and macOS. On Windows the shield says when one tried, and can open it.
-- **Downloads on Windows:** programs no longer stay at `0 B`, a lost connection is tried again, and a download that can't end says why. With the SmartScreen option on, a file that Microsoft doesn't know asks *Keep* or *Discard*.
-- **The AppImage says what is missing** on Arch, CachyOS, Fedora and other systems, with the command that installs it, instead of not opening.
-- **Text you typed stays:** a tab that went to sleep by itself could lose what was written in its fields.
-- **Calls work with the default settings:** on Windows, voice and video calls could not connect on services without a relay of their own. Who prefers to hide the public IP address, even if some calls stop working, has a switch in `Settings → Privacy & security`.
-- **Private windows:** resetting settings or clearing data there no longer touches, or pretends to touch, what belongs to the normal profile.
-- **Clear browsing data clears all of it:** also the engine's own history, the visited sites of the statistics and, on Windows, text typed in forms.
-- **Text typed in the browser's own pages:** on Windows, the engine kept searches and some vault fields (never passwords or card numbers) in a file of the profile. The first start of this version removes them.
-- **Settings and tabs survive a damaged file:** one value that can't be read no longer costs all the others.
-- **A sudden end on Windows:** the browser could close by itself while the computer was very busy.
-- **No empty window** when a tab goes from a page of the browser to a website.
-- **Downloads:** cancelling always works, another file with the same name is never replaced, and a pause no longer makes the download fail.
-- **Linux and macOS:** shortcuts work while a frame of the page has the keyboard, and with Russian or Greek layouts. On macOS, `⌘C`, `⌘V` and the other usual keys have the menu that they need.
-
-### Security
-A review of the whole browser led to more than 30 corrections. The ones to know about:
-- **Your scripts and the login helper** no longer hand anything to a website that it could misuse, and never run in the browser's own pages.
-- **Updates** come only from the release page of this project, and each file is checked again right before it is used.
-- **Passwords** are read one at a time, the vault closes after 5 minutes without use, and a copied password leaves the clipboard when the browser closes. On Linux a new vault key goes to the keyring of the system.
-- **Private windows** refuse every permission that a site asks for, and on Linux keep their profile in memory only.
-- **Permissions** count for one exact address, and the browser itself no longer fetches addresses inside your network because a page named them.
-- **A downloaded program** is shown in its folder and not started by a click in the list.
+- **Windows:** *View page source* shows the source; the middle button closes tabs in a long list; films, calls and playlists go on in a tab behind; sign-in windows without a size get their answer; the right password of an HTTP sign-in opens the page; a second start on another virtual desktop opens a window there; no grey flash before a site.
+- **Linux:** no blank pages with WebKitGTK 2.54; sound and video open on Arch and CachyOS; no empty window with older NVIDIA drivers; no dark holes on X11; films in full screen have a picture without a graphics card; pictures can be pasted; a site asks before it reads the clipboard; pages nobody sees give memory back; links open here on XFCE.
+- **macOS:** windows to sign in talk to the page that opened them; the tabs of a private window are one session; the window follows the mouse when dragged by the row of tabs; `http://` opens for names of a local network; sites are told that passkeys don't work here, and ask another way.
+- **Bookmarks:** every bookmark can be reached and moved, a new folder can be made from the bar, and clicks in a row remove one bookmark each.
+- **Ads in YouTube videos** that came another way are taken out too.
 
 ---
 
-## New contributors
+## Going back to 1.0-b8
 
-Thank you to [@itsvoltre](https://github.com/itsvoltre), who proposed and first wrote the links that open in the background and the address in the corner, in [#7](https://github.com/Hansolox80/gunwale/pull/7); to [@hashcubed](https://github.com/hashcubed) for the Linux files for ARM64 ([#16](https://github.com/Hansolox80/gunwale/pull/16)); to [@ameeroz1995](https://github.com/ameeroz1995) for the first half of the fix for animated pages on Linux ([#15](https://github.com/Hansolox80/gunwale/pull/15)); and to [Nikhil Kumar](https://github.com/nikhil-s-archive) for the menu and the editing of bookmarks ([#12](https://github.com/Hansolox80/gunwale/pull/12)).
+**Time Machine saves pages again in 1.0-b8.** In 1.0-b9 it is off until you turn it on, also if you used it before. 1.0-b8 has no such switch, so after going back it saves pages as before, in the way you had chosen (by itself, unless you changed that). The copies you already have stay. 1.0-b8 forgets the switch, so it is off again when you return to 1.0-b9.
+
+## Memory on Linux, next to WebKit's MiniBrowser
+
+Gunwale takes a little more than the engine's own test browser with little open, and less with many sites or after closing tabs. Memory is PSS in MB of the browser and every engine process (video memory not counted): median of three rounds, lowest to highest in brackets.
+
+| Case | Gunwale | MiniBrowser |
+| --- | --- | --- |
+| New Tab page | 216 (215–220) | 203 (203–204) |
+| Two Wikipedia pages | 479 (473–483) | 469 (463–473) |
+| Ten real sites | 1,889 (1,812–1,915) | 2,527 (2,294–2,568) |
+| Two minutes after closing the ten sites | 289 (287–289) | 1,407 (1,344–1,409) |
+| Thirty local pages | 1,795 (1,793–1,800) | 1,917 (1,906–1,924) |
+| Two minutes after closing the thirty | 259 (258–262) | 285 (285–286) |
+
+**How it was measured**
+
+- One computer: Dell Alienware 14, Intel i5-4200M held at 798 MHz, 16 GB, pages drawn by Intel HD 4600, X11, WebKitGTK 2.50.3 (Ubuntu 24.04 packages), window of 1100 × 760.
+- Gunwale: a release build of commit `4f85713` with a profile of its own and its ad blocker on, as it comes. This was before 1.0-b9 was finished: Time Machine was still on by default. For Gunwale the first three rows have four rounds.
+- MiniBrowser: from the same system package, private window, no ad blocker. Both ran with `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`, which Gunwale sets by itself on this computer.
+- Read from `/proc/PID/smaps_rollup`, 25 seconds on the New Tab page and 30 seconds after the last site or tab.
+- Sites: wikipedia.org, Wikipedia's article "Web browser", GitHub, BBC News, YouTube, Stack Overflow, Reddit, The Guardian, Hacker News and MDN. They change from day to day.
+- After its tabs are closed MiniBrowser keeps 12 engine processes, which is where its 1.4 GB come from.
+- The difference with ten sites has not been traced to the ad blocker: with it off Gunwale took 1,894 MB (1,694 to 2,183).
+
+---
+
+## New contributors and thanks
+
+To [@ItzKubass](https://github.com/ItzKubass) for the pull requests [#55](https://github.com/Hansolox80/gunwale/pull/55) (View page source on Windows), [#63](https://github.com/Hansolox80/gunwale/pull/63) (the empty row in private New Tab pages) and [#66](https://github.com/Hansolox80/gunwale/pull/66) (playlists in background tabs). 1.0-b9 corrects the three with code of its own.
+
+To [@emreucar0402](https://github.com/emreucar0402) for the Turkish translation ([#67](https://github.com/Hansolox80/gunwale/pull/67)), reviewed and completed for 1.0-b9, and for first versions of extensions ([#34](https://github.com/Hansolox80/gunwale/pull/34)) and of tabs that move between windows ([#48](https://github.com/Hansolox80/gunwale/pull/48)).
+
+To [@abhirukprashan](https://github.com/abhirukprashan) for virtual desktops ([#21](https://github.com/Hansolox80/gunwale/pull/21)) and bookmark folders ([#39](https://github.com/Hansolox80/gunwale/pull/39)), to [@Sqv1nx](https://github.com/Sqv1nx) for pasted pictures ([#41](https://github.com/Hansolox80/gunwale/pull/41)), and to [@Priinc3](https://github.com/Priinc3), who found the macOS defects that nobody here could see and proposed fixes ([#70](https://github.com/Hansolox80/gunwale/pull/70), [#71](https://github.com/Hansolox80/gunwale/pull/71), [#72](https://github.com/Hansolox80/gunwale/pull/72)).
+
+And to those who reported what this version corrects or asked for what it adds: @1stBM, @Sayyedhash888, @kikomoth, @DeadLyBro, @itzLachko, @FireDev0, @kdkk123456, @meyt, @suhailmohad42-star, @patrickfiolet, @shemesz, @paulgegenyi, @rodrigotrevelin, @ameeroz1995, @unOmni, @vmhomelab and @dexyytm.
 
 ---
 
@@ -85,50 +104,50 @@ Thank you to [@itsvoltre](https://github.com/itsvoltre), who proposed and first 
 
 | File | Description |
 |------|-------------|
-| `gunwale-v1.0.0-beta.8-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
-| `gunwale-v1.0.0-beta.8-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
-| `gunwale-v1.0.0-beta.8-windows-x64.exe` | Standalone release executable. |
+| `gunwale-v1.0.0-beta.9-windows-x64-setup.exe` | **Installer (recommended)** — per-user by default (no admin required), optional Default Browser registration. |
+| `gunwale-v1.0.0-beta.9-windows-x64-portable.zip` | Portable archive — extract anywhere and run `gunwale.exe`. |
+| `gunwale-v1.0.0-beta.9-windows-x64.exe` | Standalone release executable. |
 
 ### Linux (x86_64)
 > **Requirement:** WebKitGTK 4.1 and OpenSSL 3. The `.deb` installs them; for the other files, [one command for your system](https://github.com/Hansolox80/gunwale#what-linux-needs) does.
 
 | File | Description |
 |------|-------------|
-| `gunwale_1.0.0-beta.8_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.8_amd64.deb`). |
-| `Gunwale-v1.0.0-beta.8-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
-| `gunwale-v1.0.0-beta.8-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
-| `gunwale-v1.0.0-beta.8-linux-x86_64` | Standalone release binary. |
+| `gunwale_1.0.0-beta.9_amd64.deb` | Debian / Ubuntu package (`sudo apt install ./gunwale_1.0.0-beta.9_amd64.deb`). |
+| `Gunwale-v1.0.0-beta.9-linux-x86_64.AppImage` | Portable AppImage (`chmod +x` and run). |
+| `gunwale-v1.0.0-beta.9-linux-x86_64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
+| `gunwale-v1.0.0-beta.9-linux-x86_64` | Standalone release binary. |
 
 ### Linux (ARM64)
 > **Requirement:** the same as above, on Ubuntu 24.04, Debian 13 or a system as new as those.
 
 | File | Description |
 |------|-------------|
-| `gunwale_1.0.0-beta.8_arm64.deb` | Debian / Ubuntu package. |
-| `Gunwale-v1.0.0-beta.8-linux-aarch64.AppImage` | Portable AppImage (`chmod +x` and run). |
-| `gunwale-v1.0.0-beta.8-linux-aarch64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
-| `gunwale-v1.0.0-beta.8-linux-aarch64` | Standalone release binary. |
+| `gunwale_1.0.0-beta.9_arm64.deb` | Debian / Ubuntu package. |
+| `Gunwale-v1.0.0-beta.9-linux-aarch64.AppImage` | Portable AppImage (`chmod +x` and run). |
+| `gunwale-v1.0.0-beta.9-linux-aarch64.tar.gz` | Tarball with binary, `.desktop` entry, icons, and docs. |
+| `gunwale-v1.0.0-beta.9-linux-aarch64` | Standalone release binary. |
 
 ### macOS
 > **Requirement:** macOS 11 or newer.
 
 | File | Architecture | Description |
 |------|--------------|-------------|
-| `Gunwale-v1.0.0-beta.8-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
-| `Gunwale-v1.0.0-beta.8-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
-| `Gunwale-v1.0.0-beta.8-macos-x86_64.dmg` | Intel | Disk image installer. |
-| `Gunwale-v1.0.0-beta.8-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.9-macos-arm64.dmg` | Apple Silicon | Disk image installer. |
+| `Gunwale-v1.0.0-beta.9-macos-arm64.zip` | Apple Silicon | Zipped `.app` bundle. |
+| `Gunwale-v1.0.0-beta.9-macos-x86_64.dmg` | Intel | Disk image installer. |
+| `Gunwale-v1.0.0-beta.9-macos-x86_64.zip` | Intel | Zipped `.app` bundle. |
 
 ---
 
 ## Verify Your Download
 
-Gunwale has **no commercial signature yet** (a Microsoft Store release is planned). Two checks tell you that a file is ours and arrived whole.
+The files of this release have **no commercial signature**. The copy in the [Microsoft Store](https://apps.microsoft.com/detail/9ncj4p9cd14q) is signed by Microsoft. For the files here, two checks tell you that a file is ours and arrived whole.
 
 **Where it was built** ([GitHub CLI](https://cli.github.com), signed in):
 
 ```sh
-gh attestation verify gunwale-v1.0.0-beta.8-windows-x64-setup.exe --repo Hansolox80/gunwale
+gh attestation verify gunwale-v1.0.0-beta.9-windows-x64-setup.exe --repo Hansolox80/gunwale
 ```
 
 **That it arrived whole**, with `SHA256SUMS.txt` in the same folder:
@@ -142,7 +161,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 
 ```powershell
 # Windows (PowerShell): compare with the line of the file in SHA256SUMS.txt
-Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.8-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.9-windows-x64-setup.exe
 ```
 
 ### Install Warnings on First Run
@@ -161,38 +180,58 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.8-windows-x64-setup.exe
 - On Linux, downloads use one connection and cannot be paused unless you retry them or use *Ask where to save*.
 - Pasting a long text copied from a web page can take a few seconds in rich editors such as Gemini, and a whole article can hold the tab for much longer: the editor works through the formatting that comes with the text. On Windows it took no longer than in Microsoft Edge in our tests; on Linux it takes longer than on Windows. Plain text is much faster, for example after passing it through Notepad.
 - On Windows keyboards with `AltGr`, such as US-International, `Ctrl+Alt+S` types a letter. Use `Alt+Shift+S` for Split View there.
-- A plain `window.open(url)` opens as a tab without `window.opener`; sized sign-in popups keep it.
+- A plain `window.open(url)` opens as a tab without `window.opener`; popups with a size and sign-in windows keep it.
 
 ---
 
 **License:** MIT · **Repository:** https://github.com/Hansolox80/gunwale
 
 <!-- pt-BR
-**Gunwale 1.0-b8** fica do seu jeito, dos atalhos de teclado à Nova Aba. No Windows, instala e desinstala sem pedir permissão de administrador. Também corrige mais de cem defeitos.
+**Gunwale 1.0-b9** traz extensões no Windows, um menu principal, turco e hindi e cores escuras para os sites. Também está na Microsoft Store, onde a Microsoft o assina.
 
-- **Máquina do Tempo:** guarda cópias das páginas que você visita, só no seu computador, para comparar o que mudou, ler offline e recuperar textos, imagens e sessões de abas.
-- **Netflix, YouTube e Google no Windows:** filmes protegidos tocam, os anúncios dos vídeos do YouTube são bloqueados e uma proteção nossa não faz mais o Google recusar o login em janela privada.
-- **Downloads e chamadas no Windows:** um arquivo não fica mais parado em 0 B, e chamadas de voz e vídeo conectam com as configurações padrão.
-- **Personalização:** 18 temas, densidade, barra lateral que abre com o ponteiro, atalhos que você muda, buscadores com palavra-chave e tudo em um arquivo para levar.
-- **Menos RAM em repouso e tela cheia no Windows:** 20 segundos depois do último uso, o navegador devolve ao Windows a memória de que não precisa naquele momento, e os vídeos em tela cheia ocupam a tela toda.
+- **Extensões do Chrome e do Edge no Windows:** das duas lojas, de um arquivo ou de uma pasta. Você lê o que cada uma pode fazer antes de adicionar.
+- **Máquina do Tempo desligada:** até você ligar, mesmo se já usava. Voltar para a 1.0-b8 faz ela salvar de novo.
+- **Menu principal:** o botão de três linhas abre abas, janelas, favoritos, histórico, downloads, zoom, impressão e configurações.
+- **Turco e hindi:** o navegador agora fala seis idiomas.
+- **Assinado pela Microsoft:** a versão da Microsoft Store é atualizada pela Store. O instalador do GitHub continua existindo.
 -->
 
 <!-- fr
-**Gunwale 1.0-b8** s’adapte à vos goûts, des raccourcis clavier à la page Nouvel onglet. Sous Windows, il s’installe et se désinstalle sans droits d’administrateur. Cette version corrige aussi plus de cent défauts.
+**Gunwale 1.0-b9** apporte les extensions sous Windows, un menu principal, le turc et l’hindi, et des couleurs sombres pour les sites. Il est aussi dans le Microsoft Store, où Microsoft le signe.
 
-- **Machine à remonter le temps :** garde des copies des pages visitées, seulement sur votre ordinateur, pour voir ce qui a changé, les lire hors ligne et retrouver textes, images et sessions.
-- **Netflix, YouTube et Google sous Windows :** les films protégés sont lus, les publicités des vidéos YouTube sont bloquées et une de nos protections ne fait plus refuser la connexion à Google en fenêtre privée.
-- **Téléchargements et appels sous Windows :** un fichier ne reste plus bloqué à 0 octet, et les appels vocaux et vidéo aboutissent avec les réglages par défaut.
-- **Personnalisation :** 18 thèmes, densité, barre latérale qui s’ouvre sous le pointeur, raccourcis modifiables, mots-clés de recherche et un fichier pour tout emporter.
-- **Moins de RAM au repos et plein écran sous Windows :** 20 secondes après la dernière utilisation, le navigateur rend à Windows la mémoire dont il n’a pas besoin à ce moment-là, et les vidéos en plein écran occupent tout l’écran.
+- **Extensions de Chrome et d’Edge sous Windows :** depuis les deux boutiques, un fichier ou un dossier. Vous lisez ce que chacune peut faire avant de l’ajouter.
+- **Machine à remonter le temps désactivée :** jusqu’à ce que vous l’activiez, même si vous l’utilisiez. Revenir à la 1.0-b8 la fait enregistrer à nouveau.
+- **Menu principal :** le bouton à trois traits ouvre onglets, fenêtres, favoris, historique, téléchargements, zoom, impression et paramètres.
+- **Turc et hindi :** le navigateur parle maintenant six langues.
+- **Signé par Microsoft :** la version du Microsoft Store est mise à jour par le Store. L’installateur de GitHub reste disponible.
 -->
 
 <!-- ru
-**Gunwale 1.0-b8** настраивается на ваш вкус: от сочетаний клавиш до новой вкладки. В Windows он устанавливается и удаляется без прав администратора. Исправлено больше ста ошибок.
+**Gunwale 1.0-b9** приносит расширения в Windows, главное меню, турецкий и хинди и тёмные цвета для сайтов. Он также есть в Microsoft Store, где его подписывает Microsoft.
 
-- **Машина времени:** хранит копии посещённых страниц только на вашем компьютере: можно увидеть, что изменилось, читать без интернета и вернуть тексты, картинки и вкладки.
-- **Netflix, YouTube и Google в Windows:** защищённые фильмы воспроизводятся, реклама в видео YouTube блокируется, а наша защита больше не мешает входить в Google в приватном окне.
-- **Загрузки и звонки в Windows:** файл больше не застревает на 0 Б, а голосовые и видеозвонки соединяются со стандартными настройками.
-- **Настройка внешнего вида:** 18 тем, плотность, боковая панель под указателем, свои сочетания клавиш, поиск по ключевому слову и один файл со всеми настройками.
-- **Меньше памяти в покое и полный экран в Windows:** через 20 секунд после последнего использования браузер возвращает Windows память, которая ему сейчас не нужна, а видео в полноэкранном режиме занимает весь экран.
+- **Расширения Chrome и Edge в Windows:** из обоих магазинов, из файла или папки. Перед добавлением вы видите, что каждое из них сможет делать.
+- **Машина времени выключена:** пока вы её не включите, даже если пользовались ею. После возврата к 1.0-b8 она снова сохраняет страницы.
+- **Главное меню:** кнопка с тремя полосками открывает вкладки, окна, закладки, историю, загрузки, масштаб, печать и настройки.
+- **Турецкий и хинди:** теперь в браузере шесть языков.
+- **Подпись Microsoft:** версию из Microsoft Store обновляет сам Store. Установщик на GitHub остаётся.
+-->
+
+<!-- tr
+**Gunwale 1.0-b9** Windows’a uzantıları, bir ana menüyü, Türkçe ve Hintçeyi ve web siteleri için koyu renkleri getiriyor. Ayrıca Microsoft Store’da; orada Microsoft imzalıyor.
+
+- **Windows’ta Chrome ve Edge uzantıları:** iki mağazadan, bir dosyadan veya klasörden. Eklemeden önce her birinin neler yapabileceğini okursunuz.
+- **Zaman Makinesi kapalı:** daha önce kullansanız bile siz açana kadar kapalıdır. 1.0-b8’e dönmek yeniden kaydetmesine yol açar.
+- **Ana menü:** üç çizgili düğme sekmeleri, pencereleri, yer imlerini, geçmişi, indirmeleri, yakınlaştırmayı, yazdırmayı ve ayarları açar.
+- **Türkçe ve Hintçe:** tarayıcı artık altı dil konuşuyor.
+- **Microsoft imzalı:** Microsoft Store sürümünü Store günceller. GitHub’daki yükleyici duruyor.
+-->
+
+<!-- hi
+**Gunwale 1.0-b9** Windows पर एक्सटेंशन, एक मेन मेन्यू, तुर्की और हिन्दी, और वेबसाइटों के लिए गहरे रंग लाता है। यह Microsoft Store पर भी है, जहाँ Microsoft इस पर हस्ताक्षर करता है।
+
+- **Windows पर Chrome और Edge के एक्सटेंशन:** दोनों स्टोर से, किसी फ़ाइल या फ़ोल्डर से। जोड़ने से पहले आप पढ़ते हैं कि हर एक्सटेंशन क्या कर सकता है।
+- **टाइम मशीन बंद है:** जब तक आप उसे चालू न करें, चाहे आप पहले उसे इस्तेमाल करते रहे हों। 1.0-b8 पर लौटने से वह फिर से सेव करने लगती है।
+- **मेन मेन्यू:** तीन रेखाओं वाला बटन टैब, विंडो, बुकमार्क, इतिहास, डाउनलोड, ज़ूम, प्रिंट और सेटिंग खोलता है।
+- **तुर्की और हिन्दी:** ब्राउज़र अब छह भाषाएँ बोलता है।
+- **Microsoft के हस्ताक्षर:** Microsoft Store वाले संस्करण को Store अपडेट करता है। GitHub वाला इंस्टॉलर बना रहता है।
 -->

@@ -11,7 +11,9 @@
   <link rel="stylesheet" href="/settings.css">
   <script src="/i18n.js"></script>
   <script src="/shared/common.js"></script>
+  <script src="/shared/question.js" defer></script>
   <script src="/shared/newtab.js" defer></script>
+  <script src="/default-browser.js" defer></script>
   <script src="/settings-search.js" defer></script>
   <script src="/settings.js" defer></script>
 </head>
@@ -29,6 +31,8 @@
       data-choice="path=value"   radio row
       data-os="windows linux"    only exists on these systems
       data-store="yes|no"        only exists in a copy from the Microsoft Store, or in any other
+      data-profiles              only exists where there can be more than one profile
+      data-profile="main|other"  only exists in the main profile, or in any other
       data-private="no"          off in a private window, with the reason (data-private-note="key")
       data-restart="name"        shown while that change waits for a restart
       data-search="key …"        texts that settings.js adds later, for the search
@@ -93,6 +97,10 @@
           <svg class="icon" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M3 13h10"/></svg>
           <span data-i18n="settings.nav.downloads"></span>
         </a>
+        <a href="#extensions" data-os="windows">
+          <svg class="icon" viewBox="0 0 16 16"><path d="M3 5.4h2.9a1.7 1.7 0 1 1 3.2 0H12v2.9a1.7 1.7 0 1 1 0 3.2v2H3v-2.3a1.5 1.5 0 1 0 0-3Z"/></svg>
+          <span data-i18n="settings.nav.extensions"></span>
+        </a>
         <a href="#userscripts">
           <svg class="icon" viewBox="0 0 16 16"><path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5 13.5 8l-3 3.5M9 3.5 7 12.5"/></svg>
           <span data-i18n="settings.nav.scripts"></span>
@@ -127,6 +135,7 @@
             <div class="setting" data-label="settings.appearance.accent" data-hint="settings.appearance.accentHint" data-search="settings.words.colors">
               <div class="swatches" id="swatches" role="group">
                 <label class="color-picker" id="custom-color-wrap" data-i18n-title="settings.appearance.customColor">
+                  <svg viewBox="0 0 22 22" aria-hidden="true"><path fill="#ff6b6b" d="M11 11L11 0A11 11 0 0 1 21.46 7.6Z"/><path fill="#f5a524" d="M11 11L21.46 7.6A11 11 0 0 1 17.47 19.9Z"/><path fill="#4cc38a" d="M11 11L17.47 19.9A11 11 0 0 1 4.53 19.9Z"/><path fill="#5e8bff" d="M11 11L4.53 19.9A11 11 0 0 1 0.54 7.6Z"/><path fill="#c678dd" d="M11 11L0.54 7.6A11 11 0 0 1 11 0Z"/></svg>
                   <input type="color" id="custom-color">
                 </label>
                 <input class="field color-hex" id="custom-color-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" data-i18n-title="settings.appearance.colorCode">
@@ -182,6 +191,21 @@
           </div>
         </div>
 
+        <div class="group" data-title="settings.appearance.iconGroup" data-note="settings.appearance.iconNote" data-search="settings.words.icon">
+          <div class="card">
+            <div class="setting stack" data-label="settings.appearance.iconStyle" data-search="settings.words.icon">
+              <div class="theme-grid icon-grid" id="icon-styles" role="radiogroup"></div>
+            </div>
+            <div class="setting" data-label="settings.appearance.iconPreview" data-hint="settings.appearance.iconPreviewHint" data-search="settings.words.icon">
+              <div class="icon-bar" id="icon-bar" aria-hidden="true"><span class="light"><img alt="" width="24" height="24"></span><span class="dark"><img alt="" width="24" height="24"></span></div>
+            </div>
+            <div class="setting" id="icon-shortcuts-row" data-profile="main" data-store="no" data-label="settings.appearance.iconShortcuts" data-search="settings.words.icon">
+              <div class="hint two-lines" id="icon-shortcuts-hint" role="status"></div>
+              <button class="btn" id="icon-shortcuts" type="button"></button>
+            </div>
+          </div>
+        </div>
+
         <div class="group" data-title="settings.appearance.interfaceGroup">
           <div class="card">
             <div class="setting" data-label="settings.appearance.language" data-hint="settings.appearance.languageHint">
@@ -202,6 +226,11 @@
               </div>
             </div>
             <div class="setting" data-select="appearance.siteColors" data-label="settings.appearance.siteColors" data-hint="settings.appearance.siteColorsHint" data-options="theme=settings.appearance.siteColorsTheme system=settings.appearance.siteColorsSystem dark=settings.appearance.colorDark light=settings.appearance.colorLight" data-search="settings.words.themes"></div>
+            <label class="setting" data-switch="darkSites.on" data-label="settings.appearance.darkSites" data-hint="settings.appearance.darkSitesHint" data-search="settings.words.themes settings.appearance.btnDarkSites"></label>
+            <div class="setting stack" data-shown-for="darkSites.on" data-label="settings.appearance.lightSites">
+              <div class="hint" id="light-sites-hint"></div>
+              <ul class="site-list" id="light-sites"></ul>
+            </div>
             <div class="setting" data-select="appearance.webFontSize" data-label="settings.appearance.webFontSize" data-options="verySmall=settings.appearance.fontVerySmall small=settings.appearance.fontSmall medium=settings.appearance.fontMedium large=settings.appearance.fontLarge veryLarge=settings.appearance.fontVeryLarge"></div>
             <div class="setting" data-label="settings.appearance.webFontMinSize">
               <div class="range-row">
@@ -279,7 +308,7 @@
 
         <div class="group" data-title="settings.appearance.addressBarGroup">
           <div class="card">
-            <div class="setting" data-segmented="appearance.omniboxStyle" data-label="settings.appearance.omniboxStyle" data-options="full=settings.appearance.omniboxFull centered=settings.appearance.omniboxCentered"></div>
+            <div class="setting" data-segmented="appearance.omniboxStyle" data-requires="appearance.layout=standard|sidebarLeft|sidebarRight" data-hint="settings.appearance.omniboxStyleHint" data-label="settings.appearance.omniboxStyle" data-options="full=settings.appearance.omniboxFull centered=settings.appearance.omniboxCentered"></div>
             <div class="setting" data-segmented="appearance.omniboxAlign" data-label="settings.appearance.omniboxAlign" data-options="left=settings.appearance.omniboxAlignLeft center=settings.appearance.omniboxAlignCenter"></div>
             <label class="setting" data-switch="appearance.showEngineIcon" data-label="settings.appearance.showEngineIcon" data-hint="settings.appearance.showEngineIconHint" data-search="settings.words.engineIcon"></label>
             <label class="setting" data-switch="appearance.inlineCompletion" data-label="settings.appearance.inlineCompletion" data-hint="settings.appearance.inlineCompletionHint" data-search="settings.words.completion"></label>
@@ -290,7 +319,7 @@
         <div class="group" data-title="settings.appearance.toolbarButtons" data-note="settings.appearance.toolbarButtonsHint">
           <div class="card">
             <div class="setting">
-              <div class="checks" id="toolbar-buttons" data-search="settings.appearance.btnBackForward settings.appearance.btnReload settings.appearance.btnHome settings.appearance.btnPrivate settings.appearance.btnShield settings.appearance.btnStar settings.appearance.btnDownloads settings.appearance.btnSleep settings.appearance.tabSearchBtn settings.appearance.energyIndicatorBtn settings.appearance.btnStats settings.appearance.btnBookmarks settings.appearance.btnSplitView settings.appearance.btnSidebar settings.appearance.btnTabCount settings.appearance.btnZoom settings.appearance.btnCapture settings.appearance.btnTimeMachine settings.words.buttons"></div>
+              <div class="checks" id="toolbar-buttons" data-search="settings.appearance.btnBackForward settings.appearance.btnReload settings.appearance.btnHome settings.appearance.btnPrivate settings.appearance.btnShield settings.appearance.btnStar settings.appearance.btnDownloads settings.appearance.btnSleep settings.appearance.tabSearchBtn settings.appearance.energyIndicatorBtn settings.appearance.btnStats settings.appearance.btnBookmarks settings.appearance.btnSplitView settings.appearance.btnSidebar settings.appearance.btnTabCount settings.appearance.btnZoom settings.appearance.btnCapture settings.appearance.btnTimeMachine settings.appearance.btnDarkSites settings.words.buttons"></div>
             </div>
             <div class="setting" data-requires="appearance.toolbarButtons.home" data-label="settings.appearance.homePage" data-hint="settings.appearance.homePageHint">
               <input class="field" id="home-page" type="url" spellcheck="false" autocomplete="off" data-i18n-placeholder="settings.nav.newTab">
@@ -425,8 +454,8 @@
         <div class="group" data-title="settings.appearance.tabsGroup">
           <div class="card">
             <div class="setting" data-segmented="appearance.tabStyle" data-label="settings.appearance.tabStyle" data-options="pills=settings.appearance.tabStylePills attached=settings.appearance.tabStyleAttached underline=settings.appearance.tabStyleUnderline"></div>
-            <div class="setting" data-segmented="appearance.tabWidth" data-label="settings.appearance.tabWidth" data-options="dynamic=settings.appearance.tabWidthDynamic compact=settings.appearance.tabWidthCompact wide=settings.appearance.tabWidthWide"></div>
-            <div class="setting" data-segmented="appearance.tabOverflow" data-label="settings.appearance.tabOverflow" data-options="shrink=settings.appearance.tabOverflowShrink scroll=settings.appearance.tabOverflowScroll"></div>
+            <div class="setting" data-segmented="appearance.tabWidth" data-requires="appearance.layout=standard|compact" data-hint="settings.appearance.tabWidthHint" data-label="settings.appearance.tabWidth" data-options="dynamic=settings.appearance.tabWidthDynamic compact=settings.appearance.tabWidthCompact wide=settings.appearance.tabWidthWide"></div>
+            <div class="setting" data-segmented="appearance.tabOverflow" data-requires="appearance.layout=standard|compact" data-hint="settings.appearance.tabOverflowHint" data-label="settings.appearance.tabOverflow" data-options="shrink=settings.appearance.tabOverflowShrink scroll=settings.appearance.tabOverflowScroll"></div>
             <div class="setting" data-segmented="appearance.closeButtonMode" data-label="settings.appearance.closeBtn" data-options="always=settings.appearance.closeBtnAlways hover=settings.appearance.closeBtnHover active=settings.appearance.closeBtnActive"></div>
             <div class="setting" data-segmented="appearance.sleepingTabs" data-label="settings.tabs.sleeping" data-options="dimmed=settings.tabs.sleepingSubtle ring=settings.tabs.sleepingRing none=settings.tabs.sleepingNone" data-search="settings.words.sleepingTabs"></div>
           </div>
@@ -533,8 +562,10 @@
 
           <div class="group" data-title="settings.shortcuts.window" data-search="settings.words.shortcuts">
             <div class="card">
+              <div class="setting" data-command="new-window" data-label="chrome.newWindow"></div>
               <div class="setting" data-command="new-private-window" data-label="chrome.newPrivateWindow"></div>
               <div class="setting" data-command="close-window" data-label="chrome.closeWindow"></div>
+              <div class="setting" data-command="open-menu" data-label="mainMenu.open"></div>
               <div class="setting" data-command="toggle-fullscreen" data-label="settings.shortcuts.fullscreen"></div>
               <div class="setting" data-command="toggle-split" data-label="chrome.splitView"></div>
               <div class="setting" data-command="toggle-sidebar" data-label="settings.shortcuts.sidebar"></div>
@@ -569,10 +600,13 @@
               <div class="setting" data-command="open-passwords" data-label="passwords.title"></div>
               <div class="setting" data-command="open-time-machine" data-label="timeMachine.title"></div>
               <div class="setting" data-command="open-workspaces" data-label="workspaces.title"></div>
+              <div class="setting" data-profiles data-command="open-profiles" data-label="profiles.title"></div>
               <div class="setting" data-command="open-settings" data-label="chrome.settings"></div>
               <div class="setting" data-command="search-settings" data-label="settings.shortcuts.searchSettings"></div>
             </div>
           </div>
+
+          <div class="group" id="extension-shortcuts" data-title="settings.shortcuts.extensions" hidden><div class="card"></div></div>
 
           <div class="btn-row">
             <button class="btn" id="shortcuts-restore" type="button" data-i18n="settings.shortcuts.restoreAll"></button>
@@ -600,12 +634,25 @@
           </div>
         </div>
 
-        <div class="group" data-title="settings.startup.systemGroup">
+        <div class="group" data-profiles data-title="settings.startup.profilesGroup">
+          <div class="card" data-private="no">
+            <div class="setting" data-label="settings.startup.profilesManage" data-hint="settings.startup.profilesHint">
+              <button class="btn" id="open-profiles" type="button" data-i18n="settings.startup.profilesOpen"></button>
+            </div>
+          </div>
+          <p class="footnote" data-i18n="settings.startup.profilesMain"></p>
+        </div>
+
+        <div class="group" data-profile="main" data-title="settings.startup.systemGroup">
           <div class="card">
             <label class="setting" data-private="no" data-label="settings.startup.startWithOs">
               <div class="hint warn" id="start-with-os-hint" hidden></div>
               <input type="checkbox" class="switch" id="start-with-os">
             </label>
+            <div class="setting" data-label="settings.startup.defaultBrowser" data-search="settings.startup.makeDefault">
+              <div class="hint two-lines" id="default-browser-state" role="status"></div>
+              <button class="btn" id="default-browser" type="button" hidden></button>
+            </div>
           </div>
         </div>
       </template></section>
@@ -711,13 +758,22 @@
           </div>
         </div>
 
+        <div class="group" data-title="settings.permissions.group" data-note="settings.permissions.note">
+          <div class="card">
+            <label class="setting" id="refuse-rights" data-switch="privacy.clipboardPermissionsGuard" data-label="settings.privacy.clipboardGuard" data-hint="settings.privacy.clipboardGuardHint" data-search="settings.words.permissions"></label>
+            <div class="setting stack" data-private="no" data-label="settings.permissions.answers" data-search="settings.words.permissions">
+              <div class="hint" id="site-answers-hint" role="status"></div>
+              <ul class="site-list" id="site-answers"></ul>
+            </div>
+          </div>
+        </div>
+
         <div class="group" data-title="settings.privacy.fingerprintingGroup" data-note="settings.privacy.fingerprintingNote">
           <div class="card">
             <label class="setting" data-switch="privacy.resistFingerprinting" data-label="settings.privacy.resistFingerprinting" data-hint="settings.privacy.resistFingerprintingHint"></label>
             <label class="setting" data-switch="privacy.blockWebgl" data-label="settings.privacy.blockWebgl" data-hint="settings.privacy.blockWebglHint"></label>
             <label class="setting" data-switch="privacy.blockWebgpu" data-label="settings.privacy.blockWebgpu" data-hint="settings.privacy.blockWebgpuHint"></label>
             <label class="setting" data-switch="privacy.blockHardwareSensors" data-label="settings.privacy.blockSensors" data-hint="settings.privacy.blockSensorsHint"></label>
-            <label class="setting" data-switch="privacy.clipboardPermissionsGuard" data-label="settings.privacy.clipboardGuard" data-hint="settings.privacy.clipboardGuardHint"></label>
           </div>
         </div>
 
@@ -790,21 +846,25 @@
       <section class="section" id="timemachine" hidden><template>
         <header><h2 data-i18n="timeMachine.title"></h2><p data-i18n="settings.machine.about"></p></header>
 
+        <div class="card" data-private="no">
+          <label class="setting" data-switch="timeMachine.enabled" data-label="settings.machine.enabled" data-hint="settings.machine.enabledHint" data-search="settings.words.machine"></label>
+        </div>
+
         <div class="group" data-title="settings.machine.mode">
           <div class="card" data-private="no">
-            <div role="radiogroup">
+            <div role="radiogroup" data-requires="timeMachine.enabled">
               <label class="choice" data-choice="timeMachine.mode=smart" data-label="settings.machine.smart" data-hint="settings.machine.smartHint" data-search="settings.words.machine"></label>
               <label class="choice" data-choice="timeMachine.mode=watched" data-label="settings.machine.watched" data-hint="settings.machine.watchedHint"></label>
               <label class="choice" data-choice="timeMachine.mode=manual" data-label="settings.machine.manual" data-hint="settings.machine.manualHint"></label>
             </div>
-            <div class="setting" data-select="timeMachine.cooldownMinutes" data-number data-label="settings.machine.cooldown" data-hint="settings.machine.cooldownHint" data-options="15=settings.machine.every15 60=settings.machine.every60 180=settings.machine.every180 720=settings.machine.every720 1440=settings.machine.every1440"></div>
-            <label class="setting" data-switch="timeMachine.sessions" data-label="settings.machine.sessions" data-hint="settings.machine.sessionsHint"></label>
+            <div class="setting" data-select="timeMachine.cooldownMinutes" data-number data-requires="timeMachine.enabled" data-label="settings.machine.cooldown" data-hint="settings.machine.cooldownHint" data-options="15=settings.machine.every15 60=settings.machine.every60 180=settings.machine.every180 720=settings.machine.every720 1440=settings.machine.every1440"></div>
+            <label class="setting" data-switch="timeMachine.sessions" data-requires="timeMachine.enabled" data-label="settings.machine.sessions" data-hint="settings.machine.sessionsHint"></label>
           </div>
         </div>
 
         <div class="group" data-title="settings.machine.space">
           <div class="card" data-private="no">
-            <div class="setting" data-select="timeMachine.limitMb" data-number data-label="settings.machine.limit" data-hint="settings.machine.limitHint" data-options="100=settings.machine.mb100 250=settings.machine.mb250 500=settings.machine.mb500 1024=settings.machine.gb1 2048=settings.machine.gb2" data-search="settings.words.machine"></div>
+            <div class="setting" data-select="timeMachine.limitMb" data-number data-requires="timeMachine.enabled" data-label="settings.machine.limit" data-hint="settings.machine.limitHint" data-options="100=settings.machine.mb100 250=settings.machine.mb250 500=settings.machine.mb500 1024=settings.machine.gb1 2048=settings.machine.gb2" data-search="settings.words.machine"></div>
             <div class="setting" data-label="settings.machine.used">
               <div class="hint" id="machine-used" role="status"></div>
               <span class="progress machine-bar" aria-hidden="true"><span id="machine-bar"></span></span>
@@ -870,6 +930,7 @@
               <label class="setting" data-switch="autofill.passwordsEnabled" data-label="settings.autofill.passwordsEnabled"></label>
               <label class="setting" data-switch="autofill.offerSavePasswords" data-requires="autofill.passwordsEnabled" data-label="settings.autofill.offerSave"></label>
               <label class="setting" data-os="windows" data-switch="autofill.rememberForms" data-label="settings.autofill.rememberForms" data-hint="settings.autofill.rememberFormsHint"></label>
+              <div class="setting" data-os="macos linux" data-label="settings.autofill.passkeys" data-hint="settings.autofill.passkeysHint" data-search="settings.words.passkeys"></div>
             </div>
           </div>
           <div class="group" data-title="settings.autofill.shownGroup" data-note="settings.autofill.shownHint">
@@ -933,7 +994,60 @@
         </div>
       </template></section>
 
-      <!-- 12. Site scripts & styles -->
+      <!-- 12. Extensions -->
+      <section class="section" id="extensions" data-os="windows" hidden><template>
+        <header>
+          <h2 data-i18n="settings.nav.extensions"></h2>
+          <p data-i18n="settings.extensions.description" data-search="settings.words.extensions"></p>
+        </header>
+
+        <div data-private="no" data-private-note="settings.extensions.privateNotice">
+        <div class="card" id="extensions-wait" hidden>
+          <div class="setting">
+            <div class="text">
+              <div class="label" data-i18n="extensions.waits"></div>
+              <div class="hint warn" id="extensions-wait-private" data-i18n="extensions.waitsPrivate" hidden></div>
+              <div class="hint warn" id="extensions-wait-downloads" data-i18n="extensions.waitsDownloads" hidden></div>
+            </div>
+            <button class="btn primary" id="extensions-restart" type="button" data-i18n="extensions.restart"></button>
+          </div>
+        </div>
+
+        <div class="group" id="extension-group" data-title="settings.extensions.listGroup" hidden>
+          <div class="card" id="extension-list"></div>
+          <p class="footnote" id="extensions-memory" hidden></p>
+        </div>
+
+        <div class="group" data-title="settings.extensions.addGroup">
+          <div class="card">
+            <div class="setting" data-label="settings.extensions.store" data-hint="settings.extensions.storeHint">
+              <div class="btn-row">
+                <button class="btn" id="chrome-store" type="button" data-i18n="settings.extensions.chromeStore"></button>
+                <button class="btn" id="edge-store" type="button" data-i18n="settings.extensions.edgeStore"></button>
+              </div>
+            </div>
+            <div class="setting" data-label="settings.extensions.file" data-hint="settings.extensions.fileHint">
+              <button class="btn" id="extension-file" type="button" data-i18n="settings.extensions.chooseFile"></button>
+            </div>
+            <div class="setting" data-label="settings.extensions.folder" data-hint="settings.extensions.folderHint">
+              <button class="btn" id="extension-folder" type="button" data-i18n="settings.extensions.chooseFolder"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="group" id="extension-updates" hidden>
+          <div class="card">
+            <div class="setting" data-label="settings.extensions.update" data-hint="settings.extensions.updateHint">
+              <button class="btn" id="extension-update" type="button" data-i18n="settings.extensions.check"></button>
+            </div>
+          </div>
+          <p class="footnote" id="extension-update-result" role="status" hidden></p>
+        </div>
+        </div>
+        <p class="footnote" data-i18n="settings.extensions.limits"></p>
+      </template></section>
+
+      <!-- 13. Site scripts & styles -->
       <section class="section" id="userscripts" hidden><template>
         <header class="with-action">
           <div>
@@ -974,7 +1088,7 @@
         <p class="footnote" data-i18n="settings.scripts.securityNotice"></p>
       </template></section>
 
-      <!-- 13. Import & export -->
+      <!-- 14. Import & export -->
       <section class="section" id="migration" hidden><template>
         <header>
           <h2 data-i18n="settings.nav.migration"></h2>
@@ -1006,7 +1120,7 @@
 
           <div class="card" id="wiz-step-1">
             <div class="setting" data-label="settings.migration.sourceBrowser">
-              <div class="hint" id="browsers-hint" role="status"></div>
+              <div class="hint one-line" id="browsers-hint" role="status"></div>
               <button class="btn" id="scan-browsers" type="button" data-i18n="settings.migration.detectButton"></button>
             </div>
             <div id="browser-cards" role="radiogroup" data-i18n-title="settings.migration.sourceBrowser" hidden></div>
@@ -1019,14 +1133,15 @@
             <div class="setting stack">
               <div class="text">
                 <div class="label" id="wiz-selected-name"></div>
-                <div class="hint" id="wiz-preview-hint" role="status"></div>
+                <div class="hint one-line" id="wiz-preview-hint" role="status"></div>
               </div>
               <div class="import-kinds" id="import-kinds">
                 <label><input type="checkbox" class="check" id="imp-bookmarks" checked><span data-i18n="settings.migration.importBookmarks"></span><span class="count" data-count="bookmarksCount"></span></label>
                 <label class="sub"><input type="checkbox" class="check" id="imp-preserve-folders" checked><span data-i18n="settings.migration.preserveFolders"></span><span class="count" data-count="foldersCount"></span></label>
-                <label><input type="checkbox" class="check" id="imp-history"><span data-i18n="settings.migration.importHistory"></span><span class="count" data-count="historyCount"></span></label>
-                <label><input type="checkbox" class="check" id="imp-quicklinks"><span data-i18n="settings.migration.importQuickLinks"></span><span class="count" data-count="quickLinksCount"></span></label>
-                <label><input type="checkbox" class="check" id="imp-search-engines"><span data-i18n="settings.migration.importSearchEngines"></span><span class="count" data-count="searchEnginesCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-history" checked><span data-i18n="settings.migration.importHistory"></span><span class="count" data-count="historyCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-quicklinks" checked><span data-i18n="settings.migration.importQuickLinks"></span><span class="count" data-count="quickLinksCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-search-engines" checked><span data-i18n="settings.migration.importSearchEngines"></span><span class="count" data-count="searchEnginesCount"></span></label>
+                <label><input type="checkbox" class="check" id="imp-tabs" checked><span data-i18n="settings.migration.importTabs"></span><span class="count" data-count="tabsCount"></span></label>
               </div>
             </div>
             <div class="setting" data-label="settings.migration.historyRange" data-hint="settings.migration.historyLimit">
@@ -1045,7 +1160,7 @@
 
           <div class="card" id="wiz-step-3" hidden>
             <div class="setting stack" id="wiz-progress-area">
-              <div class="progress-label" role="status"><span id="wiz-progress-label"></span><span id="wiz-progress-pct"></span></div>
+              <div class="progress-label" role="status"><span id="wiz-progress-label" data-i18n="settings.migration.importing"></span><span id="wiz-progress-pct"></span></div>
               <div class="progress"><span id="wiz-progress-bar"></span></div>
             </div>
             <div class="setting stack" id="wiz-result-area" data-label="settings.migration.summaryTitle" hidden>
@@ -1085,7 +1200,7 @@
         </div>
         </div>
 
-        <div class="group" data-store="no" data-title="settings.about.uninstallGroup">
+        <div class="group" data-store="no" data-profile="main" data-title="settings.about.uninstallGroup">
           <div class="card" data-private="no">
             <div class="setting" data-label="settings.about.uninstallTitle" data-hint="settings.migration.uninstallHint">
               <button class="btn" id="btn-open-uninstall-data" type="button" data-i18n="settings.about.uninstallButton"></button>
@@ -1099,10 +1214,13 @@
         <header><h2 data-i18n="settings.nav.about"></h2></header>
 
         <div class="group" data-title="settings.about.updatesGroup">
+          <div class="card" data-store="no" data-profile="other">
+            <div class="setting" data-label="about.updatesFromMain" data-hint="settings.about.updatesFromMainHint"></div>
+          </div>
           <div class="card" data-store="yes">
             <div class="setting" data-label="about.updatesFromStore" data-hint="settings.about.updatesFromStoreHint"></div>
           </div>
-          <div class="card" data-store="no">
+          <div class="card" data-store="no" data-profile="main">
             <div class="setting">
               <div class="text"><div class="label update-title" role="status"><span id="update-status"></span><span class="seg-badge" id="update-channel-name" hidden></span></div></div>
               <button class="btn" id="check-updates" type="button" data-i18n="settings.about.checkUpdatesButton"></button>
@@ -1147,13 +1265,21 @@
           </div>
         </div>
 
+        <div class="group" data-title="settings.support.group">
+          <div class="card">
+            <div class="setting" data-label="settings.support.free" data-hint="settings.support.hint" data-search="settings.words.support">
+              <a class="btn" id="support-link" data-i18n="settings.support.open"></a>
+            </div>
+          </div>
+        </div>
+
         <div class="group" data-title="settings.about.resetGroup">
           <div class="card" data-private="no">
             <div class="setting" data-label="settings.about.reset" data-hint="settings.about.resetHint">
               <button class="btn" id="reset" type="button" data-i18n="settings.about.resetButton"></button>
             </div>
-            <div class="setting" data-store="yes" data-label="settings.about.uninstallTitle" data-hint="settings.about.uninstallFromStoreHint"></div>
-            <div class="setting" data-store="no" data-label="settings.about.uninstallTitle" data-hint="settings.about.uninstallHint">
+            <div class="setting" data-store="yes" data-profile="main" data-label="settings.about.uninstallTitle" data-hint="settings.about.uninstallFromStoreHint"></div>
+            <div class="setting" data-store="no" data-profile="main" data-label="settings.about.uninstallTitle" data-hint="settings.about.uninstallHint">
               <button class="btn" id="btn-open-uninstall" type="button" data-i18n="settings.about.uninstallButton"></button>
             </div>
           </div>
@@ -1163,51 +1289,6 @@
   </div>
 
   <!-- Dialogs, mounted the first time one opens -->
-  <template id="dialogs">
-    <div class="modal-backdrop" id="modal-backdrop" hidden>
-      <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
-        <h3 id="modal-title"></h3>
-        <p class="modal-desc" id="modal-desc"></p>
-        <ul class="modal-items" id="modal-list" hidden></ul>
-        <div class="import-sum" id="modal-extra" tabindex="0" hidden></div>
-        <label class="modal-ack" id="modal-check-row" hidden>
-          <input type="checkbox" class="check" id="modal-ack">
-          <span id="modal-ack-label"></span>
-        </label>
-        <div class="field-group" id="modal-type-row" hidden>
-          <label for="modal-type-input" id="modal-type-label"></label>
-          <input class="field" id="modal-type-input" type="text" spellcheck="false" autocomplete="off">
-        </div>
-        <div class="modal-actions">
-          <button class="btn" id="modal-cancel" type="button" data-i18n="modal.cancel"></button>
-          <button class="btn" id="modal-confirm" type="button"></button>
-        </div>
-      </div>
-    </div>
-    <div class="modal-backdrop" id="uninstall-modal" hidden>
-      <div class="modal" id="uninstall-dialog" role="dialog" aria-modal="true" aria-labelledby="uninstall-title" aria-describedby="uninstall-body">
-        <h3 id="uninstall-title" data-i18n="uninstall.title"></h3>
-        <p class="modal-desc" id="uninstall-body" data-i18n="uninstall.body"></p>
-        <label class="modal-ack">
-          <input type="checkbox" class="check" id="uninstall-delete-data" aria-describedby="uninstall-data-desc">
-          <span data-i18n="uninstall.deleteDataLabel"></span>
-        </label>
-        <p class="modal-sub" id="uninstall-data-desc" data-i18n="uninstall.deleteDataDesc"></p>
-        <div class="modal-warning" id="uninstall-danger-box" hidden>
-          <p role="alert" data-i18n="uninstall.deleteDataWarning"></p>
-          <label class="modal-ack">
-            <input type="checkbox" class="check" id="uninstall-confirm-wipe">
-            <span data-i18n="uninstall.confirmSecondStep"></span>
-          </label>
-        </div>
-        <p class="modal-status" id="uninstall-status" role="status" hidden></p>
-        <div class="modal-actions">
-          <button class="btn" id="btn-uninstall-cancel" type="button" data-i18n="uninstall.cancel"></button>
-          <button class="btn confirm" id="btn-uninstall-confirm" type="button" data-i18n="uninstall.confirm"></button>
-        </div>
-      </div>
-    </div>
-  </template>
 
   <div class="toast" id="toast" role="status"></div>
 </body>

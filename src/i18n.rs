@@ -17,8 +17,9 @@ use serde_json::Value;
 
 use crate::assets::Packed;
 use crate::branding;
-use crate::packed;
+use crate::{packed, platform};
 use crate::protocol::InternalPage;
+use crate::ship_icon::ShipIcon;
 
 /// `(language code, display name, embedded JSON)`.
 pub const LOCALES: &[(&str, &str, Packed)] = &[
@@ -26,6 +27,8 @@ pub const LOCALES: &[(&str, &str, Packed)] = &[
     ("pt-BR", "Português (Brasil)", packed!("ui/locales/pt-BR.json")),
     ("fr", "Français", packed!("ui/locales/fr.json")),
     ("ru", "Русский", packed!("ui/locales/ru.json")),
+    ("tr", "Türkçe", packed!("ui/locales/tr.json")),
+    ("hi", "हिन्दी", packed!("ui/locales/hi.json")),
 ];
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -109,16 +112,23 @@ pub fn meta_json(lang: &str) -> Value {
         "hosts": crate::protocol::known_hosts().collect::<Vec<_>>(),
         "version": branding::APP_VERSION,
         "displayVersion": branding::display_version(),
+        "build": branding::BUILD,
         "codename": branding::CODENAME,
         "channel": branding::channel_name(),
         "license": branding::LICENSE,
         "repository": branding::REPOSITORY_URL,
+        "support": branding::SUPPORT_URL,
         "releasesUrl": branding::releases_page_url(),
         "language": lang,
         "languageName": language_name(lang),
         "languages": langs,
         "platform": std::env::consts::OS,
         "fromStore": branding::FROM_STORE,
+        "icons": ShipIcon::ALL.iter().map(|style| style.id()).collect::<Vec<_>>(),
+        "iconShortcuts": platform::ICON_SHORTCUTS,
+        // Not the main one: what belongs to the program and not to a profile is set there.
+        "profiles": crate::platform::has_profiles(),
+        "otherProfile": crate::profiles::here().is_some(),
         "keys": crate::keys::labels(lang),
         // Engine URLs of internal pages, for links between them.
         "pages": {
@@ -178,7 +188,7 @@ impl PageBucket {
     fn namespaces(self) -> Option<&'static [&'static str]> {
         match self {
             Self::Chrome => Some(&["chrome", "newtab", "tabs", "contextMenu"]),
-            Self::Overlay => Some(&["chrome", "overlay", "tabs", "contextMenu", "loginPopup", "downloads", "machine", "workspaces", "webApps"]),
+            Self::Overlay => Some(&["chrome", "overlay", "tabs", "contextMenu", "loginPopup", "permissions", "dialogs", "downloads", "machine", "workspaces", "profiles", "webApps", "extensions"]),
             Self::About => Some(&["about"]),
             Self::Welcome => Some(&["welcome", "settings"]),
             Self::History => Some(&["history", "pages"]),
@@ -189,8 +199,8 @@ impl PageBucket {
             Self::NotFound => Some(&["notFound"]),
             Self::ErrorPage => Some(&["errorPage"]),
             // Sizes and speeds are written like the ones of the downloads.
-            Self::Stats => Some(&["stats", "pages", "downloads"]),
-            Self::TimeMachine => Some(&["timeMachine", "machine", "pages", "downloads", "history"]),
+            Self::Stats => Some(&["modal", "stats", "pages", "downloads"]),
+            Self::TimeMachine => Some(&["modal", "timeMachine", "machine", "pages", "downloads", "history"]),
             Self::Full => None,
         }
     }
@@ -300,6 +310,8 @@ mod tests {
             ("pt-BR", "Português (Brasil)", "Fechar aba"),
             ("fr", "Français", "Fermer l’onglet"),
             ("ru", "Русский", "Закрыть вкладку"),
+            ("tr", "Türkçe", "Sekmeyi kapat"),
+            ("hi", "हिन्दी", "टैब बंद करें"),
         ] {
             assert_eq!(normalize_language(&code.to_lowercase()), code);
             assert_eq!(language_name(code), name);
@@ -362,11 +374,13 @@ mod tests {
     fn only_the_language_in_use_stays_in_memory() {
         // Other tests may ask for a language at the same time, so compare what was dropped.
         let french = Arc::downgrade(&locale("fr"));
-        for _ in 0..100 {
+        for _ in 0..1000 {
             locale("ru");
             if french.upgrade().is_none() {
                 return;
             }
+            // One that holds it needs some milliseconds, and a hundred rounds without a break took less.
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
         panic!("the previous language is still there");
     }

@@ -17,6 +17,8 @@ mod unix {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use crate::launch::OtherProgram;
+
     const SOCKET_FILE: &str = "instance.sock";
     /// Socket paths are limited to about 100 bytes, less than a path may have.
     const MAX_SOCKET_PATH: usize = 100;
@@ -25,12 +27,30 @@ mod unix {
 
     fn socket_path(profile: &Path) -> PathBuf {
         let path = profile.join(SOCKET_FILE);
-        match std::env::var_os("XDG_RUNTIME_DIR") {
-            Some(dir) if path.as_os_str().len() > MAX_SOCKET_PATH => {
-                Path::new(&dir).join(super::channel_name(profile)).with_extension("sock")
-            }
-            _ => path,
+        if path.as_os_str().len() <= MAX_SOCKET_PATH {
+            return path;
         }
+        short_dir().map_or(path, |dir| dir.join(format!("{}.sock", super::channel_name(profile))))
+    }
+
+    /// A folder with a short path in which nobody else can put anything.
+    #[cfg(not(target_os = "macos"))]
+    fn short_dir() -> Option<PathBuf> {
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+    }
+
+    /// The system makes one for each person, `/var/folders/…/0/`, and doesn't clean it as it does the
+    /// one for temporary files.
+    #[cfg(target_os = "macos")]
+    fn short_dir() -> Option<PathBuf> {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let mut path = [0u8; libc::PATH_MAX as usize];
+        // SAFETY: it writes at most as many bytes as the buffer has, and says how many it wanted.
+        let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_DIR, path.as_mut_ptr().cast(), path.len()) };
+        // The zero at the end is counted.
+        let path = path.get(..len.checked_sub(1)?).filter(|path| !path.is_empty())?;
+        Some(PathBuf::from(OsStr::from_bytes(path)))
     }
 
     impl InstanceListener {
@@ -58,6 +78,53 @@ mod unix {
             self.0.read(buf)
         }
 
+        /// The program at the other end.
+        #[cfg(not(target_os = "macos"))]
+        pub fn program(&self) -> Option<OtherProgram> {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::ffi::OsStrExt;
+            let mut who = libc::ucred { pid: 0, uid: 0, gid: 0 };
+            let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: the socket is open, and the call writes at most `size` bytes into `who`.
+            let asked = unsafe {
+                let place = (&raw mut who).cast();
+                libc::getsockopt(self.0.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, place, &mut size)
+            };
+            if asked != 0 || who.pid <= 0 {
+                return None;
+            }
+            let process = PathBuf::from(format!("/proc/{}", who.pid));
+            let file = process.join("exe");
+            let from_image = fs::read(process.join("environ")).ok().and_then(|all| {
+                let line = all.split(|&b| b == 0).find_map(|line| line.strip_prefix(b"APPIMAGE="))?;
+                Some(PathBuf::from(std::ffi::OsStr::from_bytes(line)))
+            });
+            let shown = from_image.or_else(|| fs::read_link(&file).ok())?;
+            Some(OtherProgram { file, shown })
+        }
+
+        #[cfg(target_os = "macos")]
+        pub fn program(&self) -> Option<OtherProgram> {
+            use std::os::fd::AsRawFd;
+            use std::os::unix::ffi::OsStrExt;
+            let mut pid: libc::pid_t = 0;
+            let mut size = size_of::<libc::pid_t>() as libc::socklen_t;
+            let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+            // SAFETY: the socket is open; both calls write at most as much as they are told there is room for.
+            let length = unsafe {
+                let place = (&raw mut pid).cast();
+                if libc::getsockopt(self.0.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, place, &mut size) != 0 {
+                    return None;
+                }
+                libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32)
+            };
+            let file = PathBuf::from(std::ffi::OsStr::from_bytes(path.get(..usize::try_from(length).ok()?)?));
+            // What the person sees is the `.app`.
+            let bundle = file.ancestors().find(|dir| dir.extension().is_some_and(|ending| ending == "app"));
+            let shown = bundle.unwrap_or(&file).to_path_buf();
+            (length > 0).then_some(OtherProgram { file, shown })
+        }
+
         /// What was written stays there for the other side, also once this one is closed.
         pub fn until_read(&mut self, _limit: Duration) {}
     }
@@ -81,6 +148,32 @@ mod unix {
     pub fn connect_instance(profile: &Path) -> io::Result<InstanceStream> {
         UnixStream::connect(socket_path(profile)).map(InstanceStream)
     }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::unix::fs::MetadataExt;
+
+        use super::*;
+
+        #[test]
+        fn a_profile_with_a_long_path_is_reached_too() {
+            let short = short_dir();
+            #[cfg(target_os = "macos")]
+            assert!(short.is_some(), "the system has one for each person");
+            let Some(short) = short else { return };
+            let (dir, folder) = (tempfile::tempdir().unwrap(), fs::metadata(&short).unwrap());
+            let profile = dir.path().join("a".repeat(MAX_SOCKET_PATH));
+            fs::create_dir(&profile).unwrap();
+            assert_eq!(folder.uid(), fs::metadata(&profile).unwrap().uid());
+            assert_eq!(folder.mode() & 0o022, 0, "others can't write in {}", short.display());
+            let _first = InstanceListener::bind(&profile).unwrap();
+            assert!(connect_instance(&profile).is_ok());
+            let socket = socket_path(&profile);
+            assert_ne!(socket, socket_path(&profile.join("another")), "each profile has its own");
+            assert!(socket.starts_with(&short) && socket.as_os_str().len() <= MAX_SOCKET_PATH, "{}", socket.display());
+            fs::remove_file(socket).unwrap();
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -89,11 +182,10 @@ mod windows_pipe {
     use std::io::{self, Read, Write};
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use aes_gcm::aead::OsRng;
-    use aes_gcm::aead::rand_core::RngCore;
+    use aes_gcm::aead::Generate;
     use windows::Win32::Foundation::{
         ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
     };
@@ -109,11 +201,16 @@ mod windows_pipe {
         FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
     };
     use windows::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
         PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe,
     };
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
     use windows::core::{HSTRING, PWSTR};
+
+    use crate::launch::OtherProgram;
 
     /// The name of the pipe, in the folder of the profile. Pipes have one list for the whole computer:
     /// another person could take a name that they can guess, and get the addresses that are opened.
@@ -150,6 +247,22 @@ mod windows_pipe {
             }
         }
 
+        /// The program at the other end.
+        pub fn program(&self) -> Option<OtherProgram> {
+            let mut id = 0;
+            let mut path = [0u16; 1024];
+            let mut length = path.len() as u32;
+            // SAFETY: the pipe is open, the handle of the process gets one owner, and `path` is as long as it says.
+            unsafe {
+                GetNamedPipeServerProcessId(HANDLE(self.0.as_raw_handle()), &mut id).ok()?;
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+                let _process = OwnedHandle::from_raw_handle(process.0);
+                QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length).ok()?;
+            }
+            let file = PathBuf::from(String::from_utf16_lossy(path.get(..length as usize)?));
+            Some(OtherProgram { shown: file.clone(), file })
+        }
+
         /// Waits until the other side has gone, which it does once it has the answer, or for `limit`.
         pub fn until_read(&mut self, limit: Duration) {
             let deadline = Instant::now() + limit;
@@ -181,7 +294,7 @@ mod windows_pipe {
     }
 
     fn new_name() -> String {
-        format!("{}-{:016x}{:016x}", crate::branding::APP_ID, OsRng.next_u64(), OsRng.next_u64())
+        format!("{}-{:016x}{:016x}", crate::branding::APP_ID, u64::generate(), u64::generate())
     }
 
     fn pipe_path(name: &str) -> String {

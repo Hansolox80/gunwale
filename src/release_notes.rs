@@ -189,7 +189,8 @@ fn sentences(text: &str, limit: usize) -> String {
         let next = chars.get(i + 1).map(|&(_, c)| c);
         // "1.0", "e.g. x" and "app.exe" do not end a sentence.
         let starts_new = chars.get(i + 2).is_none_or(|&(_, c)| !c.is_lowercase());
-        if matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace) && starts_new {
+        // "।" is the full stop of Hindi.
+        if matches!(c, '.' | '!' | '?' | '।') && next.is_none_or(char::is_whitespace) && starts_new {
             if end > 0 && i + 1 > limit {
                 break;
             }
@@ -341,6 +342,7 @@ mod tests {
         let cut = read(&endless).summary;
         assert!(cut.ends_with("word…") && cut.chars().count() <= SUMMARY_CHARS + 1, "{cut}");
         assert_eq!(sentences("Version 1.0 opens app.exe, e.g. yours.", 5), "Version 1.0 opens app.exe, e.g. yours.");
+        assert_eq!(sentences("संस्करण 1.0 आ गया है। इसमें और भी बहुत कुछ है।", 5), "संस्करण 1.0 आ गया है।");
     }
 
     #[test]
@@ -374,11 +376,17 @@ mod tests {
             "the files are of another version"
         );
 
+        // A section pasted twice went unseen when the version changed.
+        let headings: Vec<&str> = text.lines().filter(|line| line.starts_with("## ")).collect();
+        for (at, heading) in headings.iter().enumerate() {
+            assert!(!headings[..at].contains(heading), "twice: {heading}");
+        }
+
         let all = read(text);
         for (language, _) in i18n::available_languages() {
             let notes = all.for_language(language);
             assert!(language == "en" || !std::ptr::eq(notes, &all), "no text in {language}");
-            assert!(notes.summary.starts_with(&name) && notes.summary.ends_with('.'), "{}", notes.summary);
+            assert!(notes.summary.starts_with(&name) && notes.summary.ends_with(['.', '।']), "{}", notes.summary);
             assert!((3..=MAX_HIGHLIGHTS).contains(&notes.highlights.len()));
             for h in &notes.highlights {
                 assert!(!h.title.is_empty() && !h.text.is_empty() && !h.text.ends_with('…'), "{h:?}");

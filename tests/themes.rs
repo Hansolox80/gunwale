@@ -150,3 +150,33 @@ fn every_theme_has_its_block_its_miniature_and_its_name() {
         assert!(names["settings"]["appearance"]["themes"][&id].is_string(), "{id} has no name");
     }
 }
+
+#[test]
+fn the_loading_spinner_turns_in_steps_on_linux() {
+    // Turning smoothly it took 11 % of a core for as long as a page loaded, 35 % on a slow processor.
+    let chrome = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/chrome");
+    let style = std::fs::read_to_string(format!("{chrome}/styles.css")).unwrap().replace('\r', "");
+    assert!(style.contains(":root[data-os=\"linux\"] .spinner {\n  animation-timing-function: steps(8);\n}"));
+    let script = std::fs::read_to_string(format!("{chrome}/app.js")).unwrap();
+    assert!(script.contains("dataset.os = MB.meta.platform"));
+}
+
+#[test]
+fn no_page_of_ours_draws_a_conic_gradient() {
+    // The graphics process of Windows took 200 ms to prepare one, once after each start: the first
+    // opening of Settings stood still for that long, half drawn.
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/ui"))];
+    let mut looked_at = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|end| end == "css" || end == "js" || end == "html") {
+                looked_at += 1;
+                assert!(!std::fs::read_to_string(&path).unwrap().contains("conic-gradient("), "{path:?}");
+            }
+        }
+    }
+    assert!(looked_at > 20, "only {looked_at} files");
+}

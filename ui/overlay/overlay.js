@@ -17,6 +17,7 @@
   var refs = null; // nodes and state owned by that panel
   var timer = 0; // the panel's only timer (typing pause, submenu dwell, toast)
   var openedAt = 0; // guards against the WebView2 focus-handoff blur
+  var shownAt = 0; // when what is on the screen now appeared
   var width = 320; // last width sent by Rust
   var lastHeight = 0;
 
@@ -62,6 +63,11 @@
     eye: "M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" + circle(8, 8, 1.8),
     eyeOff: "M6.3 4.1A6.3 6.3 0 0 1 8 3.8C12 3.8 14.2 8 14.2 8a11 11 0 0 1-1.7 2.2M9.9 11.9a6 6 0 0 1-1.9.3C4 12.2 1.8 8 1.8 8a11 11 0 0 1 2.6-3M2.5 2.5l11 11",
     plus: "M8 3.5v9M3.5 8h9",
+    minus: "M3.5 8h9",
+    expand: "M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3",
+    info: circle(8, 8, 5.5) + "M8 7.4v3.6M8 5h.01",
+    contrast: circle(8, 8, 5.5) + "M8 2.5v11",
+    person: circle(8, 5.5, 2.7) + "M2.8 13.2c.6-2.7 2.6-4.2 5.2-4.2s4.6 1.5 5.2 4.2",
     window: "M2.5 4.8c0-.7.6-1.3 1.3-1.3h8.4c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.8c-.7 0-1.3-.6-1.3-1.3ZM2.5 6.3h11",
     tabs: "M1.8 12.5h12.4M3 12.5V5.8c0-.9.6-1.5 1.5-1.5h3c.9 0 1.5.6 1.5 1.5v6.7M9 6.8h2.5c.9 0 1.5.6 1.5 1.5v4.2",
     split: box(2, 3, 12, 10, 1.5) + "M8 3v10",
@@ -85,6 +91,23 @@
     palette: "M8 2.5a5.5 5.5 0 1 0 0 11h.8a1.5 1.5 0 0 0 1.2-2.4 1.3 1.3 0 0 1 1-2.1h1.2a1.8 1.8 0 0 0 1.3-1.8A5.5 5.5 0 0 0 8 2.5ZM5.5 6.8h.01M8 5.2h.01M10.5 6.4h.01",
     edit: "M10.6 3.2l2.2 2.2-7 7H3.6v-2.2Z",
     trash: "M3 4.5h10M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3M4.4 4.5l.6 8a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1l.6-8",
+    download: "M8 3v7M5 7.4 8 10.4l3-3M3.5 12.8h9",
+    hat: "M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6" + circle(5.2, 11.2, 2) + circle(10.8, 11.2, 2),
+    ribbon: "M4.2 2.8h7.6v10.4L8 10.4l-3.8 2.8Z",
+    photo: "M2.5 5.2h2.4L6 3.5h4l1.1 1.7h2.4v7.6h-11Z" + circle(8, 8.8, 2.2),
+    tabList: box(2.5, 3, 11, 10, 2) + "M5.5 7.2 8 9.7l2.5-2.5",
+    home: "M3 7.2 8 3l5 4.2V13H9.6V9.8H6.4V13H3Z",
+    puzzle: "M3 5.4h2.9a1.7 1.7 0 1 1 3.2 0H12v2.9a1.7 1.7 0 1 1 0 3.2v2H3v-2.3a1.5 1.5 0 1 0 0-3Z",
+    place: "M8 13.8S3.8 9.9 3.8 6.6a4.2 4.2 0 0 1 8.4 0c0 3.3-4.2 7.2-4.2 7.2Z" + circle(8, 6.6, 1.5),
+    camera: box(1.8, 4, 8.6, 8, 1.4) + "M10.4 7.1l3.8-2.1v6l-3.8-2.1",
+    microphone: box(6, 2, 4, 7, 2) + "M3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6V14",
+    bell: "M4.2 11V7a3.8 3.8 0 0 1 7.6 0v4M2.8 11h10.4M6.8 13.4h2.4",
+    mail: box(2, 3.6, 12, 8.8, 1.3) + "M2.4 4.6 8 8.8l5.6-4.2",
+    keys: box(2, 3.5, 12, 9, 1.2) + "M6 3.5V9M10 3.5V9M6 9v3.5M10 9v3.5",
+    letter: "M3.4 13 8 3l4.6 10M5 9.6h6",
+    download: "M8 2.5v7.6M4.9 7.2 8 10.3l3.1-3.1M2.8 13.3h10.4",
+    external: "M9 2.8h4.2V7M13 3 7.6 8.4M11.5 9.2v3a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h3",
+    message: "M3.6 3h8.8c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H8.2L5 13.6V11H3.6c-.6 0-1.1-.5-1.1-1.1V4.1c0-.6.5-1.1 1.1-1.1Z",
     private: "M2 7.5h12M4.3 7.5 5.4 3.5h5.2l1.1 4M7.2 11.2h1.6" + circle(5.2, 11.2, 2) + circle(10.8, 11.2, 2),
   };
 
@@ -156,6 +179,44 @@
     input.placeholder = MB.t(placeholderKey);
     input.setAttribute("aria-label", MB.t(labelKey));
     return input;
+  }
+
+  // Returns the field; `label` is the row with its name.
+  function labelled(key, field) {
+    field.label = el("label", "field-label", MB.t(key));
+    field.label.appendChild(field.wrap || field);
+    return field;
+  }
+
+  // A password, with a button that shows it.
+  function secretField(value) {
+    var input = textField(value);
+    var eye = button("icon-btn", null, function () { show(input.type === "password"); });
+    function show(on) {
+      input.type = on ? "text" : "password";
+      eye.replaceChildren(icon(on ? "eyeOff" : "eye"));
+      setLabel(eye, MB.t(on ? "loginPopup.hidePassword" : "loginPopup.showPassword"));
+    }
+    show(false);
+    input.wrap = el("span", "field-wrap");
+    input.wrap.append(input, eye);
+    return input;
+  }
+
+  function switchRow(key, on) {
+    var input = el("input", "switch");
+    input.type = "checkbox";
+    input.checked = !!on;
+    var row = el("label", "switch-row", MB.t(key));
+    row.appendChild(input);
+    return { row: row, input: input };
+  }
+
+  // The panel is a question (`shared/question.js`). Parts that are not there are left out.
+  function ask(q) {
+    q.content = q.content.filter(Boolean);
+    var made = MB.question(panel, q);
+    refs = { input: made.focus, buttons: made.buttons, isQuestion: true, no: close, snapshot: function () { return {}; } };
   }
 
   function setText(node, text) {
@@ -457,6 +518,8 @@
       if (m.host && p[1] && (on[p[0]] || except[p[1]])) m.fields.push(p[1]);
     });
     m.key = [m.state, m.host, m.fields.join()].join("|");
+    // Apart from everything about this site, with a title of its own.
+    m.everywhere = content.private ? "overlay.shieldAllSitesPrivate" : "overlay.shieldAllSites";
     return m;
   }
 
@@ -533,6 +596,18 @@
       });
       panel.appendChild(section);
     }
+    var everywhere = el("div", "section");
+    everywhere.appendChild(el("h3", "section-title", MB.t(m.everywhere)));
+    var row = el("label", "switch-row", MB.t("overlay.shieldEverywhere"));
+    refs.blocker = el("input", "switch");
+    refs.blocker.type = "checkbox";
+    refs.blocker.dataset.keep = "blocker";
+    refs.blocker.addEventListener("change", function () {
+      MB.send({ cmd: "setBlocker", enabled: refs.blocker.checked });
+    });
+    row.appendChild(refs.blocker);
+    everywhere.appendChild(row);
+    panel.appendChild(everywhere);
     panel.appendChild(foot(MB.t("overlay.shieldSettings"), function () { openPage("settings", "privacy"); }));
     patchShield(content);
   }
@@ -557,6 +632,7 @@
       setText(refs.counts.session, number(content.blockedTotal));
     }
     refs.toggles.forEach(function (t) { t.input.checked = !!m.except[t.field]; });
+    refs.blocker.checked = m.state !== "off";
     return true;
   }
 
@@ -794,7 +870,7 @@
     if (active) {
       actions.appendChild(iconButton("close", "overlay.cancel", command("cancelDownload")));
     } else if (!isUnsure(item) && !isElsewhere(item)) {
-      actions.appendChild(iconButton("close", "overlay.downloadsRemove", MB.single(command("removeDownload"))));
+      actions.appendChild(iconButton("close", "overlay.downloadsRemove", MB.eachRow(command("removeDownload"))));
     }
 
     row.node.append(icon("file"), name, actions, main);
@@ -1040,6 +1116,9 @@
   // ------------------------------------------------------------------
 
   // Close-other and ungroup rows stay bare: a column of repeated glyphs says nothing.
+  var STAYS = ["bookmarksMenu", "mainBookmarks", "mainMenu", "zoomIn", "zoomOut", "zoomReset"];
+  var lines = 0;
+
   var ACTION_ICONS = {
     newTabRight: "plus",
     newTab: "plus",
@@ -1047,6 +1126,7 @@
     addToNewGroup: "folder",
     openInSplit: "split",
     openLinkSplit: "split",
+    moveToNewWindow: "external",
     reloadTab: "reload",
     reload: "reload",
     toggleMute: "muted",
@@ -1073,6 +1153,7 @@
     savePageAs: "save",
     saveSnapshot: "rewind",
     workspaces: "tabs",
+    profiles: "person",
     webApps: "window",
     copy: "copy",
     cut: "cut",
@@ -1090,7 +1171,15 @@
   };
 
   function menuIcon(item) {
+    if (item.page) return siteIcon(item.favicon, monogram(item.label, item.page));
     var slot = el("span", "menu-icon");
+    if (item.image) {
+      var img = new Image();
+      img.alt = "";
+      img.src = item.image;
+      slot.appendChild(img);
+      return slot;
+    }
     var name = ICONS[item.icon] ? item.icon : ACTION_ICONS[item.action];
     if (item.color) slot.appendChild(colorDot(item.color));
     else if (!name && item.submenu && item.submenu[0]) name = item.submenu[0].action === "groupColor" ? "palette" : "folder";
@@ -1105,20 +1194,69 @@
       var name = MB.t(key);
       if (name !== key) return name;
     }
-    return item.label || "";
+    return item.label || (item.page ? displayUrl(item.page) : "");
+  }
+
+  // A row of the main menu with more than one button in it: they are one line for the arrow keys.
+  function lineButton(cls, item, parent, line) {
+    var b = button("menu-item " + cls);
+    b.tabIndex = -1;
+    b.setAttribute("role", "menuitem");
+    if (item.disabled) b.setAttribute("aria-disabled", "true");
+    b.entry = { item: item, row: b, parent: parent, line: line };
+    return b.entry;
+  }
+
+  function actionsLine(container, item, parent, entries) {
+    var line = el("div", "menu-actions");
+    var id = ++lines;
+    item.items.forEach(function (one) {
+      var entry = lineButton("menu-action", one, parent, id);
+      entry.row.append(menuIcon(one), el("span", "menu-label", one.label));
+      if (one.shortcut) entry.row.title = one.label + " (" + one.shortcut + ")";
+      line.appendChild(entry.row);
+      entries.push(entry);
+    });
+    container.appendChild(line);
+  }
+
+  function zoomLine(container, item, parent, entries) {
+    var line = el("div", "menu-zoom");
+    var id = ++lines;
+    line.append(el("span", "menu-zoom-label", item.label));
+    var add = function (cls, action, label, content) {
+      var entry = lineButton(cls, { action: action, disabled: item.disabled, label: label }, parent, id);
+      entry.row.title = label;
+      entry.row.setAttribute("aria-label", label);
+      entry.row.appendChild(content);
+      line.appendChild(entry.row);
+      entries.push(entry);
+      return entry.row;
+    };
+    add("zoom-step", "zoomOut", item.out, icon("minus"));
+    var value = el("span", "menu-zoom-value", item.value);
+    var reset = add("zoom-value", "zoomReset", item.reset, value);
+    reset.setAttribute("aria-label", item.reset + ": " + item.value);
+    add("zoom-step", "zoomIn", item["in"], icon("plus"));
+    add("zoom-full", "toggle-fullscreen", item.full, icon("expand"));
+    refs.zoom = { value: value, button: reset, reset: item.reset };
+    container.appendChild(line);
   }
 
   // Fill `container` with rows for `items`; returns the entries for the keyboard.
   function buildMenu(container, items, parent) {
     var entries = [];
     items.forEach(function (item) {
+      if (item && item.type === "actions") return actionsLine(container, item, parent, entries);
+      if (item && item.type === "zoom") return zoomLine(container, item, parent, entries);
       if (!item || item.type === "separator") {
         var sep = el("div", "menu-sep");
         sep.setAttribute("role", "separator");
         container.appendChild(sep);
         return;
       }
-      var row = button("row menu-item" + (item.danger ? " is-danger" : ""));
+      var row = button("row menu-item" + (item.danger ? " is-danger" : "") + (item.page ? " is-page" : ""));
+      if (item.page) row.title = item.page;
       row.tabIndex = -1;
       row.setAttribute("role", typeof item.checked === "boolean" ? "menuitemcheckbox" : "menuitem");
       if (typeof item.checked === "boolean") row.setAttribute("aria-checked", String(item.checked));
@@ -1128,11 +1266,23 @@
         row.setAttribute("aria-haspopup", "menu");
         row.setAttribute("aria-expanded", "false");
         row.appendChild(icon("chevron"));
+      } else if (item.drill) {
+        row.setAttribute("aria-haspopup", "menu");
+        if (item.shortcut) row.appendChild(el("span", "menu-shortcut", item.shortcut));
+        row.appendChild(icon("chevron"));
+      } else if (item.action === "bookmarksMenu" && item.icon === "folder") {
+        row.appendChild(icon("chevron"));
       } else if (item.shortcut) {
         row.appendChild(el("span", "menu-shortcut", item.shortcut));
+      } else if (item.pinned) {
+        row.setAttribute("aria-label", item.label + ": " + MB.t("extensions.pinned"));
+        row.title = MB.t("extensions.pinned");
+        var pin = icon("pin");
+        pin.classList.add("pinned");
+        row.appendChild(pin);
       }
       container.appendChild(row);
-      row.entry = { item: item, row: row, parent: parent };
+      row.entry = { item: item, row: row, parent: parent, line: ++lines };
       entries.push(row.entry);
     });
     return entries;
@@ -1140,8 +1290,16 @@
 
   function renderContextMenu(content) {
     panel.setAttribute("role", "menu");
-    refs = { entries: [], focus: null, sub: null, acted: false };
+    refs = { entries: [], focus: null, sub: null, acted: false, zoom: null };
     refs.entries = buildMenu(panel, Array.isArray(content.items) ? content.items : [], null);
+    if (content.focusFirst) focusEntry(refs.entries.find(function (e) { return !e.item.disabled; }) || null);
+  }
+
+  // The page was zoomed from the menu, which stays open.
+  function menuZoom(percent) {
+    if (!isMenuOpen() || !refs.zoom) return;
+    refs.zoom.value.textContent = percent;
+    refs.zoom.button.setAttribute("aria-label", refs.zoom.reset + ": " + percent);
   }
 
   // Every row on screen, top to bottom, open submenu included.
@@ -1168,9 +1326,16 @@
     if (scroll) entry.row.scrollIntoView({ block: "nearest" });
   }
 
-  // `step`: 1 or -1 from the focused row; "first" / "last" jump to an end.
-  function moveMenu(step) {
+  // `step`: 1 or -1 from the focused line; "first" / "last" jump to an end. With `each`, every button of
+  // a line counts, as for Tab.
+  function moveMenu(step, each) {
     var list = menuEntries().filter(function (e) { return !e.item.disabled; });
+    if (!each) {
+      list = list.filter(function (e, i) {
+        if (refs.focus && e.line === refs.focus.line) return e === refs.focus;
+        return !i || list[i - 1].line !== e.line;
+      });
+    }
     if (!list.length) return;
     var at = list.indexOf(refs.focus);
     var next = step === "first" ? 0
@@ -1178,6 +1343,14 @@
       : at < 0 ? (step > 0 ? 0 : list.length - 1)
       : (at + step + list.length) % list.length;
     focusEntry(list[next], true);
+  }
+
+  // Left and right, among the buttons of one line. False when the focused one is alone in its line.
+  function moveInLine(step) {
+    var line = refs.focus && menuEntries().filter(function (e) { return e.line === refs.focus.line && !e.item.disabled; });
+    if (!line || line.length < 2) return false;
+    focusEntry(line[(line.indexOf(refs.focus) + step + line.length) % line.length]);
+    return true;
   }
 
   function closeSubmenu() {
@@ -1209,16 +1382,23 @@
     if (first) focusEntry(first, true);
   }
 
-  function runEntry(entry) {
+  // A bookmark (`page`) opens as one on the bar does.
+  function runEntry(entry, e) {
     var item = entry.item;
-    if (item.disabled || !item.action) return;
-    refs.acted = true;
+    if (item.disabled || !(item.action || item.page)) return;
+    // These show something else in this menu.
+    if (STAYS.indexOf(item.action) < 0) refs.acted = true;
+    if (item.page) {
+      if (e && (e.button === 1 || e.ctrlKey || e.metaKey)) MB.send({ cmd: "contextMenuAction", action: "openLinkNewTab", url: item.page });
+      else MB.send({ cmd: "navigate", input: item.page });
+      return;
+    }
     MB.send({
       cmd: "contextMenuAction",
-      action: item.action,
+      action: item.action === "toggle-fullscreen" ? "command" : item.action,
       tabId: item.tabId != null ? item.tabId : null,
       groupId: item.groupId != null ? item.groupId : null,
-      value: item.value != null ? item.value : null,
+      value: item.action === "toggle-fullscreen" ? item.action : item.value != null ? item.value : null,
       url: item.url != null ? item.url : null,
     });
   }
@@ -1252,26 +1432,43 @@
     var entry = entryAt(e.target);
     if (!entry || entry.item.disabled) return;
     clearTimeout(timer);
-    if (!entry.item.submenu) runEntry(entry);
+    if (!entry.item.submenu) runEntry(entry, e);
     else if (refs.sub && refs.sub.parent === entry && !refs.sub.byHover) closeSubmenu();
     else openSubmenu(entry, false);
+  });
+
+  panel.addEventListener("auxclick", function (e) {
+    var entry = isMenuOpen() && e.button === 1 && entryAt(e.target);
+    if (entry && entry.item.page) runEntry(entry, e);
+  });
+
+  // The menu of a bookmark in the list takes its place.
+  panel.addEventListener("contextmenu", function (e) {
+    var entry = isMenuOpen() && entryAt(e.target);
+    if (entry && entry.item.page) MB.send({ cmd: "contextMenuAction", action: "bookmarksMenu", url: entry.item.page });
   });
 
   // Returns true when the key belonged to the menu.
   function menuKey(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     var entry = refs.focus;
-    switch (e.key) {
+    switch (MB.isTab(e) ? "Tab" : e.key) {
       case "ArrowDown": moveMenu(1); break;
       case "ArrowUp": moveMenu(-1); break;
-      case "Tab": moveMenu(e.shiftKey ? -1 : 1); break;
+      case "Tab": moveMenu(e.shiftKey ? -1 : 1, true); break;
       case "Home": moveMenu("first"); break;
       case "End": moveMenu("last"); break;
       case "ArrowRight":
+        if (moveInLine(1)) break;
         if (entry && entry.item.submenu) enterSubmenu(entry);
+        else if (entry && (entry.item.drill || entry.item.action === "bookmarksMenu" && entry.item.icon === "folder")) {
+          runEntry(entry);
+        }
         break;
       case "ArrowLeft":
-        closeSubmenu();
+        if (moveInLine(-1)) break;
+        if (refs.sub) closeSubmenu();
+        else if (refs.entries[0] && refs.entries[0].item.icon === "back") runEntry(refs.entries[0]);
         break;
       case "Enter":
       case " ":
@@ -1298,70 +1495,150 @@
       MB.send(Object.assign({ cmd: "passwordPromptAction", action: action, origin: content.origin || "" }, extra));
       close();
     }
-    function notNow() { act("notNow"); }
     function save() { act("save", { username: user.value, password: pass.value }); }
 
-    var user = textField(content.username);
-    var userLabel = el("label", "field-label", MB.t("loginPopup.usernameLabel"));
-    userLabel.appendChild(user);
-
-    var pass = textField(content.password);
-    pass.type = "password";
-    var eye = button("icon-btn", null, function () {
-      pass.type = pass.type === "password" ? "text" : "password";
-      syncEye();
-    });
-    function syncEye() {
-      var shown = pass.type === "text";
-      eye.replaceChildren(icon(shown ? "eyeOff" : "eye"));
-      setLabel(eye, MB.t(shown ? "loginPopup.hidePassword" : "loginPopup.showPassword"));
-    }
-    syncEye();
-    var passWrap = el("span", "field-wrap");
-    passWrap.append(pass, eye);
-    var passLabel = el("label", "field-label", MB.t("loginPopup.passwordLabel"));
-    passLabel.appendChild(passWrap);
-
+    var user = labelled("loginPopup.usernameLabel", textField(content.username));
+    var pass = labelled("loginPopup.passwordLabel", secretField(content.password));
     onEnter(user, save);
     onEnter(pass, save);
-
-    var actions = el("div", "actions");
-    actions.append(
-      button("btn ghost push", MB.t("loginPopup.neverSite"), function () { act("never"); }),
-      button("btn", MB.t("loginPopup.notNow"), notNow),
-      button("btn primary", MB.t(isUpdate ? "loginPopup.update" : "loginPopup.save"), save)
-    );
-
-    var body = el("div", "body");
-    body.append(userLabel, passLabel, actions);
-    var title = MB.t(isUpdate ? "loginPopup.updateTitle" : "loginPopup.saveTitle", { host: content.host || "" });
-    panel.append(head(icon("key"), title, [iconButton("close", "overlay.close", notNow)]), body);
-    refs = {
-      input: user.value ? null : user,
-      snapshot: function () { return { username: user.value, password: pass.value }; },
-    };
+    ask({
+      glyph: icon("key"),
+      title: MB.t(isUpdate ? "loginPopup.updateTitle" : "loginPopup.saveTitle", { host: content.host || "" }),
+      content: [user.label, pass.label],
+      answers: [
+        { label: MB.t("loginPopup.neverSite"), kind: "ghost push", run: function () { act("never"); } },
+        { label: MB.t("loginPopup.notNow"), run: function () { act("notNow"); } },
+        { label: MB.t(isUpdate ? "loginPopup.update" : "loginPopup.save"), kind: "primary", run: save },
+      ],
+    });
+    // The keyboard stays with the page, unless the name is missing. Escape is "Not now".
+    refs.input = user.value ? null : user;
+    refs.no = function () { act("notNow"); };
+    refs.snapshot = function () { return { username: user.value, password: pass.value }; };
   }
 
   // The window has several tabs, and the person wants to be asked before it closes.
   function renderCloseQuestion(content) {
-    var stop = el("input", "switch");
-    stop.type = "checkbox";
-    var actions = el("div", "actions");
-    var yes = button("btn primary", MB.t("overlay.closeWindow"), function () {
-      MB.send({ cmd: "closeWindowNow", askAgain: !stop.checked });
+    var stop = switchRow("overlay.dontAskAgain", content.stop);
+    ask({
+      glyph: icon("tabs"),
+      title: MB.plural("overlay.closeTabs", Number(content.tabs) || 0),
+      content: [content.comeBack && MB.t("overlay.closeTabsBack"), content.canStopAsking && stop.row],
+      answers: [
+        { label: MB.t("overlay.cancel"), kind: "primary", run: close },
+        { label: MB.t("overlay.closeWindow"), run: function () { MB.send({ cmd: "closeWindowNow", askAgain: !stop.input.checked }); } },
+      ],
     });
-    actions.append(button("btn", MB.t("overlay.cancel"), close), yes);
-    var body = el("div", "body");
-    if (content.comeBack) body.appendChild(el("p", "note", MB.t("overlay.closeTabsBack")));
-    if (content.canStopAsking) {
-      var row = el("label", "switch-row", MB.t("overlay.dontAskAgain"));
-      row.appendChild(stop);
-      body.appendChild(row);
+    refs.snapshot = function () { return { stop: stop.input.checked }; };
+  }
+
+  // ------------------------------------------------------------------
+  // What a site asks (`src/prompts.rs`)
+  // ------------------------------------------------------------------
+
+  var RIGHT_ICONS = {
+    location: "place", camera: "camera", microphone: "microphone", cameraAndMicrophone: "camera", notifications: "bell",
+    clipboard: "paste", midi: "keys", screens: "window", fonts: "letter", files: "file", downloads: "download",
+  };
+
+  // A page may show this right where the person is about to click or type: for this long no answer counts.
+  var UNREADY = 500;
+
+  function renderPrompt(content) {
+    var kind = content.kind, isMail = content.scheme === "mailto";
+    var vars = { site: content.site, scheme: content.scheme || "", name: content.message || "" };
+    var t = function (key) { return MB.t("permissions." + key, vars); };
+    var d = function (key) { return MB.t("dialogs." + key, vars); };
+    var isRight = kind === "right" || kind === "handler" || kind === "outside";
+    var row = null, given = false;
+
+    function answer(yes, more, now) {
+      if (given || ((isRight || kind === "extension") && !now && Date.now() - shownAt < UNREADY)) return;
+      given = true;
+      var on = !!row && row.input.checked;
+      MB.send(Object.assign({ cmd: "promptAnswer", id: content.id, yes: yes, remember: isRight && on, stop: !isRight && on }, more));
     }
-    body.appendChild(actions);
-    panel.setAttribute("role", "alertdialog");
-    panel.append(head(icon("tabs"), MB.plural("overlay.closeTabs", Number(content.tabs) || 0), []), body);
-    refs = { input: yes, snapshot: function () { return {}; } };
+    var no = { run: function () { answer(false); } };
+    var yes = { run: function () { answer(true); } };
+
+    if (isRight) {
+      var isHandler = kind === "handler", key = kind === "right" ? content.right : isMail ? kind + "Mail" : kind;
+      var parts = [t("about." + (kind === "right" ? content.right : kind))];
+      if (kind === "outside") parts.push(el("p", "said address", content.message));
+      var until = el("p", "note quiet");
+      if (content.remember) {
+        row = switchRow(isHandler ? "overlay.dontAskAgain" : "permissions.remember", content.on);
+        row.input.addEventListener("change", reach);
+        parts.push(row.row);
+      }
+      // The texts say how long the answer counts.
+      function reach() {
+        var on = !!row && row.input.checked;
+        until.textContent = t(on ? "kept" : "untilLeave");
+        until.hidden = isHandler;
+        refs.buttons[0].textContent = t(isHandler ? "allow" : on ? "allowAlways" : "allowNow");
+        refs.buttons[1].textContent = t(on ? "blockAlways" : "block");
+        report();
+      }
+      yes.label = no.label = "";
+      no.kind = "primary";
+      no.first = true;
+      ask({
+        glyph: icon(kind === "right" ? RIGHT_ICONS[content.right] : isMail ? "mail" : "external"),
+        title: t(key), content: parts.concat(until), answers: [yes, no],
+      });
+      reach();
+    } else if (kind === "extension") {
+      var e = function (key) { return MB.t("extensions." + key, { name: content.site }); };
+      var isMore = content.may.length > 0;
+      no = { label: e(isMore ? "deny" : "cancel"), kind: "primary", first: true, run: no.run };
+      yes = { label: e(isMore ? "allow" : "remove"), run: yes.run };
+      ask({
+        glyph: extensionIcon(content.icon),
+        title: e(isMore ? "wants" : "leaves"),
+        content: isMore
+          ? [el("p", "note quiet", e("from." + content.source)), e("wantsTo"), rightsList(content.may), el("p", "note quiet", e("restarts"))]
+          : [e(content.byStore ? "leavesStore" : "leavesText")],
+        answers: [yes, no],
+      });
+    } else if (kind === "leave") {
+      no = { label: d("stay"), kind: "primary", run: no.run };
+      yes = { label: d("leaveNow"), run: yes.run };
+      ask({ glyph: icon("warning"), title: d("leave"), content: [d("leaveText")], answers: [no, yes] });
+    } else if (kind === "signIn") {
+      var user = labelled("loginPopup.usernameLabel", textField(content.username));
+      var pass = labelled("loginPopup.passwordLabel", secretField(content.password));
+      yes = { label: d("signInNow"), kind: "primary", run: function () { answer(true, { text: user.value, password: pass.value }); } };
+      onEnter(user, yes.run);
+      onEnter(pass, yes.run);
+      ask({
+        glyph: icon("key"), title: d("signIn"),
+        content: [content.insecure && el("p", "note warn", d("signInOpen")), content.message && d("realm"), user.label, pass.label],
+        answers: [{ label: d("cancel"), run: no.run }, yes],
+      });
+      refs.input = user.value && !pass.value ? pass : user;
+      refs.snapshot = function () { return { username: user.value, password: pass.value }; };
+    } else {
+      var said = content.message ? el("p", "said", content.message) : null;
+      var input = kind === "input" ? textField(content.text) : null;
+      // As in every browser: "OK" answers with Enter.
+      yes = { label: d("ok"), kind: "primary", first: true, run: function () { answer(true, input ? { text: input.value } : null); } };
+      if (input) {
+        input.setAttribute("aria-label", d("answer"));
+        onEnter(input, yes.run);
+      }
+      if (content.canStop) row = switchRow("dialogs.stop", content.on);
+      ask({
+        glyph: icon("message"), title: d("from"), content: [said, input, row && row.row],
+        answers: kind === "message" ? [yes] : [{ label: d("cancel"), run: no.run }, yes],
+        focus: input,
+      });
+      refs.selectAll = !!input;
+      if (said && said.scrollHeight > said.clientHeight) said.tabIndex = 0;
+      refs.snapshot = function () { return Object.assign({ on: !!row && row.input.checked }, input && { text: input.value }); };
+    }
+    refs.no = function () { answer(false, null, true); };
+    if (isRight) refs.snapshot = function () { return { on: !!row && row.input.checked }; };
   }
 
   function renderPasswordAutofill(content) {
@@ -1413,9 +1690,12 @@
     passwordPrompt: { render: renderPasswordPrompt, fade: true },
     passwordAutofill: { render: renderPasswordAutofill, fade: true },
     closeQuestion: { render: renderCloseQuestion, fade: true },
+    prompt: { render: renderPrompt, fade: true },
     timeMachine: { render: renderTimeMachine, fade: true },
     workspaces: { render: renderWorkspaces, fade: true },
+    profiles: { render: renderProfiles, fade: true },
     webApps: { render: renderWebApps, fade: true },
+    extensions: { render: renderExtensions, patch: patchExtensions, fade: true },
   };
 
   // ------------------------------------------------------------------
@@ -1452,12 +1732,20 @@
     var state = content.state || "";
     var saved = content.saved || null;
     var refused = state.indexOf("refused") === 0;
+    var off = state === "off";
+    function turnOn() {
+      return button(off && content.brief ? "btn ghost" : "btn primary", MB.t("machine.turnOn"), function () {
+        MB.send({ cmd: "openPage", page: "settings", section: "timemachine" });
+        close();
+      });
+    }
 
     if (content.brief) {
       var line = el("div", "machine-line");
       line.dataset.state = state;
       line.append(icon(state === "saved" || state === "same" ? "check" : state === "saving" ? "rewind" : "warning"),
         el("span", "", MB.t("machine." + (state || "saving"))));
+      if (off) line.appendChild(turnOn());
       if (saved) {
         line.appendChild(button("btn ghost", MB.t("machine.view"), function () {
           askMachine({ what: "show", id: saved.id, compare: false });
@@ -1469,7 +1757,7 @@
     }
 
     var body = el("div", "body");
-    if (content.host) {
+    if (content.host && !off) {
       var save = button("btn primary", MB.t(state === "saving" ? "machine.saving" : "machine.saveNow"), function () { askMachine({ what: "saveTab" }); });
       save.disabled = state === "saving" || refused;
       save.dataset.keep = "save";
@@ -1480,6 +1768,7 @@
       note.setAttribute("role", "status");
       body.appendChild(note);
     }
+    if (off) body.appendChild(turnOn());
     if (last.length) {
       body.appendChild(el("h3", "section-title", MB.t("machine.last")));
       var list = el("div", "snapshots");
@@ -1499,7 +1788,7 @@
       }));
     } else if (content.host && !state) {
       body.appendChild(el("p", "note", MB.t("machine.none")));
-    } else if (!content.host) {
+    } else if (!content.host && !off) {
       body.appendChild(el("p", "note", MB.t("machine.refusedNotWeb")));
     }
     panel.append(head(icon("rewind"), MB.t("machine.panelTitle")), body);
@@ -1583,6 +1872,108 @@
   }
 
   // ------------------------------------------------------------------
+  // Profiles
+  // ------------------------------------------------------------------
+
+  function nameField(label, value, limit) {
+    var input = textField(value);
+    input.maxLength = limit;
+    input.placeholder = MB.t(label);
+    input.setAttribute("aria-label", MB.t(label));
+    return input;
+  }
+
+  function renderProfiles(content) {
+    var items = Array.isArray(content.items) ? content.items : [];
+    function act(what, id, name) { MB.send({ cmd: "profile", act: what, id: id, name: name || "" }); }
+
+    var body = el("div", "body");
+    var input = null;
+    if (content.full) {
+      body.appendChild(el("p", "note", MB.t("profiles.full")));
+    } else {
+      input = nameField("profiles.name", content.name, content.limit);
+      input.dataset.keep = "name";
+      var create = button("btn primary", MB.t("profiles.create"), MB.single(send));
+      function send() {
+        if (!create.disabled) act("new", null, input.value);
+      }
+      function check() { create.disabled = !input.value.trim(); }
+      input.addEventListener("input", check);
+      onEnter(input, function (e) { if (!e.repeat) send(); });
+      check();
+      var form = el("div", "workspace-form");
+      form.append(input, create);
+      body.appendChild(form);
+    }
+    var error = el("p", "field-error", content.problem || "");
+    error.setAttribute("role", "alert");
+    body.append(error, el("p", "note", MB.t("profiles.about")));
+
+    var list = el("div", "workspaces");
+    items.forEach(function (p) { list.appendChild(profileRow(p, content.limit, act)); });
+    panel.append(head(icon("person"), MB.t("profiles.title")), body, list);
+    refs = {
+      input: input,
+      selectAll: true,
+      snapshot: function () { return input ? { name: input.value } : {}; },
+    };
+  }
+
+  function profileRow(p, limit, act) {
+    var row = el("div", "workspace");
+    var open = button("row", null, MB.single(function () { if (p.here) close(); else act("open", p.id); }));
+    open.append(icon("person"), el("span", "row-title", p.name));
+    if (p.here || p.open) {
+      open.appendChild(el("span", p.here ? "row-detail is-active" : "row-detail", MB.t(p.here ? "profiles.here" : "profiles.open")));
+    }
+    open.title = p.name;
+    row.append(open, iconButton("edit", "profiles.rename", function () { rename(); }));
+    // The main one stays, and the one of this window can't erase itself.
+    if (p.id && !p.here) row.appendChild(iconButton("trash", "profiles.remove", function () { ask(); }));
+
+    function back(form) {
+      form.replaceWith(row);
+      open.focus();
+    }
+    function onEscape(form) {
+      form.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        back(form);
+      });
+    }
+    function rename() {
+      var form = el("div", "workspace-form in-list");
+      var name = nameField("profiles.newName", p.name, limit);
+      function send() { if (name.value.trim()) act("rename", p.id, name.value); }
+      onEnter(name, function (e) { if (!e.repeat) send(); });
+      form.append(name, button("btn", MB.t("profiles.save"), MB.single(send)));
+      onEscape(form);
+      row.replaceWith(form);
+      name.focus();
+      name.select();
+    }
+    // It names what is erased, and the button that does it isn't under the pointer.
+    function ask() {
+      var form = el("div", "profile-question");
+      form.setAttribute("role", "alertdialog");
+      var title = el("strong", null, MB.t("profiles.removeTitle", { name: p.name }));
+      var actions = el("div", "actions");
+      var no = button("btn ghost", MB.t("profiles.cancel"), function () { back(form); });
+      actions.append(no, button("btn danger", MB.t("profiles.remove"), MB.single(function () { act("remove", p.id); })));
+      form.append(title, el("p", "note", MB.t("profiles.removeText")), actions);
+      form.setAttribute("aria-label", title.textContent);
+      onEscape(form);
+      row.replaceWith(form);
+      no.focus();
+      form.scrollIntoView({ block: "nearest" });
+    }
+    return row;
+  }
+
+  // ------------------------------------------------------------------
   // Installed sites
   // ------------------------------------------------------------------
 
@@ -1635,6 +2026,134 @@
     };
   }
 
+  // ------------------------------------------------------------------
+  // Extensions: the list, and what is asked before one is added or does more
+  // ------------------------------------------------------------------
+
+  function renderExtensions(content) {
+    function act(what, id, mark) { MB.send({ cmd: "extension", act: what, id: id || "", mark: mark || "" }); }
+    var t = function (key, vars) { return MB.t("extensions." + key, vars); };
+    var body = el("div", "body");
+    refs = { shape: MB.extensionsShape(content), pins: new Map() };
+
+    // The engine reads this once, when it starts.
+    function askRestart() {
+      body.appendChild(el("p", "note", t("waits")));
+      if (content.privateWindows) body.appendChild(el("p", "note warn", t("waitsPrivate")));
+      if (content.downloads) body.appendChild(el("p", "note warn", t("waitsDownloads")));
+      var actions = el("div", "actions");
+      actions.append(
+        button("btn ghost", t("later"), close),
+        button("btn primary", t("restart"), MB.single(function () { act("restart"); }))
+      );
+      body.appendChild(actions);
+    }
+
+    if (content.getting) {
+      body.appendChild(el("p", "note", t("getting")));
+      body.setAttribute("role", "status");
+    } else if (content.review) {
+      var r = content.review, isOwn = r.source === "own", can = r.may.length > 0;
+      ask({
+        glyph: extensionIcon(r.icon),
+        title: t(r.isUpdate ? "reviewUpdate" : "reviewAdd", { name: r.name }),
+        // What doesn't work here comes before the list: that one says what it asks for, and an
+        // extension that installs and opens would be taken for one that works.
+        content: [isOwn && el("p", "note warn", t("own"))]
+          .concat(r.lacks.map(function (what) { return el("p", "note warn", t("warns." + what)); }))
+          .concat(can ? t(r.isUpdate ? "canMore" : "can", { version: r.version }) : t("canNothing"), can && rightsList(r.may)),
+        answers: [
+          { label: t(r.isUpdate ? "keep" : "cancel"), kind: isOwn || can ? "primary" : "", run: function () { act("decline", r.id, r.mark); } },
+          { label: t(r.isUpdate ? "allow" : r.lacks.length ? "acceptAnyway" : "accept"), kind: isOwn || can ? "" : "primary", run: function () { act("accept", r.id, r.mark); } },
+        ],
+      });
+      return;
+    } else if (content.failure) {
+      var failed = el("p", "note warn", t("failed." + content.failure));
+      failed.setAttribute("role", "alert");
+      body.appendChild(failed);
+    } else if (content.sideOffer) {
+      var wanted = content.sideOffer, on = el("div", "actions");
+      body.appendChild(el("p", "note", t("sideOffer", { name: wanted.name })));
+      on.append(
+        button("btn ghost", t("later"), close),
+        button("btn primary", t("sideTurnOn"), MB.single(function () { act("side", wanted.id, "on"); }))
+      );
+      body.appendChild(on);
+    } else if (content.added) {
+      body.appendChild(el("p", "headline", t("added", { name: content.added })));
+      if (content.waits) askRestart();
+      else body.appendChild(el("p", "note", t("where")));
+    } else {
+      if (content.canAdd) body.appendChild(button("btn primary", MB.t("chrome.addExtension"), MB.single(function () { act("get"); })));
+      if (content.waits) askRestart();
+    }
+    panel.appendChild(head(icon("puzzle"), t("title")));
+    if (body.children.length) panel.appendChild(body);
+    if (content.getting) return;
+
+    if (content.items.length && !content.added && !content.sideOffer) {
+      var list = el("div", "workspaces");
+      content.items.forEach(function (e) { list.appendChild(extensionRow(e, content.runs, act)); });
+      panel.appendChild(list);
+    }
+    panel.appendChild(foot(t("manage"), function () { openPage("settings", "extensions"); }));
+  }
+
+  function extensionIcon(data) {
+    var wrap = el("span", "site-icon", null);
+    if (!data) {
+      wrap.appendChild(icon("puzzle"));
+      return wrap;
+    }
+    var img = new Image();
+    img.alt = "";
+    img.src = data;
+    wrap.appendChild(img);
+    return wrap;
+  }
+
+  // What it may do, a sentence each, with the names that belong to it.
+  function rightsList(lines) {
+    var list = el("ul", "rights");
+    lines.forEach(function (line) {
+      var item = el("li", "", MB.t("extensions.may." + line.text));
+      if (line.names.length) {
+        var names = line.names.join(", ") + (line.more ? " " + MB.plural("extensions.namesMore", line.more) : "");
+        item.appendChild(el("span", "names", names));
+      }
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  // Only pins changed: the list keeps its place, its focus and its scrolling.
+  function patchExtensions(content) {
+    if (!refs.pins || refs.shape !== MB.extensionsShape(content)) return false;
+    content.items.forEach(function (e) { if (refs.pins.has(e.id)) refs.pins.get(e.id)(e.pinned); });
+    return true;
+  }
+
+  function extensionRow(e, runs, act) {
+    var row = el("div", "workspace");
+    var state = e.asks ? "asks" : !e.enabled ? "off" : e.failed ? "refused" : "";
+    var use = button("row", null, MB.single(function () {
+      act(e.asks ? "review" : "use", e.id);
+    }));
+    use.disabled = !e.asks && (!e.enabled || !runs);
+    use.title = e.name;
+    use.append(extensionIcon(e.icon), el("span", "row-title", e.name));
+    if (state) use.appendChild(el("span", e.asks ? "row-detail is-active" : "row-detail", MB.t("extensions." + state)));
+    row.appendChild(use);
+    if (e.enabled) {
+      var pin = button("icon-btn");
+      pin.appendChild(icon("pin"));
+      refs.pins.set(e.id, MB.pinButton(pin, e.name, e.pinned, function (on) { act("pin", e.id, on ? "on" : "off"); }));
+      row.appendChild(pin);
+    }
+    return row;
+  }
+
   // Drop the panel's DOM, timer, state and inline styles.
   function reset() {
     clearTimeout(timer);
@@ -1642,7 +2161,7 @@
     refs = null;
     lastHeight = 0;
     panel.textContent = "";
-    ["class", "style", "role", "data-panel", "data-state"].forEach(function (a) { panel.removeAttribute(a); });
+    ["class", "style", "role", "aria-labelledby", "aria-describedby", "data-panel", "data-state"].forEach(function (a) { panel.removeAttribute(a); });
     root.classList.remove("is-clipped");
   }
 
@@ -1653,6 +2172,7 @@
     var active = document.activeElement;
     var keep = !opening && active && active.dataset.keep;
     if (opening) openedAt = Date.now();
+    shownAt = Date.now();
 
     reset();
     current = content;
@@ -1688,10 +2208,13 @@
     focusInput();
   }
   window.addEventListener("focus", refocus);
-  document.addEventListener("visibilitychange", refocus);
+  document.addEventListener("visibilitychange", function () {
+    shownAt = Date.now();
+    refocus();
+  });
 
   // Popovers close when they lose focus (a click anywhere else).
-  var CLOSE_ON_BLUR = ["bookmark", "shield", "downloads", "tabSearch", "contextMenu", "passwordAutofill", "timeMachine", "workspaces", "webApps"];
+  var CLOSE_ON_BLUR = ["bookmark", "shield", "downloads", "tabSearch", "contextMenu", "passwordAutofill", "timeMachine", "workspaces", "profiles", "webApps", "extensions"];
 
   window.addEventListener("blur", function () {
     if (!current || CLOSE_ON_BLUR.indexOf(current.panel) < 0) return;
@@ -1742,9 +2265,11 @@
       e.preventDefault();
       return;
     }
+    if (refs && refs.isQuestion) MB.keepTabIn(panel, e);
     if (e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
     if (current && refs && current.panel === "find") MB.send({ cmd: "findClose" });
+    else if (refs && refs.no) refs.no();
     else close();
   }, true);
 
@@ -1797,6 +2322,7 @@
     addressRefused: function (text) {
       if (current && refs && current.panel === "bookmark") refs.refuse(String(text));
     },
+    menuZoom: function (percent) { menuZoom(String(percent)); },
     findResult: function (r) {
       if (r && current && refs && current.panel === "find") setFindCount(Number(r.total) || 0, Number(r.current) || 0);
     },

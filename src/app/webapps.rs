@@ -29,15 +29,19 @@ impl Browser {
 
     /// The look of this window. The settings stay as they are for the others.
     pub(super) fn look(&self) -> std::borrow::Cow<'_, Appearance> {
-        use std::borrow::Cow;
-        if self.app.is_some() { Cow::Owned(self.config.appearance.of_app()) } else { Cow::Borrowed(&self.config.appearance) }
+        self.config.appearance.of_window(self.app.is_some(), self.is_private())
     }
 
     /// What the bar of the window says.
     pub(super) fn app_state(&self) -> Option<serde_json::Value> {
         let app = self.app.as_ref()?;
         let page = self.tabs.active().filter(|t| !self.tab_errors.contains_key(&t.id));
-        Some(json!({ "name": app.name, "address": page.and_then(|t| app.stranger(&t.url)) }))
+        // Its bar has no room for more than one name.
+        let name = match &self.profile {
+            Some(profile) => format!("{} — {profile}", app.name),
+            None => app.name.clone(),
+        };
+        Some(json!({ "name": name, "address": page.and_then(|t| app.stranger(&t.url)) }))
     }
 
     /// The window has one page. Everything else goes to a normal window.
@@ -148,7 +152,8 @@ impl Browser {
         let app = apps.install(name, site, random_seed())?;
         let id = app.id.clone();
         let icon = icon.and_then(|key| self.write_app_icon(&key, &id));
-        match platform::create_site_shortcuts(&app.name, &format!("{ARGUMENT}{id}"), icon.as_deref()) {
+        let profile = crate::profiles::argument().map(|argument| format!("{argument} ")).unwrap_or_default();
+        match platform::create_site_shortcuts(&app.name, &format!("{profile}{ARGUMENT}{id}"), icon.as_deref()) {
             Ok(files) => app.shortcuts = files,
             Err(e) => {
                 tracing::error!("no shortcut was made: {e}");

@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tao::platform::windows::WindowExtWindows;
-use tao::window::{Window, WindowBuilder};
+use tao::window::{Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -33,8 +33,8 @@ use webview2_com::{
     DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     GetNonDefaultPermissionSettingsCompletedHandler, GetProcessExtendedInfosCompletedHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, SetPermissionStateCompletedHandler, SourceChangedEventHandler,
+    NewWindowRequestedEventHandler, RasterizationScaleChangedEventHandler,
+    SetPermissionStateCompletedHandler, SourceChangedEventHandler,
     TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler, WindowCloseRequestedEventHandler,
     ZoomFactorChangedEventHandler, take_pwstr,
@@ -80,17 +80,20 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_LBUTTON, VK_LCONTROL, VK_LEFT, VK_MENU, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
     VK_PRIOR, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SUBTRACT, VK_TAB, VK_UP,
 };
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FOS_FORCEFILESYSTEM,
-    FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
-    SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH, ShellExecuteW,
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAR, APPBARDATA, FILEOPENDIALOGOPTIONS, FOS_FILEMUSTEXIST,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog,
+    IFileSaveDialog, IShellItem,
+    IVirtualDesktopManager, SHAppBarMessage, SHCreateItemFromParsingName, SHCreateMemStream, SIGDN_FILESYSPATH,
+    VirtualDesktopManager,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
-    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
+    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsIconic, IsWindowVisible, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SendMessageW, SetWindowLongPtrW, SetWindowLongW, SetWindowPos, WA_ACTIVE, WA_CLICKACTIVE, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
@@ -113,10 +116,14 @@ use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
 use crate::loads::{LoadEnd, LoadTracker};
 use crate::memory::{PageMemory, Pressure};
+use crate::ship_icon::ShipIcon;
 use crate::timemachine::files::PageFiles;
+use crate::webview::Owner;
 
 /// Popups use wry's handler (WebView2 opens real popups with `window.opener`).
 pub const NATIVE_POPUPS: bool = false;
+/// WebView2 leaves passkeys and security keys to Windows, which asks for them.
+pub const HIDE_PASSKEYS: &str = "";
 /// `DownloadStarting` tells about each download, see `windows_downloads`.
 pub const NATIVE_DOWNLOADS: bool = true;
 
@@ -134,6 +141,10 @@ pub const COMMAND_KEY: &str = "Ctrl";
 pub const DRAWS_WHEN_MINIMIZED: bool = true;
 /// Child views can be re-ordered (the overlay is raised when shown).
 pub const CAN_RAISE: bool = true;
+/// Whether [`set_background`] can stop a page.
+pub const STOPS_PAGES: bool = true;
+/// Whether [`trim_page`] makes a page give memory back. [`set_background`] does it here.
+pub const TRIMS_PAGES: bool = false;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = true;
 /// Whether [`page_files`] gives everything the page has, whatever it is asked for.
@@ -194,7 +205,7 @@ msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,D
 InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{smart_screen} \
 --disable-background-networking --component-updater=initial-delay=31536000,disable-pings --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
---no-first-run --disable-default-apps --disable-extensions \
+--no-first-run --disable-default-apps{extensions} \
 --disable-speech-api --disable-auto-reload";
 
 /// The switches for a profile. The first of them, `--process-per-site`, puts the tabs of a site in one
@@ -206,7 +217,8 @@ InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{s
 /// the video in both cases.
 fn browser_args(switches: EngineSwitches) -> String {
     let smart_screen = if switches.smart_screen { "" } else { ",msSmartScreenProtection" };
-    let mut args = DEFAULT_BROWSER_ARGS.replace("{smart_screen}", smart_screen);
+    let extensions = if switches.extensions { "" } else { " --disable-extensions" };
+    let mut args = DEFAULT_BROWSER_ARGS.replace("{smart_screen}", smart_screen).replace("{extensions}", extensions);
     if !switches.smart_screen {
         args.push_str(" --disable-client-side-phishing-detection");
     }
@@ -217,6 +229,12 @@ fn browser_args(switches: EngineSwitches) -> String {
         args.push_str(" --disable-gpu");
     } else if switches.capture_videos {
         args.push_str(" --disable-direct-composition-video-overlays");
+    }
+    // For the checks that drive a page of ours through the debugging port. GitHub's Windows runs them
+    // as administrator, where the engine takes no switches from the environment.
+    #[cfg(debug_assertions)]
+    if let Some(port) = std::env::var("MB_DEBUG_PORT").ok().and_then(|port| port.parse::<u16>().ok()) {
+        args.push_str(&format!(" --remote-debugging-port={port}"));
     }
     args
 }
@@ -231,6 +249,27 @@ impl WebViewHost {
     pub fn build<'a>(&'a self, window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
         builder.build_as_child(window)
     }
+
+    /// The view of another window comes to this one, with the page in it.
+    pub fn take_in(&self, window: &Window, view: &WebView) -> wry::Result<()> {
+        view.reparent(window.hwnd())?;
+        // The engine asks for it, or the lists of a page open where the window was.
+        // SAFETY: live COM controller on the UI thread.
+        if let Err(e) = unsafe { view.controller().NotifyParentWindowPositionChanged() } {
+            tracing::debug!("a page doesn't know its place yet: {e}");
+        }
+        Ok(())
+    }
+}
+
+/// A view goes to another window: this one must not give it the keyboard any more.
+pub fn left_window(view: &WebView, window: &Window) {
+    let of = window.hwnd();
+    LAST_FOCUS.with_borrow_mut(|last| {
+        if last.get(&of).is_some_and(|last| *last == view.controller()) {
+            last.remove(&of);
+        }
+    });
 }
 
 pub fn prepare_environment(_hardware_acceleration: bool, _data_dir: &Path) {}
@@ -394,6 +433,38 @@ pub fn activation_token() -> Option<String> {
     None
 }
 
+/// Whether the window is on the virtual desktop that the person sees. When Windows can't say, it is.
+pub fn is_on_this_desktop(window: &Window) -> bool {
+    // SAFETY: COM runs on this thread (tao starts it), and the window is a live one of ours.
+    unsafe {
+        CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER)
+            .and_then(|desktops| desktops.IsWindowOnCurrentVirtualDesktop(HWND(window.hwnd() as _)))
+            .map_or(true, |here| here.as_bool())
+    }
+}
+
+/// The first of our windows that is under the pointer, if nothing of another program lies over it.
+pub fn under_pointer<'a>(mut ours: impl Iterator<Item = &'a Window>) -> Option<&'a Window> {
+    let mut at = POINT::default();
+    // SAFETY: a place for the answer, and handles that are only compared.
+    let top = unsafe {
+        GetCursorPos(&mut at).ok()?;
+        GetAncestor(WindowFromPoint(at), GA_ROOT)
+    };
+    ours.find(|window| window.hwnd() == top.0 as isize)
+}
+
+/// `set_inner_size` of `tao` adds the title bar that Windows would draw: the window got 30 px too tall.
+pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    let (inner, outer) = (window.inner_size(), window.outer_size());
+    let whole = |wanted: u32, inner: u32, outer: u32| i32::try_from(wanted + outer.saturating_sub(inner)).unwrap_or(i32::MAX);
+    let (width, height) = (whole(size.width, inner.width, outer.width), whole(size.height, inner.height, outer.height));
+    // SAFETY: only the size of our own window.
+    if let Err(e) = unsafe { SetWindowPos(HWND(window.hwnd() as *mut _), None, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) } {
+        tracing::warn!("the window kept its size: {e}");
+    }
+}
+
 pub fn raise_window(window: &Window, _activation: Option<&str>) {
     window.set_minimized(false);
     window.set_focus();
@@ -414,6 +485,8 @@ struct WindowHookState {
     on_signal: Option<WindowSignalCb>,
     metrics: TitlebarMetrics,
     last_maximized: bool,
+    /// See [`read_scale`]. None: the engine hasn't said.
+    text_size: Option<f64>,
 }
 
 thread_local! {
@@ -441,13 +514,6 @@ fn should_emit_nav(forward: bool) -> bool {
 fn emit_nav(cb: &WindowSignalCb, forward: bool) {
     if should_emit_nav(forward) {
         cb(if forward { WindowEventSignal::NavigateForward } else { WindowEventSignal::NavigateBack });
-    }
-}
-
-fn emit_nav_slot(slot: &RefCell<Option<WindowSignalCb>>, forward: bool) {
-    let cb = slot.borrow().clone();
-    if let Some(cb) = cb {
-        emit_nav(&cb, forward);
     }
 }
 
@@ -548,6 +614,40 @@ fn dpi_for(hwnd: HWND) -> u32 {
     // SAFETY: valid live HWND.
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 { 96 } else { dpi }
+}
+
+/// How many pixels of the screen a pixel of our pages takes in `window`.
+pub fn scale_of(window: &Window) -> f64 {
+    scale_at(HWND(window.hwnd() as _))
+}
+
+/// The same for a window of ours or a view in it.
+fn scale_at(hwnd: HWND) -> f64 {
+    // SAFETY: live HWND.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) }.0 as isize;
+    let text_size = WINDOW_STATES.with_borrow(|all| all.get(&root).and_then(|s| s.text_size));
+    f64::from(dpi_for(hwnd)) / 96.0 * text_size.unwrap_or(1.0)
+}
+
+/// Windows has a size for text (Settings > Accessibility) besides the scale of each monitor. WebView2
+/// makes everything in a page larger with it, and no message to the window says so: with the monitor's
+/// scale alone the top bar was drawn larger than its place, and the page lay over the address bar.
+pub fn read_scale(window: &Window, chrome: &WebView) {
+    let Ok(controller) = chrome.controller().cast::<ICoreWebView2Controller3>() else { return };
+    let mut drawn = 0.0;
+    // SAFETY: live COM controller on the UI thread.
+    if unsafe { controller.RasterizationScale(&mut drawn) }.is_err() {
+        return;
+    }
+    let of_monitor = window.scale_factor();
+    let text_size = (drawn / of_monitor).clamp(0.25, 8.0);
+    WINDOW_STATES.with_borrow_mut(|all| {
+        let state = all.entry(window.hwnd()).or_default();
+        if state.text_size.unwrap_or(1.0) != text_size {
+            tracing::info!("the engine draws at {drawn}, the monitor has {of_monitor}");
+        }
+        state.text_size = Some(text_size);
+    });
 }
 
 /// The key with this code, on the keyboard in use.
@@ -694,7 +794,7 @@ unsafe extern "system" fn frameless_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM
             if !ok {
                 return LRESULT(HTCLIENT as isize);
             }
-            let scale = f64::from(dpi_for(hwnd)) / 96.0;
+            let scale = scale_at(hwnd);
             if !zoomed {
                 let border = (6.0 * scale).round().max(6.0) as i32;
                 let on_left = pt.x >= 0 && pt.x < border;
@@ -971,27 +1071,16 @@ pub fn is_window_maximized(window: &Window) -> bool {
     unsafe { IsZoomed(hwnd).as_bool() }
 }
 
-/// Open Windows Settings to the Default Apps page (`ms-settings:defaultapps`).
-pub fn open_default_apps_settings() -> bool {
-    let op = HSTRING::from("open");
-    let target = HSTRING::from("ms-settings:defaultapps");
-    // SAFETY: static valid UTF-16 strings passed to `ShellExecuteW`.
-    let res = unsafe { ShellExecuteW(None, &op, &target, None, None, SW_SHOWNORMAL) };
-    (res.0 as isize) > 32
-}
-
-/// Set the default background colour painted by WebView2 behind page content.
-pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
-    if let Ok(c2) = view.controller().cast::<ICoreWebView2Controller2>() {
-        let (r, g, b, a) = rgba;
-        // SAFETY: valid COM object owned by the live web view.
-        let _ = unsafe { c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: a, R: r, G: g, B: b }) };
-    }
-}
-
 /// Theme the native title bar via DWM. On Windows 11 the caption, border and
 /// text colours match the active theme (dark, light, OLED, Private Mode); on
 /// Windows 10 the immersive dark mode flag toggles the dark/light frame.
+/// The small icon is the one of the title and of Alt+Tab, the big one that of the taskbar.
+pub fn set_window_icon(window: &Window, _ship: ShipIcon, picture: impl Fn(u32) -> Option<Icon>) {
+    let side = |at_100: f64| (at_100 * window.scale_factor()).ceil() as u32;
+    window.set_window_icon(picture(side(16.0)));
+    window.set_taskbar_icon(picture(side(32.0)));
+}
+
 pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {
     let hwnd = window.hwnd() as _;
     let set = |attr: u32, value: u32| {
@@ -1029,6 +1118,19 @@ pub fn run_at_start(view: &WebView, script: &str) {
     }
 }
 
+/// The engine finds the light parts of a page, in its frames too, and leaves pictures alone.
+pub const DARKENS_BY_ITSELF: bool = true;
+
+/// See [`crate::dark_sites`]. It counts for every page of the view until it is told again.
+pub fn darken(view: &WebView, on: bool) {
+    let choice = if on { json!({ "enabled": true }) } else { json!({}) };
+    devtools(&view.webview(), "Emulation.setAutoDarkModeOverride", &choice, |answer| {
+        if answer.is_none() {
+            tracing::warn!("the engine doesn't darken pages");
+        }
+    });
+}
+
 /// One call tells the whole profile, see [`set_page_theme`].
 pub const PAGE_THEME_PER_VIEW: bool = false;
 
@@ -1049,6 +1151,13 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
     if !options.is_chrome {
         LAST_BLOCK_3P_COOKIES.with(|c| c.set(Some(options.block_third_party_cookies)));
     }
+    // An extension reaches every page of its profile, so ours have another one while there are any.
+    // Without any there is one profile, and nothing more to keep in memory.
+    let runs_extensions = options.switches.extensions && !options.is_private;
+    let builder = match (runs_extensions, options.is_ours) {
+        (true, true) => builder.with_browser_extensions_enabled(true).with_profile_name("interface"),
+        (runs, _) => builder.with_browser_extensions_enabled(runs),
+    };
     // WebView2 requires every view in the same profile to pass identical
     // additional browser arguments, so only vary by what is read once at
     // startup (never by runtime-toggleable prefs or `is_chrome`).
@@ -1235,7 +1344,7 @@ pub fn attach_page_menu(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) {
                 close_page_menu();
                 let mut loc = POINT::default();
                 let _ = args.Location(&mut loc);
-                let scale = (f64::from(dpi_for(view_hwnd)) / 96.0).max(0.5);
+                let scale = scale_at(view_hwnd).max(0.5);
                 let x = f64::from(loc.x) / scale;
                 let y = f64::from(loc.y) / scale;
 
@@ -1370,7 +1479,7 @@ pub fn take_picture(view: &WebView, sharp: bool, done: PictureDone) {
 
 /// Ask the engine through the protocol of the developer tools. No tools open for that, and the page
 /// can't tell. `done` gets the answer as JSON.
-fn devtools(engine: &ICoreWebView2, method: &str, parameters: &serde_json::Value, done: impl FnOnce(Option<String>) + 'static) {
+pub(super) fn devtools(engine: &ICoreWebView2, method: &str, parameters: &serde_json::Value, done: impl FnOnce(Option<String>) + 'static) {
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
         done(result.is_ok().then_some(answer));
         Ok(())
@@ -1382,7 +1491,7 @@ fn devtools(engine: &ICoreWebView2, method: &str, parameters: &serde_json::Value
     }
 }
 
-fn json_of(answer: Option<String>) -> serde_json::Value {
+pub(super) fn json_of(answer: Option<String>) -> serde_json::Value {
     answer.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default()
 }
 
@@ -1409,16 +1518,23 @@ pub(super) fn since_input() -> Option<Duration> {
     }
 }
 
+/// The main process of the engine.
+pub fn engine_process(view: &WebView) -> Option<u32> {
+    let mut engine = 0;
+    // SAFETY: a live view on the UI thread.
+    unsafe { view.webview().BrowserProcessId(&mut engine).ok()? };
+    (engine != 0).then_some(engine)
+}
+
 /// How long nobody has touched the keyboard or the mouse in a window of the browser: ours, or one that
 /// a site opened, which belongs to the engine of `view`. Without an answer it counts as in use.
 pub fn since_use(view: &WebView) -> Duration {
-    let (mut engine, mut front) = (0, 0);
-    // SAFETY: a live view on the UI thread, and a plain query; no window in front gives 0.
+    let mut front = 0;
+    // SAFETY: a plain query; no window in front gives 0.
     unsafe {
-        let _ = view.webview().BrowserProcessId(&mut engine);
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front));
     }
-    let ours = front != 0 && (front == std::process::id() || front == engine);
+    let ours = front != 0 && (front == std::process::id() || Some(front) == engine_process(view));
     if ours { since_input().unwrap_or_default() } else { Duration::MAX }
 }
 
@@ -1520,6 +1636,17 @@ pub fn let_go(view: WebView) {
     drop(view);
 }
 
+/// What a view shows until its first website is there. The engine fills one for dark pages with a grey of its
+/// own, whatever colour it is given, and that flashed between two black pages. So it lets through what is behind.
+pub fn before_website(_theme: wry::RGBA) -> wry::RGBA {
+    (0, 0, 0, 0)
+}
+
+/// Websites expect a white canvas: many name no colour of their own.
+pub fn website_canvas(view: &WebView) -> wry::Result<()> {
+    view.set_background_color((255, 255, 255, 255))
+}
+
 /// Ask for the first page of a view again. The engine ignores that while it asks for the same address.
 pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     stop_loading(view);
@@ -1530,6 +1657,17 @@ pub fn open_devtools(view: &WebView) {
     // SAFETY: `webview()` returns the live `ICoreWebView2` COM object on the UI thread.
     let _ = unsafe { view.webview().OpenDevToolsWindow() };
 }
+
+/// Everything of a profile is in its folder.
+pub fn has_profiles() -> bool {
+    true
+}
+
+/// Not needed: see [`has_profiles`].
+pub fn forget_engine_store(_profile: &str) {}
+
+/// Not needed: see [`TRIMS_PAGES`].
+pub fn trim_page(_view: &WebView) {}
 
 /// Ask WebView2 to trim memory and optionally suspend hidden tabs; resume
 /// immediately when a tab returns to the foreground.
@@ -1722,10 +1860,12 @@ fn track_focus(view: &WebView) {
     let mut token = 0i64;
     // SAFETY: live COM controller and window, on the UI thread.
     let tracked = unsafe {
-        let window = GetAncestor(view.hwnd(), GA_ROOT).0 as isize;
+        let hwnd = view.hwnd();
         view.controller().add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |controller, _| {
                 if let Some(controller) = controller {
+                    // Its page can have come from another window.
+                    let window = GetAncestor(hwnd, GA_ROOT).0 as isize;
                     LAST_FOCUS.with_borrow_mut(|last| last.insert(window, controller));
                 }
                 Ok(())
@@ -1736,6 +1876,11 @@ fn track_focus(view: &WebView) {
     if let Err(e) = tracked {
         tracing::warn!("could not follow the keyboard focus: {e}");
     }
+}
+
+/// Whether what is typed goes to `view`, or does once its window is active again.
+pub fn has_keyboard(window: &Window, view: &WebView) -> bool {
+    LAST_FOCUS.with_borrow(|last| last.get(&window.hwnd()).is_some_and(|last| *last == view.controller()))
 }
 
 /// Whether `window` is the active one of this program now. `MoveFocus` in another one activates it.
@@ -1871,13 +2016,26 @@ pub fn system_prefers_dark() -> bool {
 
 /// Open a native Windows folder picker dialog parented to `window`.
 pub fn pick_folder(window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
+    pick(window, initial, FOS_PICKFOLDERS, None)
+}
+
+/// The same for a file with an extension.
+pub fn pick_package(window: &Window) -> Option<PathBuf> {
+    let kinds = w!("*.crx; *.zip");
+    pick(window, None, FOS_FILEMUSTEXIST, Some(COMDLG_FILTERSPEC { pszName: kinds, pszSpec: w!("*.crx;*.zip") }))
+}
+
+fn pick(window: &Window, initial: Option<&Path>, what: FILEOPENDIALOGOPTIONS, kinds: Option<COMDLG_FILTERSPEC>) -> Option<PathBuf> {
     let hwnd = HWND(window.hwnd() as _);
     // SAFETY: COM is initialized on the main UI thread by tao/wry; every COM
     // interface pointer is RAII-managed and `CoTaskMemFree` frees `GetDisplayName`.
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = dialog.GetOptions().unwrap_or_default();
-        let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        let _ = dialog.SetOptions(opts | what | FOS_FORCEFILESYSTEM);
+        if let Some(kinds) = kinds {
+            let _ = dialog.SetFileTypes(&[kinds]);
+        }
         if let Some(dir) = initial.filter(|p| p.exists()) {
             let wide = HSTRING::from(dir.as_os_str());
             if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&wide, None) {
@@ -2068,7 +2226,7 @@ fn page_of_frame(frame: &ICoreWebView2FrameInfo) -> Option<(u32, bool)> {
     }
 }
 
-fn private_mb(process: u32) -> Option<f32> {
+pub(super) fn private_mb(process: u32) -> Option<f32> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
     let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
     // SAFETY: the handle lives until `CloseHandle`, and the call gets the size of the structure it fills.
@@ -2081,11 +2239,7 @@ fn private_mb(process: u32) -> Option<f32> {
     (counters.PrivateUsage > 0).then_some((counters.PrivateUsage as f64 / 1_048_576.0) as f32)
 }
 
-pub struct Engine {
-    chrome: ICoreWebView2,
-    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
-    downloads: DownloadHooks,
-}
+pub struct Engine;
 
 fn resource_type(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
     match context {
@@ -2141,6 +2295,43 @@ pub fn watch_address(view: &WebView, signal: Rc<dyn Fn(TabSignal)>) -> AddressWa
     AddressWatch
 }
 
+/// Tell when the engine draws our pages in another size.
+pub fn watch_scale(chrome: &WebView, tell: WindowSignalCb) {
+    let Ok(controller) = chrome.controller().cast::<ICoreWebView2Controller3>() else { return };
+    let mut token = 0;
+    // SAFETY: live COM controller on the UI thread.
+    let watched = unsafe {
+        controller.add_RasterizationScaleChanged(
+            &RasterizationScaleChangedEventHandler::create(Box::new(move |_, _| {
+                tell(WindowEventSignal::ScaleChanged);
+                Ok(())
+            })),
+            &mut token,
+        )
+    };
+    if let Err(e) = watched {
+        tracing::warn!("could not follow the size of the pages: {e}");
+    }
+}
+
+/// The window doesn't get the keys that are pressed in a view: `tell` does.
+pub fn watch_keys(view: &WebView, tell: WindowSignalCb) {
+    // To try the size of text of Windows (100 to 225) without changing it for every program.
+    #[cfg(debug_assertions)]
+    if let Some(size) = std::env::var("MB_TEXT_SIZE").ok().and_then(|size| size.parse::<f64>().ok())
+        && let Ok(controller) = view.controller().cast::<ICoreWebView2Controller3>()
+    {
+        // SAFETY: live COM controller and window on the UI thread.
+        unsafe {
+            let _ = controller.SetShouldDetectMonitorScaleChanges(false);
+            let _ = controller.SetRasterizationScale(f64::from(dpi_for(view.hwnd())) / 96.0 * size / 100.0);
+        }
+    }
+    if let Err(e) = install_accelerator_hook(&view.controller(), tell) {
+        tracing::warn!("could not watch the keys of a view: {e}");
+    }
+}
+
 /// See [`TELLS_LINK_CLICKS`].
 pub fn decide_navigation(_view: &WebView, _may_load: Rc<dyn Fn(&str) -> bool>, _signal: Rc<dyn Fn(TabSignal)>) {}
 
@@ -2153,25 +2344,15 @@ pub fn link_click_now() -> Option<LinkClick> {
 }
 
 impl Engine {
-    pub fn new(chrome: &WebView, _paths: &Paths, downloads: DownloadHooks, _rules: NativeFilterFn) -> Self {
+    pub fn new(
+        chrome: &WebView,
+        _paths: &Paths,
+        _downloads: DownloadHooks,
+        _rules: NativeFilterFn,
+        _beside: Option<&Self>,
+    ) -> Self {
         track_focus(chrome);
-        Self {
-            chrome: chrome.webview(),
-            window_signal: Rc::default(),
-            downloads,
-        }
-    }
-
-    /// Who answers the keys of the views that [`watch_keys`](Self::watch_keys) knows.
-    pub fn set_window_signal_handler(&self, handler: Rc<dyn Fn(WindowEventSignal)>) {
-        *self.window_signal.borrow_mut() = Some(handler);
-    }
-
-    /// The window doesn't get the keys that are pressed in a view.
-    pub fn watch_keys(&self, view: &WebView) {
-        if let Err(e) = install_accelerator_hook(&view.controller(), Rc::clone(&self.window_signal)) {
-            tracing::warn!("could not watch the keys of a view: {e}");
-        }
+        Self
     }
 
     /// Internal pages keep the engine's menu, which follows the language of the system.
@@ -2179,7 +2360,7 @@ impl Engine {
         track_focus(view);
     }
 
-    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks, owner: Owner) {
         if let Some(block_3p) = LAST_BLOCK_3P_COOKIES.with(Cell::take) {
             let level = if block_3p {
                 COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED
@@ -2195,11 +2376,9 @@ impl Engine {
                 .and_then(|p| p.cast::<ICoreWebView2Profile3>())
                 .and_then(|p3| unsafe { p3.SetPreferredTrackingPreventionLevel(level) });
         }
-        // External websites expect a white default canvas when omitting `body { background-color }`.
-        set_default_background(view, (255, 255, 255, 255));
         track_focus(view);
-        super::windows_downloads::begin_near(view, &(self.downloads.folder)());
-        if let Err(e) = attach(view, hooks, self.downloads.clone()) {
+        super::windows_downloads::begin_near(view, &(owner.house().downloads.folder)());
+        if let Err(e) = attach(view, hooks, owner) {
             tracing::warn!("could not install tab hooks: {e}");
         }
     }
@@ -2217,14 +2396,14 @@ impl Engine {
         }
     }
 
-    pub fn clear_data(&self, _chrome: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+    pub fn clear_data(&self, view: &WebView, kinds: ClearKinds, done: Box<dyn FnOnce(bool) + Send>) {
+        let view = view.webview();
         if kinds.permissions || kinds.everything {
-            let view = self.chrome.clone();
-            forget_answers(&self.chrome, move |ok| {
+            forget_answers(&view.clone(), move |ok| {
                 clear_kinds(&view, kinds, Box::new(move |cleared| done(ok && cleared)));
             });
         } else {
-            clear_kinds(&self.chrome, kinds, done);
+            clear_kinds(&view, kinds, done);
         }
     }
 }
@@ -2384,7 +2563,7 @@ pub fn remember_forms(view: &WebView, on: bool) {
 
 fn install_accelerator_hook(
     controller: &ICoreWebView2Controller,
-    window_signal: Rc<RefCell<Option<WindowSignalCb>>>,
+    window_signal: WindowSignalCb,
 ) -> windows::core::Result<()> {
     let mut token = 0i64;
     // SAFETY: `controller` is a live COM object owned by the web view on the UI thread.
@@ -2397,27 +2576,21 @@ fn install_accelerator_hook(
                 if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
                     return Ok(());
                 }
-                if window_signal.borrow().is_none() {
-                    return Ok(());
-                }
                 let mut vk = 0u32;
                 args.VirtualKey(&mut vk)?;
                 if vk == u32::from(VK_BROWSER_BACK.0) {
-                    emit_nav_slot(&window_signal, false);
+                    emit_nav(&window_signal, false);
                     let _ = args.SetHandled(true);
                     return Ok(());
                 }
                 if vk == u32::from(VK_BROWSER_FORWARD.0) {
-                    emit_nav_slot(&window_signal, true);
+                    emit_nav(&window_signal, true);
                     let _ = args.SetHandled(true);
                     return Ok(());
                 }
                 if let Some(pressed) = keys_pressed(vk) {
-                    let cb = window_signal.borrow().clone();
-                    if let Some(cb) = cb {
-                        cb(WindowEventSignal::Keys(pressed));
-                        let _ = args.SetHandled(true);
-                    }
+                    window_signal(WindowEventSignal::Keys(pressed));
+                    let _ = args.SetHandled(true);
                 }
                 Ok(())
             })),
@@ -2462,6 +2635,8 @@ unsafe fn extract_cookie_header(list: &ICoreWebView2CookieList, from_same_site: 
 fn load_end(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> LoadEnd {
     match status {
         COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => LoadEnd::Cancelled,
+        COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED => LoadEnd::SignIn,
         COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
         | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
         | COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR => LoadEnd::Aborted,
@@ -2614,7 +2789,7 @@ fn is_from_main_frame(args: &ICoreWebView2NewWindowRequestedEventArgs) -> window
 }
 
 /// The page that a request belongs to: the address that the tab loads or shows.
-fn page_of(view: &ICoreWebView2, loading: &RefCell<String>) -> String {
+pub(super) fn page_of(view: &ICoreWebView2, loading: &RefCell<String>) -> String {
     let is_web = |url: &String| url.starts_with("http://") || url.starts_with("https://");
     let tracked = Some(loading.borrow().clone()).filter(is_web);
     tracked.or_else(|| source_of(view).filter(is_web)).unwrap_or_default()
@@ -2630,7 +2805,7 @@ fn source_of(view: &ICoreWebView2) -> Option<String> {
 fn attach(
     view: &WebView,
     hooks: TabHooks,
-    downloads: DownloadHooks,
+    owner: Owner,
 ) -> windows::core::Result<()> {
     let webview = view.webview();
     let env = view.environment();
@@ -2832,41 +3007,7 @@ fn attach(
             )?;
         }
 
-        // Permissions guard: silently deny invasive prompts and clipboard reads
-        // when enabled, else let WebView2 ask (wry allows every clipboard read).
-        {
-            let privacy_policy = Rc::clone(&hooks.privacy_policy);
-            webview.add_PermissionRequested(
-                &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
-                    let Some(args) = args else { return Ok(()) };
-                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                    args.PermissionKind(&mut kind)?;
-                    if !(privacy_policy)().clipboard_permissions_guard {
-                        if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
-                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_DEFAULT)?;
-                        }
-                        return Ok(());
-                    }
-                    if let Ok(args3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
-                        let _ = args3.SetSavesInProfile(false);
-                    }
-                    // Sound that plays by itself and a second download tell a site nothing: the engine
-                    // goes on answering for them. Everything else is refused, also what is new.
-                    if !matches!(
-                        kind,
-                        COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY
-                            | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS
-                    ) {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                        if let Ok(args2) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
-                            let _ = args2.SetHandled(true);
-                        }
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
-        }
+        super::windows_questions::attach(&webview, &hooks, &current_doc_url)?;
 
         // Detect binary / attachment document responses BEFORE NavigationCompleted
         // fires CONNECTION_ABORTED during WebView2's navigation-to-download conversion.
@@ -3012,6 +3153,9 @@ fn attach(
                         return Ok(());
                     };
                     if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                        if redirects == 0 && crate::files::local_path(&uri).is_some() {
+                            signal(TabSignal::NotShown { url: uri, declared: String::new() });
+                        }
                         return Ok(());
                     }
                     {
@@ -3072,12 +3216,21 @@ fn attach(
                     let mut raw_uri = PWSTR::null();
                     let uri = if op.Uri(&mut raw_uri).is_ok() { take_pwstr(raw_uri) } else { String::new() };
                     let from_site = uri.starts_with("http://") || uri.starts_with("https://");
+                    if crate::files::local_path(&uri).is_some() {
+                        // It is here already: no copy of it.
+                        args.SetCancel(true)?;
+                        // Without this its own copy stays in the folder of the downloads.
+                        let _ = op.Cancel();
+                        signal(TabSignal::NotShown { url: uri, declared: String::new() });
+                        return Ok(());
+                    }
 
-                    let mut lost = false;
+                    let (mut lost, mut attached) = (false, false);
                     let mut suggested_name = {
                         let mut raw_disp = PWSTR::null();
                         if op.ContentDisposition(&mut raw_disp).is_ok() {
                             let disp = take_pwstr(raw_disp);
+                            attached = is_download_response(Some(&disp), None);
                             // The engine read the bytes itself: its own name, below, has every letter.
                             lost = crate::downloads::lost_letters(&disp);
                             if lost {
@@ -3122,9 +3275,15 @@ fn attach(
                         .then_some(total_raw as u64);
                     let mut raw_type = PWSTR::null();
                     let content_type = op.MimeType(&mut raw_type).map(|()| take_pwstr(raw_type)).unwrap_or_default();
+                    // The tab was on its way there: no frame, and no link that only saves.
+                    if !attached && *doc_url_dl.borrow() == uri {
+                        signal(TabSignal::NotShown { url: uri.clone(), declared: content_type.clone() });
+                    }
 
+                    // It stays with the window that it starts in.
+                    let house = owner.house();
                     let held = (arrival == Arrival::New)
-                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, &downloads, checked));
+                        .then(|| super::windows_downloads::hold(&args, &op, &wv_dl, &house.downloads, checked));
                     let offer = held
                         .and_then(|held| held.inspect_err(|e| tracing::warn!("a download could not wait: {e}")).ok());
                     if offer.is_none() {
@@ -3348,6 +3507,15 @@ pub fn total_memory() -> u64 {
     memory_status().map_or(0, |status| status.ullTotalPhys)
 }
 
+/// A box with one text, for a start that ends without a window.
+pub fn say(text: &str) {
+    let (text, title) = (HSTRING::from(text), HSTRING::from(crate::branding::APP_NAME));
+    // The window of the other copy comes to the front at the same moment.
+    let style = MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST;
+    // SAFETY: both texts live until the person has closed the box.
+    unsafe { MessageBoxW(None, &text, &title, style) };
+}
+
 #[cfg(test)]
 mod tests {
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC};
@@ -3359,6 +3527,7 @@ mod tests {
         smart_screen: false,
         capture_videos: true,
         share_sites: false,
+        extensions: false,
     };
 
     #[test]
@@ -3389,6 +3558,14 @@ mod tests {
         assert!(!browser_args(EngineSwitches { capture_videos: false, ..USUAL }).contains(FLAG));
         let without_card = browser_args(EngineSwitches { hardware_acceleration: false, ..USUAL });
         assert!(without_card.ends_with(" --disable-gpu"), "{without_card}");
+    }
+
+    /// With this switch the engine takes an extension, says that all went well, and doesn't have it.
+    #[test]
+    fn the_engine_may_run_extensions_only_while_there_are_any() {
+        const FLAG: &str = " --disable-extensions ";
+        assert!(browser_args(USUAL).contains(FLAG));
+        assert!(!browser_args(EngineSwitches { extensions: true, ..USUAL }).contains(FLAG));
     }
 
     #[test]

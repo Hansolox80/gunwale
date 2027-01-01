@@ -21,43 +21,52 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use tao::dpi::PhysicalPosition;
+use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::unix::WindowExtUnix;
-use tao::window::{Window, WindowBuilder};
+use tao::window::{Icon, Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
     HitTestResultExt, LoadEvent,
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, NetworkError, PermissionRequestExt, PluginError, PolicyDecisionExt, PolicyDecisionType,
-    PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, ScriptDialogType, SettingsExt, URIRequestExt, URIResponseExt,
-    UserContentInjectedFrames, UserContentManagerExt, UserMediaPermissionRequestExt, UserMessage, UserMessageExt,
+    NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType, NetworkError, PluginError, PolicyDecisionExt, PolicyDecisionType,
+    PolicyError, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt, URIRequestExt, URIResponseExt,
+    UserContentInjectedFrames, UserContentManagerExt, UserMessage, UserMessageExt,
     UserScript, UserScriptInjectionTime, WebContextExt,
     WebProcessTerminationReason,
     WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, WindowPropertiesExt,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
+use super::linux_lists;
 use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
-    PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
-    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_egl,
+    PLATE, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
+    TitlebarMetrics, WebContextMenuInfo, WindowEventSignal, WindowThemeColors, linux_chooser, linux_copy, linux_egl, linux_nvidia,
+    linux_questions::{self, PermissionAnswers},
 };
 use crate::adblock::NativeFilter;
 use crate::config::Paths;
-use crate::dialogs::{self, Dialog, DialogGuard};
 use crate::drawer;
 use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
 use crate::loads::{LoadEnd, LoadTracker};
 use crate::memory::{PageMemory, Pressure};
+use crate::prompts::{self, Ask, Question};
+use crate::ship_icon::ShipIcon;
 use crate::timemachine::files::PageFiles;
+use crate::webview::Owner;
 
 /// WebKitGTK popups are created natively (see [`Engine::attach_tab`]).
 pub const NATIVE_POPUPS: bool = true;
+/// WebKitGTK shows no passkeys to a page.
+pub const HIDE_PASSKEYS: &str = "";
 /// Downloads are handled natively on the shared context.
 pub const NATIVE_DOWNLOADS: bool = true;
 
@@ -78,6 +87,10 @@ pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// drawn in the order they were added, so a view can't be raised. The
 /// overlay is recreated instead when a tab view was added after it.
 pub const CAN_RAISE: bool = false;
+/// Whether [`set_background`] can stop a page.
+pub const STOPS_PAGES: bool = false;
+/// Whether [`trim_page`] makes a page give memory back.
+pub const TRIMS_PAGES: bool = true;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = false;
 /// Whether [`page_files`] gives everything the page has, whatever it is asked for.
@@ -105,6 +118,10 @@ impl WebViewHost {
         let scrolled = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scrolled.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
         scrolled.set_shadow_type(gtk::ShadowType::None);
+        // It is here so that the window can shrink, and never scrolls. What no page wants of the wheel or
+        // of a finger ends here, or GTK draws its glow at the edges of the window (#38).
+        scrolled.set_kinetic_scrolling(false);
+        scrolled.connect_scroll_event(|_, _| glib::Propagation::Stop);
         scrolled.add(&fixed);
         match window.default_vbox() {
             Some(vbox) => vbox.pack_start(&scrolled, true, true, 0),
@@ -117,7 +134,14 @@ impl WebViewHost {
     pub fn build<'a>(&'a self, _window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
         builder.build_gtk(&self.fixed)
     }
+
+    /// The view of another window comes to this one, with the page in it.
+    pub fn take_in(&self, _window: &Window, view: &WebView) -> wry::Result<()> {
+        view.reparent(&self.fixed)
+    }
 }
+
+pub fn left_window(_view: &WebView, _window: &Window) {}
 
 /// Where the page of a view keeps what is left out of it.
 const CUT: &str = "gw-cut";
@@ -128,17 +152,20 @@ fn leave_room(wv: &webkit2gtk::WebView) {
     let room = Rc::new(Cell::new((0.0, 0.0)));
     // SAFETY: only this file uses the key, always with this type.
     unsafe { wv.set_data(CUT, Rc::clone(&room)) };
-    let clip = Rc::clone(&room);
-    wv.connect_draw(move |wv, cr| {
+    let (clip, page) = (Rc::clone(&room), wv.downgrade());
+    // Not `connect_draw`: GTK takes back what such a handler changes in `cr`, before the page is drawn.
+    wv.connect_local("draw", false, move |args| {
         let (left, right) = clip.get();
-        if left + right > 0.0 {
+        if left + right > 0.0
+            && let Some(wv) = page.upgrade()
+            && let Some(cr) = args.get(1).and_then(|cr| cr.get::<gtk::cairo::Context>().ok())
+        {
             let (width, height) = (f64::from(wv.allocated_width()), f64::from(wv.allocated_height()));
             cr.rectangle(left, 0.0, (width - left - right).max(0.0), height);
             cr.clip();
         }
-        glib::Propagation::Proceed
+        Some(false.to_value())
     });
-    let wv = wv.clone();
     let weak = wv.downgrade();
     wv.connect_local("draw", true, move |args| {
         let (left, right) = room.get();
@@ -232,6 +259,39 @@ fn has_graphics_card(dev: &Path) -> bool {
         || dev.join("nvidiactl").exists()
 }
 
+/// The limit of open files that this process was started with, once it has a higher one.
+static FILES_AT_START: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// The process of a page has the limit of this one, usually 1024. Each worker of a page takes a file, and
+/// with some graphics drivers so does each part that they draw: YouTube can need more than that, and the
+/// engine ends a page that gets no more files. A limit that nobody reaches costs nothing.
+pub(super) fn allow_more_files() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls get a valid struct.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            let more = libc::rlimit { rlim_cur: limit.rlim_max.min(65_536), ..limit };
+            if more.rlim_cur > limit.rlim_cur && libc::setrlimit(libc::RLIMIT_NOFILE, &more) == 0 {
+                let _ = FILES_AT_START.set(limit);
+            }
+        }
+    }
+}
+
+/// Other programs get the old limit back: one that uses `select` breaks with a file over 1023.
+pub(super) fn with_files_at_start(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    if let Some(&limit) = FILES_AT_START.get() {
+        // SAFETY: `setrlimit` may be called between `fork` and `exec`, and `limit` is a copy.
+        unsafe {
+            command.pre_exec(move || {
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+                Ok(())
+            })
+        };
+    }
+}
+
 /// Must run at the very start of `main`, before any other thread exists.
 ///
 /// Without a graphics card, "acceleration" is OpenGL done by the processor in
@@ -239,12 +299,18 @@ fn has_graphics_card(dev: &Path) -> bool {
 ///
 /// Programs that this one starts must not get what is set here: see `update::as_launched`.
 pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
+    allow_more_files();
+    keep_no_freed_memory();
     let graphics_card = has_graphics_card(Path::new("/dev"));
-    if !hardware_acceleration || !graphics_card {
+    let instead = if hardware_acceleration && graphics_card { linux_nvidia::instead_of_the_card() } else { None };
+    if !hardware_acceleration || !graphics_card || instead == Some(linux_nvidia::Instead::NoCard) {
         // SAFETY: called first thing in `main`, while the process is still
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
         keep_opengl_out(data_dir, graphics_card);
+    } else if instead.is_some() {
+        // SAFETY: as above. NVIDIA's driver, which has just been asked, leaves no thread behind.
+        unsafe { std::env::set_var(linux_nvidia::IN_MEMORY, "1") };
     }
 }
 
@@ -279,6 +345,21 @@ fn keep_opengl_out(data_dir: &Path, graphics_card: bool) {
 
 /// Databases the engine creates in the profile, readable by the group unless they exist already.
 pub const ENGINE_DATABASES: &[&str] = &["cookies", "hsts-storage.sqlite"];
+
+/// What was freed goes back at once. The C library lets its limit grow with the largest piece that it
+/// ever gave back, and `malloc_trim` leaves the end of each thread's memory alone: a thread that had read
+/// the blocker's lists left 20 MB behind until the program ended.
+fn keep_no_freed_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn mallopt(what: i32, value: i32) -> i32;
+        }
+        const M_TRIM_THRESHOLD: i32 = -1;
+        // SAFETY: takes no pointers and may be called at any time.
+        unsafe { mallopt(M_TRIM_THRESHOLD, 128 * 1024) };
+    }
+}
 
 /// Give the memory this process freed back to the system. The C library keeps it otherwise:
 /// about 10 MB once the window is up.
@@ -370,6 +451,11 @@ pub fn activation_token() -> Option<String> {
     ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].iter().find_map(|name| std::env::var(name).ok())
 }
 
+/// The system brings the window to the desktop of the person, or takes them to it, as it is set to.
+pub fn is_on_this_desktop(_window: &Window) -> bool {
+    true
+}
+
 /// Bring the window to the front. Desktops that prevent focus stealing need the launch's token.
 pub fn raise_window(window: &Window, activation: Option<&str>) {
     let gtk_window = window.gtk_window();
@@ -423,7 +509,7 @@ fn key_of(event: &gdk::EventKey) -> Option<Key> {
 }
 
 /// What the browser does with the keys of this event.
-fn keys_pressed(event: &gdk::EventKey) -> Option<keys::Pressed> {
+pub(super) fn keys_pressed(event: &gdk::EventKey) -> Option<keys::Pressed> {
     use gdk::ModifierType as Held;
     let held = event.state();
     // The right Alt key writes letters on many keyboards, and the desktop has the key with the logo.
@@ -476,11 +562,36 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
         glib::Propagation::Proceed
     });
 
-    let cb = proxy_cb;
+    let cb = Rc::clone(&proxy_cb);
     gtk_window.connect_focus_in_event(move |_, _| {
         cb(WindowEventSignal::Activated);
         glib::Propagation::Proceed
     });
+
+    // The settings outlive the window.
+    if let Some(settings) = gtk::Settings::default() {
+        let heard = settings.connect_notify_local(Some("gtk-xft-dpi"), move |_, _| proxy_cb(WindowEventSignal::ScaleChanged));
+        let heard = Cell::new(Some(heard));
+        gtk_window.connect_destroy(move |_| {
+            if let Some(heard) = heard.take() {
+                settings.disconnect(heard);
+            }
+        });
+    }
+}
+
+/// WebKit doesn't know `caret-animation`, and drew the cursor of the bar twice a second for as long as the
+/// New Tab page was open. It follows this setting of GTK at once.
+pub fn rest_caret(on: bool) {
+    let Some(settings) = gtk::Settings::default() else { return };
+    // What the person chose for the whole desktop.
+    settings.reset_property("gtk-cursor-blink");
+    settings.reset_property("gtk-cursor-blink-time");
+    if on || !settings.is_gtk_cursor_blink() {
+        // One blink in 23 days. Without any, WebKit looks 60 times a second whether it is time for the next.
+        settings.set_gtk_cursor_blink(true);
+        settings.set_gtk_cursor_blink_time(2_000_000_000);
+    }
 }
 
 /// No-op on Linux (titlebar drag is initiated via [`start_drag_window`]).
@@ -508,18 +619,6 @@ pub fn is_window_maximized(window: &Window) -> bool {
     window.is_maximized()
 }
 
-/// Linux desktops do not share a single default-apps settings URI.
-pub fn open_default_apps_settings() -> bool {
-    false
-}
-
-/// Set the default background colour painted by WebKitGTK behind page content.
-pub fn set_default_background(view: &WebView, rgba: (u8, u8, u8, u8)) {
-    let (r, g, b, a) = rgba;
-    let color = gdk::RGBA::new(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, a as f64 / 255.0);
-    view.webview().set_background_color(&color);
-}
-
 /// From now on `script` runs at the start of every document and frame of the view, after those that
 /// it has.
 pub fn run_at_start(view: &WebView, script: &str) {
@@ -542,6 +641,11 @@ pub fn set_page_theme(_view: &WebView, _dark: bool) {}
 pub const TYPED_TEXT_FILE: Option<&str> = None;
 
 pub fn remember_forms(_view: &WebView, _on: bool) {}
+
+/// X11 shows it. Wayland takes the icon from the entry of the desktop.
+pub fn set_window_icon(window: &Window, _ship: ShipIcon, picture: impl Fn(u32) -> Option<Icon>) {
+    window.set_window_icon(picture(48));
+}
 
 pub fn apply_window_theme(_window: &Window, colors: WindowThemeColors) {
     // Dark/light GTK variant: affects what pages are told, the lists of their drop-down fields and
@@ -699,6 +803,39 @@ fn png_of(pixels: &image::RgbImage) -> Option<Vec<u8>> {
     Some(file.into_inner())
 }
 
+/// What a view shows until its first website is there. A white one flashed between two dark pages.
+pub fn before_website(theme: wry::RGBA) -> wry::RGBA {
+    theme
+}
+
+/// WebKit asks a page that comes to fill the screen for a new picture, and waits for it. Before 2.52 a
+/// page without compositing that has nothing new to draw never answers.
+fn draws_when_asked() -> bool {
+    // SAFETY: they only read numbers.
+    unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) >= (2, 52) }
+}
+
+/// So give the page something to draw for its first second there. A tab that closed while the engine
+/// still waited took the whole browser with it: the answer looks for a view that is gone.
+fn draw_for_full_screen(wv: &webkit2gtk::WebView) {
+    const EACH: Duration = Duration::from_millis(100);
+    let page = wv.downgrade();
+    let mut left = 10_u8;
+    glib::timeout_add_local(EACH, move || {
+        let Some(page) = page.upgrade() else { return glib::ControlFlow::Break };
+        left -= 1;
+        // Nobody can see the difference, and the last one is `website_canvas`.
+        let red = if left.is_multiple_of(2) { 1.0 } else { 254.0 / 255.0 };
+        page.set_background_color(&gdk::RGBA::new(red, 1.0, 1.0, 1.0));
+        if left == 0 { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    });
+}
+
+/// Websites expect a white canvas: many name no colour of their own.
+pub fn website_canvas(view: &WebView) -> wry::Result<()> {
+    view.set_background_color((255, 255, 255, 255))
+}
+
 /// Ask for the first page of a view again.
 pub fn load_again(view: &WebView, url: &str) -> wry::Result<()> {
     view.load_url(url)
@@ -717,6 +854,19 @@ pub fn paste_from_menu(_view: &WebView) -> bool {
 
 pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
     // WebKitGTK throttles hidden views on its own.
+}
+
+/// Everything of a profile is in its folder.
+pub fn has_profiles() -> bool {
+    true
+}
+
+/// Not needed: see [`has_profiles`].
+pub fn forget_engine_store(_profile: &str) {}
+
+/// The page of a hidden tab gives back what it only needed to be shown: see `linux_extension.c`.
+pub fn trim_page(view: &WebView) {
+    view.webview().send_message_to_page(&UserMessage::new("give-back", None), gio::Cancellable::NONE, |_| {});
 }
 
 /// Not needed: see [`DRAWS_WHEN_MINIMIZED`].
@@ -744,6 +894,93 @@ pub fn place_under(_view: &WebView, _above: &WebView) {
     // See CAN_RAISE.
 }
 
+/// How many pixels of the screen a pixel of our pages takes in `window`.
+pub fn scale_of(window: &Window) -> f64 {
+    window.scale_factor() * text_size()
+}
+
+pub fn read_scale(_window: &Window, _chrome: &WebView) {}
+
+/// The size of the text that the person chose for the system, as WebKit reads it: since 2.46 it
+/// draws the whole page larger with it, and not only the letters.
+fn text_size() -> f64 {
+    // SAFETY: they only read numbers.
+    if unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) } < (2, 46) {
+        return 1.0;
+    }
+    let dpi = gdk::Screen::default().map_or(-1.0, |screen| screen.resolution());
+    let size = dpi / 96.0;
+    // WebKit leaves out a difference this small, and `-1` means that the system says nothing.
+    if dpi <= 0.0 || (size - 1.0).abs() <= 0.02 { 1.0 } else { size.clamp(0.25, 8.0) }
+}
+
+/// GTK counts in pixels of the monitor's scale, and knows nothing of the size of the text.
+fn in_our_pixels((x, y): (f64, f64), text_size: f64) -> (f64, f64) {
+    (x / text_size, y / text_size)
+}
+
+pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    window.set_inner_size(size);
+}
+
+/// The first of our windows that is under the pointer, if nothing of another program lies over it.
+/// Wayland only knows the window that the button went down in.
+pub fn under_pointer<'a>(mut ours: impl Iterator<Item = &'a Window>) -> Option<&'a Window> {
+    let pointer = gdk::Display::default()?.default_seat()?.pointer()?;
+    let top = pointer.window_at_position().0?.toplevel();
+    ours.find(|window| window.gtk_window().window().is_some_and(|w| w == top))
+}
+
+/// What goes with the pointer that holds a tab outside of its window.
+pub struct Plate(gtk::Window);
+
+impl Plate {
+    /// None under Wayland, where a program can't put a window at a place.
+    pub fn new<T>(_: &EventLoopWindowTarget<T>, _: &Window, title: &str, colors: WindowThemeColors) -> Option<Self> {
+        if gdk::Display::default()?.backend().is_wayland() {
+            return None;
+        }
+        // No window manager has a say in this kind of window: it takes no keyboard and no place.
+        let window = gtk::Window::new(gtk::WindowType::Popup);
+        window.set_type_hint(gdk::WindowTypeHint::Dnd);
+        window.set_default_size(PLATE.0 as i32, PLATE.1 as i32);
+        let label = gtk::Label::new(Some(title));
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_xalign(0.0);
+        let ((r, g, b), text) = (colors.raised(), colors.text);
+        let style = gtk::CssProvider::new();
+        let css = format!(
+            "window {{ background: rgb({r},{g},{b}); border: 1px solid rgba({t},0.25); }} \
+             label {{ color: rgb({t}); padding: 0 10px; font-size: 12px; }}",
+            t = format_args!("{},{},{}", text.0, text.1, text.2)
+        );
+        if style.load_from_data(css.as_bytes()).is_ok() {
+            for widget in [window.upcast_ref::<gtk::Widget>(), label.upcast_ref()] {
+                widget.style_context().add_provider(&style, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+        }
+        window.add(&label);
+        Some(Self(window))
+    }
+
+    pub fn show_at(&self, at: PhysicalPosition<f64>) {
+        let at = at.to_logical::<i32>(f64::from(self.0.scale_factor()));
+        self.0.move_(at.x, at.y);
+        if !self.0.is_visible() {
+            self.0.show_all();
+            // The clicks and the question what is under the pointer go through it.
+            self.0.input_shape_combine_region(Some(&gtk::cairo::Region::create()));
+        }
+    }
+}
+
+impl Drop for Plate {
+    fn drop(&mut self) {
+        // SAFETY: nobody else has this window.
+        unsafe { self.0.destroy() };
+    }
+}
+
 /// Pointer position inside the window, in physical pixels. Asked to the window and not to the
 /// screen: Wayland does not tell where a window is.
 pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
@@ -760,6 +997,16 @@ pub fn focus_view(view: &WebView) {
     let wv = view.webview();
     wv.grab_focus();
     glib::idle_add_local_once(move || wv.grab_focus());
+}
+
+/// Whether what is typed goes to `view`, or does once its window is active again.
+pub fn has_keyboard(_window: &Window, view: &WebView) -> bool {
+    view.webview().is_focus()
+}
+
+/// An address that is for another program, from [`prompts::outside_address`].
+pub fn open_in_program(address: &str) -> bool {
+    spawn_detached("xdg-open", &[address.as_ref()])
 }
 
 /// GTK doesn't activate a window because a view in it asks for the keyboard.
@@ -989,6 +1236,23 @@ pub fn pick_save_file_off_thread(
     None
 }
 
+/// A box with one text, for a start that ends without a window.
+pub fn say(text: &str) {
+    if let Err(e) = gtk::init() {
+        eprintln!("{}: {text} ({e})", crate::branding::APP_NAME);
+        return;
+    }
+    let dialog = gtk::MessageDialog::new(
+        None::<&gtk::Window>,
+        gtk::DialogFlags::empty(),
+        gtk::MessageType::Info,
+        gtk::ButtonsType::Ok,
+        text,
+    );
+    dialog.set_title(crate::branding::APP_NAME);
+    dialog.run();
+}
+
 /// Open the system save dialog parented to `window`.
 pub fn pick_save_file(window: &Window, default_dir: Option<&Path>, suggested_name: &str) -> Option<PathBuf> {
     let parent: &gtk::Window = window.gtk_window().upcast_ref();
@@ -1123,6 +1387,7 @@ type SharedFilter = Rc<RefCell<FilterState>>;
 /// Context passed through the C async callbacks.
 struct LoadCtx {
     store: Rc<FilterStore>,
+    folder: Rc<Path>,
     state: SharedFilter,
     rules: NativeFilter,
     /// What was asked for: differs from the identifier of `rules` after a fallback.
@@ -1133,6 +1398,8 @@ struct LoadCtx {
     filters: Vec<Filter>,
     /// Lists still to compile, the last one next.
     left: Vec<String>,
+    /// Another process has prepared the lists already.
+    prepared: bool,
 }
 
 impl LoadCtx {
@@ -1182,8 +1449,13 @@ thread_local! {
     static NEXT_LOAD_ID: Cell<u64> = const { Cell::new(1) };
 }
 
+/// Text of lists that this process prepares itself: our own rules alone take it 20 ms.
+const SMALL_LISTS: usize = 1024 * 1024;
+
 fn compile_filter(ctx: LoadCtx) {
     let rules = ctx.rules.clone();
+    // What the other process prepared and this one can't read has to be made here.
+    let folder = (!ctx.prepared).then(|| ctx.folder.to_path_buf());
     let id = NEXT_LOAD_ID.with(|n| {
         let cur = n.get();
         n.set(cur.wrapping_add(1).max(1));
@@ -1193,13 +1465,39 @@ fn compile_filter(ctx: LoadCtx) {
         m.borrow_mut().insert(id, ctx);
     });
     let spawned = std::thread::Builder::new().name("filter-compile".into()).spawn(move || {
+        super::give_way();
         let started = std::time::Instant::now();
-        let lists = rules.to_lists();
-        tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+        let mut lists = Vec::new();
+        let prepared = folder.is_some_and(|folder| {
+            linux_lists::once(&rules.list_name(0), || {
+                lists = rules.to_lists();
+                tracing::debug!("content blocker rules converted in {:?}", started.elapsed());
+                if lists.iter().map(String::len).sum::<usize>() <= SMALL_LISTS {
+                    return false;
+                }
+                // The first one comes last, see `save_next`.
+                let named = std::mem::take(&mut lists).into_iter().enumerate().rev();
+                match linux_lists::prepare(&folder, named.map(|(index, list)| (rules.list_name(index), list))) {
+                    Ok(true) => return true,
+                    other => tracing::warn!("the content blocker is prepared in this process: {other:?}"),
+                }
+                false
+            })
+        });
+        if !prepared && lists.is_empty() {
+            lists = rules.to_lists();
+        }
+        if prepared {
+            tracing::info!("content blocker prepared in {:?}", started.elapsed());
+        }
         glib::MainContext::default().invoke(move || {
             let Some(mut ctx) = PENDING_LOADS.with(|m| m.borrow_mut().remove(&id)) else { return };
             if !ctx.is_current() {
                 return;
+            }
+            if prepared {
+                ctx.prepared = true;
+                return load_next(Box::new(ctx));
             }
             ctx.left = lists;
             save_next(Box::new(ctx));
@@ -1261,7 +1559,7 @@ unsafe extern "C" fn on_filter_saved(
     if filter.is_null() {
         // One bad downloaded list must not leave the blocker without the built-in rules.
         if let Some(rules) = ctx.rules.without_lists() {
-            load_filter(Rc::clone(&ctx.store), Rc::clone(&ctx.state), rules, ctx.wanted.clone());
+            load_filter(Rc::clone(&ctx.store), Rc::clone(&ctx.folder), Rc::clone(&ctx.state), rules, ctx.wanted.clone());
         }
         return;
     }
@@ -1367,13 +1665,13 @@ fn start_filter_load(filters_dir: &Path, state: SharedFilter, rules: NativeFilte
         tracing::error!("could not create the content filter store");
         return;
     }
-    let wanted = rules.identifier.clone();
-    load_filter(Rc::new(FilterStore(store)), state, rules, wanted);
+    let (wanted, folder) = (rules.identifier.clone(), Rc::from(filters_dir));
+    load_filter(Rc::new(FilterStore(store)), folder, state, rules, wanted);
 }
 
-fn load_filter(store: Rc<FilterStore>, state: SharedFilter, rules: NativeFilter, wanted: String) {
-    let (name, filters, left) = Default::default();
-    load_next(Box::new(LoadCtx { store, state, rules, wanted, name, filters, left }));
+fn load_filter(store: Rc<FilterStore>, folder: Rc<Path>, state: SharedFilter, rules: NativeFilter, wanted: String) {
+    let (name, filters, left, prepared) = Default::default();
+    load_next(Box::new(LoadCtx { store, folder, state, rules, wanted, name, filters, left, prepared }));
 }
 
 /// Look for the list after the ones that were found.
@@ -1477,15 +1775,27 @@ impl Drop for RunningDownloads {
     }
 }
 
+/// The window gets the keys before its views: see [`install_window_hooks`].
+pub fn watch_keys(_view: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+pub fn watch_scale(_chrome: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+
 impl Engine {
     /// Per-window engine setup. `chrome` is the top bar (its context is the
     /// shared profile context).
-    pub fn new(chrome: &WebView, paths: &Paths, downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
+    /// The windows of a profile share the filters, so that a page can go from one to the other.
+    pub fn new(
+        chrome: &WebView,
+        paths: &Paths,
+        downloads: DownloadHooks,
+        rules: NativeFilterFn,
+        beside: Option<&Self>,
+    ) -> Self {
         let chrome_wv = chrome.webview();
         apply_hw_accel_policy(&chrome_wv);
         draw_when_ready(&chrome_wv);
+        draw_whole_columns(&chrome_wv);
         let context = chrome_wv.context();
-        let filter: Rc<RefCell<FilterState>> = Rc::default();
+        let filter: SharedFilter = beside.map(|b| Rc::clone(&b.filter)).unwrap_or_default();
         let header_flags: Rc<Cell<u32>> = Rc::default();
         let running = RunningDownloads::shared();
         let on_download = context.as_ref().map(|ctx| {
@@ -1522,12 +1832,6 @@ impl Engine {
         }
     }
 
-    /// No-op on Linux (window signals come from [`install_window_hooks`]).
-    pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
-
-    /// The window gets the keys before its views: see [`install_window_hooks`].
-    pub fn watch_keys(&self, _view: &WebView) {}
-
     /// Load the filter for the current settings and lists, unless it is the one in use.
     fn ensure_filter_loaded(&self) {
         let Some(rules) = (self.rules)() else { return };
@@ -1546,7 +1850,7 @@ impl Engine {
         leave_room(&view.webview());
         view.webview().connect_context_menu(move |_, menu, event, hit| {
             // Opened with the keyboard there is no pointer to follow.
-            let (x, y) = event.coords().unwrap_or((8.0, 8.0));
+            let (x, y) = in_our_pixels(event.coords().unwrap_or((8.0, 8.0)), text_size());
             signal(TabSignal::ContextMenu(WebContextMenuInfo {
                 x,
                 y,
@@ -1565,13 +1869,17 @@ impl Engine {
     }
 
     /// Install native hooks on a website tab.
-    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks, _owner: Owner) {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
         tune_settings(&wv, options);
         leave_room(&wv);
         draw_when_ready(&wv);
         swipe_when_used(&wv);
+        linux_copy::give_pictures(&wv);
+        if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some() {
+            run_at_start(view, crate::page_scripts::FULL_SCREEN_PICTURE);
+        }
         if let Some(opts) = options
             && let Some(cm) = self.context.as_ref().and_then(|c| c.cookie_manager())
         {
@@ -1581,7 +1889,7 @@ impl Engine {
                 CookieAcceptPolicy::Always
             });
         }
-        route_downloads(&wv);
+        route_downloads(&wv, Rc::clone(&hooks.signal));
 
         // Content filter: attach/detach per page (paused sites), loading lazily
         // only when the blocker is actually enabled.
@@ -1615,11 +1923,7 @@ impl Engine {
         });
 
         self.attach_menu(view, Rc::clone(&hooks.signal));
-        limit_dialogs(&wv, &hooks);
-
-        // Permission guard: silently deny invasive permission requests when enabled, else ask.
-        // (WebKitGTK has no prompt of its own: what nobody answers is refused.)
-        guard_permissions(&wv, &hooks, &self.permissions);
+        linux_questions::attach(&wv, &hooks);
 
         // Our own error page on TLS or load errors.
         // WebKit has no ids for loads: count the ones that start. It reports the main frame only.
@@ -1668,15 +1972,15 @@ impl Engine {
             if err.matches(NetworkError::Cancelled) && wv.is_loading() {
                 signal(TabSignal::LoadReplaced);
             }
+            // The page did not fail: the load was stopped, its response became a download, or the media
+            // player takes over (an address that is a video or a sound, also of a file here).
+            if err.matches(NetworkError::Cancelled)
+                || err.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
+                || err.matches(PluginError::WillHandleLoad)
+            {
+                return false;
+            }
             if failing_uri.starts_with("http://") || failing_uri.starts_with("https://") {
-                // The page did not fail: the load was stopped, its response became a download,
-                // or the media player takes over (an address that is a video or a sound).
-                if err.matches(NetworkError::Cancelled)
-                    || err.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
-                    || err.matches(PluginError::WillHandleLoad)
-                {
-                    return false;
-                }
                 let Some((_, load)) = failed(LoadEnd::Failed) else { return true };
                 let code = load_error_code(err);
                 signal(TabSignal::NavigationFailed {
@@ -1688,7 +1992,7 @@ impl Engine {
             }
             // A site can't send people to a file, a script or another program. WebKit writes its
             // own text about that into the page, or nothing at all.
-            if !crate::protocol::is_internal(failing_uri) && !err.matches(NetworkError::Cancelled) {
+            if !crate::protocol::is_internal(failing_uri) {
                 let Some((url, load)) = failed(LoadEnd::Failed) else { return true };
                 signal(TabSignal::NavigationFailed {
                     url,
@@ -1715,15 +2019,14 @@ impl Engine {
         });
 
         // The process of the page is gone. Without this the tab would load, or stay blank, for good.
-        // WebKit also ends it when a site redirects to a file, and says no more than this: before
-        // the first answer was shown that is by far the likely reason.
         let signal = Rc::clone(&hooks.signal);
         let loads = hooks.loads.clone();
         wv.connect_web_process_terminated(move |wv, reason| {
             let url = wv.uri().unwrap_or_default().to_string();
             if reason != WebProcessTerminationReason::TerminatedByApi && url.starts_with("http") {
                 tracing::warn!("the process of a page ended: {reason:?}");
-                let code = if waiting.get() { "ERR_BLOCKED_BY_RESPONSE" } else { "ERR_PAGE_CRASHED" };
+                let over_limit = reason == WebProcessTerminationReason::ExceededMemoryLimit;
+                let code = crate::loads::webkitgtk_end_code(over_limit, !waiting.get(), plays_sound());
                 signal(TabSignal::NavigationFailed { url, code: code.to_string(), load: loads.begin() });
             }
         });
@@ -1762,8 +2065,12 @@ impl Engine {
 
         // A video in full screen: WebKit takes the window there and back, but not our bars.
         let signal = Rc::clone(&hooks.signal);
-        wv.connect_enter_fullscreen(move |_| {
+        let draws_late = !draws_when_asked();
+        wv.connect_enter_fullscreen(move |wv| {
             signal(TabSignal::FullScreen(true));
+            if draws_late {
+                draw_for_full_screen(wv);
+            }
             false
         });
         let signal = Rc::clone(&hooks.signal);
@@ -1858,6 +2165,24 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
 /// or between two pages (`@view-transition`) ends the whole browser, because WebKit has nothing to
 /// draw it with: <https://bugs.webkit.org/show_bug.cgi?id=324730>. Without them pages just change.
 fn keep_view_transitions_out(settings: &webkit2gtk::Settings) {
+    let without = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
+    if without.iter().any(|name| std::env::var_os(name).is_some()) {
+        set_features(settings, &[c"ViewTransitions", c"CrossDocumentViewTransitions"], false);
+    }
+}
+
+/// WebKit has the style that [`crate::dark_sites`] uses, and lets no page use it unless it is asked to.
+pub const DARKENS_BY_ITSELF: bool = false;
+
+pub fn darken(view: &WebView, on: bool) {
+    if let Some(settings) = webkit2gtk::WebViewExt::settings(&view.webview()) {
+        set_features(&settings, &[c"ColorFilter"], on);
+    }
+}
+
+/// Turn features of WebKit on or off that have no setting of their own. An older engine without them
+/// goes on as it is.
+fn set_features(settings: &webkit2gtk::Settings, names: &[&CStr], on: bool) {
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
@@ -1867,10 +2192,6 @@ fn keep_view_transitions_out(settings: &webkit2gtk::Settings) {
     type Name = unsafe extern "C" fn(*mut c_void) -> *const c_char;
     type Set = unsafe extern "C" fn(*mut webkit2gtk::ffi::WebKitSettings, *mut c_void, glib::ffi::gboolean);
     type Free = unsafe extern "C" fn(*mut c_void);
-    let without = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
-    if !without.iter().any(|name| std::env::var_os(name).is_some()) {
-        return;
-    }
     // SAFETY: WebKitGTK has these functions, with these signatures, since 2.42. They are looked up
     // so that the program still starts with an older one. The list is freed once, at the end, and
     // nothing of it is kept.
@@ -1900,14 +2221,25 @@ fn keep_view_transitions_out(settings: &webkit2gtk::Settings) {
         }
         for feature in (0..length(features)).map(|index| get(features, index)) {
             let name = name(feature);
-            if !name.is_null()
-                && [c"ViewTransitions", c"CrossDocumentViewTransitions"].contains(&CStr::from_ptr(name))
-            {
-                set(settings.as_ptr(), feature, glib::ffi::GFALSE);
+            if !name.is_null() && names.contains(&CStr::from_ptr(name)) {
+                set(settings.as_ptr(), feature, glib::ffi::gboolean::from(on));
             }
         }
         free(features);
     }
+}
+
+/// Whether GStreamer has the plugin that finds the sound card. WebKitGTK ends the process of a page
+/// with sound or video without it, and on Arch and openSUSE it is a package of its own. Where the
+/// plugins aren't next to the library (Nix) this says yes: nothing is known then.
+fn plays_sound() -> bool {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    let library = maps.lines().find_map(|line| line.find("/").map(|at| &line[at..]).filter(|path| path.contains("/libgstreamer-1.0.so")));
+    let Some(plugins) = library.and_then(|path| Path::new(path).parent()).map(|folder| folder.join("gstreamer-1.0")) else {
+        return true;
+    };
+    let elsewhere = std::env::var_os("GST_PLUGIN_SYSTEM_PATH_1_0").is_some() || std::env::var_os("GST_PLUGIN_PATH_1_0").is_some();
+    elsewhere || !plugins.is_dir() || plugins.join("libgstautodetect.so").exists()
 }
 
 /// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
@@ -1932,7 +2264,13 @@ fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
 /// answers the first drawing of a view by waiting up to half a second for its picture. A web
 /// process that is starting cannot send one: it needs an answer of this very thread first, so
 /// nothing moves until the time runs out. Draw only the background until it starts to load.
+/// WebKitGTK 2.54 no longer waits, and there the first picture is never sent again: one that came
+/// before the load and wasn't drawn left the page, or our whole window, empty for good.
 fn draw_when_ready(wv: &webkit2gtk::WebView) {
+    // SAFETY: they only read numbers.
+    if unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) } >= (2, 54) {
+        return;
+    }
     let compositing = std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none();
     let handlers = Rc::new(RefCell::new(Vec::new()));
     let drawing = wv.connect_draw(|wv, cr| {
@@ -1955,6 +2293,46 @@ fn draw_when_ready(wv: &webkit2gtk::WebView) {
         }
     });
     handlers.borrow_mut().extend([drawing, loading]);
+}
+
+/// Has every part of the window that is drawn again reach from its top to its bottom.
+///
+/// WebKitGTK before 2.54.2 turns a composited picture upside down before it cuts out the part that was
+/// asked for (`AcceleratedBackingStore::Buffer::paint`), wherever the picture comes through ordinary memory:
+/// on X11 with any graphics card. So it drew the mirrored place, and the asked one stayed empty: dark flashes
+/// where a panel closed, and a row of the open sidebar cut off. A whole column is its own mirror image.
+fn draw_whole_columns(wv: &webkit2gtk::WebView) {
+    // SAFETY: they only read numbers.
+    let version = unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version(), wk::webkit_get_micro_version()) };
+    if version >= (2, 54, 2) || std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some() {
+        return;
+    }
+    let watch = |wv: &webkit2gtk::WebView| {
+        if let Some(window) = wv.toplevel().and_then(|window| window.window()) {
+            in_whole_columns(&window);
+        }
+    };
+    if wv.is_realized() {
+        watch(wv);
+    } else {
+        wv.connect_realize(watch);
+    }
+}
+
+/// Also for the engine test, which has no graphics card to show the mistake with.
+pub fn in_whole_columns(window: &gdk::Window) {
+    // SAFETY: a live window. The function keeps nothing, and goes with the window.
+    unsafe { gdk::ffi::gdk_window_set_invalidate_handler(window.as_ptr(), Some(whole_columns)) };
+}
+
+/// GDK asks this before it notes which part of a window has to be drawn again.
+unsafe extern "C" fn whole_columns(window: *mut gdk::ffi::GdkWindow, region: *mut gtk::cairo::ffi::cairo_region_t) {
+    // SAFETY: GDK gives a live window and the region that it is going to use, for this call only.
+    let (height, region) = unsafe { (gdk::ffi::gdk_window_get_height(window), gtk::cairo::Region::from_raw_none(region)) };
+    let columns: Vec<_> = (0..region.num_rectangles()).map(|index| region.rectangle(index)).collect();
+    for part in columns {
+        let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(part.x(), 0, part.width(), height));
+    }
 }
 
 /// Pages after a sideways swipe that still get a picture for the next one.
@@ -2004,20 +2382,6 @@ fn swipe_when_used(wv: &webkit2gtk::WebView) {
     });
 }
 
-fn guard_permissions(wv: &webkit2gtk::WebView, hooks: &TabHooks, answers: &PermissionAnswers) {
-    let (policy, text, answers) = (Rc::clone(&hooks.privacy_policy), Rc::clone(&hooks.text), Rc::clone(answers));
-    wv.connect_permission_request(move |wv, request| {
-        // The engine decides the rest: the pointer lock of games works, the others are refused.
-        let Some(question) = permission_question(request) else { return false };
-        if (policy)().clipboard_permissions_guard {
-            request.deny();
-        } else {
-            ask_permission(wv, request, question, &text, &answers);
-        }
-        true
-    });
-}
-
 /// `create` signal: `target="_blank"` links become tabs; `window.open()`
 /// becomes a small window if the page asked for a sized popup (sign-in
 /// flows), otherwise a tab.
@@ -2043,7 +2407,8 @@ fn on_create(
 
 /// A scripted popup. It shares the opener's web process (and content filter),
 /// so `window.opener` keeps working. Shown once WebKit knows the requested
-/// window features; a plain `window.open(url)` turns into a tab instead.
+/// window features; a plain `window.open(url)` turns into a tab instead, unless its page waits for an
+/// answer (`navigation::answers_its_opener`).
 ///
 /// It has no address bar, so its title starts with the site, and permissions, messages and
 /// certificates are treated as in a tab.
@@ -2055,8 +2420,8 @@ fn create_popup(
 ) -> webkit2gtk::WebView {
     let popup = webkit2gtk::WebView::with_related_view(opener);
     linux_chooser::attach(&popup, Rc::clone(&hooks.text));
-    guard_permissions(&popup, &hooks, &answers);
-    limit_dialogs(&popup, &hooks);
+    linux_copy::give_pictures(&popup);
+    linux_questions::attach_window(&popup, &hooks, &answers);
     let text = Rc::clone(&hooks.text);
     popup.connect_load_failed_with_tls_errors(move |popup, url, _, _| {
         let host = crate::navigation::host_of(url).unwrap_or_default();
@@ -2108,7 +2473,7 @@ fn create_popup(
         // The popup has not committed a page yet: the requested address is
         // the one to open.
         let url = popup.uri().map(|u| u.to_string()).filter(|u| !u.is_empty()).unwrap_or_else(|| requested.clone());
-        if !sized && (url.starts_with("http://") || url.starts_with("https://")) {
+        if !sized && !crate::navigation::answers_its_opener(&url) {
             popup.stop_loading();
             tab_signal(TabSignal::OpenTab(url));
             // SAFETY: the popup was never shown; destroying it frees it.
@@ -2168,7 +2533,7 @@ fn decide_navigation_of(
     may_load: Rc<dyn Fn(&str) -> bool>,
     signal: Rc<dyn Fn(TabSignal)>,
 ) {
-    view.connect_decide_policy(move |_, decision, kind| {
+    view.connect_decide_policy(move |view, decision, kind| {
         if !matches!(kind, PolicyDecisionType::NavigationAction | PolicyDecisionType::NewWindowAction) {
             return false;
         }
@@ -2193,13 +2558,20 @@ fn decide_navigation_of(
                 return true;
             }
         }
-        if kind == PolicyDecisionType::NewWindowAction {
+        let is_outside = prompts::outside_address(&url).is_some();
+        if kind == PolicyDecisionType::NewWindowAction && !is_outside {
             return false; // `on_create` answers
         }
-        if may_load(&url) {
-            decision.use_();
-        } else {
+        if !may_load(&url) {
             decision.ignore();
+        } else if is_outside {
+            decision.ignore();
+            let clicked = action.is_user_gesture();
+            let address = view.uri().unwrap_or_default().to_string();
+            let ask = Ask::Outside { url: url.to_string(), clicked };
+            signal(TabSignal::Asks(Question { id: prompts::hold(|_| {}), address, ask }));
+        } else {
+            decision.use_();
         }
         true
     });
@@ -2207,8 +2579,8 @@ fn decide_navigation_of(
 
 /// WebKitGTK ignores responses it can't display (the page stays blank) and
 /// shows attachments inline when it can: send both to the download manager.
-fn route_downloads(wv: &webkit2gtk::WebView) {
-    wv.connect_decide_policy(|_, decision, kind| {
+fn route_downloads(wv: &webkit2gtk::WebView, signal: Rc<dyn Fn(TabSignal)>) {
+    wv.connect_decide_policy(move |wv, decision, kind| {
         if kind != PolicyDecisionType::Response {
             return false;
         }
@@ -2218,6 +2590,17 @@ fn route_downloads(wv: &webkit2gtk::WebView) {
         let attachment =
             disposition.as_deref().is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("attachment"));
         if attachment || !response.is_mime_type_supported() {
+            let url = info.uri().unwrap_or_default().to_string();
+            // Not for a frame.
+            if !attachment && wv.uri().is_some_and(|page| page == url) {
+                let declared = info.mime_type().unwrap_or_default().to_string();
+                let is_here = url.starts_with("file:");
+                signal(TabSignal::NotShown { url, declared });
+                if is_here {
+                    decision.ignore();
+                    return true;
+                }
+            }
             if let (Some(uri), Some(header)) = (info.uri(), disposition.as_deref()) {
                 let name = crate::downloads::file_name_for_response(header, &uri);
                 if !name.is_empty() {
@@ -2307,194 +2690,6 @@ fn ask_where_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
         .find(|w| w.is_active());
     let name = crate::downloads::sanitize_file_name(name);
     linux_chooser::pick(parent.as_ref(), gtk::FileChooserAction::Save, Some(folder), &name)
-}
-
-/// What the person answered to `(origin, question)` since the window opened.
-type PermissionAnswers = Rc<RefCell<HashMap<(String, &'static str), bool>>>;
-
-/// The engine shows the messages of a page, one after the other for as long as the page wants.
-/// From the third in a row on they are ours, with the choice of refusing the rest.
-fn limit_dialogs(wv: &webkit2gtk::WebView, hooks: &TabHooks) {
-    let guard = Rc::new(RefCell::new(DialogGuard::default()));
-    let page = Rc::clone(&guard);
-    wv.connect_load_changed(move |_, event| {
-        if event == LoadEvent::Committed {
-            page.borrow_mut().new_page();
-        }
-    });
-    let text = Rc::clone(&hooks.text);
-    wv.connect_script_dialog(move |wv, dialog| {
-        if !matches!(dialog.dialog_type(), ScriptDialogType::Alert | ScriptDialogType::Confirm | ScriptDialogType::Prompt) {
-            return false;
-        }
-        let answer = guard.borrow_mut().opens(Instant::now());
-        match answer {
-            Dialog::Plain => return false,
-            Dialog::WithChoice => show_dialog(wv, dialog, &guard, &text),
-            // Closed without an answer: the same as "Cancel".
-            Dialog::Refused => {}
-        }
-        true
-    });
-}
-
-/// A message of the page with "stop showing more". The rest of the window keeps working meanwhile,
-/// so the tab can be closed or left.
-fn show_dialog(
-    view: &webkit2gtk::WebView,
-    page_dialog: &webkit2gtk::ScriptDialog,
-    guard: &Rc<RefCell<DialogGuard>>,
-    text: &Rc<dyn Fn(&str) -> String>,
-) {
-    let kind = page_dialog.dialog_type();
-    let site = view.uri().and_then(|uri| crate::navigation::host_of(&uri)).unwrap_or_default();
-    let window = view.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
-    let dialog = gtk::MessageDialog::new(
-        window.as_ref(),
-        gtk::DialogFlags::DESTROY_WITH_PARENT,
-        gtk::MessageType::Other,
-        gtk::ButtonsType::None,
-        &text("dialogs.from").replace("{site}", &site),
-    );
-    let message = page_dialog.message().unwrap_or_default();
-    dialog.set_secondary_text(Some(crate::tabs::cut(&message, dialogs::MESSAGE_LIMIT)));
-    if kind != ScriptDialogType::Alert {
-        dialog.add_button(&text("dialogs.cancel"), gtk::ResponseType::Cancel);
-    }
-    dialog.add_button(&text("dialogs.ok"), gtk::ResponseType::Ok);
-    dialog.set_default_response(gtk::ResponseType::Ok);
-    let area = dialog.content_area();
-    let answer = (kind == ScriptDialogType::Prompt).then(|| {
-        let entry = gtk::Entry::new();
-        entry.set_text(&page_dialog.prompt_get_default_text().unwrap_or_default());
-        entry.set_activates_default(true);
-        area.add(&entry);
-        entry
-    });
-    let stop = gtk::CheckButton::with_label(&text("dialogs.stop"));
-    area.add(&stop);
-    area.show_all();
-
-    // Only on screen with its tab, and gone with it. The page waits until the message is closed.
-    let (hidden, shown, gone) = (dialog.downgrade(), dialog.downgrade(), dialog.downgrade());
-    let handlers = Cell::new(Some([
-        view.connect_unmap(move |_| hidden.upgrade().iter().for_each(|d| d.hide())),
-        view.connect_map(move |_| shown.upgrade().iter().for_each(|d| d.show())),
-        view.connect_destroy(move |_| gone.upgrade().iter().for_each(|d| d.response(gtk::ResponseType::DeleteEvent))),
-    ]));
-    // The shortcuts work from here too: the window gets the keys again.
-    dialog.connect_key_press_event(move |_, event| match (&window, keys_pressed(event)) {
-        (Some(window), Some(_)) => {
-            window.event(event);
-            glib::Propagation::Stop
-        }
-        _ => glib::Propagation::Proceed,
-    });
-    let (guard, view, page_dialog) = (Rc::clone(guard), view.downgrade(), page_dialog.clone());
-    dialog.connect_response(move |dialog, response| {
-        let Some(handlers) = handlers.take() else { return };
-        if let Some(view) = view.upgrade() {
-            for handler in handlers {
-                view.disconnect(handler);
-            }
-        }
-        guard.borrow_mut().closed(Instant::now(), stop.is_active());
-        if response == gtk::ResponseType::Ok {
-            match (&answer, kind) {
-                (Some(entry), _) => page_dialog.prompt_set_text(&entry.text()),
-                (None, ScriptDialogType::Confirm) => page_dialog.confirm_set_confirmed(true),
-                _ => {}
-            }
-        }
-        page_dialog.close();
-        // SAFETY: the dialog is not used after this, its last event.
-        unsafe { dialog.destroy() };
-    });
-    dialog.show();
-}
-
-/// The locale key of the question for a request that people have to decide, as on Windows.
-fn permission_question(request: &webkit2gtk::PermissionRequest) -> Option<&'static str> {
-    if request.is::<webkit2gtk::GeolocationPermissionRequest>() {
-        return Some("permissions.location");
-    }
-    if request.is::<webkit2gtk::NotificationPermissionRequest>() {
-        return Some("permissions.notifications");
-    }
-    let media = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>()?;
-    match (media.is_for_video_device(), media.is_for_audio_device()) {
-        (true, true) => Some("permissions.cameraAndMicrophone"),
-        (true, false) => Some("permissions.camera"),
-        (false, true) => Some("permissions.microphone"),
-        (false, false) => None,
-    }
-}
-
-fn answer_permission(request: &webkit2gtk::PermissionRequest, allow: bool) {
-    if allow {
-        request.allow();
-    } else {
-        request.deny();
-    }
-}
-
-/// The page that asks: its origin, under which the answer is kept, and how the question names it. An answer
-/// for `https://a.example` says nothing about `http://a.example` or another port, which can be somebody else.
-/// A file of the disk is asked about each time, and other pages without a site get nothing.
-///
-/// WebKit doesn't tell which frame asks, and it refuses the frames of other sites by itself unless the
-/// page passes the right on to them (`allow="camera"`): then the page is the one to ask about.
-fn who_asks(address: &str) -> Option<(Option<String>, String)> {
-    let page = url::Url::parse(address).ok()?;
-    match page.scheme() {
-        "http" | "https" => {
-            let origin = page.origin().ascii_serialization();
-            let name = origin.strip_prefix("https://").unwrap_or(&origin).to_string();
-            Some((Some(origin), name))
-        }
-        "file" => Some((None, page.path().chars().take(100).collect())),
-        _ => None,
-    }
-}
-
-fn ask_permission(
-    view: &webkit2gtk::WebView,
-    request: &webkit2gtk::PermissionRequest,
-    question: &'static str,
-    text: &Rc<dyn Fn(&str) -> String>,
-    answers: &PermissionAnswers,
-) {
-    let Some((origin, site)) = view.uri().and_then(|uri| who_asks(&uri)) else {
-        return answer_permission(request, false);
-    };
-    let known = origin.map(|origin| (origin, question));
-    if let Some(allow) = known.as_ref().and_then(|known| answers.borrow().get(known).copied()) {
-        answer_permission(request, allow);
-        return;
-    }
-    let window = view.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok());
-    let dialog = gtk::MessageDialog::new(
-        window.as_ref(),
-        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
-        gtk::MessageType::Question,
-        gtk::ButtonsType::None,
-        &text(question).replace("{site}", &site),
-    );
-    dialog.add_button(&text("permissions.block"), gtk::ResponseType::Reject);
-    dialog.add_button(&text("permissions.allow"), gtk::ResponseType::Accept);
-    dialog.set_default_response(gtk::ResponseType::Reject);
-    let (request, answers) = (request.clone(), Rc::clone(answers));
-    dialog.connect_response(move |dialog, response| {
-        let allow = response == gtk::ResponseType::Accept;
-        // Closing the question answers it only this time.
-        if let Some(known) = known.clone().filter(|_| allow || response == gtk::ResponseType::Reject) {
-            answers.borrow_mut().insert(known, allow);
-        }
-        answer_permission(&request, allow);
-        // SAFETY: the dialog is not used after this, its last event.
-        unsafe { dialog.destroy() };
-    });
-    dialog.show();
 }
 
 /// Remove every `decide-destination` handler connected to this download so far.
@@ -2613,14 +2808,15 @@ fn connect_downloads(
 
         let (progress, last_progress) = (Rc::clone(&hooks.progress), Rc::clone(&hooks.progress));
         let id_progress = Rc::clone(&id);
-        let last_report = Rc::new(Cell::new(std::time::Instant::now()));
+        let last_report = Cell::new(None::<std::time::Instant>);
         download.connect_received_data(move |download, _| {
             let Some(local) = id_progress.get() else { return };
-            // Progress updates are throttled: the UI does not need more than ~5/s.
-            if last_report.get().elapsed() < std::time::Duration::from_millis(200) {
+            // Progress updates are throttled: the UI does not need more than ~5/s. The first one brings the
+            // size, and a server can fall silent right after it.
+            if last_report.get().is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(200)) {
                 return;
             }
-            last_report.set(std::time::Instant::now());
+            last_report.set(Some(std::time::Instant::now()));
             if !progress(local, download.received_data_length(), download_size(download)) {
                 download.cancel();
             }
@@ -2691,20 +2887,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_permission_is_for_one_origin() {
-        let key = |address: &str| who_asks(address).and_then(|(origin, _)| origin);
-        let name = |address: &str| who_asks(address).map(|(_, name)| name).unwrap_or_default();
-        assert_eq!(key("https://a.example/x?y#z").as_deref(), Some("https://a.example"));
-        assert_eq!(key("https://a.example:443/"), key("https://a.example/other"));
-        for other in ["http://a.example/", "https://a.example:8443/", "https://b.a.example/"] {
-            assert_ne!(key(other), key("https://a.example/"), "{other}");
+    fn a_menu_opens_at_the_pointer_with_larger_text_too() {
+        assert_eq!(in_our_pixels((300.0, 150.0), 1.5), (200.0, 100.0));
+        assert_eq!(in_our_pixels((300.0, 150.0), 1.0), (300.0, 150.0));
+    }
+
+    /// In a process of its own: the memory of the other tests would be counted too.
+    #[cfg(target_env = "gnu")]
+    #[test]
+    fn what_a_thread_freed_goes_back_to_the_system() {
+        const ALONE: &str = "MB_TEST_FREED_MEMORY";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "what_a_thread_freed_goes_back_to_the_system";
+            let run = std::process::Command::new(std::env::current_exe().unwrap()).arg(name).env(ALONE, "1").output();
+            let run = run.unwrap();
+            let said = String::from_utf8_lossy(&run.stdout);
+            return assert!(run.status.success() && said.contains("1 passed"), "{said}");
         }
-        assert_eq!(name("https://a.example/x"), "a.example");
-        assert_eq!(name("http://localhost:3000/x"), "http://localhost:3000", "the question says what is unusual");
-        assert_eq!(who_asks("file:///home/a/page.html"), Some((None, "/home/a/page.html".into())), "asked each time");
-        for nobody in ["about:blank", "data:text/html,x", "blob:null/1", ""] {
-            assert_eq!(who_asks(nobody), None, "{nobody}");
-        }
+        let private_mb = || {
+            let all = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap();
+            let line = all.lines().find(|l| l.starts_with("Private_Dirty:")).unwrap();
+            line.split_whitespace().nth(1).unwrap().parse::<usize>().unwrap() / 1024
+        };
+        keep_no_freed_memory();
+        let before = private_mb();
+        std::thread::spawn(|| {
+            // The large piece is what let the limit of the C library grow.
+            drop(vec![1u8; 30 << 20]);
+            let texts: Vec<String> = (0..150_000).map(|n| format!("a rule of the blocker with the number {n:040}")).collect();
+            assert_eq!(texts.len(), 150_000);
+        })
+        .join()
+        .unwrap();
+        let after = private_mb();
+        assert!(after < before + 15, "{before} MB before and {after} after");
     }
 
     #[test]
