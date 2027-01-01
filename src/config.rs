@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -1581,6 +1581,8 @@ pub struct Paths {
     pub data_dir: PathBuf,
 }
 
+static USER_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
 impl Paths {
     /// Environment variable that moves ALL browser data (config, session, web
     /// profile, database) into one folder. Meant for benchmarks and tests that
@@ -1588,11 +1590,24 @@ impl Paths {
     /// on Windows, so an explicit switch is needed.
     pub const PROFILE_DIR_ENV: &'static str = "MB_PROFILE_DIR";
 
+    /// Set the `--user-data-dir` root once for this process before reading settings or starting the engine.
+    pub fn use_user_data_dir(root: PathBuf) {
+        let _ = USER_DATA_DIR.set(root);
+    }
+
+    pub fn user_data_dir() -> Option<&'static Path> {
+        USER_DATA_DIR.get().map(PathBuf::as_path)
+    }
+
+    pub fn custom_root() -> Option<PathBuf> {
+        USER_DATA_DIR
+            .get()
+            .cloned()
+            .or_else(|| std::env::var_os(Self::PROFILE_DIR_ENV).filter(|dir| !dir.is_empty()).map(PathBuf::from))
+    }
+
     pub fn resolve() -> Option<Self> {
-        match std::env::var_os(Self::PROFILE_DIR_ENV) {
-            Some(dir) if !dir.is_empty() => Some(Self::under(std::path::Path::new(&dir))),
-            _ => Self::resolve_os(),
-        }
+        Self::custom_root().map(|dir| Self::under(&dir)).or_else(Self::resolve_os)
     }
 
     /// The profile whose updates the helper installs. Whoever starts the helper also sets its variables,

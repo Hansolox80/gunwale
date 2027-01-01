@@ -6,10 +6,10 @@
 //! ([`platform::InstanceListener`]). Later copies send their request there and
 //! exit, so two processes never write the same session and database.
 
-use std::ffi::OsString;
-use std::fs::{File, TryLockError};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,10 @@ const FAREWELL: Duration = Duration::from_secs(1);
 const MAX_ADDRESSES: usize = 100;
 const ACK: &str = "ok";
 
+/// What the command line says before a custom user-data directory.
+pub const USER_DATA_DIR_ARGUMENT: &str = "--user-data-dir=";
+const USER_DATA_DIR_FLAG: &str = "--user-data-dir";
+
 /// What to show when the browser is opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,6 +49,9 @@ pub struct LaunchRequest {
     /// a copy that runs already belongs to one.
     #[serde(skip)]
     pub profile: Option<String>,
+    /// Custom root folder (`--user-data-dir`). Only counts at process start.
+    #[serde(skip)]
+    pub user_data_dir: Option<PathBuf>,
     /// Lets the desktop bring the window to the front (Linux launchers).
     pub activation: Option<String>,
 }
@@ -69,12 +76,76 @@ pub enum Command {
     Open(LaunchRequest),
 }
 
+fn strip_os_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
+    let rest = arg.as_encoded_bytes().strip_prefix(prefix.as_bytes())?;
+    // SAFETY: `prefix` is ASCII, so splitting after it preserves the UTF-8/WTF-8 encoding of `arg`.
+    Some(unsafe { OsStr::from_encoded_bytes_unchecked(rest) })
+}
+
+fn resolve_symlink(path: &mut PathBuf, left: &mut usize) -> bool {
+    loop {
+        let Ok(meta) = fs::symlink_metadata(&*path) else { return true };
+        if !meta.file_type().is_symlink() {
+            return true;
+        }
+        let Some(next_left) = left.checked_sub(1) else { return false };
+        *left = next_left;
+        let Ok(target) = fs::read_link(&*path) else { return false };
+        let next = if target.is_absolute() {
+            target
+        } else {
+            path.parent().map_or_else(|| target.clone(), |p| p.join(&target))
+        };
+        let Some(norm) = normalize_path(&next, left) else { return false };
+        *path = norm;
+    }
+}
+
+fn normalize_path(path: &Path, left: &mut usize) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolve_symlink(&mut out, left) {
+                    return None;
+                }
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push(comp);
+                }
+            }
+            _ => out.push(comp),
+        }
+    }
+    Some(if out.as_os_str().is_empty() { PathBuf::from(".") } else { out })
+}
+
+fn resolve_dir(raw: &OsStr, base: &Path) -> Option<PathBuf> {
+    if raw.to_string_lossy().trim().is_empty() {
+        return None;
+    }
+    let path = Path::new(raw);
+    let mut left = 16;
+    normalize_path(&if path.is_absolute() { path.to_path_buf() } else { base.join(path) }, &mut left)
+}
+
+/// The `--user-data-dir=<DIR>` argument for relaunches when a custom root was chosen.
+pub fn user_data_dir_arg() -> Option<OsString> {
+    let dir = config::Paths::user_data_dir()?;
+    let mut arg = OsString::from(USER_DATA_DIR_ARGUMENT);
+    arg.push(dir.as_os_str());
+    Some(arg)
+}
+
 /// Reads the command line. The second value lists arguments that mean nothing to us.
 pub fn parse_args(args: impl IntoIterator<Item = OsString>, dir: &Path) -> (Command, Vec<String>) {
     let mut request = LaunchRequest::default();
     let mut unknown = Vec::new();
     let mut only_addresses = false;
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         if !only_addresses && text.starts_with('-') {
             match text.as_ref() {
@@ -88,6 +159,13 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>, dir: &Path) -> (Comm
                 }
                 named if named.strip_prefix(profiles::ARGUMENT).is_some_and(|name| !name.trim().is_empty()) => {
                     request.profile = named.strip_prefix(profiles::ARGUMENT).map(Into::into);
+                }
+                data if data == USER_DATA_DIR_FLAG || strip_os_prefix(&arg, USER_DATA_DIR_ARGUMENT).is_some() => {
+                    let raw = strip_os_prefix(&arg, USER_DATA_DIR_ARGUMENT).map(OsStr::to_os_string).or_else(|| args.next());
+                    match raw.as_deref().and_then(|s| resolve_dir(s, dir)) {
+                        Some(path) => request.user_data_dir = Some(path),
+                        None => unknown.push(text.into_owned()),
+                    }
                 }
                 _ => unknown.push(text.into_owned()),
             }
@@ -123,15 +201,21 @@ pub fn version_text() -> String {
 
 pub fn help_text(lang: &str) -> String {
     let t = |key: &str| i18n::t(lang, key);
+    let profile = format!("--profile={}", t("cli.profileName"));
+    let data = format!("{USER_DATA_DIR_ARGUMENT}{}", t("cli.userDataDirName"));
+    let rows = [
+        ("--private", t("cli.private")),
+        (profile.as_str(), t("cli.profile")),
+        (data.as_str(), t("cli.userDataDir")),
+        ("-V, --version", t("cli.version")),
+        ("-h, --help", t("cli.help")),
+    ];
+    let width = rows.iter().map(|(flag, _)| flag.chars().count()).max().unwrap_or(0) + 2;
+    let options = rows.iter().map(|(flag, desc)| format!("  {flag:<width$}{desc}")).collect::<Vec<_>>().join("\n");
     format!(
-        "{}\n\n{}\n\n  --private         {}\n  --profile={:<7} {}\n  -V, --version     {}\n  -h, --help        {}",
+        "{}\n\n{}\n\n{options}",
         version_text(),
         t("cli.usage").replace("{command}", env!("CARGO_PKG_NAME")).replace("{count}", &MAX_ADDRESSES.to_string()),
-        t("cli.private"),
-        t("cli.profileName"),
-        t("cli.profile"),
-        t("cli.version"),
-        t("cli.help"),
     )
 }
 
@@ -387,6 +471,55 @@ mod tests {
         }
         // As a program of the system hands over a link: never a switch.
         assert_eq!(asked(&["--", "--profile=x"]), (LaunchRequest::default(), 1));
+    }
+
+    #[test]
+    fn user_data_dir_is_parsed_and_not_forwarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("custom");
+        let abs_flag = format!("--user-data-dir={}", abs.display());
+        let (Command::Open(req), unknown) = parse(&[&abs_flag, "https://a.test/"], dir.path()) else { panic!() };
+        assert_eq!((req.user_data_dir.as_deref(), req.urls.len(), unknown.len()), (Some(abs.as_path()), 1, 0));
+        let sent = serde_json::to_string(&req).unwrap();
+        assert!(!sent.contains("custom"), "{sent}");
+
+        let (Command::Open(rel), unknown) = parse(&["--user-data-dir", "portable"], dir.path()) else { panic!() };
+        assert_eq!((rel.user_data_dir, unknown.len()), (Some(dir.path().join("portable")), 0));
+
+        let nested = dir.path().join("sub");
+        let (Command::Open(dotdot), unknown) = parse(&["--user-data-dir=../portable "], &nested) else { panic!() };
+        assert_eq!((dotdot.user_data_dir, unknown.len()), (Some(dir.path().join("portable ")), 0));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            use std::os::unix::fs::symlink;
+            let mut raw = OsString::from("--user-data-dir=");
+            raw.push(OsStr::from_bytes(b"dir-\xff"));
+            let (Command::Open(req), unknown) = parse_args([raw], dir.path()) else { panic!() };
+            assert_eq!((req.user_data_dir, unknown.len()), (Some(dir.path().join(OsStr::from_bytes(b"dir-\xff"))), 0));
+
+            let target = dir.path().join("elsewhere/deep");
+            std::fs::create_dir_all(&target).unwrap();
+            symlink(&target, dir.path().join("link")).unwrap();
+            let (Command::Open(sym), unknown) = parse(&["--user-data-dir=link/../portable"], dir.path()) else {
+                panic!()
+            };
+            assert_eq!((sym.user_data_dir, unknown.len()), (Some(dir.path().join("elsewhere/portable")), 0));
+
+            symlink("loop/..", dir.path().join("loop")).unwrap();
+            let (Command::Open(cyclic), unknown) = parse(&["--user-data-dir=loop/../portable"], dir.path()) else {
+                panic!()
+            };
+            assert_eq!((cyclic.user_data_dir, unknown.len()), (None, 1));
+        }
+
+        for empty in ["--user-data-dir=", "--user-data-dir=  ", "--user-data-dir"] {
+            let (Command::Open(req), unknown) = parse(&[empty], dir.path()) else { panic!() };
+            assert_eq!((req.user_data_dir, unknown.len()), (None, 1), "{empty}");
+        }
+        let (Command::Open(after_sep), unknown) = parse(&["--", "--user-data-dir=x"], dir.path()) else { panic!() };
+        assert_eq!((after_sep.user_data_dir, unknown.len()), (None, 1));
     }
 
     #[test]

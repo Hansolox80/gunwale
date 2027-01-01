@@ -247,6 +247,7 @@ pub fn open(id: Option<&str>, urls: &[String]) -> io::Result<()> {
     let mut command = Command::new(startup::program()?);
     // Before the arguments: it takes the environment of this program back to what it was at its start.
     platform::update::as_launched(&mut command);
+    command.args(launch::user_data_dir_arg());
     command.args(id.map(|id| format!("{ARGUMENT}{id}")));
     if !urls.is_empty() {
         command.arg("--").args(urls);

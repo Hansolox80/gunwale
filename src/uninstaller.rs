@@ -73,7 +73,7 @@ pub fn launch_uninstall(delete_data: bool, paths: &Paths) -> Result<(), Uninstal
     match install {
         Install::WindowsSetup { all_users } => {
             // The installer erases only the usual folders, and a profile somewhere else is not in them.
-            let erase = delete_data && std::env::var_os(Paths::PROFILE_DIR_ENV).is_none();
+            let erase = delete_data && Paths::custom_root().is_none();
             // It can still end without having removed anything, so "Start with Windows" is left to it.
             return open_setup_uninstaller(&program.with_file_name("uninstall.exe"), all_users, erase);
         }
@@ -217,7 +217,7 @@ fn data_items(paths: &Paths) -> Vec<Item> {
     add(paths.data_dir.clone());
     // The engine of a Mac keeps the data of the sites under the name of the application.
     if cfg!(target_os = "macos")
-        && std::env::var_os(Paths::PROFILE_DIR_ENV).is_none()
+        && Paths::custom_root().is_none()
         && let Some(home) = directories::BaseDirs::new()
     {
         for folder in ["WebKit", "HTTPStorages", "Caches"] {

@@ -1810,6 +1810,8 @@
     "private": "Open a private window",
     "profileName": "NAME",
     "profile": "Open this profile",
+    "userDataDirName": "DIR",
+    "userDataDir": "Keep data in this folder",
     "version": "Show the version",
     "help": "Show this help"
   },

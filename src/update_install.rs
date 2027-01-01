@@ -857,7 +857,10 @@ impl Helper {
             // The new copy waits for the profile until this process has ended.
             let program = std::env::current_exe();
             if let Err(e) = program.and_then(|program| {
-                system::detach(Command::new(program).args(crate::profiles::argument())).spawn()
+                system::detach(
+                    Command::new(program).args(crate::launch::user_data_dir_arg()).args(crate::profiles::argument()),
+                )
+                .spawn()
             }) {
                 tracing::error!("the browser did not open again: {e}");
             }

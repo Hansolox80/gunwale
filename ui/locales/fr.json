@@ -1810,6 +1810,8 @@
     "private": "Ouvrir une fenêtre privée",
     "profileName": "NOM",
     "profile": "Ouvrir ce profil",
+    "userDataDirName": "DOSSIER",
+    "userDataDir": "Garder les données dans ce dossier",
     "version": "Afficher la version",
     "help": "Afficher cette aide"
   },
