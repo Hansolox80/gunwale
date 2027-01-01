@@ -2541,7 +2541,7 @@ mod tests {
             navigator.userActivation.isActive = true;
             navigator.registerProtocolHandler("MAILTO", "?\"to=%s");
             JSON.stringify([quiet, sent.map(JSON.parse), engine]);"#;
-        let script = page_script("t", "", "", HANDLER_SCRIPT, "");
+        let script = page_script("t", "", "", HANDLER_SCRIPT, "", "");
         let context = Context::new();
         let mut answer = String::new();
         for code in [PAGE, &script, TEST] {
