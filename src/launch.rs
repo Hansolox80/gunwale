@@ -82,29 +82,34 @@ fn strip_os_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
     Some(unsafe { OsStr::from_encoded_bytes_unchecked(rest) })
 }
 
-fn resolve_symlink(path: &mut PathBuf) {
-    for _ in 0..16 {
-        let Ok(meta) = fs::symlink_metadata(&*path) else { break };
+fn resolve_symlink(path: &mut PathBuf, left: &mut usize) -> bool {
+    loop {
+        let Ok(meta) = fs::symlink_metadata(&*path) else { return true };
         if !meta.file_type().is_symlink() {
-            break;
+            return true;
         }
-        let Ok(target) = fs::read_link(&*path) else { break };
+        let Some(next_left) = left.checked_sub(1) else { return false };
+        *left = next_left;
+        let Ok(target) = fs::read_link(&*path) else { return false };
         let next = if target.is_absolute() {
             target
         } else {
             path.parent().map_or_else(|| target.clone(), |p| p.join(&target))
         };
-        *path = normalize_path(&next);
+        let Some(norm) = normalize_path(&next, left) else { return false };
+        *path = norm;
     }
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
+fn normalize_path(path: &Path, left: &mut usize) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                resolve_symlink(&mut out);
+                if !resolve_symlink(&mut out, left) {
+                    return None;
+                }
                 if matches!(out.components().next_back(), Some(Component::Normal(_))) {
                     out.pop();
                 } else if !out.has_root() {
@@ -114,7 +119,7 @@ fn normalize_path(path: &Path) -> PathBuf {
             _ => out.push(comp),
         }
     }
-    if out.as_os_str().is_empty() { PathBuf::from(".") } else { out }
+    Some(if out.as_os_str().is_empty() { PathBuf::from(".") } else { out })
 }
 
 fn resolve_dir(raw: &OsStr, base: &Path) -> Option<PathBuf> {
@@ -122,7 +127,8 @@ fn resolve_dir(raw: &OsStr, base: &Path) -> Option<PathBuf> {
         return None;
     }
     let path = Path::new(raw);
-    Some(normalize_path(&if path.is_absolute() { path.to_path_buf() } else { base.join(path) }))
+    let mut left = 16;
+    normalize_path(&if path.is_absolute() { path.to_path_buf() } else { base.join(path) }, &mut left)
 }
 
 /// The `--user-data-dir=<DIR>` argument for relaunches when a custom root was chosen.
@@ -500,6 +506,12 @@ mod tests {
                 panic!()
             };
             assert_eq!((sym.user_data_dir, unknown.len()), (Some(dir.path().join("elsewhere/portable")), 0));
+
+            symlink("loop/..", dir.path().join("loop")).unwrap();
+            let (Command::Open(cyclic), unknown) = parse(&["--user-data-dir=loop/../portable"], dir.path()) else {
+                panic!()
+            };
+            assert_eq!((cyclic.user_data_dir, unknown.len()), (None, 1));
         }
 
         for empty in ["--user-data-dir=", "--user-data-dir=  ", "--user-data-dir"] {
