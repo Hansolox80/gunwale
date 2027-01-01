@@ -59,8 +59,8 @@
       "text": "telemetry, required accounts or data collection"
     },
     "languages": {
-      "value": "4 languages",
-      "text": "English, Portuguese (BR), French and Russian. Turkish and Hindi come in 1.0-b9"
+      "value": "6 languages",
+      "text": "English, Portuguese (BR), French, Russian, Turkish and Hindi"
     }
   },
   "why": {
@@ -485,7 +485,7 @@
     "entries": [
       {
         "version": "1.0-b9",
-        "when": "In testing, no date yet",
+        "when": "January 2027, the current download",
         "items": [
           "Extensions on Windows",
           "A main menu, with all your bookmarks",
@@ -497,7 +497,7 @@
       },
       {
         "version": "1.0-b8",
-        "when": "December 2026, the current download",
+        "when": "December 2026",
         "items": [
           "Time Machine: keeps copies of pages to compare them",
           "Keyboard shortcuts that you can change",
@@ -526,7 +526,7 @@
       },
       {
         "q": "Do extensions work?",
-        "a": "Not in 1.0-b8. They are being tested for 1.0-b9 and come to Windows first, whose engine runs Chrome and Edge extensions. Each one tells you what it may do before it is added, and none runs in private windows. Not everything works as in Chrome: scripts that you add to an extension (such as with a script manager) don’t run, the count of blocked requests doesn’t show on its button, a keyboard shortcut doesn’t give it access to the page by itself, and a side panel, which you turn on, shows the same page on every tab. Linux and macOS come later, with no date."
+        "a": "Yes, on Windows, from 1.0-b9, whose engine runs Chrome and Edge extensions. Each one tells you what it may do before it is added, and none runs in private windows. Not everything works as in Chrome: scripts that you add to an extension (such as with a script manager) don’t run, the count of blocked requests doesn’t show on its button, a keyboard shortcut doesn’t give it access to the page by itself, and a side panel, which you turn on, shows the same page on every tab. Linux and macOS come later, with no date."
       },
       {
         "q": "Is it in the Microsoft Store?",

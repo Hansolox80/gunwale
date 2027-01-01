@@ -59,8 +59,8 @@
       "text": "telemetri, zorunlu hesap ya da veri toplama"
     },
     "languages": {
-      "value": "4 dil",
-      "text": "İngilizce, Portekizce (BR), Fransızca ve Rusça. Türkçe ve Hintçe 1.0-b9 ile geliyor"
+      "value": "6 dil",
+      "text": "İngilizce, Portekizce (BR), Fransızca, Rusça, Türkçe ve Hintçe"
     }
   },
   "why": {
@@ -485,7 +485,7 @@
     "entries": [
       {
         "version": "1.0-b9",
-        "when": "Deneniyor, henüz tarih yok",
+        "when": "Ocak 2027, şu anki indirme",
         "items": [
           "Windows'ta uzantılar",
           "Tüm yer işaretlerinizin olduğu bir ana menü",
@@ -497,7 +497,7 @@
       },
       {
         "version": "1.0-b8",
-        "when": "Aralık 2026, şu anki indirme",
+        "when": "Aralık 2026",
         "items": [
           "Zaman Makinesi: sayfaları karşılaştırmak için kopyalarını saklar",
           "Değiştirebileceğiniz klavye kısayolları",
@@ -526,7 +526,7 @@
       },
       {
         "q": "Uzantılar çalışır mı?",
-        "a": "1.0-b8'de hayır. 1.0-b9 için deneniyor ve önce motoru Chrome ve Edge uzantılarını çalıştıran Windows'a gelecek. Her uzantı eklenmeden önce neler yapabileceğini söyler ve hiçbiri gizli pencerelerde çalışmaz. Her şey Chrome'daki gibi çalışmaz: bir uzantıya eklediğiniz betikler (ör. betik yöneticisiyle) çalışmaz, engellenen istek sayısı düğmesinde görünmez, bir klavye kısayolu sayfaya kendiliğinden erişim vermez ve sizin açtığınız yan panel her sekmede aynı sayfayı gösterir. Linux ve macOS daha sonra, henüz tarih yok."
+        "a": "Evet, 1.0-b9'dan itibaren, motoru Chrome ve Edge uzantılarını çalıştıran Windows'ta. Her uzantı eklenmeden önce neler yapabileceğini söyler ve hiçbiri gizli pencerelerde çalışmaz. Her şey Chrome'daki gibi çalışmaz: bir uzantıya eklediğiniz betikler (ör. betik yöneticisiyle) çalışmaz, engellenen istek sayısı düğmesinde görünmez, bir klavye kısayolu sayfaya kendiliğinden erişim vermez ve sizin açtığınız yan panel her sekmede aynı sayfayı gösterir. Linux ve macOS daha sonra, henüz tarih yok."
       },
       {
         "q": "Microsoft Store'da var mı?",

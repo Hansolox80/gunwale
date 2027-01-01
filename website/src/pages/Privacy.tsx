@@ -3,7 +3,7 @@ import { rich, useI18n } from "../lib/i18n";
 import { PATREON, REPOSITORY } from "../lib/releases";
 
 /** When the policy last changed. The text of the date is in the language files (privacy.effective). */
-const EFFECTIVE = "2026-12-31";
+const EFFECTIVE = "2027-01-01";
 
 const link = (href: string) => (words: string) => (
   <a className="link wrap-anywhere" href={href}>

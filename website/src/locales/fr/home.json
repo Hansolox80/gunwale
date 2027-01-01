@@ -59,8 +59,8 @@
       "text": "télémétrie, compte obligatoire ou collecte de données"
     },
     "languages": {
-      "value": "4 langues",
-      "text": "Anglais, portugais (BR), français et russe. Le turc et le hindi arrivent avec la 1.0-b9"
+      "value": "6 langues",
+      "text": "Anglais, portugais (BR), français, russe, turc et hindi"
     }
   },
   "why": {
@@ -485,7 +485,7 @@
     "entries": [
       {
         "version": "1.0-b9",
-        "when": "En test, sans date pour l’instant",
+        "when": "Janvier 2027, la version à télécharger",
         "items": [
           "Des extensions sous Windows",
           "Un menu principal, avec tous vos favoris",
@@ -497,7 +497,7 @@
       },
       {
         "version": "1.0-b8",
-        "when": "Décembre 2026, la version à télécharger",
+        "when": "Décembre 2026",
         "items": [
           "Time Machine : garde des copies des pages pour les comparer",
           "Des raccourcis clavier que vous pouvez modifier",
@@ -526,7 +526,7 @@
       },
       {
         "q": "Les extensions fonctionnent-elles ?",
-        "a": "Pas dans la 1.0-b8. Elles sont en test pour la 1.0-b9 et arriveront d’abord sous Windows, dont le moteur fait tourner les extensions de Chrome et d’Edge. Chacune indique ce qu’elle peut faire avant d’être ajoutée, et aucune ne tourne dans les fenêtres privées. Tout ne fonctionne pas comme dans Chrome : les scripts que vous ajoutez à une extension (avec un gestionnaire de scripts, par exemple) ne s’exécutent pas, le décompte des requêtes bloquées ne s’affiche pas sur son bouton, un raccourci clavier ne lui donne pas à lui seul accès à la page, et le panneau latéral, que vous activez, affiche la même page sur tous les onglets. Linux et macOS viendront plus tard, sans date."
+        "a": "Oui, sous Windows, à partir de la 1.0-b9, dont le moteur fait tourner les extensions de Chrome et d’Edge. Chacune indique ce qu’elle peut faire avant d’être ajoutée, et aucune ne tourne dans les fenêtres privées. Tout ne fonctionne pas comme dans Chrome : les scripts que vous ajoutez à une extension (avec un gestionnaire de scripts, par exemple) ne s’exécutent pas, le décompte des requêtes bloquées ne s’affiche pas sur son bouton, un raccourci clavier ne lui donne pas à lui seul accès à la page, et le panneau latéral, que vous activez, affiche la même page sur tous les onglets. Linux et macOS viendront plus tard, sans date."
       },
       {
         "q": "Est-il dans le Microsoft Store ?",

@@ -59,8 +59,8 @@
       "text": "telemetria, conta obrigatória ou coleta de dados"
     },
     "languages": {
-      "value": "4 idiomas",
-      "text": "Inglês, português (BR), francês e russo. Turco e hindi chegam na 1.0-b9"
+      "value": "6 idiomas",
+      "text": "Inglês, português (BR), francês, russo, turco e hindi"
     }
   },
   "why": {
@@ -491,7 +491,7 @@
     "entries": [
       {
         "version": "1.0-b9",
-        "when": "Em testes, sem data ainda",
+        "when": "Janeiro de 2027, a versão para baixar",
         "items": [
           "Extensões no Windows",
           "Um menu principal, com todos os favoritos",
@@ -503,7 +503,7 @@
       },
       {
         "version": "1.0-b8",
-        "when": "Dezembro de 2026, a versão para baixar",
+        "when": "Dezembro de 2026",
         "items": [
           "Time Machine: guarda cópias de páginas para comparar",
           "Atalhos de teclado que você pode mudar",
@@ -532,7 +532,7 @@
       },
       {
         "q": "Extensões funcionam?",
-        "a": "Na 1.0-b8, não. Elas estão em testes para a 1.0-b9 e chegam primeiro no Windows, cujo motor roda extensões do Chrome e do Edge. Cada uma diz o que pode fazer antes de ser adicionada, e nenhuma roda em janelas privativas. Nem tudo funciona como no Chrome: scripts que você adiciona a uma extensão (como num gerenciador de scripts) não rodam, a contagem de itens bloqueados não aparece no botão dela, um atalho de teclado não dá acesso à página por si só, e o painel lateral, que você liga, mostra a mesma página em todas as abas. No Linux e no macOS vêm depois, sem data."
+        "a": "Sim, no Windows, a partir da 1.0-b9, cujo motor roda extensões do Chrome e do Edge. Cada uma diz o que pode fazer antes de ser adicionada, e nenhuma roda em janelas privativas. Nem tudo funciona como no Chrome: scripts que você adiciona a uma extensão (como num gerenciador de scripts) não rodam, a contagem de itens bloqueados não aparece no botão dela, um atalho de teclado não dá acesso à página por si só, e o painel lateral, que você liga, mostra a mesma página em todas as abas. No Linux e no macOS vêm depois, sem data."
       },
       {
         "q": "Está na Microsoft Store?",
