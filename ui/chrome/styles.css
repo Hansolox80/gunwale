@@ -942,8 +942,20 @@ button.pill:hover {
 }
 
 /* The others make room where it would land. */
-#tabs.reordering > :is(.tab, .tab-group-chip):not(.dragging) {
+#tabs.reordering > :is(.tab, .tab-group-chip):not(.dragging, .group-moving) {
   transition: transform var(--ease), background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+/* A group that is dragged by its name: all of it follows the pointer, and hides what it passes over. */
+.tab.group-moving,
+.tab-group-chip.group-moving {
+  z-index: 2;
+  background: var(--bg-active);
+  pointer-events: none;
+}
+
+.tab-group-chip.group-moving {
+  background: color-mix(in srgb, var(--g-color, var(--accent)) 28%, var(--bg-active));
 }
 
 /* It has the keyboard while a tab is dragged, for Escape. */
@@ -952,7 +964,8 @@ button.pill:hover {
 }
 
 /* It would go to another window: it waits in its place. */
-.tab.dragging.leaving {
+.tab.dragging.leaving,
+.group-moving.leaving {
   opacity: 0.45;
 }
 
@@ -1615,7 +1628,7 @@ button.pill:hover {
   gap: 12px;
 }
 
-#sidebar .tab-group-chip:not(:hover):not(.drop-target) {
+#sidebar .tab-group-chip:not(:hover):not(.drop-target):not(.group-moving) {
   background: transparent;
 }
 

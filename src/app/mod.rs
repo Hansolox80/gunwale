@@ -4304,6 +4304,11 @@ impl Browser {
                     self.mark_changed();
                 }
             }
+            IpcMessage::MoveTabGroup { id, index } => {
+                if self.tabs.move_group(id, index) {
+                    self.mark_changed();
+                }
+            }
             IpcMessage::NewTabInGroup { group_id } => {
                 if self.tabs.group(group_id).is_some() {
                     let placement =

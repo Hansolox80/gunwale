@@ -552,6 +552,11 @@ pub enum IpcMessage {
         #[serde(default)]
         index: Option<usize>,
     },
+    /// A group was dragged by its name. `index`: how many of the other tabs come before it.
+    MoveTabGroup {
+        id: TabGroupId,
+        index: usize,
+    },
     NewTabInGroup {
         group_id: TabGroupId,
     },
@@ -1309,6 +1314,7 @@ impl IpcMessage {
             | Self::SetTabGroupPinned { .. }
             | Self::SetTabGroup { .. }
             | Self::MoveTabToGroup { .. }
+            | Self::MoveTabGroup { .. }
             | Self::NewTabInGroup { .. }
             | Self::UngroupTabs { .. }
             | Self::CloseTabGroup { .. }
@@ -1600,6 +1606,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::SetTabGroupPinned { .. }
                 | M::SetTabGroup { .. }
                 | M::MoveTabToGroup { .. }
+                | M::MoveTabGroup { .. }
                 | M::NewTabInGroup { .. }
                 | M::UngroupTabs { .. }
                 | M::CloseTabGroup { .. }
@@ -2398,6 +2405,7 @@ mod tests {
         let move_in = r#"{"cmd":"moveTabToGroup","id":3,"groupId":1,"index":2}"#;
         let move_out = r#"{"cmd":"moveTabToGroup","id":3}"#;
         let new_in = r#"{"cmd":"newTabInGroup","groupId":1}"#;
+        let whole = r#"{"cmd":"moveTabGroup","id":1,"index":4}"#;
 
         assert_eq!(
             authorize(Capability::Chrome, move_in, None),
@@ -2411,8 +2419,9 @@ mod tests {
             authorize(Capability::Chrome, new_in, None),
             Ok(IpcMessage::NewTabInGroup { group_id: 1 })
         );
+        assert_eq!(authorize(Capability::Chrome, whole, None), Ok(IpcMessage::MoveTabGroup { id: 1, index: 4 }));
 
-        for body in [move_in, move_out, new_in] {
+        for body in [move_in, move_out, new_in, whole] {
             assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
             assert_eq!(authorize(Capability::Settings, body, None), Err(Denied::NotAllowed), "{body}");
             assert_eq!(authorize(Capability::Overlay, body, None), Err(Denied::NotAllowed), "{body}");

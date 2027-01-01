@@ -1022,6 +1022,21 @@ impl TabManager {
         true
     }
 
+    /// Move a whole group. `to`: how many of the other tabs come before it. It never lands among the pinned
+    /// tabs or inside another group. Returns true if the order changed.
+    pub fn move_group(&mut self, group_id: TabGroupId, to: usize) -> bool {
+        let place = |tabs: &[Tab]| tabs.iter().position(|t| t.group_id == Some(group_id));
+        let Some(from) = place(&self.tabs) else { return false };
+        let to = to.max(self.pinned_count());
+        let (group, mut tabs): (Vec<Tab>, Vec<Tab>) =
+            std::mem::take(&mut self.tabs).into_iter().partition(|t| t.group_id == Some(group_id));
+        let to = to.min(tabs.len());
+        tabs.splice(to..to, group);
+        self.tabs = tabs;
+        self.keep_groups_together();
+        place(&self.tabs) != Some(from)
+    }
+
     pub fn ungroup(&mut self, group_id: TabGroupId) -> bool {
         let Some(pos) = self.groups.iter().position(|g| g.id == group_id) else {
             return false;
@@ -1284,7 +1299,7 @@ mod tests {
             let a = any(&m, below(99));
             let b = any(&m, below(99));
             let group = m.groups().get(below(4)).map(|g| g.id);
-            match below(17) {
+            match below(18) {
                 0 | 1 => {
                     let place = [Placement::End, Placement::AfterActive, Placement::After(a), Placement::At(below(30))][below(4)];
                     let id = m.open("https://a.test", "", place, below(6) == 0, below(3) == 0, now);
@@ -1305,6 +1320,7 @@ mod tests {
                 13 => drop(group.map(|g| if below(2) == 0 { m.ungroup(g) } else { !m.close_group_tabs(g, now).is_empty() })),
                 14 => drop(m.enter_split(a, b, SplitOrientation::Vertical)),
                 15 => drop(m.set_sleeping(a)),
+                16 => drop(group.map(|g| m.move_group(g, below(30)))),
                 _ => drop(m.close_tabs_to_right(a)),
             }
             let shown = strip(&m);
@@ -1805,6 +1821,38 @@ mod tests {
         assert!(m.get(a).is_some());
         assert!(m.get(d).is_some());
         assert!(m.close_group_tabs(999, now).is_empty());
+    }
+
+    #[test]
+    fn a_group_moves_in_one_piece() {
+        let mut m = TabManager::new();
+        let now = Instant::now();
+        let [p, a, b, c, d, e, f] =
+            std::array::from_fn(|i| m.open(&format!("https://{i}.test"), "", Placement::End, false, false, now));
+        assert!(m.set_pinned(p, true));
+        let one = m.create_group("one", TabGroupColor::Red, Some(b), false);
+        assert!(m.move_tab_to_group(c, Some(one), None));
+        let two = m.create_group("two", TabGroupColor::Blue, Some(d), false);
+        assert!(m.move_tab_to_group(e, Some(two), None));
+        let order = |m: &TabManager| m.tabs().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(order(&m), [p, a, b, c, d, e, f]);
+
+        m.activate(c, now);
+        assert!(m.move_group(one, 99), "to the end");
+        assert_eq!(order(&m), [p, a, d, e, f, b, c]);
+        assert!(m.move_group(one, 0), "never before a pinned tab");
+        assert_eq!(order(&m), [p, b, c, a, d, e, f]);
+        assert!(m.move_group(one, 3), "between the tabs of another group: after it");
+        assert_eq!(order(&m), [p, a, d, e, b, c, f]);
+        assert_eq!(m.active_id(), Some(c));
+
+        assert_eq!(m.toggle_group_collapsed(two), Some(true));
+        assert!(m.move_group(two, 5), "a collapsed group goes too, and stays so");
+        assert_eq!(order(&m), [p, a, b, c, f, d, e]);
+        assert!(m.group(two).is_some_and(|g| g.collapsed));
+        assert!(!m.move_group(two, 5), "already there");
+        assert!(!m.move_group(999, 0));
+        assert_eq!(order(&m), [p, a, b, c, f, d, e]);
     }
 
     #[test]

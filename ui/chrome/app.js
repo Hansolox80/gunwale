@@ -1696,30 +1696,39 @@
     return vertical ? { along: down, across: across } : { along: across, across: down };
   }
 
-  // The dragged tab under the pointer, and the others out of the way of where it would land.
+  // Whether that is the dragged tab, or a part of the dragged group.
+  function isHeld(d, item) {
+    return d.group === null ? item.id === d.id : item.chip === d.group || item.group === d.group;
+  }
+
+  function othersOf(d) {
+    return d.items.filter(function (item) { return !isHeld(d, item); });
+  }
+
+  // The dragged tab or group under the pointer, and the others out of the way of where it would land.
   function arrange(d) {
     var items = stripItems(d.vertical);
-    var from = items.findIndex(function (item) { return item.id === d.id; });
-    if (from < 0) return null;
+    var held = items.filter(isHeld.bind(null, d));
+    if (!held.length) return null;
     var now = inStrip(d.vertical, d.x, d.y);
-    var own = items[from], last = items[items.length - 1];
+    var own = held[0], ownLast = held[held.length - 1], last = items[items.length - 1];
     var delta = Math.max(items[0].start - own.start,
-      Math.min(now.along - d.grabAt, last.start + last.size - own.size - own.start));
-    var found = MBReorder.place(items, from, delta, now.along, now.across);
+      Math.min(now.along - d.grabAt, last.start + last.size - ownLast.start - ownLast.size));
+    var found = d.group !== null ? MBReorder.placeGroup(items, d.group, delta)
+      : MBReorder.place(items, items.indexOf(own), delta, now.along, now.across);
     items.forEach(function (item, i) {
-      var by = Math.round(i === from ? delta : found.shifts[i]);
+      var by = Math.round(held.indexOf(item) >= 0 ? delta : found.shifts[i]);
       item.el.style.transform = by ? (d.vertical ? "translateY(" : "translateX(") + by + "px)" : "";
       if (item.chip !== null) item.el.classList.toggle("drop-target", item.chip === found.onChip);
     });
     d.items = items;
-    d.from = from;
     return found;
   }
 
   // Which place among the other tabs that is. Those of a closed group stand where its name does.
   function indexOfSlot(d, slot) {
     var places = new Map();
-    d.items.filter(function (_, i) { return i !== d.from; }).forEach(function (item, i) {
+    othersOf(d).forEach(function (item, i) {
       places.set(item.chip !== null ? "g" + item.chip : "t" + item.id, i);
     });
     return state.tabs.filter(function (t) {
@@ -1775,9 +1784,14 @@
     return Math.max(beside, over) > LEAVES_AT;
   }
 
-  // Tell the window about the drag (only it sees the other windows). Private tabs never leave theirs.
+  // Private tabs never leave their window, and neither does a whole group.
+  function staysInWindow(d) {
+    return d.group !== null || !!(state && state.isPrivate);
+  }
+
+  // Tell the window about the drag (only it sees the other windows).
   function tellDrag(d, step) {
-    if (state && !state.isPrivate) {
+    if (state && !staysInWindow(d)) {
       MB.send({ cmd: "tabDrag", id: d.id, step: step, outside: d.outside, x: d.grabX, y: d.grabY });
     }
   }
@@ -1786,7 +1800,7 @@
   // would go to another window.
   function showLanding(d, lands) {
     d.lands = lands;
-    d.el.classList.toggle("leaving", lands !== "stays");
+    d.els.forEach(function (el) { el.classList.toggle("leaving", lands !== "stays"); });
     document.documentElement.classList.toggle("tab-goes", lands === "own" || lands === "into");
     document.documentElement.classList.toggle("tab-refused", lands === "refused");
     if (lands !== "stays") {
@@ -1807,7 +1821,7 @@
     if (!d) return;
     if (d.frame) cancelAnimationFrame(d.frame);
     showLanding(d, "stays");
-    d.el.classList.remove("dragging");
+    d.els.forEach(function (el) { el.classList.remove(d.look); });
     d.el.style.transform = "";
     if (d.moved) {
       els.tabs.blur();
@@ -1856,12 +1870,17 @@
   // A click on the tab that is already open takes its page to the top, and back (Rust decides).
   // It waits for the time of a double click, which means something else.
   var againTimer = 0;
+  // The button that lets a group go also clicks on its name, which would fold it.
+  var groupWasDragged = false;
   els.tabs.addEventListener("mousedown", function (e) {
+    groupWasDragged = false;
     cancelTabHover(true);
     // In a list that scrolls, Chromium begins to scroll with the pointer here and never sends the click.
     if (e.button === 1) e.preventDefault();
     clearTimeout(againTimer);
-    if (e.button !== 0 || e.target.closest(".tab-close") || e.target.closest(".tab-audio") || e.target.closest(".tab-group-chip")) return;
+    if (e.button !== 0 || e.target.closest(".tab-close") || e.target.closest(".tab-audio")) return;
+    var chip = e.target.closest(".tab-group-chip");
+    if (chip) return holdGroup(chip, e);
     var id = tabIdFrom(e.target);
     if (id === null) return;
     var prevActiveId = state ? state.activeId : null;
@@ -1872,7 +1891,10 @@
     var strip = els.tabs.getBoundingClientRect();
     drag = {
       id: id,
+      group: null,
       el: el,
+      els: [el],
+      look: "dragging",
       vertical: vertical,
       startX: e.clientX,
       startY: e.clientY,
@@ -1889,7 +1911,6 @@
       y: e.clientY,
       grabAt: inStrip(vertical, e.clientX, e.clientY).along,
       items: [],
-      from: -1,
       frame: 0,
       lands: "stays",
       // The first tab of a window has the corner of this strip.
@@ -1897,6 +1918,38 @@
       grabY: vertical ? strip.top + e.clientY - box.top : e.clientY,
     };
   });
+
+  // The name of a group and its tabs, as they are now.
+  function partsOfGroup(group) {
+    var tabs = state.tabs.filter(function (t) { return t.groupId === group && tabEls.has(t.id); });
+    return [groupChipEls.get(group)].concat(tabs.map(function (t) { return tabEls.get(t.id); }));
+  }
+
+  // A group is dragged by its name.
+  function holdGroup(chip, e) {
+    var group = Number(chip.dataset.groupId);
+    if (!state || !Number.isFinite(group) || renamingGroupId === group) return;
+    var vertical = !!(state.appearance && isSidebarLayout(state.appearance.layout));
+    drag = {
+      id: null,
+      group: group,
+      el: chip,
+      els: partsOfGroup(group),
+      look: "group-moving",
+      vertical: vertical,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      splitEdge: null,
+      outside: false,
+      x: e.clientX,
+      y: e.clientY,
+      grabAt: inStrip(vertical, e.clientX, e.clientY).along,
+      items: [],
+      frame: 0,
+      lands: "stays",
+    };
+  }
 
   // The tab to put beside this one: the one that was active when it is dragged, or else the first. The New Tab
   // page can't be half of the window, as this page draws it in the whole of it.
@@ -1958,7 +2011,8 @@
     if (!drag.moved && gone < 5 && !drag.outside) return;
     if (!drag.moved) {
       drag.moved = true;
-      drag.el.classList.add("dragging");
+      groupWasDragged = drag.group !== null;
+      drag.els.forEach(function (el) { el.classList.add(drag.look); });
       els.tabs.classList.add("reordering");
       // For Escape: the page has the keyboard since the tab was clicked.
       els.tabs.tabIndex = -1;
@@ -1966,7 +2020,7 @@
       MB.send({ cmd: "focusStrip" });
     }
     tellDrag(drag, "move");
-    if (state && state.isPrivate) showLanding(drag, drag.outside ? "refused" : "stays");
+    if (staysInWindow(drag)) showLanding(drag, drag.outside ? "refused" : "stays");
     if (drag.lands !== "stays") return;
     if (drag.outside) {
       // The only tab of its window, over that window: nothing would happen.
@@ -2015,7 +2069,7 @@
     var d = drag;
     if (!d.moved) {
       endDrag();
-      if (d.prevActiveId === d.id && e.detail === 1) {
+      if (d.group === null && d.prevActiveId === d.id && e.detail === 1) {
         againTimer = setTimeout(function () {
           if (state && state.activeId === d.id) MB.send({ cmd: "activateTab", id: d.id, again: true });
         }, 300);
@@ -2031,8 +2085,10 @@
     var move = drop && moveOf(d, drop);
     // The strip shows the new order at once, not the old one until the window answers.
     if (move && drop.onChip === null) {
-      var next = d.items.filter(function (_, i) { return i !== d.from; })[drop.slot];
-      els.tabs.insertBefore(d.el, next ? next.el : null);
+      var next = othersOf(d)[drop.slot];
+      // A tab of the group may have closed while it was dragged.
+      var parts = d.group !== null ? partsOfGroup(d.group) : d.els;
+      parts.forEach(function (el) { els.tabs.insertBefore(el, next ? next.el : null); });
     }
     endDrag();
     if (move) return MB.send(move);
@@ -2049,6 +2105,9 @@
 
   // What letting go there changes, if anything.
   function moveOf(d, drop) {
+    if (d.group !== null) {
+      return drop.stays ? null : { cmd: "moveTabGroup", id: d.group, index: indexOfSlot(d, drop.slot) };
+    }
     var order = state.tabs.map(function (t) { return t.id; });
     var dragged = state.tabs[order.indexOf(d.id)];
     if (!dragged) return null;
@@ -2073,7 +2132,7 @@
     cancelTabHover(true);
     var chip = e.target.closest(".tab-group-chip");
     if (chip) {
-      if (chip.classList.contains("renaming") || e.target.tagName === "INPUT") return;
+      if (groupWasDragged || chip.classList.contains("renaming") || e.target.tagName === "INPUT") return;
       var gid = Number(chip.dataset.groupId);
       if (Number.isFinite(gid)) MB.send({ cmd: "toggleTabGroup", id: gid });
       return;
