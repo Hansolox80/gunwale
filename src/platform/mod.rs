@@ -586,6 +586,8 @@ pub struct WebContextMenuInfo {
     pub can_copy_image: bool,
     pub selection_text: Option<String>,
     pub is_editable: bool,
+    /// A video that [`pop_out_from_menu`] can show in a window of its own.
+    pub can_pop_out: bool,
 }
 
 /// How the person clicked on a link to get it in a tab of its own: with the middle button, or with

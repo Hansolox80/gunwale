@@ -1061,6 +1061,7 @@
       "sleepingTabs": "inactifs suspendus indicateur icône",
       "tabPicture": "miniature capture carte",
       "wheel": "défilement basculer",
+      "pictureInPicture": "image dans l’image incrustation petite fenêtre flottante vidéo pip",
       "placement": "position ctrl+t côté",
       "newTabPage": "page d’accueil vierge vide personnalisée url",
       "background": "fond d’écran photo texture points grille vagues",
@@ -1094,7 +1095,10 @@
       "closeGroup": "Fermeture",
       "confirmHint": "Fermer la fenêtre une seconde fois vaut un oui.",
       "wheel": "Changer d’onglet avec la molette",
-      "wheelHint": "Avec le pointeur sur les onglets. Sinon, la molette fait défiler une longue barre d’onglets."
+      "wheelHint": "Avec le pointeur sur les onglets. Sinon, la molette fait défiler une longue barre d’onglets.",
+      "popOutVideo": "Continuer à regarder une vidéo en changeant d’onglet",
+      "popOutVideoHint": "Une vidéo lue avec le son passe dans une petite fenêtre au premier plan, puis revient quand vous retournez à son onglet.",
+      "popOutMinimized": "Continuer à regarder une vidéo en réduisant la fenêtre"
     },
     "engines": {
       "main": "Moteur de recherche",
@@ -1645,6 +1649,7 @@
     "otherProfile": "Un autre profil est ouvert. Fermez ses fenêtres et réessayez."
   },
   "contextMenu": {
+    "pictureInPicture": "Image dans l’image",
     "wrapLines": "Renvoyer les longues lignes à la ligne",
     "darkenSite": "Assombrir ce site",
     "newFolder": "Nouveau dossier ici…",

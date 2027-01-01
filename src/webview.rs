@@ -455,6 +455,33 @@ const DRAWN_SCRIPT: &str = r#"
   document.addEventListener("visibilitychange", drawn, true);
   drawn();"#;
 
+/// Part of [`shortcut_script`] where a video can have a window of its own (`platform::PICTURE_IN_PICTURE`):
+/// it opened or closed. The person can do that in the page and in the window itself. Its cross pauses the
+/// video only after it closed, so the page waits a moment before it tells. By then the window can be open
+/// again: `turn` says which time it speaks of.
+///
+/// The events of a video in a part of the page that keeps to itself (`shadowRoot`), or in a frame of the same
+/// site, don't come here. [`page_scripts::picture_in_picture`] shows us those videos. A page can do that too,
+/// but it can make neither an event that is trusted nor a listener that isn't the engine's.
+const PICTURE_SCRIPT: &str = r#"
+  var later = window.setTimeout.bind(window), listen = EventTarget.prototype.addEventListener, turn = 0;
+  function tellPicture(out, video, turn) {
+    send('{"cmd":"pictureInPicture","out":' + out + ',"turn":' + turn + ',"playing":' + !video.paused + ',"token":"' + TOKEN + '"}');
+  }
+  function wentOut(e) {
+    if (e.isTrusted) tellPicture(true, e.target, ++turn);
+  }
+  function cameBack(e) {
+    var video = e.target, its = turn;
+    if (e.isTrusted) later(function () { tellPicture(false, video, its); }, 200);
+  }
+  function follow(target, how) {
+    listen.call(target, "enterpictureinpicture", wentOut, how);
+    listen.call(target, "leavepictureinpicture", cameBack, how);
+  }
+  follow(document, true);
+  document.addEventListener("gunwale-video", function (e) { follow(e.detail, false); }, true);"#;
+
 /// Part of [`shortcut_script`] where the engine asks for the tab of a link without saying how it was
 /// clicked (`platform::TELLS_LINK_CLICKS`). A click with the keyboard comes here too.
 const LINK_CLICK_SCRIPT: &str = r#"
@@ -679,6 +706,7 @@ fn shortcut_script(token: &str, used_until: u64, stores: bool) -> String {
         if platform::SHOWS_BEFORE_DRAWING { DRAWN_SCRIPT } else { "" },
         &handlers,
         &if platform::SEES_INPUT { String::new() } else { used_script(used_until) },
+        if platform::PICTURE_IN_PICTURE { PICTURE_SCRIPT } else { "" },
     )
 }
 
@@ -690,7 +718,7 @@ fn tell_window(proxy: &EventLoopProxy<UserEvent>, window: WindowId) -> Rc<dyn Fn
 }
 
 /// The parts of [`shortcut_script`] share one closure, and so their names.
-fn page_script(token: &str, clicks: &str, drawn: &str, handlers: &str, used: &str) -> String {
+fn page_script(token: &str, clicks: &str, drawn: &str, handlers: &str, used: &str, picture: &str) -> String {
     format!(
         r#"(function () {{
   "use strict";
@@ -720,7 +748,7 @@ fn page_script(token: &str, clicks: &str, drawn: &str, handlers: &str, used: &st
       typed = true;
       send('{{"cmd":"pageTyped","token":"' + TOKEN + '"}}');
     }}
-  }}, true);{clicks}{drawn}{handlers}{used}
+  }}, true);{clicks}{drawn}{handlers}{used}{picture}
 }})();"#
     )
 }
@@ -2449,11 +2477,14 @@ mod tests {
         const PAGE: &str = r#"
             var listeners = {}, waiting = [], sent = [], frame = { tagName: "IFRAME" }, body = { tagName: "BODY" };
             var document = { activeElement: body, visibilityState: "visible", addEventListener: function () {} };
+            function EventTarget() {}
+            EventTarget.prototype.addEventListener = function () {};
             var window = {
               addEventListener: function (kind, run) { (listeners[kind] = listeners[kind] || []).push(run); },
               removeEventListener: function () {},
               requestAnimationFrame: function () { if (!arguments.length) throw new TypeError("no callback"); },
               queueMicrotask: function (run) { waiting.push(run); },
+              setTimeout: function () { if (!arguments.length) throw new TypeError("no callback"); },
               webkit: { messageHandlers: { ipc: { postMessage: function (text) { sent.push(JSON.parse(text).cmd); } } } }
             };
             function rest() { waiting.splice(0).forEach(function (run) { run(); }); }
@@ -2475,7 +2506,7 @@ mod tests {
             clock += 5000;
             said.push(fire("pointerover", body, false), fire("pointerover", frame, false));
             JSON.stringify(said);"#;
-        let script = page_script("t", LINK_CLICK_SCRIPT, DRAWN_SCRIPT, HANDLER_SCRIPT, &used_script(0));
+        let script = page_script("t", LINK_CLICK_SCRIPT, DRAWN_SCRIPT, HANDLER_SCRIPT, &used_script(0), PICTURE_SCRIPT);
         let context = Context::new();
         let mut answer = String::new();
         for code in [PAGE, "var clock = 1e6; Date.now = function () { return clock; };", &script, TEST] {
@@ -2510,7 +2541,7 @@ mod tests {
             navigator.userActivation.isActive = true;
             navigator.registerProtocolHandler("MAILTO", "?\"to=%s");
             JSON.stringify([quiet, sent.map(JSON.parse), engine]);"#;
-        let script = page_script("t", "", "", HANDLER_SCRIPT, "");
+        let script = page_script("t", "", "", HANDLER_SCRIPT, "", "");
         let context = Context::new();
         let mut answer = String::new();
         for code in [PAGE, &script, TEST] {

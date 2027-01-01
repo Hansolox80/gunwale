@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::i18n;
 use crate::ipc::Shortcut;
-use crate::platform::MAC_KEYS;
+use crate::platform::{MAC_KEYS, PICTURE_IN_PICTURE};
 
 /// What the person changed: the name of a command and its new keys, or nothing for none at all.
 pub type Changes = BTreeMap<String, String>;
@@ -267,6 +267,7 @@ const COMMANDS: &[(Shortcut, &str, Option<&str>)] = &[
     (Shortcut::BookmarkPage, "Mod+D", None),
     (Shortcut::Print, "Mod+P", None),
     (Shortcut::CapturePage, "", None),
+    (Shortcut::PictureInPicture, if PICTURE_IN_PICTURE { "Alt+P" } else { "" }, Some("")),
     (Shortcut::ZoomIn, "Mod+Plus", None),
     (Shortcut::ZoomOut, "Mod+Minus", None),
     (Shortcut::ZoomReset, "Mod+0", None),
@@ -385,7 +386,11 @@ pub fn tidy(changes: &mut Changes) {
 fn tidy_on(changes: &mut Changes, mac: bool) {
     let mut taken = Vec::new();
     // WKWebView can't mute a page.
-    let exists = |c: &Shortcut| COMMANDS.iter().any(|(known, ..)| known == c) && !(mac && *c == Shortcut::MuteTab);
+    let exists = |c: &Shortcut| {
+        COMMANDS.iter().any(|(known, ..)| known == c)
+            && !(mac && *c == Shortcut::MuteTab)
+            && (PICTURE_IN_PICTURE || *c != Shortcut::PictureInPicture)
+    };
     changes.retain(|name, text| {
         let command = Shortcut::named(name).filter(exists);
         // Which extensions there are isn't known here. An empty value takes their keys away.

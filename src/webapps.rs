@@ -143,6 +143,7 @@ pub fn has_command(command: Shortcut) -> bool {
             | S::Print
             | S::MuteTab
             | S::CapturePage
+            | S::PictureInPicture
             | S::Escape
             // These open in a normal window.
             | S::NewTab

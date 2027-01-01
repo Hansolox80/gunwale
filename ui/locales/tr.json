@@ -1061,6 +1061,7 @@
       "sleepingTabs": "askıya alınmış etkin olmayan gösterge soluk simge uyku",
       "tabPicture": "küçük resim ekran görüntüsü önizleme kartı thumbnail",
       "wheel": "kaydırma scroll değiştir geçiş",
+      "pictureInPicture": "pencere içinde pencere pip yüzen küçük pencere video",
       "placement": "konum ctrl+t yanında sıra",
       "newTabPage": "ana sayfa başlangıç boş özel url",
       "background": "duvar kağıdı duvar kâğıdı fotoğraf resim doku noktalar ızgara dalgalar",
@@ -1094,7 +1095,10 @@
       "closeGroup": "Kapatma",
       "confirmHint": "Pencereyi yeniden kapatmak evet demektir.",
       "wheel": "Fare tekerleğiyle sekme değiştir",
-      "wheelHint": "İşaretçi sekmelerin üzerindeyken. Kapalıyken tekerlek uzun bir sekme çubuğunu kaydırır."
+      "wheelHint": "İşaretçi sekmelerin üzerindeyken. Kapalıyken tekerlek uzun bir sekme çubuğunu kaydırır.",
+      "popOutVideo": "Sekme değiştirince videoyu izlemeye devam et",
+      "popOutVideoHint": "Sesli oynayan bir video, her şeyin üstünde küçük bir pencereye geçer ve sekmesine döndüğünüzde geri gelir.",
+      "popOutMinimized": "Pencereyi küçültünce videoyu izlemeye devam et"
     },
     "engines": {
       "main": "Arama motoru",
@@ -1645,6 +1649,7 @@
     "otherProfile": "Başka bir profil açık. Pencerelerini kapatıp yeniden deneyin."
   },
   "contextMenu": {
+    "pictureInPicture": "Pencere içinde pencere",
     "wrapLines": "Uzun satırları kaydır",
     "darkenSite": "Bu web sitesini koyulaştır",
     "newFolder": "Burada yeni klasör…",
