@@ -1771,6 +1771,7 @@ impl Browser {
 
     /// The person changes the size of the window: what is open under a button goes along.
     pub fn resized(&mut self) {
+        self.follow_window();
         let extension = self.views.panel().is_some() && !self.layout().fullscreen;
         if !extension {
             self.close_extension();
@@ -1787,7 +1788,6 @@ impl Browser {
     }
 
     pub fn relayout(&mut self) {
-        self.follow_window();
         self.close_extension();
         let layout = self.layout();
         self.views.relayout(layout, &self.leaving.tabs);
