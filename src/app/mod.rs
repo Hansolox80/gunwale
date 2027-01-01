@@ -145,6 +145,9 @@ const LINKS_AT_ONCE: usize = 8;
 /// The vault closes after this long without a use, so that its key isn't in memory all day.
 const VAULT_REST: Duration = Duration::from_secs(5 * 60);
 
+/// It doesn't change while the browser runs, and the rules for sleep are asked for often.
+static TOTAL_MEMORY: std::sync::LazyLock<u64> = std::sync::LazyLock::new(platform::total_memory);
+
 /// Longest time the previous tab stays on screen while the next one is drawn.
 const LEAVING_LIMIT: Duration = Duration::from_millis(250);
 /// From a page's word that it drew a frame until the frame is on the screen.
@@ -428,6 +431,8 @@ pub enum UserEvent {
     TabMemory {
         window: WindowId,
         tab: TabId,
+        /// [`tabs::Tab::loads`] when it was asked.
+        loads: u32,
         memory: Option<memory::PageMemory>,
     },
     /// The next picture of the screen, while the sidebar opens or closes.
@@ -1527,6 +1532,7 @@ impl Browser {
             keep_pinned_awake: prefs.keep_pinned_awake,
             sooner_when_low: on && prefs.sleep_when_low,
             awake_limit: if on { prefs.awake_limit } else { 0 },
+            hidden_limit: memory::hidden_limit(*TOTAL_MEMORY).filter(|_| on && prefs.limit_hidden),
         }
     }
 
@@ -2038,6 +2044,7 @@ impl Browser {
         // A Split View that this tab is no half of leaves the screen, and waits for one of its tabs.
         let halves = self.views.set_split(self.tabs.split_view()).map(|sv| [sv.primary, sv.secondary]);
         let mut previous: Vec<TabId> = halves.into_iter().flatten().collect();
+        previous.iter().for_each(|&half| self.left_split(half));
         previous.extend(act.previous.filter(|prev| !previous.contains(prev)));
         previous.retain(|&t| t != act.current && !self.tabs.is_in_split(t) && self.views.has_view(t));
         if self.shows_card_pictures() {
@@ -2221,12 +2228,20 @@ impl Browser {
         self.relayout();
     }
 
+    fn left_split(&mut self, half: TabId) {
+        if !self.tabs.is_in_split(half) {
+            self.tabs.left_screen(half, Instant::now());
+        }
+    }
+
     /// Show the pages that the window has now: both halves of the Split View, or the active one alone.
     fn sync_split_views(&mut self) {
         let split = self.tabs.split_view();
         if let Some(old) = self.views.set_split(split) {
-            self.put_away(old.primary);
-            self.put_away(old.secondary);
+            for half in [old.primary, old.secondary] {
+                self.left_split(half);
+                self.put_away(half);
+            }
         }
         if let Some(sv) = split {
             let active = self.tabs.active_id();
@@ -2501,6 +2516,16 @@ impl Browser {
                 self.send_to_page(page, Capability::Settings, &counts);
             }
         }
+    }
+
+    /// The answer is a [`UserEvent::TabMemory`].
+    pub(super) fn ask_memory(&self, id: TabId) {
+        let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let loads = self.tabs.get(id).map_or(0, |t| t.loads);
+        let answer = move |memory| {
+            let _ = proxy.send_event(UserEvent::TabMemory { window, tab: id, loads, memory });
+        };
+        self.views.tab_memory(id, Box::new(answer));
     }
 
     fn sleep_inactive_now(&mut self) {
@@ -3151,7 +3176,14 @@ impl Browser {
                 self.views.slide_drawer(self.layout());
             }
             UserEvent::EngineAnswers { tab, answers, .. } => self.on_site_answers(tab, Capability::Settings, &answers, true),
-            UserEvent::TabMemory { tab, memory, .. } => {
+            UserEvent::TabMemory { tab, loads, memory, .. } => {
+                // A tab under the pointer is asked too, maybe a moment after it was left. And another page
+                // can be there by now.
+                let is_of_now = |t: &&mut tabs::Tab| t.loads == loads && memory::has_settled(t, Instant::now());
+                if let Some(t) = self.tabs.get_mut(tab).filter(is_of_now) {
+                    // One process for several tabs only goes with the last of them (`TabManager::ask_again`).
+                    t.keep_memory(memory.map(|memory| if memory.shared { 0.0 } else { memory.mb }));
+                }
                 self.measured.keep(tab, memory, Instant::now());
                 self.overlay.card_changed(tab);
             }
@@ -3301,6 +3333,10 @@ impl Browser {
         // A step back or forward inside an app loads nothing, and is no visit.
         let moved = self.history_moves.remove(&tab).is_some();
         self.tabs.set_url(tab, &url);
+        // The page is the same one, and so is what is written in it.
+        if let Some(t) = self.tabs.get_mut(tab).filter(|t| t.typed) {
+            t.typed_at.note(&url);
+        }
         self.mark_changed();
         if new_page && is_web(&url) {
             self.settle_soon(tab, !moved);
@@ -3385,7 +3421,8 @@ impl Browser {
         if !finished {
             self.page_questions_end(tab, &display);
             if let Some(t) = self.tabs.get_mut(tab) {
-                t.typed = false;
+                // Nobody tells when a page goes back by itself, so the address says it.
+                t.typed = t.typed_at.visit(&display);
                 t.long_lines = None;
                 t.stays_awake_until = None;
                 t.set_playing_audio(false, Instant::now());
@@ -4527,8 +4564,12 @@ impl Browser {
             }
             IpcMessage::PageTyped { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
+                    // The tab has the next address already while that one loads.
+                    let page = self.views.view(id).and_then(|v| v.url().ok());
+                    let page = page.map(|url| protocol::to_display_url(&navigation::without_credentials(&url)));
                     if let Some(tab) = self.tabs.get_mut(id) {
                         tab.typed = true;
+                        tab.typed_at.note(&page.unwrap_or_else(|| tab.url.clone()));
                     }
                     self.note_page_use(id);
                 }
@@ -6273,7 +6314,11 @@ impl Browser {
         self.rest_app();
         // Memory Saver only needs a timer when enabled AND there is at least one awake background tab.
         let has_bg_awake = self.tabs.tabs().iter().any(|t| t.state == TabState::Background && !is_new_tab(&t.url));
-        let policy = self.effective_sleep_policy();
+        let mut policy = self.effective_sleep_policy();
+        // The limit is for all windows together: this one has what the others leave.
+        let hidden = memory::hidden_total(self.tabs.tabs(), |id| self.tabs.is_in_split(id));
+        let elsewhere = self.windows.borrow_mut().hidden_elsewhere(self.number, hidden);
+        policy.hidden_limit = policy.hidden_limit.map(|limit| (limit - elsewhere).max(0.0));
         if has_bg_awake && policy.needs_timer() {
             if now >= self.next_memory_check {
                 self.next_memory_check = now + memory::CHECK_INTERVAL;
@@ -6282,10 +6327,19 @@ impl Browser {
                 if !due.is_empty() {
                     tracing::debug!("{} tab(s) to sleep, memory of the computer: {pressure:?}", due.len());
                 }
-                for id in due {
+                let on_screen = |id| self.tabs.is_in_split(id);
+                let too_much = memory::tabs_over_memory(self.tabs.tabs(), &policy, on_screen, now);
+                if !too_much.is_empty() {
+                    tracing::debug!("{} tab(s) to sleep, the hidden ones take too much together", too_much.len());
+                }
+                for id in due.into_iter().chain(too_much) {
                     if !self.tabs.is_in_split(id) {
                         self.sleep_tab(id, false);
                     }
+                }
+                let is_hidden = |id| self.views.has_view(id) && !self.tabs.is_in_split(id);
+                for id in memory::tabs_to_measure(self.tabs.tabs(), &policy, is_hidden, now) {
+                    self.ask_memory(id);
                 }
                 self.flush();
             }

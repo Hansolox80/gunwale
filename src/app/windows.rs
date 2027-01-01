@@ -33,6 +33,8 @@ struct Shown {
     downloads: usize,
     /// A page of it loads or plays.
     busy: bool,
+    /// What its hidden tabs take, in MB.
+    hidden: f32,
 }
 
 pub(super) type SharedWindows = Rc<RefCell<Open>>;
@@ -78,6 +80,14 @@ impl Open {
 
     pub fn downloads(&self) -> usize {
         self.windows.values().map(|w| w.downloads).sum()
+    }
+
+    /// The hidden tabs of window `number` take `mb`. Answers what those of the others take.
+    pub fn hidden_elsewhere(&mut self, number: u32, mb: f32) -> f32 {
+        if let Some(window) = self.windows.get_mut(&number) {
+            window.hidden = mb;
+        }
+        self.windows.iter().filter(|(other, _)| **other != number).map(|(_, window)| window.hidden).sum()
     }
 
     /// Something was done or loaded in one of them.
@@ -315,6 +325,17 @@ mod tests {
         open.set_downloads(b, 2);
         open.set_downloads(a, 7);
         assert_eq!(open.downloads(), 2);
+    }
+
+    #[test]
+    fn the_hidden_tabs_of_all_windows_share_a_limit() {
+        let mut open = Open::default();
+        let (a, b) = (open.add(), open.add());
+        assert_eq!(open.hidden_elsewhere(a, 800.0), 0.0);
+        assert_eq!(open.hidden_elsewhere(b, 300.0), 800.0);
+        assert_eq!(open.hidden_elsewhere(a, 500.0), 300.0);
+        open.windows.remove(&a);
+        assert_eq!(open.hidden_elsewhere(b, 300.0), 0.0, "a closed window takes nothing");
     }
 
     #[test]

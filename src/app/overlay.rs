@@ -11,7 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::json;
 
-use super::{Browser, QueryTarget, UserEvent, is_new_tab, is_web};
+use super::{Browser, QueryTarget, is_new_tab, is_web};
 use crate::adblock::AdBlocker;
 use crate::bookmarks_bar::{Entry, entries, is_bar, tree};
 use crate::config::{BookmarksBarMode, StartupBehavior, sanitize_hosts};
@@ -869,13 +869,7 @@ impl Browser {
             height: 0.0,
         };
         if awake && self.config.appearance.hover_card.show_memory && self.measured.ask(id, Instant::now()) {
-            let (proxy, window) = (self.proxy.clone(), self.views.window_id());
-            self.views.tab_memory(
-                id,
-                Box::new(move |memory| {
-                    let _ = proxy.send_event(UserEvent::TabMemory { window, tab: id, memory });
-                }),
-            );
+            self.ask_memory(id);
         }
         if on_screen && self.shows_card_pictures() {
             self.take_card_picture(id);

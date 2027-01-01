@@ -472,6 +472,8 @@
       "awakeLimit": "Aynı anda uyanık kalacak en fazla sekme",
       "awakeLimitHint": "Sınır aşılınca en uzun süredir kullanmadığınız sekmeler önce uyur.",
       "awakeNoLimit": "Sınır yok",
+      "limitHidden": "Gizli sekmelerin belleğini sınırla",
+      "limitHiddenHint": "Birlikte bilgisayar belleğinin yaklaşık onda birini tutarlar; en az 1 GB, en çok 4 GB. Bu aşılırsa en uzun süredir kullanmadığınız sekmeler uykuya geçer; ayrıldıktan sonra iki dakika geçmeden asla. Uyanık kalması gereken sekmeler daha fazlasını kullanabilir.",
       "options": {
         "5m": "5 dakika",
         "10m": "10 dakika",

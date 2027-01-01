@@ -125,7 +125,7 @@ const JUST_LEFT: Duration = Duration::from_secs(10);
 pub const MAX_AWAKE_LIMIT: u32 = 100;
 
 /// The Memory Saver in force.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SleepPolicy {
     /// Tabs sleep when they were not used for this long.
     pub after: Option<Duration>,
@@ -134,12 +134,14 @@ pub struct SleepPolicy {
     pub sooner_when_low: bool,
     /// Most tabs awake at the same time, the one on screen included. 0: no limit.
     pub awake_limit: u32,
+    /// What the hidden tabs may take together, in MB. See [`tabs_over_memory`].
+    pub hidden_limit: Option<f32>,
 }
 
 impl SleepPolicy {
     /// Whether somebody has to look at the clock from time to time.
     pub fn needs_timer(&self) -> bool {
-        self.after.is_some() || self.sooner_when_low
+        self.after.is_some() || self.sooner_when_low || self.hidden_limit.is_some()
     }
 
     /// A tab may sleep only if it is in the background, is not a pinned tab
@@ -193,6 +195,71 @@ pub fn tabs_over_limit(
         ready.into_iter().partition(|t| now.saturating_duration_since(t.last_active_at) >= JUST_LEFT);
     let next = just_left.iter().map(|t| t.last_active_at + JUST_LEFT).min();
     (left_long_ago.into_iter().map(|t| t.id).collect(), next)
+}
+
+/// A tab that was left less than this long ago doesn't sleep for the memory of the hidden ones.
+const LEFT_FOR: Duration = Duration::from_secs(120);
+/// Before that, the memory of a hidden page still goes down.
+const SETTLED: Duration = Duration::from_secs(60);
+/// Putting a smaller tab to sleep gives back too little for a page that has to load again.
+const WORTH_IT: f32 = 60.0;
+/// Each question makes the engine list all of its processes.
+const MOST_QUESTIONS: usize = 6;
+
+/// What hidden tabs may take together on a computer with `total` bytes, in MB: a tenth of it, but
+/// room for some large pages on a small one, and no more than is of use on a large one.
+pub fn hidden_limit(total: u64) -> Option<f32> {
+    (total > 0).then(|| (total / 10).clamp(1 << 30, 4 << 30) as f32 / (1 << 20) as f32)
+}
+
+/// Whether what the hidden page takes now is what it goes on taking.
+pub fn has_settled(tab: &Tab, now: Instant) -> bool {
+    tab.state == TabState::Background && !tab.loading && now.saturating_duration_since(tab.last_active_at) >= SETTLED
+}
+
+/// Hidden tabs whose memory isn't known yet. A hidden page rests, so asking once is enough. `is_hidden` is
+/// false for tabs without a page of their own, which would never get an answer, and for both halves of a
+/// split view.
+pub fn tabs_to_measure(tabs: &[Tab], policy: &SleepPolicy, is_hidden: impl Fn(TabId) -> bool, now: Instant) -> Vec<TabId> {
+    tabs.iter()
+        .filter(|t| policy.hidden_limit.is_some() && t.hidden_mb.is_none() && has_settled(t, now) && is_hidden(t.id))
+        .map(|t| t.id)
+        .take(MOST_QUESTIONS)
+        .collect()
+}
+
+/// What the hidden tabs take together, as far as it is known, in MB.
+pub fn hidden_total(tabs: &[Tab], on_screen: impl Fn(TabId) -> bool) -> f32 {
+    tabs.iter().filter(|t| t.state == TabState::Background && !on_screen(t.id)).filter_map(|t| t.hidden_mb).sum()
+}
+
+/// The tabs to put to sleep because the hidden ones take more than their share together: those that
+/// nobody used for longest go first, and small ones stay. `on_screen` is true for both halves of a
+/// split view.
+pub fn tabs_over_memory(tabs: &[Tab], policy: &SleepPolicy, on_screen: impl Fn(TabId) -> bool, now: Instant) -> Vec<TabId> {
+    let Some(limit) = policy.hidden_limit else { return Vec::new() };
+    let mut hidden: Vec<(&Tab, f32)> = tabs
+        .iter()
+        .filter(|t| t.state == TabState::Background && !on_screen(t.id))
+        .filter_map(|t| Some((t, t.hidden_mb?)))
+        .collect();
+    let mut over = hidden_total(tabs, &on_screen) - limit;
+    hidden.retain(|(t, mb)| {
+        *mb >= WORTH_IT
+            && !t.loading
+            && policy.may_sleep_by_itself(t, now)
+            && now.saturating_duration_since(t.last_active_at) >= LEFT_FOR
+    });
+    hidden.sort_by_key(|(t, _)| t.last_active_at);
+    hidden
+        .into_iter()
+        .take_while(|(_, mb)| {
+            let is_over = over > 0.0;
+            over -= mb;
+            is_over
+        })
+        .map(|(t, _)| t.id)
+        .collect()
 }
 
 /// "Sleep Inactive Tabs Now": every background tab, regardless of time.
@@ -290,7 +357,7 @@ mod tests {
     const MIN: Duration = Duration::from_secs(60);
 
     fn policy(after: SleepAfter) -> SleepPolicy {
-        SleepPolicy { after: after.duration(), keep_pinned_awake: true, sooner_when_low: false, awake_limit: 0 }
+        SleepPolicy { after: after.duration(), keep_pinned_awake: true, sooner_when_low: false, awake_limit: 0, hidden_limit: None }
     }
 
     fn due(m: &TabManager, policy: &SleepPolicy, now: Instant) -> Vec<TabId> {
@@ -470,5 +537,65 @@ mod tests {
     fn serde_names_match_settings_values() {
         assert_eq!(serde_json::to_string(&SleepAfter::Minutes30).unwrap(), "\"30m\"");
         assert_eq!(serde_json::from_str::<SleepAfter>("\"never\"").unwrap(), SleepAfter::Never);
+    }
+
+    #[test]
+    fn hidden_tabs_share_a_limit_of_memory() {
+        let t0 = Instant::now();
+        let (mut m, a, b, c) = setup(t0);
+        let d = m.open("d", "d", Placement::End, false, false, t0 + Duration::from_secs(50));
+        for id in [b, c, d] {
+            m.get_mut(id).unwrap().loading = false;
+        }
+        let policy = SleepPolicy { hidden_limit: Some(1000.0), ..policy(SleepAfter::Never) };
+        let (nobody, all) = (|_| false, |_| true);
+        let at = |seconds: u64| t0 + Duration::from_secs(seconds);
+        assert!(policy.needs_timer());
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(59)).is_empty(), "still going down");
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(60)), vec![b, c], "never the one on screen");
+        let empty: Vec<TabId> = (0..MOST_QUESTIONS).map(|_| m.open("n", "n", Placement::At(0), false, false, t0)).collect();
+        empty.iter().for_each(|id| m.get_mut(*id).unwrap().loading = false);
+        let has_page = |id| !empty.contains(&id);
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, has_page, at(60)), vec![b, c], "the others take nobody's turn");
+        for id in empty {
+            m.close(id, t0);
+        }
+        for (id, mb) in [(b, 500.0), (c, 30.0), (d, 600.0)] {
+            m.get_mut(id).unwrap().hidden_mb = Some(mb);
+        }
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(500)).is_empty(), "asked once");
+
+        assert!(tabs_over_memory(m.tabs(), &policy, nobody, at(119)).is_empty(), "left a moment ago");
+        assert_eq!(tabs_over_memory(m.tabs(), &policy, nobody, at(500)), vec![b], "the oldest is enough");
+        assert_eq!(tabs_over_memory(m.tabs(), &policy, |id| id == b, at(500)), Vec::<TabId>::new(), "what is on screen doesn't count");
+        m.get_mut(b).unwrap().playing_audio = true;
+        assert_eq!(tabs_over_memory(m.tabs(), &policy, nobody, at(500)), vec![d], "the small one stays");
+        let little = SleepPolicy { hidden_limit: Some(10.0), ..policy };
+        assert_eq!(tabs_over_memory(m.tabs(), &little, nobody, at(500)), vec![d]);
+        let off = SleepPolicy { hidden_limit: None, ..policy };
+        assert!(tabs_over_memory(m.tabs(), &off, nobody, at(500)).is_empty());
+        assert!(tabs_to_measure(m.tabs(), &off, all, at(500)).is_empty());
+
+        // Another tab shared its process, or the engine gave no answer: asked again once a tab goes.
+        m.get_mut(c).unwrap().hidden_mb = Some(0.0);
+        assert!(tabs_to_measure(m.tabs(), &policy, all, at(500)).is_empty());
+        m.set_sleeping(b);
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(500)), vec![c]);
+        m.get_mut(c).unwrap().hidden_mb = Some(0.0);
+        m.close(b, at(500));
+        assert_eq!(tabs_to_measure(m.tabs(), &policy, all, at(500)), vec![c]);
+
+        // Once it was on screen again, what it took before says nothing.
+        m.activate(d, at(600));
+        m.activate(a, at(610));
+        assert_eq!(m.get(d).unwrap().hidden_mb, None);
+    }
+
+    #[test]
+    fn the_limit_of_memory_follows_the_computer() {
+        assert_eq!(hidden_limit(4 << 30), Some(1024.0));
+        assert_eq!(hidden_limit(20 << 30), Some(2048.0));
+        assert_eq!(hidden_limit(128 << 30), Some(4096.0));
+        assert_eq!(hidden_limit(0), None, "the system doesn't tell");
     }
 }

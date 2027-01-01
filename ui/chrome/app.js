@@ -1216,6 +1216,18 @@
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) openBookmarkMenu(e);
   });
 
+  // Fast at first, then slower and slower. In steps, 30 a second, like the spinner (styles.css).
+  var LOADING_SECONDS = 6;
+  var LOADING_CURVE = (function () {
+    var steps = LOADING_SECONDS * 30;
+    var stops = [];
+    for (var i = 0; i < steps; i++) {
+      var done = 1 - Math.pow(1 - i / (steps - 1), 5);
+      stops.push(done.toFixed(4) + " " + ((i * 100) / steps).toFixed(3) + "% " + (((i + 1) * 100) / steps).toFixed(3) + "%");
+    }
+    return "linear(" + stops.join(",") + ")";
+  })();
+
   function renderProgress() {
     var fill = els.progress;
     var loading = !!state.loading;
@@ -1227,11 +1239,12 @@
       fill.style.opacity = "1";
       fill.style.transform = "scaleX(0.04)";
       void fill.offsetWidth; // commit the start position
-      fill.style.transition = "transform 6s cubic-bezier(0.08, 0.6, 0.2, 1)";
+      fill.style.transition = "transform " + LOADING_SECONDS + "s cubic-bezier(0.08, 0.6, 0.2, 1)";
+      fill.style.transition = "transform " + LOADING_SECONDS + "s " + LOADING_CURVE; // an old WebKit keeps the first
       fill.style.transform = "scaleX(0.86)";
     } else if (!loading && lastLoading.loading && sameTab) {
       clearTimeout(progressCleanupTimer);
-      fill.style.transition = "transform 160ms ease, opacity 260ms ease 140ms";
+      fill.style.transition = "transform 160ms steps(5), opacity 260ms steps(8) 140ms";
       fill.style.transform = "scaleX(1)";
       fill.style.opacity = "0";
       progressCleanupTimer = setTimeout(function () {

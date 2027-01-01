@@ -1005,14 +1005,15 @@ button.pill:hover {
   box-shadow: inset 3px -1.5px 0 0 var(--sleep-dot), 0 0 0 1.5px var(--strip-bg);
 }
 
-/* Loading spinner: only in the DOM while an awake tab loads. */
+/* Loading spinner: only in the DOM while an awake tab loads. In steps, 30 a second: the engine draws a
+   smooth one as often as the screen can, which took a quarter of a core at 240 Hz. */
 .spinner {
   width: 12px;
   height: 12px;
   border: 1.5px solid rgba(var(--accent-rgb), 0.25);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+  animation: spin 0.8s steps(24) infinite;
 }
 
 @keyframes spin {

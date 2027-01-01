@@ -1035,6 +1035,8 @@ pub struct Performance {
     pub sleep_when_low: bool,
     /// Most tabs awake at the same time. 0: no limit.
     pub awake_limit: u32,
+    /// The hidden tabs may only take a part of the computer's memory together.
+    pub limit_hidden: bool,
     /// The tabs of a site share one process. Read when the engine starts.
     pub share_sites: bool,
     pub hardware_acceleration: bool,
@@ -1053,6 +1055,7 @@ impl Default for Performance {
             keep_pinned_awake: true,
             sleep_when_low: true,
             awake_limit: 0,
+            limit_hidden: true,
             share_sites: false,
             hardware_acceleration: true,
             capture_videos: true,

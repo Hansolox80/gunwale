@@ -472,6 +472,8 @@
       "awakeLimit": "Most tabs awake at once",
       "awakeLimitHint": "Over the limit, the tabs you haven't used for the longest go to sleep first.",
       "awakeNoLimit": "No limit",
+      "limitHidden": "Limit the memory of hidden tabs",
+      "limitHiddenHint": "Together they keep about a tenth of the computer's memory, but at least 1 GB and no more than 4 GB. Over that, the tabs you haven't used for the longest go to sleep, two minutes after you left them at the earliest. Tabs that have to stay awake can take more.",
       "options": {
         "5m": "5 minutes",
         "10m": "10 minutes",

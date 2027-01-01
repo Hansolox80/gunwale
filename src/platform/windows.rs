@@ -194,6 +194,10 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 ///   already has in the engine's folder, and Netflix answers with the error D7701-1003,
 /// * no reload of an error page 1 s later: ours takes its place.
 ///
+/// Not `BackForwardCache`, which WebView2 has off: Back would take 3 ms, but what such a page sends
+/// never arrives here (tried with 159). Text typed in it would be lost when the tab sleeps, and Escape
+/// and the logins would no longer work there.
+///
 /// [`browser_args`] adds what depends on the settings.
 const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
@@ -3484,15 +3488,23 @@ fn classify_blocked_as_tracker(uri: &str, kind: ResourceType) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
+fn memory_status() -> Option<MEMORYSTATUSEX> {
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a plain structure with its size set, filled by the system.
+    unsafe { GlobalMemoryStatusEx(&mut status) }.is_ok().then_some(status)
+}
+
 /// How much memory the computer still has. The commit limit counts too: Windows refuses memory to
 /// programs when it is reached, whatever is free.
 pub fn memory_pressure() -> Pressure {
-    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    // SAFETY: a plain structure with its size set, filled by the system.
-    if unsafe { GlobalMemoryStatusEx(&mut status) }.is_err() {
-        return Pressure::default();
-    }
-    Pressure::of(status.ullAvailPhys.min(status.ullAvailPageFile), status.ullTotalPhys)
+    memory_status().map_or_else(Pressure::default, |status| {
+        Pressure::of(status.ullAvailPhys.min(status.ullAvailPageFile), status.ullTotalPhys)
+    })
+}
+
+/// The memory of the computer in bytes, or 0.
+pub fn total_memory() -> u64 {
+    memory_status().map_or(0, |status| status.ullTotalPhys)
 }
 
 /// A box with one text, for a start that ends without a window.
