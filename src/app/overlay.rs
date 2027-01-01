@@ -981,14 +981,68 @@ impl Browser {
         }
     }
 
-    /// Menu of a bookmark on the bar. Private windows have no bar.
+    /// Menu of a bookmark on the bar.
     pub(super) fn show_bookmark_menu(&mut self, url: String, x: f64, y: f64) {
-        if self.is_private() || !self.bookmark_urls.contains(&url) {
-            return;
+        if let Some(items) = self.bookmark_options(&url) {
+            self.overlay.bar_bookmark = Some((url, x, y));
+            self.show_context_menu(x, y, json!(items));
+        }
+    }
+
+    /// Menu of a folder on the bar.
+    pub(super) fn show_folder_menu(&mut self, id: i64, x: f64, y: f64) {
+        if let Some(items) = self.folder_options(id) {
+            self.show_context_menu(x, y, json!(items));
+        }
+    }
+
+    /// The same for a row of an open menu: it unfolds there, and the list stays.
+    pub(super) fn unfold_bookmark_options(&mut self, folder: Option<i64>, bookmark: Option<String>) {
+        let Some(at) = self.overlay.anchor.filter(|_| self.overlay.panel == Some(PanelKind::ContextMenu)) else { return };
+        let items = match bookmark {
+            Some(url) => {
+                let items = self.bookmark_options(&url);
+                self.overlay.bar_bookmark = Some((url, at.x, at.y));
+                items
+            }
+            None => folder.and_then(|id| self.folder_options(id)),
+        };
+        if let Some(items) = items {
+            self.views.eval_overlay(&format!("window.ov && window.ov.showOptions({});", json!(items)));
+        }
+    }
+
+    /// The websites right inside a folder, in the person's order.
+    pub(super) fn sites_in_folder(&self, id: i64) -> Vec<String> {
+        self.bookmarks.iter().filter(|b| b.folder_id == Some(id) && is_web(&b.url)).map(|b| b.url.clone()).collect()
+    }
+
+    /// What can be done with a folder.
+    fn folder_options(&self, id: i64) -> Option<Vec<serde_json::Value>> {
+        if !self.is_normal() || !self.bookmark_folders.iter().any(|f| f.id == id) {
+            return None;
+        }
+        let text = |key| crate::i18n::t(&self.config.language, key);
+        let id_text = id.to_string();
+        Some(vec![
+            json!({ "label": text("contextMenu.openFolder"), "icon": "plus", "action": "openBookmarkFolder", "value": id_text,
+                    "disabled": self.sites_in_folder(id).is_empty() }),
+            json!({ "type": "separator" }),
+            json!({ "label": text("contextMenu.newFolder"), "icon": "folder", "action": "newBookmarkFolder", "value": id_text }),
+            json!({ "label": text("bookmarks.renameFolder"), "icon": "edit", "action": "renameBookmarkFolder", "value": id_text }),
+            json!({ "label": text("bookmarks.deleteFolder"), "icon": "trash", "action": "deleteBookmarkFolder", "value": id_text,
+                    "confirm": text("bookmarks.deleteFolderConfirm") }),
+        ])
+    }
+
+    /// What can be done with a bookmark. Private windows have no bar.
+    fn bookmark_options(&self, url: &str) -> Option<Vec<serde_json::Value>> {
+        if self.is_private() || !self.bookmark_urls.contains(url) {
+            return None;
         }
         let text = |key| crate::i18n::t(&self.config.language, key);
         let mut items = Vec::new();
-        if is_web(&url) {
+        if is_web(url) {
             items.push(json!({ "label": text("contextMenu.openLinkNewTab"), "action": "openLinkNewTab", "url": url }));
             items.push(json!({ "label": text("contextMenu.openLinkPrivate"), "action": "openLinkPrivate", "url": url }));
         }
@@ -1010,8 +1064,7 @@ impl Browser {
         folders.push(json!({ "label": text("bookmarks.newFolder"), "icon": "plus", "action": "newBookmarkFolder" }));
         items.push(json!({ "label": text("bookmarks.moveToFolder"), "icon": "folder", "submenu": folders }));
         items.push(json!({ "label": text("overlay.remove"), "action": "removeBookmark", "url": url }));
-        self.overlay.bar_bookmark = Some((url, x, y));
-        self.show_context_menu(x, y, json!(items));
+        Some(items)
     }
 
     /// What the top bar and the menus show for a bookmark.
@@ -1030,13 +1083,10 @@ impl Browser {
         }
     }
 
-    /// A row of that menu shows something else in its place: a folder, or what can be done with a bookmark.
-    pub(super) fn change_bookmarks_menu(&mut self, folder: Option<i64>, bookmark: Option<String>) {
+    /// A folder in that menu takes the place of the list.
+    pub(super) fn change_bookmarks_menu(&mut self, folder: Option<i64>) {
         let Some(at) = self.overlay.anchor.filter(|_| self.overlay.panel == Some(PanelKind::ContextMenu)) else { return };
-        match bookmark {
-            Some(url) => self.show_bookmark_menu(url, at.x, at.y),
-            None => self.fill_bookmarks_menu(folder, at.x, at.y),
-        }
+        self.fill_bookmarks_menu(folder, at.x, at.y);
     }
 
     fn fill_bookmarks_menu(&mut self, folder: Option<i64>, x: f64, y: f64) {

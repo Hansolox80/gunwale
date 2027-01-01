@@ -103,6 +103,8 @@ fn a_menu_of_the_bar_opens_the_field_for_a_new_folder() {
         fire(document.getElementById("new-folder-form"), "submit", {});
         return sent.filter(function (m) { return m.cmd === "createBookmarkFolder"; }).pop().parentId;
       }
+      // The field for another name, which is in the list of folders.
+      function field() { return document.getElementById("folder-list").querySelectorAll(".field")[0]; }
       document.getElementById("new-folder-form").hidden = true;
       ask("", null);
       expect("on the bar", ask("#new-folder", "One"), null);
@@ -110,5 +112,10 @@ fn a_menu_of_the_bar_opens_the_field_for_a_new_folder() {
       expect("used once", location.hash, "");
       expect("one that is gone", ask("#new-folder=8", "Three"), null);
       ask("#something", null);
+      expect("nothing is renamed yet", !!field(), false);
+      ask("#rename-folder=8", null);
+      expect("a folder that is gone", !!field(), false);
+      ask("#rename-folder=7", null);
+      expect("the name of the folder", field().value, "Work");
     "##);
 }

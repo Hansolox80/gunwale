@@ -1290,7 +1290,7 @@
 
   function renderContextMenu(content) {
     panel.setAttribute("role", "menu");
-    refs = { entries: [], focus: null, sub: null, acted: false, zoom: null };
+    refs = { entries: [], focus: null, subs: [], asked: null, acted: false, zoom: null };
     refs.entries = buildMenu(panel, Array.isArray(content.items) ? content.items : [], null);
     if (content.focusFirst) focusEntry(refs.entries.find(function (e) { return !e.item.disabled; }) || null);
   }
@@ -1302,13 +1302,17 @@
     refs.zoom.button.setAttribute("aria-label", refs.zoom.reset + ": " + percent);
   }
 
-  // Every row on screen, top to bottom, open submenu included.
+  // Every row on screen, top to bottom, open submenus included.
   function menuEntries() {
     var list = refs.entries.slice();
-    if (refs.sub) {
-      list.splice.apply(list, [list.indexOf(refs.sub.parent) + 1, 0].concat(refs.sub.entries));
-    }
+    refs.subs.forEach(function (sub) {
+      list.splice.apply(list, [list.indexOf(sub.parent) + 1, 0].concat(sub.entries));
+    });
     return list;
+  }
+
+  function submenuOf(entry) {
+    return refs.subs.find(function (sub) { return sub.parent === entry; });
   }
 
   function entryAt(target) {
@@ -1353,32 +1357,47 @@
     return true;
   }
 
+  // The innermost one.
   function closeSubmenu() {
-    var sub = refs.sub;
+    var sub = refs.subs.pop();
     if (!sub) return;
-    if (refs.focus && refs.focus.parent) focusEntry(sub.parent);
-    refs.sub = null;
+    if (refs.focus && refs.focus.parent === sub.parent) focusEntry(sub.parent);
     sub.node.remove();
     sub.parent.row.setAttribute("aria-expanded", "false");
   }
 
-  // Submenus unfold in place, under their row.
-  function openSubmenu(entry, byHover) {
-    if (!refs.sub || refs.sub.parent !== entry) {
-      closeSubmenu();
+  function foldSubmenu(entry) {
+    while (submenuOf(entry)) closeSubmenu();
+  }
+
+  // Submenus unfold in place, under their row. `items`: what can be done with a bookmark or a folder.
+  function openSubmenu(entry, byHover, items) {
+    var sub = submenuOf(entry);
+    if (!sub) {
+      while (refs.subs.length && refs.subs[refs.subs.length - 1].parent !== entry.parent) closeSubmenu();
       var node = el("div", "submenu");
       node.setAttribute("role", "menu");
-      node.setAttribute("aria-label", entry.item.label || "");
-      refs.sub = { node: node, parent: entry, entries: buildMenu(node, entry.item.submenu, entry) };
+      node.setAttribute("aria-label", menuLabel(entry.item));
+      sub = { node: node, parent: entry, entries: buildMenu(node, items || entry.item.submenu, entry) };
+      refs.subs.push(sub);
       entry.row.after(node);
       entry.row.setAttribute("aria-expanded", "true");
     }
-    refs.sub.byHover = byHover;
+    sub.byHover = byHover;
+  }
+
+  // Rust sends them for the row that was asked about last, unless the menu is another one by now.
+  function showOptions(items) {
+    var entry = isMenuOpen() && refs.asked;
+    if (!entry) return;
+    refs.asked = null;
+    openSubmenu(entry, false, items);
+    submenuOf(entry).node.scrollIntoView({ block: "nearest" });
   }
 
   function enterSubmenu(entry) {
     openSubmenu(entry, false);
-    var first = refs.sub.entries.find(function (e) { return !e.item.disabled; });
+    var first = submenuOf(entry).entries.find(function (e) { return !e.item.disabled; });
     if (first) focusEntry(first, true);
   }
 
@@ -1386,6 +1405,11 @@
   function runEntry(entry, e) {
     var item = entry.item;
     if (item.disabled || !(item.action || item.page)) return;
+    if (item.confirm && !entry.armed) {
+      entry.armed = true;
+      entry.row.querySelector(".menu-label").textContent = item.confirm;
+      return;
+    }
     // These show something else in this menu.
     if (STAYS.indexOf(item.action) < 0) refs.acted = true;
     if (item.page) {
@@ -1432,9 +1456,16 @@
     var entry = entryAt(e.target);
     if (!entry || entry.item.disabled) return;
     clearTimeout(timer);
+    var sub = submenuOf(entry);
     if (!entry.item.submenu) runEntry(entry, e);
-    else if (refs.sub && refs.sub.parent === entry && !refs.sub.byHover) closeSubmenu();
+    else if (sub && !sub.byHover) foldSubmenu(entry);
     else openSubmenu(entry, false);
+  });
+
+  // In a list that scrolls, Chromium begins to scroll with the pointer here and never sends the click.
+  panel.addEventListener("mousedown", function (e) {
+    var entry = isMenuOpen() && e.button === 1 && entryAt(e.target);
+    if (entry && entry.item.page) e.preventDefault();
   });
 
   panel.addEventListener("auxclick", function (e) {
@@ -1442,10 +1473,17 @@
     if (entry && entry.item.page) runEntry(entry, e);
   });
 
-  // The menu of a bookmark in the list takes its place.
+  // What can be done with a bookmark or a folder unfolds under it, and the list stays.
   panel.addEventListener("contextmenu", function (e) {
     var entry = isMenuOpen() && entryAt(e.target);
-    if (entry && entry.item.page) MB.send({ cmd: "contextMenuAction", action: "bookmarksMenu", url: entry.item.page });
+    if (!entry) return;
+    var item = entry.item;
+    if (!item.page && !(item.action === "bookmarksMenu" && item.icon === "folder")) return;
+    clearTimeout(timer);
+    if (submenuOf(entry)) return foldSubmenu(entry);
+    refs.asked = entry;
+    if (item.page) MB.send({ cmd: "contextMenuAction", action: "bookmarkOptions", url: item.page });
+    else MB.send({ cmd: "contextMenuAction", action: "folderOptions", value: item.value });
   });
 
   // Returns true when the key belonged to the menu.
@@ -1467,7 +1505,7 @@
         break;
       case "ArrowLeft":
         if (moveInLine(-1)) break;
-        if (refs.sub) closeSubmenu();
+        if (refs.subs.length) closeSubmenu();
         else if (refs.entries[0] && refs.entries[0].item.icon === "back") runEntry(refs.entries[0]);
         break;
       case "Enter":
@@ -1476,7 +1514,7 @@
         else if (entry) runEntry(entry);
         break;
       case "Escape":
-        if (refs.sub) closeSubmenu();
+        if (refs.subs.length) closeSubmenu();
         else close();
         break;
       default: return false;
@@ -2303,6 +2341,7 @@
   }
 
   window.ov = {
+    showOptions: showOptions,
     show: function (content) {
       if (!content || typeof content !== "object") return;
       if (content.appearance) MB.applyAppearance(content.appearance);

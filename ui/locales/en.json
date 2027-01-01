@@ -1650,6 +1650,7 @@
   "contextMenu": {
     "wrapLines": "Wrap long lines",
     "darkenSite": "Darken this website",
+    "openFolder": "Open all in new tabs",
     "newFolder": "New folder here…",
     "manageBookmarks": "Manage bookmarks",
     "newTabRight": "New tab to the right",

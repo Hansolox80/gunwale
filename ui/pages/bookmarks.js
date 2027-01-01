@@ -306,15 +306,19 @@
   }
   newFolderToggle.addEventListener("click", openNewFolderForm);
 
-  // "#new-folder" and "#new-folder=7" come from the menus of the bookmarks bar.
+  // "#new-folder", "#new-folder=7" and "#rename-folder=7" come from the menus of the bookmarks bar.
   function route() {
-    var asked = /^#new-folder(?:=(\d+))?$/.exec(location.hash);
+    var asked = /^#(new|rename)-folder(?:=(\d+))?$/.exec(location.hash);
     if (!asked || !loaded || isPrivate) return;
     history.replaceState(null, "", location.pathname);
-    var id = Number(asked[1]);
+    var id = Number(asked[2]), known = folders.some(function (f) { return f.id === id; });
     query.value = text = "";
-    openFolder(folders.some(function (f) { return f.id === id; }) ? id : "all");
-    openNewFolderForm();
+    openFolder(known ? id : "all");
+    if (asked[1] === "new") openNewFolderForm();
+    else if (known) {
+      editingFolderId = id;
+      render();
+    }
   }
   window.addEventListener("hashchange", route);
 

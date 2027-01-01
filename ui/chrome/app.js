@@ -1203,6 +1203,10 @@
       return;
     }
     var folder = b.dataset.folder ? Number(b.dataset.folder) : null;
+    if (folder !== null && e.type !== "click") {
+      MB.send({ cmd: "toolbarContextMenu", folder: folder, x: r.left, y: r.bottom });
+      return;
+    }
     MB.send({ cmd: "bookmarksMenu", folder: folder, from: Number(b.dataset.from || 0), x: r.left, y: r.bottom });
   }
   MB.dragRows(els.bookmarksBar, ".bm:not(.bm-more)", true, function (row, target, after) {

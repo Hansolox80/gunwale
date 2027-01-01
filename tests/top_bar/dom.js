@@ -100,6 +100,10 @@ Object.assign(Element.prototype, {
     return c;
   },
   before: function (c) { this.parentNode.insertBefore(c, this); },
+  after: function (c) {
+    var all = this.parentNode.children;
+    this.parentNode.insertBefore(c, all[all.indexOf(this) + 1] || null);
+  },
   replaceChildren: function () { this.children = []; this.append.apply(this, arguments); },
   insertAdjacentElement: function (where, el) { ids[el.id] = el; return el; },
   remove: function () {

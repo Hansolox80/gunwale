@@ -1650,6 +1650,7 @@
   "contextMenu": {
     "wrapLines": "Quebrar linhas longas",
     "darkenSite": "Escurecer este site",
+    "openFolder": "Abrir tudo em novas abas",
     "newFolder": "Nova pasta aqui…",
     "manageBookmarks": "Gerenciar favoritos",
     "newTabRight": "Nova aba à direita",

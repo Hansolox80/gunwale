@@ -1650,6 +1650,7 @@
   "contextMenu": {
     "wrapLines": "Uzun satırları kaydır",
     "darkenSite": "Bu web sitesini koyulaştır",
+    "openFolder": "Tümünü yeni sekmelerde aç",
     "newFolder": "Burada yeni klasör…",
     "manageBookmarks": "Yer işaretlerini yönet",
     "newTabRight": "Sağda yeni sekme",

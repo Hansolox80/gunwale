@@ -814,6 +814,9 @@ fn the_bookmarks_bar_has_folders_and_a_menu_with_what_does_not_fit() {
         fire(bar, "click", { target: bar.children[0] });
         fire(bar, "click", { target: bar.children[5] });
         same(messages("bookmarksMenu").map(function (m) { return [m.folder, m.from]; }), [[7, 0], [null, 4]], "both open a menu");
+        fire(bar, "contextmenu", { target: bar.children[0] });
+        same(messages("toolbarContextMenu").map(function (m) { return m.folder; }), [7], "a right click asks what can be done with the folder");
+        same(messages("bookmarksMenu").length, 2, "and doesn't open it");
         fire(bar, "click", { target: bar.children[1], button: 0 });
         same(messages("navigate").map(function (m) { return m.input; }), ["https://a.test/"], "a bookmark opens its page");
 

@@ -4456,6 +4456,7 @@ impl Browser {
             IpcMessage::TabGroupContextMenu { group_id, x, y } => self.show_tab_group_menu(group_id, x, y),
             IpcMessage::NewTabContextMenu { x, y } => self.show_new_tab_menu(x, y),
             IpcMessage::ToolbarContextMenu { bookmark: Some(url), x, y, .. } => self.show_bookmark_menu(url, x, y),
+            IpcMessage::ToolbarContextMenu { folder: Some(id), x, y, .. } => self.show_folder_menu(id, x, y),
             IpcMessage::BookmarksMenu { folder, from, x, y } => self.show_bookmarks_menu(folder, from, x, y),
             IpcMessage::ToolbarContextMenu { more, x, y, .. } if !more.is_empty() => self.show_more_menu(&more, x, y),
             IpcMessage::ToolbarContextMenu { button, x, y, .. } => self.show_toolbar_menu(button.as_deref(), x, y),
@@ -5574,8 +5575,11 @@ impl Browser {
     ) {
         // These change what the menu shows: it stays open.
         match action {
-            "bookmarksMenu" => return self.change_bookmarks_menu(value.and_then(|id| id.parse().ok()), url),
-            "mainBookmarks" => return self.change_bookmarks_menu(None, None),
+            "bookmarksMenu" => return self.change_bookmarks_menu(value.and_then(|id| id.parse().ok())),
+            "bookmarkOptions" | "folderOptions" => {
+                return self.unfold_bookmark_options(value.and_then(|id| id.parse().ok()), url);
+            }
+            "mainBookmarks" => return self.change_bookmarks_menu(None),
             "mainMenu" => return self.fill_main_menu(),
             "zoomIn" => return self.menu_zoom(1),
             "zoomOut" => return self.menu_zoom(-1),
@@ -5694,6 +5698,17 @@ impl Browser {
             "newBookmarkFolder" => {
                 let inside = value.and_then(|id| id.parse::<i64>().ok()).map_or(String::new(), |id| format!("={id}"));
                 self.open_internal_with_hash(InternalPage::Bookmarks, &format!("new-folder{inside}"));
+            }
+            "openBookmarkFolder" | "renameBookmarkFolder" | "deleteBookmarkFolder" => {
+                if let Some(id) = value.and_then(|id| id.parse().ok()) {
+                    match action {
+                        "openBookmarkFolder" => self.open_links(&self.sites_in_folder(id)),
+                        "renameBookmarkFolder" => {
+                            self.open_internal_with_hash(InternalPage::Bookmarks, &format!("rename-folder={id}"));
+                        }
+                        _ => self.delete_bookmark_folder(id),
+                    }
+                }
             }
             "copyUrl" | "copyLink" | "copyImageUrl" => {
                 let target = url.or_else(|| tab_id.and_then(|id| self.tabs.get(id)).map(|t| t.url.clone()));

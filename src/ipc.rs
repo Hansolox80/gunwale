@@ -274,6 +274,9 @@ pub enum IpcMessage {
         /// The address of the bookmark that was clicked on the bar.
         #[serde(default)]
         bookmark: Option<String>,
+        /// The folder that was clicked on the bookmarks bar.
+        #[serde(default)]
+        folder: Option<i64>,
         /// The buttons that have no room: their menu was asked for.
         #[serde(default)]
         more: Vec<NoRoom>,
@@ -2621,6 +2624,7 @@ mod tests {
             r#"{"cmd":"toolbarContextMenu","button":null,"x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","bookmark":"https://a.test/","x":5,"y":5}"#,
+            r#"{"cmd":"toolbarContextMenu","folder":1,"x":5,"y":5}"#,
             r#"{"cmd":"bookmarksMenu","folder":1,"x":5,"y":5}"#,
             r#"{"cmd":"mainMenu","x":5,"y":5}"#,
             r#"{"cmd":"toggleDarkSites"}"#,
@@ -2638,6 +2642,7 @@ mod tests {
             Ok(IpcMessage::ToolbarContextMenu {
                 button: Some("stats".to_string()),
                 bookmark: None,
+                folder: None,
                 more: Vec::new(),
                 x: 12.0,
                 y: 34.0
@@ -2645,7 +2650,7 @@ mod tests {
         );
         assert_eq!(
             authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","x":12,"y":34}"#, None),
-            Ok(IpcMessage::ToolbarContextMenu { button: None, bookmark: None, more: Vec::new(), x: 12.0, y: 34.0 })
+            Ok(IpcMessage::ToolbarContextMenu { button: None, bookmark: None, folder: None, more: Vec::new(), x: 12.0, y: 34.0 })
         );
         // The buttons without room, in the order of the bar.
         let more = r#"{"cmd":"toolbarContextMenu","more":[{"extension":"abc"},{"button":"forward","off":true}],"x":1,"y":2}"#;

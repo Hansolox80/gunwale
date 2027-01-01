@@ -1650,6 +1650,7 @@
   "contextMenu": {
     "wrapLines": "Renvoyer les longues lignes à la ligne",
     "darkenSite": "Assombrir ce site",
+    "openFolder": "Tout ouvrir dans de nouveaux onglets",
     "newFolder": "Nouveau dossier ici…",
     "manageBookmarks": "Gérer les favoris",
     "newTabRight": "Nouvel onglet à droite",

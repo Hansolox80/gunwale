@@ -298,3 +298,55 @@ fn a_missing_codec_has_its_package_and_its_command() {
         );
     }
 }
+
+/// The list used to be gone as soon as somebody asked what can be done with one of its rows.
+#[test]
+fn what_can_be_done_with_a_bookmark_unfolds_in_the_open_list() {
+    run(r#"Element.prototype.closest = function (q) { return q === ".menu-item" && this.entry ? this : null; };
+           show({ panel: "contextMenu", items: [
+             { label: "Up", icon: "back", action: "bookmarksMenu" },
+             { label: "Inside", icon: "folder", action: "bookmarksMenu", value: "2" },
+             { label: "One", page: "https://one.example/" }] });
+           function rows() { return PANEL.querySelectorAll(".menu-item"); }
+           function names() { return rows().map(function (r) { return r.entry.item.label; }).join(" "); }
+           function ask(row) { fire(PANEL, "contextmenu", { target: row }); }
+           function asked() { return messages("contextMenuAction").map(function (m) { return [m.action, m.value || m.url]; }); }
+           var up = rows()[0], folder = rows()[1], page = rows()[2];
+           ask(up);
+           same(asked(), [], "the way back has nothing to offer");
+           ask(folder);
+           ov.showOptions([{ label: "Rename", action: "renameBookmarkFolder", value: "2" },
+             { label: "Delete", action: "deleteBookmarkFolder", value: "2", confirm: "Sure?" }]);
+           same(names(), "Up Inside Rename Delete One", "under the folder, and the list stays");
+           ask(page);
+           ov.showOptions([{ label: "Move", submenu: [{ label: "Work", action: "moveBookmark", value: "1" }] }]);
+           same(names(), "Up Inside One Move", "one at a time");
+           fire(PANEL, "click", { target: rows()[3], button: 0 });
+           same(names(), "Up Inside One Move Work", "with a menu of its own");
+           ov.showOptions([{ label: "Late", action: "x" }]);
+           same(names(), "Up Inside One Move Work", "nobody asked");
+           ask(page);
+           same(names(), "Up Inside One", "again folds it");
+           same(asked(), [["folderOptions", "2"], ["bookmarkOptions", "https://one.example/"]], "what Rust is asked");
+           ask(folder);
+           ov.showOptions([{ label: "Delete", action: "deleteBookmarkFolder", value: "2", confirm: "Sure?" }]);
+           sent = [];
+           fire(PANEL, "click", { target: rows()[2], button: 0 });
+           same(asked(), [], "the first click only asks");
+           fire(PANEL, "click", { target: rows()[2], button: 0 });
+           same(asked(), [["deleteBookmarkFolder", "2"]], "the second one deletes");"#);
+}
+
+/// A list that scrolls: Chromium would scroll with the middle button there, and the click never came.
+#[test]
+fn the_middle_button_opens_a_bookmark_of_a_menu_and_never_scrolls() {
+    run(r#"Element.prototype.closest = function (q) { return q === ".menu-item" && this.entry ? this : null; };
+           show({ panel: "contextMenu", items: [
+             { label: "One", page: "https://one.example/" }, { label: "Copy", action: "copyLink" }] });
+           var rows = PANEL.querySelectorAll(".menu-item");
+           function press(row, button) { return fire(PANEL, "mousedown", { target: row, button: button }).prevented; }
+           same([press(rows[0], 1), press(rows[0], 0), press(rows[1], 1)], [true, false, false], "only for a bookmark");
+           fire(PANEL, "auxclick", { target: rows[0], button: 1 });
+           same(messages("contextMenuAction").map(function (m) { return [m.action, m.url]; }),
+             [["openLinkNewTab", "https://one.example/"]], "a tab of its own");"#);
+}

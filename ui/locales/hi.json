@@ -1650,6 +1650,7 @@
   "contextMenu": {
     "wrapLines": "लंबी पंक्तियाँ मोड़ें",
     "darkenSite": "इस वेबसाइट को गहरा करें",
+    "openFolder": "सभी को नए टैब में खोलें",
     "newFolder": "यहाँ नया फ़ोल्डर…",
     "manageBookmarks": "बुकमार्क संभालें",
     "newTabRight": "दाईं ओर नया टैब",
