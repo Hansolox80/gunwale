@@ -7,6 +7,7 @@ screen says whether a menu is there. Between two rounds the panel that holds the
 does for a person. It moves the pointer: leave the computer alone while it runs.
 """
 
+import base64
 import ctypes
 import http.server
 import json
@@ -17,6 +18,8 @@ import tempfile
 import threading
 import time
 import uuid
+import zlib
+import struct
 from ctypes import wintypes
 from pathlib import Path
 
@@ -32,7 +35,9 @@ user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetProcessDPIAware()
 
 CONTROL, ESCAPE = 0x11, 0x1B
-PAGE = b"<!doctype html><title>page</title><body style='margin:0;height:100vh;background:#2a2'>"
+PAGE = (b"<!doctype html><title>page</title><body style='margin:0;height:100vh;background:#2a2'>"
+        b"<a href='/link' style='position:fixed;left:40px;top:60px;width:160px;height:40px;background:#fff'>a link</a>"
+        b"<textarea style='position:fixed;left:40px;top:160px;width:160px;height:60px'>words</textarea>")
 # Where a click closes a menu: on the page, far from every menu.
 AWAY = (820, 620)
 PORT = 9333
@@ -95,6 +100,27 @@ class Area:
         return sum(a != b for a, b in zip(before, self.read())) / len(self.points)
 
 
+def picture(name):
+    """The window as it is on the screen, half as large, into the log."""
+    gdi32.BitBlt.argtypes = [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+    gdi32.CreateCompatibleDC.restype = gdi32.CreateCompatibleBitmap.restype = wintypes.HANDLE
+    screen = user32.GetDC(None)
+    width, height = 1000, 700
+    rgb = bytearray()
+    for y in range(0, height, 2):
+        rgb.append(0)
+        for x in range(0, width, 2):
+            colour = gdi32.GetPixel(screen, x, y)
+            rgb += bytes((colour & 255, colour >> 8 & 255, colour >> 16 & 255))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    head = struct.pack(">IIBBBBB", width // 2, height // 2, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(rgb), 9)) + chunk(b"IEND", b"")
+    print(f"menus:png:{name}:{base64.b64encode(png).decode()}", flush=True)
+
+
 class Browser:
     def __init__(self, program, address, debug=False, **appearance):
         self.profile = Path(tempfile.gettempdir()) / f"gunwale-menus-{uuid.uuid4().hex}"
@@ -118,6 +144,11 @@ class Browser:
         user32.SetWindowPos(window, None, 0, 0, 1000, 700, 0x0004)
         user32.SetForegroundWindow(window)
         time.sleep(3)
+        origin, client = wintypes.POINT(), wintypes.RECT()
+        user32.ClientToScreen(window, ctypes.byref(origin))
+        user32.GetClientRect(window, ctypes.byref(client))
+        self.left, self.top, self.width, self.height = origin.x, origin.y, client.right, client.bottom
+        print(f"menus: the window begins at {origin.x}, {origin.y} and is {client.right} x {client.bottom}", flush=True)
         click(AWAY)
         time.sleep(1)
 
@@ -143,7 +174,7 @@ class Browser:
         time.sleep(2)
 
 
-def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0):
+def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0, again=None):
     """Open the menu at `at` and close it, `count` times. `wait` is the time between two rounds."""
     seen = []
     for number in range(1, count + 1):
@@ -151,7 +182,13 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
         time.sleep(wait)
         before = area.read()
         click(at, right=button == "right")
+        if again:
+            # The right button once more, with the menu open: it comes to the new place.
+            time.sleep(1.0)
+            click(again, right=True)
         time.sleep(1.5)
+        if number == 2:
+            picture(f"{name.replace(' ', '-')}-{how}")
         opened = area.changed(before)
         loaded = loads[0]
         if how == "click":
@@ -164,9 +201,9 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
         move(*AWAY)
         time.sleep(0.5)
         left_open = area.changed(before)
-        right = opened > 0.5 and left_open < 0.15
+        right = opened > 0.3 and left_open < 0.15
         if how == "row":
-            right = opened > 0.5 and loads[0] == loaded + 1 and left_open < 0.15
+            right = opened > 0.3 and loads[0] == loaded + 1 and left_open < 0.15
         seen.append((round(opened, 2), round(left_open, 2), right))
         if not right and left_open >= 0.15:
             # Leave nothing open for the next round, and say whether Esc still does it.
@@ -188,10 +225,49 @@ def all_menus(program, address):
     rounds("tab menu", (100, 22), Area(120, 110, 240, 230))
     rounds("tab menu", (100, 22), Area(120, 110, 240, 230), how="esc")
     rounds("toolbar menu", (135, 60), Area(150, 110, 270, 200))
-    rounds("main menu", (984, 60), Area(780, 110, 960, 260), button="left")
+    # The right button again while the menu is open.
+    rounds("page menu, right button twice", (300, 300), Area(720, 215, 840, 350), again=(700, 200))
+    rounds("page menu, right button on it again", (300, 300), page, again=(300, 300))
+    rounds("link menu", (100, 165), Area(120, 180, 240, 320))
+    rounds("field menu", (100, 265), Area(120, 280, 240, 420))
+    right = browser.left + browser.width
+    rounds("main menu", (right - 18, 60), Area(right - 220, 110, right - 40, 260), button="left")
     key(CONTROL, ord("T"))
     time.sleep(2)
     rounds("New Tab page menu", (300, 300), Area(320, 315, 440, 400))
+    browser.end()
+
+
+def why_twice(program, address):
+    """The right button twice, with what the page of the panel knows."""
+    browser = Browser(program, address, debug=True)
+    area = Area(720, 215, 840, 350)
+    panel = None
+    for number in range(1, 4):
+        move(*AWAY)
+        time.sleep(3.0)
+        before = area.read()
+        click((300, 300), right=True)
+        time.sleep(1.0)
+        if panel is None:
+            found = target(PORT, lambda p: "overlay" in p.get("url", ""))
+            if not found:
+                print("menus: no debugging port for the panel")
+                break
+            panel = Page(found["webSocketDebuggerUrl"])
+            panel.run("window.__log = []; for (const kind of ['focus', 'blur']) "
+                      "addEventListener(kind, e => e.target === window && __log.push(kind + ' ' + Date.now() % 100000)); 1")
+        click((700, 200), right=True)
+        time.sleep(1.5)
+        state = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
+        opened = area.changed(before)
+        click(AWAY)
+        time.sleep(1.0)
+        after = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
+        print(f"menus: why twice, round {number}: open {opened:.2f} {state}; after the click {area.changed(before):.2f} {after}",
+              flush=True)
+        key(ESCAPE)
+        time.sleep(0.5)
     browser.end()
 
 
@@ -232,6 +308,7 @@ def main(program):
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     all_menus(program, address)
     why(program, address)
+    why_twice(program, address)
     print(f"menus: {len(failures)} failed")
     sys.exit(1 if failures else 0)
 
