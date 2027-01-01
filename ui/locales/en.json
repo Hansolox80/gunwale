@@ -2243,7 +2243,7 @@
       "connection": "The store didn't answer. Check the connection and try again.",
       "notInStore": "The store doesn't offer this extension for this browser.",
       "notGenuine": "The file isn't what the store signed, so nothing was added.",
-      "tooLarge": "The extension is too large.",
+      "tooLarge": "The extension is too large. {app} takes packages of up to 384 MB, or 1 GB once unpacked.",
       "noExtension": "This isn't an extension that {app} can run.",
       "disk": "The extension could not be saved. Check the free space on the disk and try again."
     },

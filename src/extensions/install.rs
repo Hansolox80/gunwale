@@ -4,7 +4,8 @@
 //! A package of a store counts only with the signature of the key that its id is made from, and with the
 //! SHA-256 that the store told over HTTPS: the store of Edge sends the files themselves without it.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::manifest::{self, ManifestError};
-use super::package::{self, Crx, PackageError};
+use super::package::{self, Crx, PackageError, ReadAt};
 use super::{Source, Version, version_of};
 use crate::{outside, owner_only, platform};
 
@@ -115,14 +116,13 @@ pub fn get(from: &Origin, place: &Place) -> Result<Ready, Failure> {
             from_store(*source, id, &found, place)
         }
         Origin::File(path) => {
-            let length = path.metadata().map_err(|_| Failure::Disk)?.len();
-            if length > package::MAX_PACKAGE {
+            let file = File::open(path).map_err(|_| Failure::Disk)?;
+            if file.size().map_err(|_| Failure::Disk)? > package::MAX_PACKAGE {
                 return Err(Failure::TooLarge);
             }
-            let file = std::fs::read(path).map_err(|_| Failure::Disk)?;
-            if file.starts_with(b"Cr24") {
+            if file.piece(0, 4).is_ok_and(|start| start == b"Cr24") {
                 let crx = genuine(&file)?;
-                return unpack(crx.id.clone(), Source::Own, crx.key, place, |to| package::unzip(crx.archive, to));
+                return unpack(crx.id.clone(), Source::Own, &crx.key, place, |to| package::unzip(&crx.archive(&file), to));
             }
             own(path, place, |to| package::unzip(&file, to))
         }
@@ -137,9 +137,10 @@ fn own(path: &Path, place: &Place, files: impl FnOnce(&Path) -> Result<u64, Pack
     unpack(package::id_of_key(&key), Source::Own, &key, place, files)
 }
 
-fn genuine(file: &[u8]) -> Result<Crx<'_>, Failure> {
+fn genuine(file: &(impl ReadAt + ?Sized)) -> Result<Crx, Failure> {
     let crx = Crx::read(file).ok_or(Failure::NoExtension)?;
-    if platform::is_signed_by(crx.key, &crx.digest(), crx.signature) { Ok(crx) } else { Err(Failure::NotGenuine) }
+    let digest = crx.digest(file).map_err(|_| Failure::Disk)?;
+    if platform::is_signed_by(&crx.key, &digest, &crx.signature) { Ok(crx) } else { Err(Failure::NotGenuine) }
 }
 
 fn unpack(
@@ -208,18 +209,45 @@ fn value(tag: &str, name: &str) -> Option<String> {
     Some(rest.split_once('"')?.0.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
 }
 
+/// A package on its way: in a folder of its own, which goes whatever happens. Should the browser end
+/// meanwhile, the next start deletes it as it does an old version.
+struct Download(PathBuf);
+
+impl Download {
+    fn new(dir: &Path) -> Result<Self, Failure> {
+        let folder = dir.join(crate::webview::new_token());
+        owner_only::create_dir(&folder).map_err(|_| Failure::Disk)?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            tracing::warn!("a downloaded package was not deleted: {e}");
+        }
+    }
+}
+
 fn from_store(source: Source, id: &str, found: &Found, place: &Place) -> Result<Ready, Failure> {
-    let file = fetch(Url::parse(&found.url).map_err(|_| Failure::NotInStore)?, package::MAX_PACKAGE)?;
+    let url = Url::parse(&found.url).map_err(|_| Failure::NotInStore)?;
+    let download = Download::new(place.dir)?;
+    let path = download.0.join("package.crx");
+    let mut file = owner_only::create_new_file(&path).map_err(|_| Failure::Disk)?;
+    fetch_into(url, package::MAX_PACKAGE, &mut file)?;
+    drop(file);
+    let file = File::open(&path).map_err(|_| Failure::Disk)?;
     taken(source, id, found, &file, place)
 }
 
-fn taken(source: Source, id: &str, found: &Found, file: &[u8], place: &Place) -> Result<Ready, Failure> {
-    let sha256: String = Sha256::digest(file).iter().map(|b| format!("{b:02x}")).collect();
+fn taken(source: Source, id: &str, found: &Found, file: &(impl ReadAt + ?Sized), place: &Place) -> Result<Ready, Failure> {
+    let sha256 = file.digest_from(0, Sha256::new()).map_err(|_| Failure::Disk)?;
+    let sha256: String = sha256.iter().map(|b| format!("{b:02x}")).collect();
     let crx = genuine(file)?;
     if sha256 != found.sha256 || crx.id != id {
         return Err(Failure::NotGenuine);
     }
-    let ready = unpack(crx.id.clone(), source, crx.key, place, |to| package::unzip(crx.archive, to))?;
+    let ready = unpack(crx.id.clone(), source, &crx.key, place, |to| package::unzip(&crx.archive(file), to))?;
     // The store of Edge writes 5.5.1.0 for a manifest with 5.5.1.
     let (is, named) = (version_of(&ready.version.version), version_of(&found.version));
     if is.is_none() || is != named {
@@ -229,8 +257,15 @@ fn taken(source: Source, id: &str, found: &Found, file: &[u8], place: &Place) ->
     Ok(ready)
 }
 
-/// Nothing goes along that says who asks.
+/// A short answer, in memory.
 fn fetch(url: Url, limit: u64) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    fetch_into(url, limit, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Nothing goes along that says who asks. At most `limit` bytes are written.
+fn fetch_into(url: Url, limit: u64, to: &mut impl Write) -> Result<(), Failure> {
     let config = ureq::Agent::config_builder()
         .tls_config(
             ureq::tls::TlsConfig::builder()
@@ -264,9 +299,25 @@ fn fetch(url: Url, limit: u64) -> Result<Vec<u8>, Failure> {
         if status != 200 {
             return Err(failed(&status));
         }
-        let mut bytes = Vec::new();
-        answer.body_mut().as_reader().take(limit + 1).read_to_end(&mut bytes).map_err(|e| failed(&e))?;
-        return if bytes.len() as u64 > limit { Err(Failure::TooLarge) } else { Ok(bytes) };
+        // Said before it is sent: nothing of a package that is too large is downloaded.
+        if answer.body().content_length().is_some_and(|length| length > limit) {
+            return Err(Failure::TooLarge);
+        }
+        let mut body = answer.body_mut().as_reader().take(limit + 1);
+        let (mut buffer, mut got) = (vec![0; 64 << 10], 0);
+        loop {
+            let length = match body.read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(length) => length,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(failed(&e)),
+            };
+            got += length as u64;
+            if got > limit {
+                return Err(Failure::TooLarge);
+            }
+            to.write_all(&buffer[..length]).map_err(|_| Failure::Disk)?;
+        }
     }
     Err(failed(&"too many redirects"))
 }
@@ -377,6 +428,51 @@ mod tests {
         }
         assert_eq!(get(&Origin::File(files.path().join("none")), &place(dir.path())).unwrap_err(), Failure::Disk);
         assert_eq!(get(&Origin::Folder(files.path().into()), &place(dir.path())).unwrap_err(), Failure::NoExtension);
+        assert!(is_empty(dir.path()));
+    }
+
+    /// The largest packages of the stores have some 140 MB (Keeper, Read&Write): up to 1.0-b9 every one
+    /// over 128 MB was refused as too large.
+    #[test]
+    fn a_package_as_large_as_the_largest_of_the_stores_is_taken() {
+        let (dir, files) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // The list of a ZIP archive says where its files are: the room before them is not read.
+        let mut zip = package::zip(&[(package::MANIFEST, br#"{ "manifest_version": 3, "name": "x", "version": "1" }"#)]);
+        let large = files.path().join("large.zip");
+        let mut file = std::fs::File::create(&large).unwrap();
+        let room: u32 = 140 << 20;
+        file.set_len(room.into()).unwrap();
+        std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0)).unwrap();
+        let list = zip.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        let header = zip[list + 42..list + 46].try_into().unwrap();
+        zip[list + 42..list + 46].copy_from_slice(&(u32::from_le_bytes(header) + room).to_le_bytes());
+        let end = zip.len() - 22;
+        zip[end + 16..end + 20].copy_from_slice(&(list as u32 + room).to_le_bytes());
+        file.write_all(&zip).unwrap();
+        drop(file);
+        let ready = get(&Origin::File(large.clone()), &place(dir.path())).unwrap();
+        assert_eq!(ready.version.version, "1");
+        // One that is too large is not read at all.
+        std::fs::OpenOptions::new().write(true).open(&large).unwrap().set_len(package::MAX_PACKAGE + 1).unwrap();
+        assert_eq!(get(&Origin::File(large), &place(dir.path())).unwrap_err(), Failure::TooLarge);
+    }
+
+    #[test]
+    fn the_person_is_told_the_limit_in_every_language() {
+        let locales = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/locales");
+        for file in locales.read_dir().unwrap().flatten() {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            let line = text.lines().find(|line| line.trim_start().starts_with("\"tooLarge\"")).unwrap();
+            assert!(line.contains(&format!("{} M", package::MAX_PACKAGE >> 20)) || line.contains(&format!("{} МБ", package::MAX_PACKAGE >> 20)), "{line}");
+        }
+    }
+
+    /// A download that fails leaves no piece of the package behind.
+    #[test]
+    fn a_download_that_fails_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = Found { version: "1".into(), url: "https://127.0.0.1:1/x.crx".into(), sha256: "0".repeat(64) };
+        assert_eq!(from_store(Source::Chrome, ID, &found, &place(dir.path())).unwrap_err(), Failure::Connection);
         assert!(is_empty(dir.path()));
     }
 

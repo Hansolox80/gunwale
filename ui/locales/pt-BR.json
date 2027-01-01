@@ -2243,7 +2243,7 @@
       "connection": "A loja não respondeu. Verifique a conexão e tente de novo.",
       "notInStore": "A loja não oferece esta extensão para este navegador.",
       "notGenuine": "O arquivo não é o que a loja assinou, então nada foi adicionado.",
-      "tooLarge": "A extensão é grande demais.",
+      "tooLarge": "A extensão é grande demais. O {app} aceita pacotes de até 384 MB, ou 1 GB depois de descompactados.",
       "noExtension": "Isto não é uma extensão que o {app} consiga executar.",
       "disk": "Não foi possível salvar a extensão. Verifique o espaço livre no disco e tente de novo."
     },
