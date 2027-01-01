@@ -273,7 +273,7 @@
       ],
       "scanned": "Every file of {version} has its own VirusTotal report.",
       "whyTitle": "Why Windows and some antivirus programs warn you",
-      "why": "The installer you download here has no commercial signature yet, and a new installer without one is exactly what their heuristics flag: a well-known kind of false positive. The Microsoft Store version, now in certification, will be signed by Microsoft, which fixes this at the root once it is out.",
+      "why": "The installer you download here has no commercial signature yet, and a new installer without one is exactly what their heuristics flag: a well-known kind of false positive. The version in the <store>Microsoft Store</store> is signed by Microsoft and installs without that warning.",
       "checkTitle": "Check it in 30 seconds",
       "compare": "Compare the SHA-256 of your file with its line in <sums>SHA256SUMS.txt</sums>. The command for your system is in “Check that your download is genuine”, above.",
       "report": "Open the <scans>VirusTotal report</scans> of the same file.",
@@ -356,11 +356,11 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Sent to the Store and now in certification. Once approved, it comes signed by Microsoft, with updates through the Store.",
-      "soon": "In certification"
+      "text": "Signed by Microsoft. The Store installs the updates, so this version doesn't look for them by itself.",
+      "get": "Get it from the Store"
     },
     "linuxTip": "To play MP4 videos, also install <code>gstreamer1.0-libav</code> (on Fedora, <code>gstreamer1-plugin-libav</code>). The .deb package takes care of it. For the other files, <needs>one command installs what they need</needs>.",
-    "updates": "<strong>Gunwale takes care of its own updates</strong>, also in the portable version and the AppImage, as long as it can write to its folder. It checks the SHA-256 of each new version before replacing the old one. If the new one doesn't open, the previous version comes back by itself. On Linux for ARM64, you install new versions by hand for now.",
+    "updates": "<strong>Gunwale takes care of its own updates</strong>, also in the portable version and the AppImage, as long as it can write to its folder. It checks the SHA-256 of each new version before replacing the old one. If the new one doesn't open, the previous version comes back by itself. On Linux for ARM64, you install new versions by hand for now. The Microsoft Store version is updated by the Store.",
     "macNotice": {
       "title": "macOS is the least tested side",
       "text": "The macOS build exists and volunteers are testing it on real Macs, with Intel and with Apple Silicon. It is still experimental."
@@ -372,7 +372,7 @@
     "verify": {
       "title": "Check that your download is genuine",
       "file": "File to check",
-      "windows": "Gunwale has no commercial signature yet, so Windows may show “Windows protected your PC” the first time. Choose More info and then Run anyway. The Microsoft Store version, now in certification, will be signed by Microsoft.",
+      "windows": "Gunwale has no commercial signature yet, so Windows may show “Windows protected your PC” the first time. Choose More info and then Run anyway. The Microsoft Store version is signed by Microsoft.",
       "macos": "Gunwale has no commercial signature yet, so macOS may refuse to open it the first time. Move the app to Applications and run this command once:",
       "origin": {
         "title": "Confirm where the file came from",
@@ -529,8 +529,12 @@
         "a": "Not in 1.0-b8. They are being tested for 1.0-b9 and come to Windows first, whose engine runs Chrome and Edge extensions. Each one tells you what it may do before it is added, and none runs in private windows. Not everything works as in Chrome: scripts that you add to an extension (such as with a script manager) don’t run, the count of blocked requests doesn’t show on its button, a keyboard shortcut doesn’t give it access to the page by itself, and a side panel, which you turn on, shows the same page on every tab. Linux and macOS come later, with no date."
       },
       {
+        "q": "Is it in the Microsoft Store?",
+        "a": "Yes, for Windows. The version in the <store>Microsoft Store</store> is signed by Microsoft and updated through the Store, so it doesn't ask for new versions by itself and has no “Automatic updates” switch. It starts with a profile of its own, without the data of a copy installed from this site."
+      },
+      {
         "q": "Why did my antivirus warn me?",
-        "a": "The direct installer has no commercial signature yet, and heuristics flag new unsigned installers. <check>Check the file</check> before you run it."
+        "a": "The direct installer has no commercial signature yet, and heuristics flag new unsigned installers. <check>Check the file</check> before you run it. The version in the <store>Microsoft Store</store> is signed by Microsoft."
       },
       {
         "q": "How can I support the project?",

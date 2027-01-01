@@ -11,6 +11,7 @@ import {
   REPOSITORY,
   type Release,
   type ReleaseFile,
+  STORE,
   useReleases,
   versionOf,
 } from "../lib/releases";
@@ -147,12 +148,14 @@ function Files({ platform, release, newest }: { platform: Platform; release: Rel
           return file && <FileRow key={key} fileKey={key} file={file} main={key === recommended} />;
         })}
         {platform === "windows" && (
-          <li className="grid gap-x-6 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-5">
+          <li className="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-5">
             <div>
               <h4 className="font-sans text-base font-semibold">{text.store.name}</h4>
               <p className="text-sm text-soft">{text.store.text}</p>
             </div>
-            <p className="text-sm text-faint">{text.store.soon}</p>
+            <a href={STORE} aria-label={`${text.store.get}: ${text.store.name}`} className="btn btn-quiet sm:min-w-32">
+              {text.store.get}
+            </a>
           </li>
         )}
       </ul>
@@ -301,7 +304,7 @@ function Trust({ release }: { release: Release }) {
       <div className="mt-8 grid gap-x-12 gap-y-8 lg:grid-cols-2">
         <div>
           <h4 className="font-sans text-base font-semibold">{trust.whyTitle}</h4>
-          <p className="mt-2 text-sm text-soft">{trust.why}</p>
+          <p className="mt-2 text-sm text-soft">{rich(trust.why, { store: linkTo(STORE) })}</p>
         </div>
         <div>
           <h4 className="font-sans text-base font-semibold">{trust.checkTitle}</h4>

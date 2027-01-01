@@ -276,7 +276,7 @@
       ],
       "scanned": "Cada arquivo da {version} tem o próprio resultado no VirusTotal.",
       "whyTitle": "Por que o Windows e alguns antivírus avisam",
-      "why": "O instalador baixado aqui ainda não tem assinatura comercial, e um instalador novo sem assinatura é exatamente o que a heurística marca: um tipo conhecido de falso positivo. A versão da Microsoft Store, agora em certificação, virá assinada pela Microsoft, o que resolve isso na raiz quando ela sair.",
+      "why": "O instalador baixado aqui ainda não tem assinatura comercial, e um instalador novo sem assinatura é exatamente o que a heurística marca: um tipo conhecido de falso positivo. A versão da <store>Microsoft Store</store> é assinada pela Microsoft e instala sem esse aviso.",
       "checkTitle": "Confira em 30 segundos",
       "compare": "Compare o SHA-256 do seu arquivo com a linha dele no <sums>SHA256SUMS.txt</sums>. O comando para o seu sistema está em “Verifique a autenticidade do download”, acima.",
       "report": "Abra o <scans>resultado do VirusTotal</scans> desse mesmo arquivo.",
@@ -359,11 +359,11 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Enviada à Store e agora em certificação. Quando for aprovada, vem assinada pela Microsoft, com atualizações pela própria Store.",
-      "soon": "Em certificação"
+      "text": "Assinada pela Microsoft. Quem instala as atualizações é a Store, então esta versão não as procura sozinha.",
+      "get": "Obter na Store"
     },
     "linuxTip": "Para tocar vídeos MP4, instale também o <code>gstreamer1.0-libav</code> (no Fedora, <code>gstreamer1-plugin-libav</code>). O pacote .deb já cuida disso. Para os outros arquivos, <needs>um comando instala o que eles precisam</needs>.",
-    "updates": "<strong>O Gunwale cuida das próprias atualizações</strong>, também na versão portátil e no AppImage, desde que possa gravar na pasta dele. Ele confere o SHA-256 de cada versão nova antes de trocar a antiga. Se a nova não abrir, a anterior volta sozinha. No Linux para ARM64, por enquanto você instala as versões novas à mão.",
+    "updates": "<strong>O Gunwale cuida das próprias atualizações</strong>, também na versão portátil e no AppImage, desde que possa gravar na pasta dele. Ele confere o SHA-256 de cada versão nova antes de trocar a antiga. Se a nova não abrir, a anterior volta sozinha. No Linux para ARM64, por enquanto você instala as versões novas à mão. A versão da Microsoft Store é atualizada pela própria Store.",
     "macNotice": {
       "title": "O macOS é o lado menos testado",
       "text": "A versão para macOS existe e está sendo testada em Macs de verdade por voluntários, com Intel e com Apple Silicon. Ela ainda é experimental."
@@ -375,7 +375,7 @@
     "verify": {
       "title": "Verifique a autenticidade do download",
       "file": "Arquivo a verificar",
-      "windows": "O Gunwale ainda não tem assinatura comercial, então o Windows pode mostrar a tela “O Windows protegeu o computador” na primeira vez. Escolha Mais informações e depois Executar assim mesmo. A versão da Microsoft Store, agora em certificação, será assinada pela Microsoft.",
+      "windows": "O Gunwale ainda não tem assinatura comercial, então o Windows pode mostrar a tela “O Windows protegeu o computador” na primeira vez. Escolha Mais informações e depois Executar assim mesmo. A versão da Microsoft Store é assinada pela Microsoft.",
       "macos": "O Gunwale ainda não tem assinatura comercial, então o macOS pode se recusar a abri-lo na primeira vez. Mova o aplicativo para Aplicativos e rode este comando uma vez:",
       "origin": {
         "title": "Confirme de onde o arquivo veio",
@@ -535,8 +535,12 @@
         "a": "Na 1.0-b8, não. Elas estão em testes para a 1.0-b9 e chegam primeiro no Windows, cujo motor roda extensões do Chrome e do Edge. Cada uma diz o que pode fazer antes de ser adicionada, e nenhuma roda em janelas privativas. Nem tudo funciona como no Chrome: scripts que você adiciona a uma extensão (como num gerenciador de scripts) não rodam, a contagem de itens bloqueados não aparece no botão dela, um atalho de teclado não dá acesso à página por si só, e o painel lateral, que você liga, mostra a mesma página em todas as abas. No Linux e no macOS vêm depois, sem data."
       },
       {
+        "q": "Está na Microsoft Store?",
+        "a": "Sim, para Windows. A versão da <store>Microsoft Store</store> é assinada pela Microsoft e atualizada pela Store, por isso não procura versões novas sozinha e não tem a chave “Atualizações automáticas”. Ela começa com um perfil próprio, sem os dados de uma cópia instalada por este site."
+      },
+      {
         "q": "Por que o antivírus avisou?",
-        "a": "O instalador direto ainda não tem assinatura comercial, e a heurística marca instaladores novos sem assinatura. <check>Confira o arquivo</check> antes de abrir."
+        "a": "O instalador direto ainda não tem assinatura comercial, e a heurística marca instaladores novos sem assinatura. <check>Confira o arquivo</check> antes de abrir. A versão da <store>Microsoft Store</store> é assinada pela Microsoft."
       },
       {
         "q": "Como apoio o projeto?",

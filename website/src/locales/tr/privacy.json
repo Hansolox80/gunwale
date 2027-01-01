@@ -52,7 +52,7 @@
         },
         {
           "title": "Güncellemeler",
-          "text": "Tarayıcı GitHub'a yeni sürüm olup olmadığını sorar ve dosyayı oradan indirir. İstek Gunwale'ın sürümünü taşır, sizi tanımlayan hiçbir şey taşımaz. Kapatmak için <strong>Ayarlar → Hakkında</strong> bölümünü açın ve “Otomatik güncellemeler” seçeneğini kapatın (1.0-b8'de “Güncellemeleri otomatik olarak denetle”). Kapalıyken tarayıcı yalnızca “Şimdi denetle”ye tıkladığınızda bakar. Microsoft Store sürümünde güncellemeleri Store yönetir."
+          "text": "Tarayıcı GitHub'a yeni sürüm olup olmadığını sorar ve dosyayı oradan indirir. İstek Gunwale'ın sürümünü taşır, sizi tanımlayan hiçbir şey taşımaz. Kapatmak için <strong>Ayarlar → Hakkında</strong> bölümünü açın ve “Otomatik güncellemeler” seçeneğini kapatın (1.0-b8'de “Güncellemeleri otomatik olarak denetle”). Kapalıyken tarayıcı yalnızca “Şimdi denetle”ye tıkladığınızda bakar. Microsoft Store sürümünde güncellemeler Microsoft Store üzerinden gelir: tarayıcı GitHub'a yeni sürüm sormaz ve “Otomatik güncellemeler” seçeneği görünmez."
         },
         {
           "title": "Uzantılar (Windows)",

@@ -273,7 +273,7 @@
       ],
       "scanned": "Chaque fichier de la {version} a son propre rapport VirusTotal.",
       "whyTitle": "Pourquoi Windows et certains antivirus vous avertissent",
-      "why": "Le programme d’installation téléchargé ici n’a pas encore de signature commerciale, et un programme d’installation récent sans signature est exactement ce que leurs analyses heuristiques signalent : un type de faux positif bien connu. La version du Microsoft Store, en cours de certification, sera signée par Microsoft, ce qui règle le problème à la racine dès sa sortie.",
+      "why": "Le programme d’installation téléchargé ici n’a pas encore de signature commerciale, et un programme d’installation récent sans signature est exactement ce que leurs analyses heuristiques signalent : un type de faux positif bien connu. La version du <store>Microsoft Store</store> est signée par Microsoft et s’installe sans cet avertissement.",
       "checkTitle": "Vérifiez en 30 secondes",
       "compare": "Comparez le SHA-256 de votre fichier avec sa ligne dans <sums>SHA256SUMS.txt</sums>. La commande pour votre système se trouve dans « Vérifiez l’authenticité de votre téléchargement », ci-dessus.",
       "report": "Ouvrez le <scans>rapport VirusTotal</scans> du même fichier.",
@@ -356,11 +356,11 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Envoyée au Store, en cours de certification. Une fois approuvée, elle sera signée par Microsoft, avec des mises à jour par le Store.",
-      "soon": "En certification"
+      "text": "Signée par Microsoft. Le Store installe les mises à jour : cette version ne les cherche donc pas d’elle-même.",
+      "get": "Obtenir dans le Store"
     },
     "linuxTip": "Pour lire les vidéos MP4, installez aussi <code>gstreamer1.0-libav</code> (sous Fedora, <code>gstreamer1-plugin-libav</code>). Le paquet .deb s’en charge. Pour les autres fichiers, <needs>une commande installe ce qu’il leur faut</needs>.",
-    "updates": "<strong>Gunwale s’occupe de ses mises à jour</strong>, y compris en version portable et en AppImage, tant qu’il peut écrire dans son dossier. Il vérifie le SHA-256 de chaque nouvelle version avant de remplacer l’ancienne. Si la nouvelle ne s’ouvre pas, la précédente revient toute seule. Sous Linux pour ARM64, vous installez pour l’instant les nouvelles versions à la main.",
+    "updates": "<strong>Gunwale s’occupe de ses mises à jour</strong>, y compris en version portable et en AppImage, tant qu’il peut écrire dans son dossier. Il vérifie le SHA-256 de chaque nouvelle version avant de remplacer l’ancienne. Si la nouvelle ne s’ouvre pas, la précédente revient toute seule. Sous Linux pour ARM64, vous installez pour l’instant les nouvelles versions à la main. La version du Microsoft Store est mise à jour par le Store.",
     "macNotice": {
       "title": "macOS est le côté le moins testé",
       "text": "La version macOS existe et des volontaires la testent sur de vrais Mac, Intel et Apple Silicon. Elle reste expérimentale."
@@ -372,7 +372,7 @@
     "verify": {
       "title": "Vérifiez l’authenticité de votre téléchargement",
       "file": "Fichier à vérifier",
-      "windows": "Gunwale n’a pas encore de signature commerciale : Windows peut donc afficher « Windows a protégé votre ordinateur » la première fois. Choisissez Informations complémentaires, puis Exécuter quand même. La version du Microsoft Store, en cours de certification, sera signée par Microsoft.",
+      "windows": "Gunwale n’a pas encore de signature commerciale : Windows peut donc afficher « Windows a protégé votre ordinateur » la première fois. Choisissez Informations complémentaires, puis Exécuter quand même. La version du Microsoft Store est signée par Microsoft.",
       "macos": "Gunwale n’a pas encore de signature commerciale : macOS peut donc refuser de l’ouvrir la première fois. Déplacez l’application dans Applications et exécutez cette commande une fois :",
       "origin": {
         "title": "Confirmez d’où vient le fichier",
@@ -529,8 +529,12 @@
         "a": "Pas dans la 1.0-b8. Elles sont en test pour la 1.0-b9 et arriveront d’abord sous Windows, dont le moteur fait tourner les extensions de Chrome et d’Edge. Chacune indique ce qu’elle peut faire avant d’être ajoutée, et aucune ne tourne dans les fenêtres privées. Tout ne fonctionne pas comme dans Chrome : les scripts que vous ajoutez à une extension (avec un gestionnaire de scripts, par exemple) ne s’exécutent pas, le décompte des requêtes bloquées ne s’affiche pas sur son bouton, un raccourci clavier ne lui donne pas à lui seul accès à la page, et le panneau latéral, que vous activez, affiche la même page sur tous les onglets. Linux et macOS viendront plus tard, sans date."
       },
       {
+        "q": "Est-il dans le Microsoft Store ?",
+        "a": "Oui, pour Windows. La version du <store>Microsoft Store</store> est signée par Microsoft et mise à jour par le Store : elle ne cherche donc pas elle-même de nouvelles versions et n’a pas l’interrupteur « Mises à jour automatiques ». Elle démarre avec son propre profil, sans les données d’une copie installée depuis ce site."
+      },
+      {
         "q": "Pourquoi mon antivirus m’a-t-il averti ?",
-        "a": "Le programme d’installation direct n’a pas encore de signature commerciale, et l’analyse heuristique signale les programmes récents non signés. <check>Vérifiez le fichier</check> avant de le lancer."
+        "a": "Le programme d’installation direct n’a pas encore de signature commerciale, et l’analyse heuristique signale les programmes récents non signés. <check>Vérifiez le fichier</check> avant de le lancer. La version du <store>Microsoft Store</store> est signée par Microsoft."
       },
       {
         "q": "Comment soutenir le projet ?",

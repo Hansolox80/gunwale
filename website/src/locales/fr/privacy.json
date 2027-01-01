@@ -52,7 +52,7 @@
         },
         {
           "title": "Mises à jour",
-          "text": "Le navigateur demande à GitHub s’il existe une nouvelle version et télécharge le fichier depuis ce site. La demande contient la version de Gunwale et rien qui vous identifie. Pour la désactiver, ouvrez <strong>Paramètres → À propos</strong> et désactivez « Mises à jour automatiques » (dans la 1.0-b8, « Rechercher les mises à jour automatiquement »). Désactivé, le navigateur ne cherche que quand vous cliquez sur « Vérifier maintenant ». Dans la version du Microsoft Store, c’est le Store qui gère les mises à jour."
+          "text": "Le navigateur demande à GitHub s’il existe une nouvelle version et télécharge le fichier depuis ce site. La demande contient la version de Gunwale et rien qui vous identifie. Pour la désactiver, ouvrez <strong>Paramètres → À propos</strong> et désactivez « Mises à jour automatiques » (dans la 1.0-b8, « Rechercher les mises à jour automatiquement »). Désactivé, le navigateur ne cherche que quand vous cliquez sur « Vérifier maintenant ». Dans la version du Microsoft Store, les mises à jour passent par le Microsoft Store : le navigateur ne demande pas à GitHub s’il existe une nouvelle version, et l’interrupteur « Mises à jour automatiques » n’apparaît pas."
         },
         {
           "title": "Extensions, sous Windows",

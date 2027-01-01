@@ -52,7 +52,7 @@
         },
         {
           "title": "Updates",
-          "text": "The browser asks GitHub whether there is a new version and downloads the file from there. The request carries the version of Gunwale and nothing that identifies you. To turn it off, open <strong>Settings → About</strong> and switch off “Automatic updates” (in 1.0-b8, “Check for updates automatically”). Off, the browser only looks when you click “Check now”. In the Microsoft Store version, the Store itself manages updates."
+          "text": "The browser asks GitHub whether there is a new version and downloads the file from there. The request carries the version of Gunwale and nothing that identifies you. To turn it off, open <strong>Settings → About</strong> and switch off “Automatic updates” (in 1.0-b8, “Check for updates automatically”). Off, the browser only looks when you click “Check now”. In the Microsoft Store version, updates come through the Microsoft Store: the browser doesn't ask GitHub for new versions, and the “Automatic updates” switch isn't there."
         },
         {
           "title": "Extensions, on Windows",

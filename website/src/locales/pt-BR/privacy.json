@@ -52,7 +52,7 @@
         },
         {
           "title": "Atualizações",
-          "text": "O navegador pergunta ao GitHub se há uma versão nova e baixa o arquivo de lá. O pedido informa a versão do Gunwale, sem nenhum identificador seu. Para desligar, abra <strong>Configurações → Sobre</strong> e desligue “Atualizações automáticas” (na 1.0-b8, “Verificar atualizações automaticamente”). Desligado, o navegador só procura quando você clica em “Verificar agora”. Na versão da Microsoft Store, as atualizações são gerenciadas pela própria Store."
+          "text": "O navegador pergunta ao GitHub se há uma versão nova e baixa o arquivo de lá. O pedido informa a versão do Gunwale, sem nenhum identificador seu. Para desligar, abra <strong>Configurações → Sobre</strong> e desligue “Atualizações automáticas” (na 1.0-b8, “Verificar atualizações automaticamente”). Desligado, o navegador só procura quando você clica em “Verificar agora”. Na versão da Microsoft Store, as atualizações vêm pela Microsoft Store: o navegador não pergunta ao GitHub se há versões novas, e a chave “Atualizações automáticas” não aparece."
         },
         {
           "title": "Extensões, no Windows",

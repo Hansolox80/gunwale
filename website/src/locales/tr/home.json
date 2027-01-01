@@ -273,7 +273,7 @@
       ],
       "scanned": "{version} sürümünün her dosyasının kendi VirusTotal raporu var.",
       "whyTitle": "Windows ve bazı antivirüsler neden uyarır",
-      "why": "Buradan indirdiğiniz yükleyicinin henüz ticari imzası yok; imzasız yeni bir yükleyici de tam olarak sezgisel taramaların işaretlediği şeydir, bilinen bir yanlış alarm türü. Şu an onay sürecindeki Microsoft Store sürümü Microsoft tarafından imzalanacak; yayımlandığında sorun kökünden çözülür.",
+      "why": "Buradan indirdiğiniz yükleyicinin henüz ticari imzası yok; imzasız yeni bir yükleyici de tam olarak sezgisel taramaların işaretlediği şeydir, bilinen bir yanlış alarm türü. <store>Microsoft Store</store> sürümü Microsoft tarafından imzalıdır ve bu uyarı olmadan kurulur.",
       "checkTitle": "30 saniyede denetleyin",
       "compare": "Dosyanızın SHA-256'sını <sums>SHA256SUMS.txt</sums> içindeki satırıyla karşılaştırın. Sisteminizin komutu yukarıda, “İndirdiğiniz dosyanın gerçek olduğunu denetleyin” bölümünde.",
       "report": "Aynı dosyanın <scans>VirusTotal raporunu</scans> açın.",
@@ -356,11 +356,11 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Store'a gönderildi, onay sürecinde. Onaylanınca Microsoft tarafından imzalı gelecek ve Store üzerinden güncellenecek.",
-      "soon": "Onay sürecinde"
+      "text": "Microsoft imzalı. Güncellemeleri Store kurar; bu yüzden bu sürüm onları kendisi aramaz.",
+      "get": "Store'dan edinin"
     },
     "linuxTip": "MP4 videoları oynatmak için <code>gstreamer1.0-libav</code> da kurun (Fedora'da <code>gstreamer1-plugin-libav</code>). .deb paketi bunu kendisi halleder. Diğer dosyalar için <needs>tek bir komut gerekenleri kurar</needs>.",
-    "updates": "<strong>Gunwale güncellemelerini kendi halleder</strong>; klasörüne yazabildiği sürece taşınabilir sürümde ve AppImage'da da. Eskisinin yerine koymadan önce her yeni sürümün SHA-256'sını denetler. Yenisi açılmazsa önceki sürüm kendiliğinden geri gelir. ARM64 Linux'ta şimdilik yeni sürümleri elle kurarsınız.",
+    "updates": "<strong>Gunwale güncellemelerini kendi halleder</strong>; klasörüne yazabildiği sürece taşınabilir sürümde ve AppImage'da da. Eskisinin yerine koymadan önce her yeni sürümün SHA-256'sını denetler. Yenisi açılmazsa önceki sürüm kendiliğinden geri gelir. ARM64 Linux'ta şimdilik yeni sürümleri elle kurarsınız. Microsoft Store sürümünü Store günceller.",
     "macNotice": {
       "title": "En az denenen taraf macOS",
       "text": "macOS derlemesi var ve gönüllüler onu Intel ve Apple Silicon'lu gerçek Mac'lerde deniyor. Hâlâ deneysel."
@@ -372,7 +372,7 @@
     "verify": {
       "title": "İndirdiğiniz dosyanın gerçek olduğunu denetleyin",
       "file": "Denetlenecek dosya",
-      "windows": "Gunwale'ın henüz ticari imzası yok; bu yüzden Windows ilk seferde “Windows kişisel bilgisayarınızı korudu” gösterebilir. Ek bilgi'yi, sonra Yine de çalıştır'ı seçin. Şu an onay sürecindeki Microsoft Store sürümü Microsoft tarafından imzalanacak.",
+      "windows": "Gunwale'ın henüz ticari imzası yok; bu yüzden Windows ilk seferde “Windows kişisel bilgisayarınızı korudu” gösterebilir. Ek bilgi'yi, sonra Yine de çalıştır'ı seçin. Microsoft Store sürümü Microsoft tarafından imzalıdır.",
       "macos": "Gunwale'ın henüz ticari imzası yok; bu yüzden macOS ilk seferde açmayı reddedebilir. Uygulamayı Uygulamalar'a taşıyıp bu komutu bir kez çalıştırın:",
       "origin": {
         "title": "Dosyanın nereden geldiğini doğrulayın",
@@ -529,8 +529,12 @@
         "a": "1.0-b8'de hayır. 1.0-b9 için deneniyor ve önce motoru Chrome ve Edge uzantılarını çalıştıran Windows'a gelecek. Her uzantı eklenmeden önce neler yapabileceğini söyler ve hiçbiri gizli pencerelerde çalışmaz. Her şey Chrome'daki gibi çalışmaz: bir uzantıya eklediğiniz betikler (ör. betik yöneticisiyle) çalışmaz, engellenen istek sayısı düğmesinde görünmez, bir klavye kısayolu sayfaya kendiliğinden erişim vermez ve sizin açtığınız yan panel her sekmede aynı sayfayı gösterir. Linux ve macOS daha sonra, henüz tarih yok."
       },
       {
+        "q": "Microsoft Store'da var mı?",
+        "a": "Evet, Windows için. <store>Microsoft Store</store> sürümü Microsoft tarafından imzalıdır ve Store üzerinden güncellenir; bu yüzden yeni sürümleri kendisi sormaz ve “Otomatik güncellemeler” seçeneği yoktur. Bu siteden kurulan bir kopyanın verileri olmadan, kendi profiliyle başlar."
+      },
+      {
         "q": "Antivirüsüm neden uyardı?",
-        "a": "Doğrudan yükleyicinin henüz ticari imzası yok ve sezgisel taramalar yeni imzasız yükleyicileri işaretler. Çalıştırmadan önce <check>dosyayı denetleyin</check>."
+        "a": "Doğrudan yükleyicinin henüz ticari imzası yok ve sezgisel taramalar yeni imzasız yükleyicileri işaretler. Çalıştırmadan önce <check>dosyayı denetleyin</check>. <store>Microsoft Store</store> sürümü Microsoft tarafından imzalıdır."
       },
       {
         "q": "Projeyi nasıl destekleyebilirim?",

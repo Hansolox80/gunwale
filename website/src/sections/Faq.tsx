@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { rich, useI18n } from "../lib/i18n";
 import { addressOf } from "../lib/pages";
-import { PATREON } from "../lib/releases";
+import { PATREON, STORE } from "../lib/releases";
 
 const link = (href: string) => (words: string): ReactNode => (
   <a className="link" href={href}>
@@ -13,7 +13,7 @@ const link = (href: string) => (words: string): ReactNode => (
 export function Faq() {
   const { t, locale } = useI18n();
   const { faq } = t;
-  const marks = { privacy: link(addressOf("privacy", locale)), check: link("#check"), patreon: link(PATREON) };
+  const marks = { privacy: link(addressOf("privacy", locale)), check: link("#check"), patreon: link(PATREON), store: link(STORE) };
   return (
     <section id="faq" aria-labelledby="faq-title" className="section border-t border-line">
       <div className="wrap">
