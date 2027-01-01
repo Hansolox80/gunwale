@@ -374,8 +374,8 @@ impl Browser {
                 engines: self.engines(),
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
-            bookmarkable: web && !is_private,
-            bookmarked: web && !is_private && self.bookmark_urls.contains(url),
+            bookmarkable: web,
+            bookmarked: web && self.bookmark_urls.contains(url),
             has_saved_passwords: web && !is_private && active.is_some_and(|t| self.tab_has_saved_passwords.contains(&t.id)),
             shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),

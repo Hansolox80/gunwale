@@ -1439,7 +1439,6 @@
     "title": "Favoris",
     "search": "Rechercher dans les favoris",
     "empty": "Cliquez sur l’étoile de la barre d’adresse pour ajouter une page aux favoris.",
-    "private": "Les favoris ne sont pas disponibles dans les fenêtres privées. Ouvrez une fenêtre normale pour les voir et les modifier.",
     "noResults": "Aucun favori ne correspond à votre recherche.",
     "rename": "Modifier",
     "name": "Nom",

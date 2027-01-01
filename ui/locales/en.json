@@ -1439,7 +1439,6 @@
     "title": "Bookmarks",
     "search": "Search bookmarks",
     "empty": "Click the star in the address bar to bookmark a page.",
-    "private": "Bookmarks aren't available in private windows. Open a normal window to see and change them.",
     "noResults": "No bookmarks match your search.",
     "rename": "Edit",
     "name": "Name",

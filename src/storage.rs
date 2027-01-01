@@ -2151,10 +2151,35 @@ pub enum Job {
 #[derive(Clone)]
 pub struct StorageHandle {
     tx: Sender<Job>,
+    /// The handle of a private window: see [`Self::bookmarks_only`].
+    only_bookmarks: bool,
+}
+
+impl Job {
+    /// What a private window may ask of the normal profile: the bookmarks that the person keeps there,
+    /// and the icons of them that are stored already. Nothing here says which pages it opened.
+    fn is_about_bookmarks(&self) -> bool {
+        matches!(
+            self,
+            Self::AddBookmark { .. }
+                | Self::RenameBookmark { .. }
+                | Self::PlaceBookmark { .. }
+                | Self::RemoveBookmark { .. }
+                | Self::MoveBookmarkUrlToFolder { .. }
+                | Self::CreateBookmarkFolder { .. }
+                | Self::RenameBookmarkFolder { .. }
+                | Self::DeleteBookmarkFolder { .. }
+                | Self::LoadFavicon { .. }
+                | Self::Query { query: Query::Bookmarks { .. } | Query::BookmarkFolders, .. }
+        )
+    }
 }
 
 impl StorageHandle {
     pub fn send(&self, job: Job) {
+        if self.only_bookmarks && !job.is_about_bookmarks() {
+            return;
+        }
         if self.tx.send(job).is_err() {
             tracing::error!("storage thread is gone; a change was not saved");
         }
@@ -2163,7 +2188,13 @@ impl StorageHandle {
     /// A handle connected to nothing (tests, or when the database is unusable).
     pub fn disconnected() -> Self {
         let (tx, _rx) = mpsc::channel();
-        Self { tx }
+        Self { tx, only_bookmarks: false }
+    }
+
+    /// The same database for a private window. Everything but the bookmarks is dropped here, whatever the
+    /// window sends: no history, no downloads, no zoom, no icons of its pages and no files.
+    pub fn bookmarks_only(&self) -> Self {
+        Self { tx: self.tx.clone(), only_bookmarks: true }
     }
 }
 
@@ -2223,7 +2254,7 @@ pub fn spawn(
     if join.is_none() {
         tracing::error!("could not start the storage thread");
     }
-    StorageThread { handle: StorageHandle { tx }, join }
+    StorageThread { handle: StorageHandle { tx, only_bookmarks: false }, join }
 }
 
 fn run(
@@ -2517,6 +2548,29 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn a_private_window_reaches_the_bookmarks_and_nothing_else() {
+        let (tx, rx) = mpsc::channel();
+        let private = StorageHandle { tx, only_bookmarks: false }.bookmarks_only();
+        let text = String::new;
+        private.send(Job::RecordVisit { url: text(), title: text() });
+        private.send(Job::SetTitle { url: text(), title: text() });
+        private.send(Job::SetZoom { host: text(), level: 1.5 });
+        private.send(Job::PutFavicon { origin: text(), mime: text(), data: Vec::new() });
+        private.send(Job::CheckFavicon { origin: text(), icon_url: text() });
+        private.send(Job::AddDownload { local: 1, url: text(), path: text(), file_name: text() });
+        private.send(Job::SaveFile { path: PathBuf::new(), bytes: Vec::new() });
+        private.send(Job::Query { tag: 1, query: Query::History { text: text(), limit: 1, offset: 0 } });
+        private.send(Job::Query { tag: 1, query: Query::Suggest { text: text(), limit: 1, inline: true } });
+        private.send(Job::Clear { tag: 1, what: ClearSelection { bookmarks: true, ..Default::default() } });
+        private.send(Job::Shutdown);
+        assert!(rx.try_recv().is_err(), "none of it arrives");
+        private.clone().send(Job::AddBookmark { url: text(), title: text() });
+        assert!(matches!(rx.try_recv(), Ok(Job::AddBookmark { .. })));
+        private.send(Job::Query { tag: 1, query: Query::BookmarkFolders });
+        assert!(matches!(rx.try_recv(), Ok(Job::Query { .. })));
     }
 
     #[test]

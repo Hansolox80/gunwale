@@ -776,13 +776,12 @@ impl Appearance {
     }
 
     /// The look of one window. A window with one site has a single row, whatever the other windows have,
-    /// and neither it nor a private one shows the bookmarks: no room is left for them there.
-    pub fn of_window(&self, one_site: bool, private: bool) -> Cow<'_, Self> {
-        if !one_site && !private {
+    /// and doesn't show the bookmarks: no room is left for them there. A private one looks like the others.
+    pub fn of_window(&self, one_site: bool) -> Cow<'_, Self> {
+        if !one_site {
             return Cow::Borrowed(self);
         }
-        let layout = if one_site { LayoutMode::Compact } else { self.layout };
-        Cow::Owned(Self { layout, bookmarks_bar_mode: BookmarksBarMode::Never, ..self.clone() })
+        Cow::Owned(Self { layout: LayoutMode::Compact, bookmarks_bar_mode: BookmarksBarMode::Never, ..self.clone() })
     }
 
     /// What `Ctrl+B` does: show the tabs in a sidebar and go back to the layout
@@ -2425,15 +2424,15 @@ mod tests {
                 let (never, new_tab, always) =
                     (look(BookmarksBarMode::Never), look(BookmarksBarMode::NewTab), look(BookmarksBarMode::Always));
                 let bare = never.chrome_height();
+                let site = never.of_window(true).chrome_height();
                 for a in [&never, &new_tab, &always] {
                     for on_new_tab in [false, true] {
-                        assert_eq!(a.of_window(false, true).chrome_height_for(on_new_tab), bare, "private: {layout:?}");
+                        assert_eq!(a.of_window(true).chrome_height_for(on_new_tab), site, "one site: {layout:?}");
                         let bar = if a.bookmarks_bar_visible(on_new_tab) { a.bookmarks_bar_height() } else { 0 };
-                        assert_eq!(a.of_window(false, false).chrome_height_for(on_new_tab), bare + bar, "{layout:?}");
+                        assert_eq!(a.of_window(false).chrome_height_for(on_new_tab), bare + bar, "{layout:?}");
                     }
                 }
-                assert_eq!(always.of_window(false, true).layout, layout, "only the bar is different");
-                assert_eq!(always.of_window(true, false).layout, LayoutMode::Compact);
+                assert_eq!(always.of_window(true).layout, LayoutMode::Compact);
             }
         }
     }

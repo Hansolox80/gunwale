@@ -617,7 +617,7 @@ impl Browser {
         if !(x.is_finite() && y.is_finite()) {
             return;
         }
-        if matches!(panel, Panel::Bookmark | Panel::PasswordAutofill | Panel::TimeMachine) && self.is_private() {
+        if matches!(panel, Panel::PasswordAutofill | Panel::TimeMachine) && self.is_private() {
             return;
         }
         let kind = match panel {
@@ -945,9 +945,6 @@ impl Browser {
     // ------------------------------------------------------------------
 
     pub(super) fn add_bookmark(&mut self, url: &str, title: &str) {
-        if self.is_private() {
-            return;
-        }
         self.storage.send(Job::AddBookmark { url: url.to_string(), title: title.to_string() });
         if self.bookmark_urls.insert(url.to_string()) {
             let favicon = crate::favicons::origin_of(url).and_then(|o| self.favicon_keys.get(&o).cloned());
@@ -965,9 +962,6 @@ impl Browser {
     /// The popover is done with the bookmark of `url`. Only the page on screen can get a new one. With an
     /// address, the popover stays open until it is one that can be saved.
     pub(super) fn save_bookmark(&mut self, url: &str, title: &str, address: Option<&str>) {
-        if self.is_private() {
-            return;
-        }
         if !self.bookmark_urls.contains(url) && self.tabs.active().is_some_and(|t| t.url == url && is_web(url)) {
             self.add_bookmark(url, title.trim());
         }
@@ -981,9 +975,9 @@ impl Browser {
         }
     }
 
-    /// Menu of a bookmark on the bar. Private windows have no bar.
+    /// Menu of a bookmark on the bar.
     pub(super) fn show_bookmark_menu(&mut self, url: String, x: f64, y: f64) {
-        if self.is_private() || !self.bookmark_urls.contains(&url) {
+        if !self.bookmark_urls.contains(&url) {
             return;
         }
         let text = |key| crate::i18n::t(&self.config.language, key);
@@ -1040,8 +1034,8 @@ impl Browser {
     }
 
     fn fill_bookmarks_menu(&mut self, folder: Option<i64>, x: f64, y: f64) {
-        if !self.is_normal() {
-            return;
+        if self.app.is_some() {
+            return; // no bar there
         }
         let text = |key| crate::i18n::t(&self.config.language, key);
         // The same lists from the main menu: all of the bookmarks, and a way back to it.
@@ -1110,9 +1104,6 @@ impl Browser {
 
     /// Give a bookmark another name, and another address if there is one. The error is the text to show.
     pub(super) fn rename_bookmark(&mut self, url: &str, title: &str, address: Option<&str>) -> Result<(), String> {
-        if self.is_private() {
-            return Ok(());
-        }
         let refused = |key| Err(crate::i18n::t(&self.config.language, key));
         let Some(address) = navigation::edited_address(address.unwrap_or(url), url) else {
             return refused("newtab.invalidUrl");
@@ -1134,9 +1125,6 @@ impl Browser {
     }
 
     pub(super) fn remove_bookmark(&mut self, url: &str) {
-        if self.is_private() {
-            return;
-        }
         self.storage.send(Job::RemoveBookmark { url: url.to_string() });
         self.bookmark_urls.remove(url);
         self.bookmarks.retain(|b| b.url != url);

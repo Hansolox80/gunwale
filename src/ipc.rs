@@ -1232,20 +1232,12 @@ impl IpcMessage {
             | Self::UninstallApp { .. }
             | Self::ResetStats { .. }
             | Self::DeleteHistory { .. }
-            | Self::SaveBookmark { .. }
-            | Self::RemoveBookmark { .. }
             | Self::Workspace { .. }
             | Self::Profile { .. }
             | Self::WebApp { .. }
             // A private tab keeps to its window, and no other tab comes in.
             | Self::TabDrag { .. }
             | Self::TabDropHere { .. }
-            | Self::RenameBookmark { .. }
-            | Self::CreateBookmarkFolder { .. }
-            | Self::RenameBookmarkFolder { .. }
-            | Self::DeleteBookmarkFolder { .. }
-            | Self::MoveBookmarkToFolder { .. }
-            | Self::PlaceBookmark { .. }
             | Self::ExportBookmarksHtml
             | Self::ImportBookmarksHtml { .. }
             | Self::ExportPortableConfig
@@ -1287,6 +1279,16 @@ impl IpcMessage {
             | Self::TimeMachine { .. } => false,
             // Its page asks by itself, and gets nothing.
             Self::Extension { act, .. } => *act == ExtensionAct::Measure,
+
+            // What the person keeps on purpose, one at a time.
+            Self::SaveBookmark { .. }
+            | Self::RemoveBookmark { .. }
+            | Self::RenameBookmark { .. }
+            | Self::CreateBookmarkFolder { .. }
+            | Self::RenameBookmarkFolder { .. }
+            | Self::DeleteBookmarkFolder { .. }
+            | Self::MoveBookmarkToFolder { .. }
+            | Self::PlaceBookmark { .. } => true,
 
             // The window, its tabs and its panels.
             Self::Ready
@@ -1997,6 +1999,26 @@ mod tests {
             assert!(authorize(Capability::Chrome, mv, None).is_ok(), "{mv}");
             assert_eq!(authorize(Capability::Bookmarks, mv, None), Err(Denied::NotAllowed));
             assert_eq!(authorize(Capability::Overlay, mv, None), Err(Denied::NotAllowed));
+        }
+    }
+
+    #[test]
+    fn a_private_window_keeps_a_bookmark_but_not_in_bulk() {
+        for (cap, body) in [
+            (Capability::Overlay, r#"{"cmd":"saveBookmark","url":"https://a.test/","title":"x"}"#),
+            (Capability::Overlay, r#"{"cmd":"removeBookmark","url":"https://a.test/"}"#),
+            (Capability::Bookmarks, r#"{"cmd":"createBookmarkFolder","name":"Work"}"#),
+            (Capability::Bookmarks, r#"{"cmd":"moveBookmarkToFolder","url":"https://a.test/","folderId":1}"#),
+        ] {
+            assert!(authorize(cap, body, None).unwrap().allowed_in_private(), "{body}");
+        }
+        for body in [
+            r#"{"cmd":"deleteAllBookmarks","confirm":"DELETE"}"#,
+            r#"{"cmd":"exportBookmarksHtml"}"#,
+            r#"{"cmd":"vaultExportPasswordsCsv"}"#,
+            r#"{"cmd":"vaultDeletePassword","id":1}"#,
+        ] {
+            assert!(!authorize(Capability::Settings, body, None).unwrap().allowed_in_private(), "{body}");
         }
     }
 

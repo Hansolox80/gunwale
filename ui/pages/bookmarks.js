@@ -25,7 +25,6 @@
   var editingFolderId = null;
   var counts = null; // bookmarks per folder, kept from the last unfiltered list
   var loaded = false;
-  var isPrivate = false;
   var renderedText = "";
   // Removed here. A list from before that can still be on its way: it would bring the row back.
   var gone = new Set();
@@ -497,7 +496,7 @@
     }
     empty.hidden = !loaded || visible.length > 0 || inside.length > 0;
     empty.textContent = MB.t(
-      isPrivate ? "bookmarks.private" : text ? "bookmarks.noResults" : items.length ? "bookmarks.emptyFolder" : "bookmarks.empty"
+      text ? "bookmarks.noResults" : items.length ? "bookmarks.emptyFolder" : "bookmarks.empty"
     );
   }
 
@@ -513,9 +512,6 @@
 
   L.initPage("bookmarks", relabel, function (msg) {
     if (msg.type === "state") {
-      isPrivate = !!msg.isPrivate;
-      query.disabled = isPrivate;
-      $("folder-rail").hidden = isPrivate;
       renderList();
     } else if (msg.type === "bookmarkFolders") {
       var nextFoldersOnly = Array.isArray(msg.folders) ? msg.folders : [];

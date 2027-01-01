@@ -827,6 +827,18 @@ fn random_seed() -> u64 {
     h.finish()
 }
 
+/// Where the questions of a window to the database start. Every window gets all the answers, so no two may
+/// share a number. Private windows are not in the list that counts the others: they have their own half.
+fn first_tag(number: u32, private: bool) -> Tag {
+    static PRIVATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let window = if private {
+        (1 << 31) | PRIVATE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    } else {
+        number
+    };
+    (Tag::from(window) << 32) + 1
+}
+
 fn theme_colors_for(config: &Config, private: bool, system_dark: bool) -> WindowThemeColors {
     let look = &config.appearance;
     let tint = private.then_some(look.private_tint);
@@ -969,13 +981,15 @@ impl Browser {
     }
 
     /// Launch an isolated Private Browsing window with its own ephemeral profile,
-    /// zero persistent writes, and hardened privacy protections enabled by default.
+    /// and hardened privacy protections enabled by default. The only thing it keeps is what the person
+    /// saves on purpose: a bookmark (`storage` lets nothing else through).
     pub fn new_private(
         target: &EventLoopWindowTarget<UserEvent>,
         proxy: EventLoopProxy<UserEvent>,
         paths: Paths,
         base_config: &Config,
         launch_urls: &[String],
+        storage: StorageHandle,
     ) -> Result<Self, ViewError> {
         let profile = PrivateProfile::create().map_err(|e| {
             tracing::error!("could not create private profile directory: {e}");
@@ -996,7 +1010,7 @@ impl Browser {
             config,
             Session::default(),
             launch_urls,
-            StorageHandle::disconnected(),
+            storage,
             favicons::shared_cache(),
             None,
             StoragePolicy::Ephemeral,
@@ -1025,7 +1039,7 @@ impl Browser {
         let is_private = storage_policy.is_ephemeral();
         // One of the windows with tabs does it.
         let leads = app.is_none() && beside.is_none_or(|b| !b.is_normal());
-        let look = config.appearance.of_window(app.is_some(), is_private).into_owned();
+        let look = config.appearance.of_window(app.is_some()).into_owned();
         let adblock = Rc::new(AdBlocker::new(config.adblock.enabled, &config.privacy.paused_sites));
         let tier = config.adblock.tier;
         adblock.set_cache_path(paths.filters_dir().join(adblock::tier_snapshot_filename(tier)));
@@ -1334,7 +1348,7 @@ impl Browser {
             pending_sleep: HashMap::new(),
             queries: HashMap::new(),
             // Every window gets all the answers, and knows its own.
-            next_tag: (Tag::from(number) << 32) + 1,
+            next_tag: first_tag(number, is_private),
             clearing: None,
             exit_requested: false,
             shut_down: false,
@@ -1349,10 +1363,10 @@ impl Browser {
         browser.start_updates();
         browser.start_lists();
         browser.plan_extension_check();
+        browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
+        browser.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
         if !is_private {
             browser.query(QueryTarget::Startup, Query::ZoomLevels);
-            browser.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
-            browser.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
             browser.query(QueryTarget::BookmarkCache, Query::LatestImportBatch);
             let origins: Vec<String> = {
                 let mut set: HashSet<String> =
@@ -2928,9 +2942,7 @@ impl Browser {
                 }
             }
             Shortcut::BookmarkPage => {
-                if !self.is_private() {
-                    self.views.eval_chrome("window.mb && window.mb.openPanel('bookmark');");
-                }
+                self.views.eval_chrome("window.mb && window.mb.openPanel('bookmark');");
             }
             Shortcut::OpenHistory => self.open_internal(InternalPage::History),
             Shortcut::OpenBookmarks => self.open_internal(InternalPage::Bookmarks),
@@ -4929,15 +4941,7 @@ impl Browser {
             }
             IpcMessage::GetBookmarks { query } => {
                 if let Some(id) = source_tab {
-                    if self.is_private() {
-                        self.send_to_page(
-                            id,
-                            cap,
-                            &serde_json::json!({ "type": "bookmarks", "items": [], "folders": [] }),
-                        );
-                    } else {
-                        self.query(QueryTarget::Page(id, cap), Query::Bookmarks { text: query });
-                    }
+                    self.query(QueryTarget::Page(id, cap), Query::Bookmarks { text: query });
                 }
             }
             IpcMessage::GetBookmarkFolders => {
@@ -5009,7 +5013,7 @@ impl Browser {
         let has_view = self.views.has_view(id);
         let in_group = tab.group_id.is_some();
         let can_split = self.fits_in_split(id) && self.split_partner(id).is_some();
-        let can_bookmark = is_web(&tab.url) && !self.is_private();
+        let can_bookmark = is_web(&tab.url);
         let can_copy_url = !tab.url.is_empty() && !is_new_tab(&tab.url);
         let can_reopen = self.tabs.closed_count() > 0;
         let tab_url = tab.url.clone();
@@ -5615,8 +5619,7 @@ impl Browser {
                 }
             }
             "bookmarkTab" => {
-                if !self.is_private()
-                    && let Some(id) = tab_id
+                if let Some(id) = tab_id
                     && let Some((u, title)) =
                         self.tabs.get(id).filter(|t| is_web(&t.url)).map(|t| (t.url.clone(), t.title.clone()))
                 {
@@ -6881,6 +6884,16 @@ mod tests {
         assert!(!offered(false).contains(&"timeMachine"));
         assert!(offered(true).contains(&"timeMachine"));
         assert_eq!(offered(false).len() + 1, offered(true).len(), "nothing else goes");
+    }
+
+    #[test]
+    fn a_private_window_never_takes_the_answer_of_another() {
+        let normal = [first_tag(1, false), first_tag(2, false)];
+        let private = [first_tag(1, true), first_tag(1, true)];
+        assert_ne!(private[0] >> 32, private[1] >> 32);
+        for tag in private {
+            assert!(tag != 0 && normal.iter().all(|n| n >> 32 != tag >> 32));
+        }
     }
 
     #[test]
