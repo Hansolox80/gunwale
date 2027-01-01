@@ -1,0 +1,240 @@
+"""Menus that close again, on Windows, with the real mouse and keyboard.
+
+    python benchmarks/menus.py target/debug/gunwale.exe
+
+Opens each menu several times in a row and closes it with a click outside, with Esc and by choosing a row. The
+screen says whether a menu is there. Between two rounds the panel that holds the menus has time to rest, as it
+does for a person. It moves the pointer: leave the computer alone while it runs.
+"""
+
+import ctypes
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from ctypes import wintypes
+from pathlib import Path
+
+from devtools import Page, target
+
+user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+user32.GetDC.restype = wintypes.HDC
+user32.GetDC.argtypes = [wintypes.HWND]
+gdi32.GetPixel.restype = wintypes.DWORD
+gdi32.GetPixel.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetProcessDPIAware()
+
+CONTROL, ESCAPE = 0x11, 0x1B
+PAGE = b"<!doctype html><title>page</title><body style='margin:0;height:100vh;background:#2a2'>"
+# Where a click closes a menu: on the page, far from every menu.
+AWAY = (820, 620)
+PORT = 9333
+
+loads, failures = [0], []
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/":
+            loads[0] += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def log_message(self, *_):
+        pass
+
+
+def check(what, right, seen=""):
+    print(f"menus: {'ok' if right else 'FAILED'} - {what}{'' if right else f' ({seen})'}", flush=True)
+    if not right:
+        failures.append(what)
+
+
+def key(*codes):
+    for code in codes:
+        user32.keybd_event(code, 0, 0, 0)
+    for code in reversed(codes):
+        user32.keybd_event(code, 0, 2, 0)
+
+
+def move(x, y):
+    user32.SetCursorPos(x, y)
+    user32.mouse_event(1, 0, 0, 0, 0)
+
+
+def click(point, right=False):
+    move(*point)
+    time.sleep(0.2)
+    user32.mouse_event(8 if right else 2, 0, 0, 0, 0)
+    time.sleep(0.05)
+    user32.mouse_event(16 if right else 4, 0, 0, 0, 0)
+
+
+class Area:
+    """Points of the screen where a menu shows when it is open."""
+
+    def __init__(self, left, top, right, bottom):
+        self.points = [(x, y) for x in range(left, right, 13) for y in range(top, bottom, 13)]
+        self.screen = user32.GetDC(None)
+
+    def read(self):
+        return [gdi32.GetPixel(self.screen, x, y) for x, y in self.points]
+
+    def changed(self, before):
+        return sum(a != b for a, b in zip(before, self.read())) / len(self.points)
+
+
+class Browser:
+    def __init__(self, program, address, debug=False, **appearance):
+        self.profile = Path(tempfile.gettempdir()) / f"gunwale-menus-{uuid.uuid4().hex}"
+        (self.profile / "config").mkdir(parents=True)
+        settings = {"version": 2, "onboardingCompleted": True, "language": "en", "updates": {"autoCheck": False},
+                    "appearance": appearance, "performance": {"memorySaver": False}, "adblock": {"enabled": False}}
+        (self.profile / "config" / "config.json").write_text(json.dumps(settings))
+        environment = os.environ | {"MB_PROFILE_DIR": str(self.profile)}
+        if debug:
+            environment["MB_DEBUG_PORT"] = str(PORT)
+        self.process = subprocess.Popen([program, address], env=environment)
+        for _ in range(60):
+            time.sleep(1)
+            if self.process.poll() is not None:
+                raise SystemExit(f"the browser ended with code {self.process.returncode}")
+            if loads[0] and self.window():
+                break
+        else:
+            raise SystemExit("no page after a minute")
+        window = self.window()
+        user32.SetWindowPos(window, None, 0, 0, 1000, 700, 0x0004)
+        user32.SetForegroundWindow(window)
+        time.sleep(3)
+        click(AWAY)
+        time.sleep(1)
+
+    def window(self):
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def look(window, _):
+            owner, box = wintypes.DWORD(), wintypes.RECT()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+            user32.GetWindowRect(window, ctypes.byref(box))
+            if owner.value == self.process.pid and user32.IsWindowVisible(window) and box.right - box.left > 400:
+                found.append(window)
+            return True
+
+        user32.EnumWindows(look, 0)
+        return found[0] if found else None
+
+    def end(self):
+        check("the browser is still there", self.process.poll() is None, self.process.poll())
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.process.pid)], capture_output=True)
+        loads[0] = 0
+        time.sleep(2)
+
+
+def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0):
+    """Open the menu at `at` and close it, `count` times. `wait` is the time between two rounds."""
+    seen = []
+    for number in range(1, count + 1):
+        move(*AWAY)
+        time.sleep(wait)
+        before = area.read()
+        click(at, right=button == "right")
+        time.sleep(1.5)
+        opened = area.changed(before)
+        loaded = loads[0]
+        if how == "click":
+            click(AWAY)
+        elif how == "esc":
+            key(ESCAPE)
+        else:
+            click((at[0] + row[0], at[1] + row[1]))
+        time.sleep(1.5)
+        move(*AWAY)
+        time.sleep(0.5)
+        left_open = area.changed(before)
+        right = opened > 0.5 and left_open < 0.15
+        if how == "row":
+            right = opened > 0.5 and loads[0] == loaded + 1 and left_open < 0.15
+        seen.append((round(opened, 2), round(left_open, 2), right))
+        if not right and left_open >= 0.15:
+            # Leave nothing open for the next round, and say whether Esc still does it.
+            key(ESCAPE)
+            time.sleep(1.0)
+            print(f"menus: {name}, round {number}: Esc afterwards leaves {area.changed(before):.2f}", flush=True)
+    way = {"click": "a click outside", "esc": "Esc", "row": "choosing a row"}[how]
+    check(f"{name}: {way} closes it {count} times in a row", all(s[2] for s in seen), f"(open, left, right) {seen}")
+
+
+def all_menus(program, address):
+    page = Area(320, 315, 440, 450)
+    browser = Browser(program, address)
+    rounds("page menu", (300, 300), page)
+    rounds("page menu without a pause", (300, 300), page, wait=0.1)
+    rounds("page menu", (300, 300), page, how="esc")
+    # The third row is "Reload".
+    rounds("page menu", (300, 300), page, how="row", row=(60, 92))
+    rounds("tab menu", (100, 22), Area(120, 110, 240, 230))
+    rounds("tab menu", (100, 22), Area(120, 110, 240, 230), how="esc")
+    rounds("toolbar menu", (135, 60), Area(150, 110, 270, 200))
+    rounds("main menu", (984, 60), Area(780, 110, 960, 260), button="left")
+    key(CONTROL, ord("T"))
+    time.sleep(2)
+    rounds("New Tab page menu", (300, 300), Area(320, 315, 440, 400))
+    browser.end()
+
+
+def why(program, address):
+    """The same page menu with the debugging port: what the page of the panel knows about the keyboard."""
+    browser = Browser(program, address, debug=True)
+    area = Area(320, 315, 440, 450)
+    panel = None
+    for number in range(1, 5):
+        move(*AWAY)
+        time.sleep(3.0)
+        before = area.read()
+        click((300, 300), right=True)
+        time.sleep(1.5)
+        if panel is None:
+            found = target(PORT, lambda p: "overlay" in p.get("url", ""))
+            if not found:
+                print("menus: no debugging port for the panel")
+                break
+            panel = Page(found["webSocketDebuggerUrl"])
+            panel.run("window.__log = []; for (const kind of ['focus', 'blur']) "
+                      "addEventListener(kind, e => e.target === window && __log.push(kind + ' ' + Date.now() % 100000)); 1")
+        state = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
+        opened = area.changed(before)
+        click(AWAY)
+        time.sleep(1.0)
+        after = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
+        print(f"menus: why, round {number}: open {opened:.2f} {state}; after the click {area.changed(before):.2f} {after}",
+              flush=True)
+        key(ESCAPE)
+        time.sleep(0.5)
+    browser.end()
+
+
+def main(program):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_address[1]}/"
+    all_menus(program, address)
+    why(program, address)
+    print(f"menus: {len(failures)} failed")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
