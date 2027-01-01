@@ -1257,7 +1257,7 @@ const SIZED: &str = r#"
             var start = at;
             if (!node.hidden) at += size + 2;
             node.isConnected = true;
-            node.closest = function (q) { return q === ".tab" && name[0] !== "g" ? node : null; };
+            node.closest = function (q) { return q === (name[0] === "g" ? ".tab-group-chip" : ".tab") ? node : null; };
             var along = [VERTICAL ? "offsetTop" : "offsetLeft", VERTICAL ? "offsetHeight" : "offsetWidth"];
             var across = [VERTICAL ? "offsetLeft" : "offsetTop", VERTICAL ? "offsetWidth" : "offsetHeight"];
             node[along[0]] = start; node[along[1]] = size; node[across[0]] = 4; node[across[1]] = 30;
@@ -1398,6 +1398,121 @@ fn groups_are_joined_and_left_where_the_gap_shows_it() {
         same(moves(), [{ cmd: "moveTabToGroup", id: 4, groupId: 10, index: null }], "on its name");
         lay(spec, "standard", { collapsed: [10] }); take("t4"); drop(-160);
         same(moves(), [{ cmd: "moveTab", id: 4, index: 1 }], "past its name: before it, tabs that it hides counted");
+    "#);
+}
+
+/// Places: t1 4, name 206, t2 268, t3 470, t4 672, name 874, t5 936 to 1136. The group 10 is 464 long.
+#[test]
+fn a_group_is_dragged_by_its_name_with_all_its_tabs() {
+    for layout in ["standard", "sidebarLeft", "sidebarRight"] {
+        sized(&format!(
+            r#"
+            var L = "{layout}", spec = "t1 g10 t2:10 t3:10 t4 g20 t5:20";
+            function at(more) {{ lay(spec, L, more); take("g10"); }}
+            function to(index) {{ return [{{ cmd: "moveTabGroup", id: 10, index: index }}]; }}
+            at(); drag(90);
+            same(all(), [0, 90, 90, 90, 0, 0, 0], "not yet half of the next one");
+            drag(110);
+            same(all(), [0, 110, 110, 110, -466, 0, 0], "the next one steps into the place that was left");
+            drop(110);
+            same([moves(), all()], [to(2), [0, 0, 0, 0, 0, 0, 0]], "and the group lands behind it");
+            var order = TABS.children.filter(function (el) {{ return el.id !== "tab-drop-line"; }});
+            order = ["t1", "t4", "g10", "t2", "t3", "g20", "t5"].map(function (n) {{ return order.indexOf(parts[n]); }});
+            same(order, [0, 1, 2, 3, 4, 5, 6], "the strip shows it at once");
+
+            at(); drag(330);
+            same(all().slice(4), [-466, 0, 0], "another group makes room as one piece");
+            drag(340);
+            same(all().slice(4), [-466, -466, -466], "all of it, past its middle");
+            drop(340);
+            same(moves(), to(3), "never inside of it");
+            at({{ collapsed: [20] }}); drop(500);
+            same(moves(), to(3), "the tabs that a closed group hides count");
+            at({{ collapsed: [10] }}); drop(500);
+            same(moves(), to(3), "a closed group is dragged as well");
+            at(); drop(-200);
+            same(moves(), to(0), "the start");
+            lay("p1 t2 g10 t3:10", L); take("g10"); drop(-250);
+            same(moves(), to(1), "after the pinned tabs");
+
+            // Wherever it is held, the gap is as long as the group and no two are on one place.
+            var side = VERTICAL ? "offsetTop" : "offsetLeft", size = VERTICAL ? "offsetHeight" : "offsetWidth";
+            for (var by = -220; by <= 520; by += 13) {{
+                at(); drag(by);
+                var end = 4, free = [];
+                ["t1", "t4", "g20", "t5"].map(function (n) {{
+                    return [parts[n][side] + moved(n), parts[n][size]];
+                }}).sort(function (a, b) {{ return a[0] - b[0]; }}).forEach(function (r) {{
+                    if (r[0] < end) throw new Error(by + ": two on one place");
+                    if (r[0] - end > 10) free.push(r[0] - end);
+                    end = r[0] + r[1];
+                }});
+                var wrong = free.length > 1 || free.length && Math.abs(free[0] - 464) > 8;
+                if (wrong) throw new Error(by + ": gaps " + free);
+                same(moved("t2"), moved("g10"), "the tabs go with the name");
+            }}
+            "#
+        ));
+    }
+}
+
+#[test]
+fn a_click_on_the_name_of_a_group_folds_it_and_a_drag_does_not() {
+    sized(r#"
+        var spec = "t1 g10 t2:10 t3:10 t4";
+        // The engine sends the click right after the button is let go.
+        function letGo(by, across) { drop(by, across); fire(TABS, "click", { target: parts.g10 }); wait(500); }
+        function folds() { return messages("toggleTabGroup").length; }
+        function looks(name) {
+            return ["g10", "t2", "t3", "t4"].map(function (p) { return parts[p].classList.contains(name); });
+        }
+        lay(spec); take("g10"); letGo(3);
+        same([moves(), folds()], [[], 1], "a click");
+        lay(spec); take("g10"); letGo(40);
+        same([moves(), folds()], [[], 0], "let go near its own place");
+        lay(spec); take("g10"); letGo(110);
+        same([moves().length, folds()], [1, 0], "dragged");
+
+        lay(spec); take("g10"); drag(110);
+        same(looks("group-moving"), [true, true, true, false], "the tabs of the group and no other");
+        fire(document, "keydown", { key: "Escape" });
+        same([all(), looks("group-moving")], [[0, 0, 0, 0, 0], [false, false, false, false]], "Escape puts all back");
+        letGo(110);
+        same([moves(), folds()], [[], 0], "and nothing was changed");
+
+        lay(spec, "standard", { appearance: { allowDragSplit: true } }); take("g10"); drag(110); drag(110, 300);
+        var root = document.documentElement.classList;
+        same([all(), looks("leaving")], [[0, 0, 0, 0, 0], [true, true, true, false]], "outside");
+        same(root.contains("tab-refused"), true, "the pointer says so");
+        letGo(110, 300);
+        same([moves(), folds(), messages("tabDrag")], [[], 0, []], "a group never leaves its window");
+        same([looks("leaving"), root.contains("tab-refused")], [[false, false, false, false], false], "as before");
+        lay(spec, "standard", { appearance: { allowDragSplit: true } }); take("t1"); drop(1100, 300);
+        same(messages("enterSplitView").length + messages("tabDrag").length > 0, true, "a tab still does");
+    "#);
+}
+
+#[test]
+fn a_tab_that_closes_while_its_group_is_dragged_does_not_come_back() {
+    sized(r#"
+        var shown, update = mb.update;
+        mb.update = function (s) { shown = s; update(s); };
+        function strip() { return TABS.children.filter(function (el) { return el.id !== "tab-drop-line"; }); }
+        function close(id) {
+            mb.update(Object.assign({}, shown, { tabs: shown.tabs.filter(function (t) { return t.id !== id; }) }));
+        }
+        lay("t1 g10 t2:10 t3:10 t4"); take("g10"); drag(110);
+        var gone = parts.t3;
+        close(3);
+        same(strip().indexOf(gone), -1, "closed");
+        drop(340);
+        same([strip().indexOf(gone), strip().length], [-1, 4], "still closed after the drop");
+        same(moves().length, 1, "and the rest of the group has moved");
+
+        lay("t1 g10 t2:10 t4"); take("g10"); drag(110);
+        close(2);
+        drop(340);
+        same([strip().length, moves()], [2, []], "nothing is left of the group");
     "#);
 }
 

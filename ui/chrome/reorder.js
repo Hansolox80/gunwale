@@ -1,4 +1,4 @@
-// Where a dragged tab of the strip lands, and how its neighbours move aside for it. Pure: the strip
+// Where a dragged tab of the strip, or a whole group, lands, and how its neighbours move aside for it. Pure: the strip
 // hands over what it shows, in its order and along its axis, and gets numbers back.
 (function () {
   "use strict";
@@ -89,5 +89,35 @@
     return found;
   }
 
-  window.MBReorder = { place: place, shifts: shifts };
+  // The same for the group `group`, dragged with all its tabs. Another group counts as one piece, so nothing
+  // lands inside of it. `slot`: how many of the other items come before it.
+  function placeGroup(items, group, delta) {
+    var pieces = [];
+    var pieceOf = items.map(function (item) {
+      var of = item.chip !== null ? item.chip : item.group, last = pieces[pieces.length - 1];
+      if (of === null || !last || last.group !== of) {
+        last = { start: item.start, size: 0, pinned: item.pinned, group: of, items: 0 };
+        pieces.push(last);
+      }
+      last.size = item.start + item.size - last.start;
+      last.items++;
+      return pieces.length - 1;
+    });
+    var from = pieces.findIndex(function (piece) { return piece.group === group; });
+    var others = pieces.filter(function (_, i) { return i !== from; });
+    var start = pieces[from].start + delta, end = start + pieces[from].size;
+    var lowest = pinnedIn(others), slot = from;
+    while (delta > 0 && slot < others.length && end > center(others[slot])) slot++;
+    while (delta < 0 && slot > lowest && start < center(others[slot - 1])) slot--;
+    var moved = shifts(pieces, from, slot);
+    return {
+      slot: others.slice(0, slot).reduce(function (sum, piece) { return sum + piece.items; }, 0),
+      shifts: pieceOf.map(function (i) { return moved[i]; }),
+      group: group,
+      onChip: null,
+      stays: slot === from,
+    };
+  }
+
+  window.MBReorder = { place: place, placeGroup: placeGroup, shifts: shifts };
 })();
