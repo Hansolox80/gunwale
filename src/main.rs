@@ -431,6 +431,10 @@ fn main() {
         }
     };
 
+    if let Some(root) = request.user_data_dir.take() {
+        Paths::use_user_data_dir(root);
+    }
+
     // Read the hardware acceleration preference before anything else so the
     // platform layer can adjust the process environment while still single-threaded.
     let Some(paths) = Paths::resolve() else {

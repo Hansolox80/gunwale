@@ -53,9 +53,9 @@ fn open(path: &Path, truncate: bool) -> io::Result<File> {
 /// Create the folders of the profile, or take them back from the group and from others. After
 /// this nobody else reaches what is inside, whatever its own permissions say.
 pub fn protect_profile(paths: &Paths) {
-    let root = std::env::var_os(Paths::PROFILE_DIR_ENV).filter(|dir| !dir.is_empty());
+    let root = Paths::custom_root();
     let folders = [paths.config_dir.as_path(), paths.data_dir.as_path(), paths.web_data_dir.as_path()];
-    for dir in root.as_deref().map(Path::new).into_iter().chain(folders) {
+    for dir in root.as_deref().into_iter().chain(folders) {
         if let Err(e) = create_dir(dir) {
             tracing::warn!("could not create {}: {e}", dir.display());
         }
