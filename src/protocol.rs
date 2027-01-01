@@ -15,6 +15,7 @@ use crate::assets::Packed;
 use crate::branding::PROTOCOL_SCHEME;
 use crate::i18n;
 use crate::packed;
+use crate::ship_icon::ShipIcon;
 
 /// Pages served by the internal protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -264,11 +265,13 @@ const TOKENS_CSS: Packed = packed!("ui/shared/tokens.css");
 const MOTION_CSS: Packed = packed!("ui/shared/motion.css");
 const COMMON_JS: Packed = packed!("ui/shared/common.js");
 const NEW_TAB_JS: Packed = packed!("ui/shared/newtab.js");
+const QUESTION_JS: Packed = packed!("ui/shared/question.js");
 const CHROME_HTML: Packed = packed!("ui/chrome/index.html");
 const CHROME_CSS: Packed = packed!("ui/chrome/styles.css");
 const CHROME_JS: Packed = packed!("ui/chrome/app.js");
 const PAGES_CSS: Packed = packed!("ui/pages/pages.css");
 const CHROME_NTP_JS: Packed = packed!("ui/chrome/ntp.js");
+const CHROME_REORDER_JS: Packed = packed!("ui/chrome/reorder.js");
 const OVERLAY_HTML: Packed = packed!("ui/overlay/index.html");
 const OVERLAY_CSS: Packed = packed!("ui/overlay/overlay.css");
 const OVERLAY_JS: Packed = packed!("ui/overlay/overlay.js");
@@ -292,6 +295,7 @@ const HTTPS_WARNING_JS: Packed = packed!("ui/pages/https_warning.js");
 const WELCOME_HTML: Packed = packed!("ui/pages/welcome.html");
 const WELCOME_CSS: Packed = packed!("ui/pages/welcome.css");
 const WELCOME_JS: Packed = packed!("ui/pages/welcome.js");
+const DEFAULT_BROWSER_JS: Packed = packed!("ui/pages/default_browser.js");
 const PASSWORDS_HTML: Packed = packed!("ui/pages/passwords.html");
 const PASSWORDS_JS: Packed = packed!("ui/pages/passwords.js");
 const ERROR_HTML: Packed = packed!("ui/pages/error.html");
@@ -311,16 +315,23 @@ const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
 
 const SHIP_MARK_SVG: &[u8] = include_bytes!("../assets/icons/ship-mark.svg");
-const SHIP_MARK_SMALL_SVG: &[u8] = include_bytes!("../assets/icons/ship-mark-small.svg");
 const QL_WIKIPEDIA_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/wikipedia.svg");
 const QL_GITHUB_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/github.svg");
 const QL_YOUTUBE_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/youtube.svg");
 const QL_HACKERNEWS_SVG: &[u8] = include_bytes!("../assets/icons/quicklinks/hackernews.svg");
 
+/// `<style>/<side>.png`: the pictures of [`ShipIcon`].
+const SHIP_ICONS: &str = "/assets/icon/";
+
+fn ship_picture(name: &str) -> Option<&'static [u8]> {
+    let (style, side) = name.strip_suffix(".png")?.split_once('/')?;
+    ShipIcon::of_id(style)?.png(side.parse().ok()?)
+}
+
 fn static_asset(path: &str) -> Option<(&'static [u8], &'static str, bool)> {
     match path {
         "/assets/ship-mark.svg" | "/ship-mark.svg" => Some((SHIP_MARK_SVG, SVG, true)),
-        "/assets/ship-mark-small.svg" => Some((SHIP_MARK_SMALL_SVG, SVG, true)),
+        _ if path.starts_with(SHIP_ICONS) => ship_picture(&path[SHIP_ICONS.len()..]).map(|png| (png, "image/png", true)),
         "/assets/ql/wikipedia.svg" | "/ql/wikipedia.svg" => Some((QL_WIKIPEDIA_SVG, SVG, true)),
         "/assets/ql/github.svg" | "/ql/github.svg" => Some((QL_GITHUB_SVG, SVG, true)),
         "/assets/ql/youtube.svg" | "/ql/youtube.svg" => Some((QL_YOUTUBE_SVG, SVG, true)),
@@ -432,6 +443,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         "/shared/motion.css" => Some((MOTION_CSS, CSS)),
         "/shared/common.js" => Some((COMMON_JS, JS)),
         "/shared/newtab.js" => Some((NEW_TAB_JS, JS)),
+        "/shared/question.js" => Some((QUESTION_JS, JS)),
         "/shared/lists.js" => Some((LISTS_JS, JS)),
         _ => None,
     };
@@ -444,6 +456,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Chrome, "/styles.css") => Some((CHROME_CSS, CSS)),
         (InternalPage::Chrome, "/app.js") => Some((CHROME_JS, JS)),
         (InternalPage::Chrome, "/ntp.js") => Some((CHROME_NTP_JS, JS)),
+        (InternalPage::Chrome, "/reorder.js") => Some((CHROME_REORDER_JS, JS)),
         (InternalPage::Overlay, "/" | "/index.html") => Some((OVERLAY_HTML, HTML)),
         (InternalPage::Overlay, "/overlay.css") => Some((OVERLAY_CSS, CSS)),
         (InternalPage::Overlay, "/overlay.js") => Some((OVERLAY_JS, JS)),
@@ -464,6 +477,7 @@ fn asset(page: Option<InternalPage>, path: &str, lang: &str) -> Option<(Cow<'sta
         (InternalPage::Welcome, "/" | "/index.html") => Some((WELCOME_HTML, HTML)),
         (InternalPage::Welcome, "/welcome.css") => Some((WELCOME_CSS, CSS)),
         (InternalPage::Welcome, "/welcome.js") => Some((WELCOME_JS, JS)),
+        (InternalPage::Welcome | InternalPage::Settings, "/default-browser.js") => Some((DEFAULT_BROWSER_JS, JS)),
         (InternalPage::Passwords, "/" | "/index.html") => Some((PASSWORDS_HTML, HTML)),
         (InternalPage::Passwords, "/passwords.js") => Some((PASSWORDS_JS, JS)),
         (InternalPage::Error, "/" | "/index.html") => Some((ERROR_HTML, HTML)),
@@ -759,12 +773,22 @@ mod tests {
             assert!(res.headers()["Content-Security-Policy"].to_str().unwrap().contains("sandbox"));
             assert!(!res.body().is_empty());
         }
+        for style in ShipIcon::ALL {
+            let request = Request::builder().uri(load_url_for("settings", &format!("/assets/icon/{}/16.png?1", style.id())));
+            let answer = handle(&request.body(Vec::new()).unwrap(), "en");
+            assert_eq!(answer.status(), StatusCode::OK, "{style:?}");
+            assert!(answer.body().starts_with(b"\x89PNG"), "{style:?}");
+        }
+        for wrong in ["forest/17.png", "forest/16.svg", "../16.png", "forest", "other/16.png"] {
+            assert!(static_asset(&format!("/assets/icon/{wrong}")).is_none(), "{wrong}");
+        }
+
         // Pure vector ship-mark SVG is served immutably with sandboxed CSP.
         for url in [
             load_url_for(ASSETS_HOST, "/ship-mark.svg"),
             load_url_for("chrome", "/assets/ship-mark.svg"),
             load_url_for("about", "/assets/ship-mark.svg"),
-            load_url_for("settings", "/assets/ship-mark-small.svg"),
+            load_url_for("settings", "/assets/ship-mark.svg"),
             load_url_for("chrome", "/ship-mark.svg"),
         ] {
             let res = get(&url);
@@ -789,6 +813,7 @@ mod tests {
             ("chrome/index.html", CHROME_HTML),
             ("chrome/app.js", CHROME_JS),
             ("chrome/ntp.js", CHROME_NTP_JS),
+            ("chrome/reorder.js", CHROME_REORDER_JS),
             ("overlay/index.html", OVERLAY_HTML),
             ("overlay/overlay.js", OVERLAY_JS),
             ("pages/settings.html", SETTINGS_HTML),
@@ -805,6 +830,7 @@ mod tests {
             ("pages/lists.js", LISTS_JS),
             ("shared/common.js", COMMON_JS),
             ("shared/newtab.js", NEW_TAB_JS),
+            ("shared/question.js", QUESTION_JS),
             ("shared/motion.css", MOTION_CSS),
             ("pages/notfound.html", NOT_FOUND_HTML),
             ("pages/notfound.js", NOT_FOUND_JS),
@@ -812,6 +838,7 @@ mod tests {
             ("pages/https_warning.js", HTTPS_WARNING_JS),
             ("pages/welcome.html", WELCOME_HTML),
             ("pages/welcome.js", WELCOME_JS),
+            ("pages/default_browser.js", DEFAULT_BROWSER_JS),
             ("pages/passwords.html", PASSWORDS_HTML),
             ("pages/passwords.js", PASSWORDS_JS),
             ("pages/error.html", ERROR_HTML),

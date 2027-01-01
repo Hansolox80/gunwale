@@ -93,6 +93,15 @@ else
   install -m 0644 "${SRC_PNG}" "${RESOURCES_DIR}/gunwale.png"
 fi
 
+# macOS stops http:// in every program that doesn't say otherwise. It stays so for the internet; what is
+# opened are the names that only exist in a network of one's own: those without a dot and .local (the
+# first key), and the endings that nobody can register (not in https://data.iana.org/TLD).
+LOCAL_NAMES=""
+for name in corp home home.arpa internal intranet lan localdomain private; do
+  LOCAL_NAMES+="<key>${name}</key><dict><key>NSIncludesSubdomains</key><true/>"
+  LOCAL_NAMES+="<key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>"
+done
+
 cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -122,6 +131,13 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+    <key>NSExceptionDomains</key>
+    <dict>${LOCAL_NAMES}</dict>
+  </dict>
   <key>NSCameraUsageDescription</key>
   <string>Websites you allow can use the camera.</string>
   <key>NSHighResolutionCapable</key>
@@ -195,6 +211,8 @@ usage_texts en "Websites you allow can use the camera." "Websites you allow can 
 usage_texts pt-BR "Os sites que você permitir podem usar a câmera." "Os sites que você permitir podem usar o microfone."
 usage_texts fr "Les sites que vous autorisez peuvent utiliser la caméra." "Les sites que vous autorisez peuvent utiliser le micro."
 usage_texts ru "Сайты, которым вы разрешите, смогут использовать камеру." "Сайты, которым вы разрешите, смогут использовать микрофон."
+usage_texts tr "İzin verdiğiniz web siteleri kamerayı kullanabilir." "İzin verdiğiniz web siteleri mikrofonu kullanabilir."
+usage_texts hi "जिन वेबसाइटों को आप अनुमति दें वे कैमरा इस्तेमाल कर सकती हैं।" "जिन वेबसाइटों को आप अनुमति दें वे माइक्रोफ़ोन इस्तेमाल कर सकती हैं।"
 
 # Ad-hoc sign on macOS so Apple Silicon binaries launch cleanly
 if command -v codesign >/dev/null 2>&1; then

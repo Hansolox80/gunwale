@@ -21,6 +21,7 @@
       <svg data-err-icon="cert" viewBox="0 0 24 24" hidden><path d="M12 3.2 5 5.9v5.4c0 4.6 3 8 7 9.5 4-1.5 7-4.9 7-9.5V5.9Z"/><path d="M12 8v4.6M12 15.6v.01"/></svg>
       <svg data-err-icon="ad_redirect" viewBox="0 0 24 24" hidden><path d="M12 3.2 5 5.9v5.4c0 4.6 3 8 7 9.5 4-1.5 7-4.9 7-9.5V5.9Z"/><path d="m9.4 9.4 5.2 5.2M14.6 9.4l-5.2 5.2"/></svg>
       <svg data-err-icon="timeout" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></svg>
+      <svg data-err-icon="file" viewBox="0 0 24 24" hidden><path d="M13.5 3.5h-6a1.5 1.5 0 0 0-1.5 1.5v14a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5V8Z"/><path d="M13.5 3.5V8H18"/></svg>
     </div>
 
     <h1 id="err-title"></h1>
@@ -45,6 +46,11 @@
       <button class="btn" id="btn-allow-once" type="button" data-i18n="errorPage.allowOriginalOnce"></button>
     </div>
 
+    <div class="open-actions" id="err-file-box" hidden>
+      <button class="btn primary" id="btn-file-open" type="button" data-i18n="errorPage.fileOpen"></button>
+      <button class="btn" id="btn-file-folder" type="button" data-i18n="errorPage.fileFolder"></button>
+    </div>
+
     <div class="open-actions">
       <button class="btn primary" id="btn-retry" type="button" data-i18n="errorPage.retry"></button>
       <button class="btn" id="btn-back" type="button" data-i18n="errorPage.goBack" hidden></button>
@@ -58,6 +64,10 @@
     </section>
 
     <p class="error-code" id="err-code" hidden></p>
+  </main>
+  <main id="file-text" hidden>
+    <p id="file-more" data-i18n="errorPage.fileMore" hidden></p>
+    <pre id="file-lines" tabindex="0"></pre>
   </main>
 </body>
 </html>

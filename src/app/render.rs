@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::{Browser, is_new_tab, is_web};
 use crate::branding;
 use crate::config::{NewTabPrefs, QuickLink, TabDoubleClick, Theme};
+use crate::bookmarks_bar::{Entry, entries};
 use crate::energy::PowerStatus;
 use crate::navigation::{self, SearchEngine, Security};
 use crate::protocol;
@@ -14,7 +15,7 @@ use crate::storage::DownloadState;
 use crate::tabs::{SplitView, TabGroup, TabGroupId, TabId, TabState, cut};
 use crate::zoom;
 
-/// Bookmarks shown on the bookmarks bar (the rest are on the Bookmarks page).
+/// What the bookmarks bar gets at most. The rest is in the menu of its last button.
 const BAR_ITEMS: usize = 40;
 /// The tab strip only needs the site of each address (bytes).
 const TAB_URL_LIMIT: usize = 2048;
@@ -32,6 +33,8 @@ struct TabInfo<'a> {
     audio: bool,
     muted: bool,
     group_id: Option<TabGroupId>,
+    /// Belongs to a Split View, also while another tab has the window.
+    paired: bool,
 }
 
 #[derive(Serialize)]
@@ -41,7 +44,9 @@ struct NewTabInfo<'a> {
     is_private: bool,
     prefs: &'a NewTabPrefs,
     wallpaper_url: Option<String>,
-    notes: &'a str,
+    notes: String,
+    /// The last note that this window saved is in `notes`: one that says less is from before it.
+    notes_edit: u32,
     /// What the search box can search with.
     engines: Vec<EngineInfo<'a>>,
 }
@@ -72,6 +77,8 @@ struct LinkInfo<'a> {
 #[serde(rename_all = "camelCase")]
 struct ShieldInfo {
     active: bool,
+    /// The blocker is off for every site, which is not the pause of this one.
+    off: bool,
     blocked: u32,
     blocked_network: u32,
     blocked_cosmetic: u32,
@@ -91,7 +98,10 @@ struct DownloadsInfo {
 #[serde(rename_all = "camelCase")]
 struct BarItem<'a> {
     title: &'a str,
-    url: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<i64>,
     favicon: Option<String>,
 }
 
@@ -127,6 +137,9 @@ struct ChromeState<'a> {
     custom_window_controls: bool,
     macos_traffic_lights_pad: u32,
     is_private: bool,
+    /// Its name, when there is more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<&'a str>,
     /// The window is for one site.
     #[serde(skip_serializing_if = "Option::is_none")]
     app: Option<serde_json::Value>,
@@ -152,8 +165,18 @@ struct ChromeState<'a> {
     downloads: DownloadsInfo,
     /// The page in front was saved before.
     has_snapshots: bool,
+    time_machine_button: bool,
+    /// Websites are darkened: what the switch of the toolbar shows.
+    dark_sites: bool,
     active_panel: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<serde_json::Value>,
+    /// The head of the side panel of an extension.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    side: Option<serde_json::Value>,
     bookmarks_bar: Vec<BarItem<'a>>,
+    /// The bar has more than that.
+    bookmarks_more: bool,
     update: Option<UpdatePill<'a>>,
 }
 
@@ -190,6 +213,7 @@ impl Browser {
         if self.downloads_dirty {
             self.flush_downloads();
         }
+        self.sync_question();
         if self.overlay.refresh_pending {
             self.refresh_panel();
         }
@@ -227,11 +251,14 @@ impl Browser {
             }
         };
         let active_panel = match self.overlay.panel {
+            Some(super::overlay::PanelKind::ContextMenu) if self.overlay.in_main_menu => Some("menu"),
             Some(super::overlay::PanelKind::Downloads) => Some("downloads"),
             Some(super::overlay::PanelKind::Shield) => Some("shield"),
             Some(super::overlay::PanelKind::TimeMachine) => Some("timeMachine"),
             Some(super::overlay::PanelKind::Workspaces) => Some("workspaces"),
+            Some(super::overlay::PanelKind::Profiles) => Some("profiles"),
             Some(super::overlay::PanelKind::WebApps) => Some("webApps"),
+            Some(super::overlay::PanelKind::Extensions) => Some("extensions"),
             Some(super::overlay::PanelKind::TabSearch) => Some("tabSearch"),
             Some(super::overlay::PanelKind::Bookmark) => Some("bookmark"),
             Some(super::overlay::PanelKind::HoverCard) => Some("hoverCard"),
@@ -241,25 +268,25 @@ impl Browser {
             Some(super::overlay::PanelKind::PasswordPrompt) => Some("passwordPrompt"),
             Some(super::overlay::PanelKind::PasswordAutofill) => Some("passwordAutofill"),
             Some(super::overlay::PanelKind::CloseQuestion) => Some("closeQuestion"),
+            Some(super::overlay::PanelKind::Prompt) => Some("prompt"),
             None => None,
         };
         let on_new_tab = is_new_tab(url);
-        let bar = if self.config.appearance.bookmarks_bar_visible(on_new_tab) && self.is_normal() {
-            self.bookmarks
-                .iter()
-                .take(BAR_ITEMS)
-                .map(|b| BarItem {
-                    title: &b.title,
-                    url: &b.url,
-                    favicon: crate::favicons::origin_of(&b.url)
-                        .and_then(|o| self.favicon_keys.get(&o))
-                        .or(b.favicon.as_ref())
-                        .map(|k| protocol::favicon_url(k)),
+        let mut bar = if self.look().bookmarks_bar_visible(on_new_tab) {
+            entries(&self.bookmark_folders, &self.bookmarks, None)
+                .take(BAR_ITEMS + 1)
+                .map(|entry| match entry {
+                    Entry::Folder(f) => BarItem { title: &f.name, url: None, folder: Some(f.id), favicon: None },
+                    Entry::Page(b) => {
+                        BarItem { title: &b.title, url: Some(&b.url), folder: None, favicon: self.bookmark_icon(b) }
+                    }
                 })
                 .collect()
         } else {
             Vec::new()
         };
+        let bookmarks_more = bar.len() > BAR_ITEMS;
+        bar.truncate(BAR_ITEMS);
         let wallpaper_url = (on_new_tab && !is_private && self.config.new_tab.has_wallpaper)
             .then(|| protocol::wallpaper_url(self.wallpaper_version));
         let update = if !self.is_normal() {
@@ -279,6 +306,7 @@ impl Browser {
         } else {
             Vec::new()
         };
+        let pair = self.tabs.pair();
         ChromeState {
             tabs: self
                 .tabs
@@ -295,10 +323,12 @@ impl Browser {
                     audio: t.playing_audio,
                     muted: t.muted,
                     group_id: t.group_id,
+                    paired: pair.is_some_and(|sv| sv.has(t.id)),
                 })
                 .collect(),
             active_id: self.tabs.active_id(),
-            url: cut(url, navigation::SHOWN_URL_LIMIT),
+            // The page of an extension for new tabs has no address to show, as ours has none.
+            url: if self.extension_new_tab().as_deref() == Some(url) { "" } else { cut(url, navigation::SHOWN_URL_LIMIT) },
             omnibox_draft: active.and_then(|t| t.omnibox_draft.as_deref()),
             search_draft: active.and_then(|t| t.search_draft.as_deref()),
             security: match self.tabs.active_id() {
@@ -317,6 +347,7 @@ impl Browser {
             custom_window_controls: crate::platform::CUSTOM_WINDOW_CONTROLS,
             macos_traffic_lights_pad: crate::platform::MACOS_TRAFFIC_LIGHTS_PAD,
             is_private,
+            profile: self.profile.as_deref(),
             app: self.app_state(),
             chrome_height: self.look().chrome_height_for(on_new_tab),
             sidebar_width: self.look().sidebar_width_px(),
@@ -338,7 +369,8 @@ impl Browser {
                 is_private,
                 prefs: &self.config.new_tab,
                 wallpaper_url,
-                notes: if is_private { "" } else { &self.notes_text },
+                notes: self.windows.borrow().notes().to_string(),
+                notes_edit: self.notes_edit,
                 engines: self.engines(),
             }),
             zoom: active.filter(|t| has_view && !zoom::is_default(t.zoom)).map(|t| zoom::percent(t.zoom)),
@@ -347,6 +379,7 @@ impl Browser {
             has_saved_passwords: web && !is_private && active.is_some_and(|t| self.tab_has_saved_passwords.contains(&t.id)),
             shield: (web && has_view && crate::platform::CONTENT_BLOCKING).then(|| ShieldInfo {
                 active: !self.adblock.is_inactive_on(url),
+                off: !self.config.adblock.enabled,
                 blocked: active.map_or(0, |t| t.blocked),
                 blocked_network: active.map_or(0, |t| {
                     self.blocked_network_by_tab.get(&t.id).copied().unwrap_or(t.blocked)
@@ -355,8 +388,13 @@ impl Browser {
             }),
             downloads,
             has_snapshots: web && self.has_snapshots(),
+            time_machine_button: !is_private && self.config.shows_time_machine_button(),
+            dark_sites: self.config.dark_sites.on,
             active_panel,
+            extensions: self.extension_buttons(),
+            side: self.extension_side(),
             bookmarks_bar: bar,
+            bookmarks_more,
             update,
         }
     }

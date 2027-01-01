@@ -85,3 +85,17 @@
   color: var(--text-tertiary);
   font-size: var(--text-sm);
 }
+
+/* A text of this computer that the engine only downloads. */
+#file-lines {
+  margin: 0;
+  padding: 12px 16px;
+  font: 13px/1.5 ui-monospace, Consolas, Menlo, monospace;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  outline: none;
+}
+:root[data-lines="long"] #file-lines { white-space: pre; overflow-wrap: normal; }
+#file-more { margin: 0; padding: 12px 16px 0; color: var(--text-secondary); }

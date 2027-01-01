@@ -21,7 +21,7 @@
 //!   mouse back/forward buttons, native shortcuts, maximize/activate signals.
 //! * [`minimize_window`], [`toggle_maximize_window`], [`close_window`],
 //!   [`start_drag_window`], [`is_window_maximized`] — custom window controls.
-//! * [`open_default_apps_settings`] — open OS default browser settings.
+//! * [`default_browser`], [`make_default_browser`] — what the system says about it, and the way to change it.
 //! * [`release_freed_memory`] — what this process freed goes back to the system.
 //! * [`give_memory_back`] — the same for what the engine has for the whole browser, when nobody uses it.
 //! * [`is_profile_busy`] — the engine of a copy that just closed still has the profile.
@@ -35,7 +35,7 @@
 //! * [`keyring`] — the system keyring that holds the vault key (Linux only:
 //!   Windows seals the key file with DPAPI, macOS keeps a private file).
 //! * [`tab_memory_mb`] — optional on-demand per-tab renderer memory hook.
-//! * [`set_default_background`] — override an engine view's canvas colour.
+//! * [`before_website`], [`website_canvas`], [`set_default_background`] — what a tab shows before its first website, then, and the colour of a view of ours after the theme changes.
 //! * [`configure_builder`] — per-engine builder options.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`share_engine`] — a new view uses the engine object of the top bar instead of its own.
@@ -70,7 +70,11 @@ use std::rc::Rc;
 
 use crate::keys::Pressed;
 use crate::loads::{LoadId, LoadSeq};
+use crate::prompts::Question;
 use crate::adblock::{NativeFilter, ResourceType};
+
+mod consumption;
+pub use consumption::processes;
 
 mod instance;
 pub use instance::*;
@@ -89,9 +93,19 @@ mod linux_chooser;
 #[cfg(target_os = "linux")]
 mod linux_copy;
 #[cfg(target_os = "linux")]
+mod linux_default;
+#[cfg(target_os = "linux")]
+pub use linux_default::{default_browser, make_default_browser};
+#[cfg(target_os = "linux")]
 mod linux_egl;
 #[cfg(target_os = "linux")]
 mod linux_engine_end;
+#[cfg(target_os = "linux")]
+mod linux_lists;
+#[cfg(target_os = "linux")]
+mod linux_nvidia;
+#[cfg(target_os = "linux")]
+mod linux_questions;
 #[cfg(target_os = "linux")]
 pub use keyring::keyring;
 #[cfg(target_os = "linux")]
@@ -118,9 +132,29 @@ pub use windows_downloads::{
 #[cfg(target_os = "windows")]
 pub use windows_edge::DrawerEdge;
 #[cfg(target_os = "windows")]
+mod windows_default;
+#[cfg(target_os = "windows")]
+pub use windows_default::{default_browser, make_default_browser};
+#[cfg(target_os = "windows")]
+mod windows_plate;
+#[cfg(target_os = "windows")]
+pub use windows_plate::Plate;
+#[cfg(target_os = "windows")]
+mod windows_questions;
+#[cfg(target_os = "windows")]
+pub use windows_questions::{OWN_QUESTIONS, engine_answers, forget_answer, open_in_program};
+#[cfg(target_os = "windows")]
+mod windows_extensions;
+#[cfg(target_os = "windows")]
+pub use windows_extensions::*;
+#[cfg(target_os = "windows")]
 mod windows_shortcuts;
 #[cfg(target_os = "windows")]
-pub use windows_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts};
+pub use windows_shortcuts::{ICON_SHORTCUTS, SITE_SHORTCUTS, create_site_shortcuts, set_shortcut_icons};
+#[cfg(target_os = "linux")]
+mod linux_icons;
+#[cfg(target_os = "linux")]
+pub use linux_icons::{ICON_SHORTCUTS, set_shortcut_icons};
 
 /// Nothing makes these files on the other systems yet, so no site can be installed there.
 #[cfg(not(target_os = "windows"))]
@@ -137,11 +171,60 @@ mod no_shortcuts {
 #[cfg(not(target_os = "windows"))]
 pub use no_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts};
 
+/// No extension of Chrome runs in WebKit.
+#[cfg(not(target_os = "windows"))]
+mod no_extensions {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use tao::window::Window;
+    use wry::WebView;
+
+    use crate::extensions::Step;
+
+    pub const EXTENSIONS: bool = false;
+
+    pub fn pick_package(_window: &Window) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    pub fn is_signed_by(_key: &[u8], _sha256: &[u8; 32], _signature: &[u8]) -> bool {
+        false
+    }
+    pub fn extensions_there(_view: &WebView, done: impl FnOnce(Option<HashMap<String, bool>>) + 'static) {
+        done(None);
+    }
+    pub fn change_extensions(_view: &WebView, _step: &Step, _dir: &Path, done: impl FnOnce(Option<bool>) + 'static) {
+        done(None);
+    }
+    pub fn watch_panel(_view: &WebView, _over: Rc<dyn Fn(bool)>) {}
+    pub fn tell_extension(_view: &WebView, _id: &str, _script: &str, _needed: std::sync::Arc<()>) {}
+
+    pub fn extensions_memory(_view: &WebView, done: impl FnOnce(HashMap<String, f32>, Option<f32>) + 'static) {
+        done(HashMap::new(), None);
+    }
+}
+#[cfg(not(target_os = "windows"))]
+pub use no_extensions::*;
+
 /// Elsewhere the engine asks where a file goes before it writes, and tells the end of each download.
+/// Only WebView2 keeps answers about sites by itself.
+#[cfg(not(target_os = "windows"))]
+mod no_engine_answers {
+    /// Scripts for the pages that take the place of questions of the engine.
+    pub const OWN_QUESTIONS: &str = "";
+
+    pub fn engine_answers(_: &wry::WebView, _: impl FnOnce(Vec<crate::storage::SiteAnswer>) + 'static) {}
+
+    pub fn forget_answer(_: &wry::WebView, _origin: &str, _name: &str) {}
+}
+#[cfg(not(target_os = "windows"))]
+pub use no_engine_answers::*;
+
 #[cfg(not(target_os = "windows"))]
 mod no_offers {
     use std::path::Path;
-    use std::time::Instant;
 
     pub fn offered_bytes(_token: u64) -> u64 {
         0
@@ -154,9 +237,6 @@ mod no_offers {
         false
     }
     pub fn keep_download(_id: u64) {}
-    pub fn check_downloads(_now: Instant) -> Option<Instant> {
-        None
-    }
     pub fn has_downloads(_view: &wry::WebView) -> bool {
         false
     }
@@ -165,18 +245,34 @@ mod no_offers {
 #[cfg(not(target_os = "windows"))]
 pub use no_offers::*;
 
+/// WebKitGTK tells by itself how far a download is.
+#[cfg(target_os = "linux")]
+pub fn check_downloads(_now: std::time::Instant) -> Option<std::time::Instant> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_default;
+#[cfg(target_os = "macos")]
+pub use macos_default::{default_browser, make_default_browser};
 #[cfg(target_os = "macos")]
 mod macos_loads;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 #[cfg(target_os = "macos")]
+mod macos_popups;
+#[cfg(target_os = "macos")]
+mod macos_questions;
+#[cfg(target_os = "macos")]
 pub use macos::*;
 #[cfg(target_os = "macos")]
-pub use macos_loads::{AddressWatch, ending_download, name_download, watch_address};
+pub use macos_loads::{AddressWatch, check_downloads, ending_download, name_download, watch_address};
 #[cfg(target_os = "macos")]
 pub use macos_menu::{on_menu, set_menu_bar};
+#[cfg(target_os = "macos")]
+pub use macos_popups::{close_popups, open_popup};
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 compile_error!("This browser currently supports Windows, Linux and macOS only.");
@@ -190,6 +286,17 @@ static LAST_INPUT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mut
 /// The last click, key or scrolling in a window of this program, where [`SEES_INPUT`].
 pub fn last_input() -> Option<std::time::Instant> {
     LAST_INPUT.lock().ok().and_then(|at| *at)
+}
+
+/// The code with which this process ends when another one of ours started it for a single task.
+pub fn helper(args: impl Iterator<Item = std::ffi::OsString>) -> Option<i32> {
+    #[cfg(target_os = "linux")]
+    return linux_lists::run(args);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = args;
+        None
+    }
 }
 
 /// This thread gives way to the others: pages and the window come first.
@@ -257,7 +364,7 @@ pub struct AddressWatch;
 
 /// The portable handlers don't give the engine's download: only macOS uses them.
 #[cfg(not(target_os = "macos"))]
-pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf) {}
+pub fn name_download(_url: &str, _id: u64, _path: std::path::PathBuf, _progress: DownloadProgressFn) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn ending_download() -> Option<u64> {
@@ -324,8 +431,24 @@ impl Handling {
     }
 }
 
-/// GTK closes the windows of sites with the window they came from; on macOS sites get tabs instead.
-#[cfg(not(target_os = "windows"))]
+/// WebView2 makes the window itself, with the address of its page on top. On Linux `linux.rs` does it.
+#[cfg(not(target_os = "macos"))]
+pub fn open_popup(
+    _url: &str,
+    _features: &wry::NewWindowFeatures,
+    _rules: impl FnOnce(wry::WebViewBuilder<'static>) -> wry::WebViewBuilder<'static>,
+) -> wry::NewWindowResponse {
+    wry::NewWindowResponse::Allow
+}
+
+/// Only Windows needs it, to find the processes of the engine.
+#[cfg(not(windows))]
+pub fn engine_process(_view: &wry::WebView) -> Option<u32> {
+    None
+}
+
+/// GTK closes the windows of sites with the window they came from.
+#[cfg(target_os = "linux")]
 pub fn close_popups(_view: &wry::WebView) -> usize {
     0
 }
@@ -382,6 +505,8 @@ pub struct EngineSwitches {
     pub capture_videos: bool,
     /// Windows: the tabs of a site share one process.
     pub share_sites: bool,
+    /// Windows: the engine runs the extensions of the person.
+    pub extensions: bool,
 }
 
 /// Options that affect how a web view is created.
@@ -390,6 +515,8 @@ pub struct EngineOptions {
     pub switches: EngineSwitches,
     /// True for the top bar and overlay web views (our own UI).
     pub is_chrome: bool,
+    /// Shows pages of ours, in a tab too.
+    pub is_ours: bool,
     /// True for isolated Private Browsing windows.
     pub is_private: bool,
     /// What pages are told about light and dark.
@@ -415,6 +542,17 @@ pub struct WindowThemeColors {
     /// What pages are told, which the person can choose apart.
     pub dark_pages: bool,
 }
+
+impl WindowThemeColors {
+    /// The ground of something that lies over the windows.
+    pub fn raised(&self) -> (u8, u8, u8) {
+        let mix = |ground: u8, text: u8| ((u16::from(ground) * 5 + u16::from(text)) / 6) as u8;
+        (mix(self.bg.0, self.text.0), mix(self.bg.1, self.text.1), mix(self.bg.2, self.text.2))
+    }
+}
+
+/// How large the plate is that goes with a dragged tab, in logical pixels.
+pub const PLATE: (f64, f64) = (190.0, 32.0);
 
 impl Default for WindowThemeColors {
     fn default() -> Self {
@@ -488,6 +626,8 @@ pub enum TabSignal {
     /// An element of the page fills it now (a video in full screen), or no longer does. WebView2 leaves
     /// the window to us, WebKitGTK the bars around the page. (WKWebView does all of it.)
     FullScreen(bool),
+    /// The page wants the person to answer something. The engine waits for [`crate::prompts::settle`].
+    Asks(Question),
     /// The address of the page, or its place in the history, may have changed without a load.
     AddressChanged,
     /// The content blocker stopped a request on this page.
@@ -533,6 +673,12 @@ pub enum TabSignal {
     },
     /// The address opened in the tab was a file, now handled by the engine's own downloads.
     BecameDownload,
+    /// The engine doesn't show what this address holds. A file of this computer stays where it is; the
+    /// others become a download. `declared`: the type that it was given.
+    NotShown {
+        url: String,
+        declared: String,
+    },
     /// The engine has a file for the person, and holds it until it is known who writes it (Windows).
     DownloadRequested(PendingDownload),
 }
@@ -563,6 +709,8 @@ pub type WaitFn = Rc<dyn Fn(Box<dyn FnOnce()>)>;
 pub type DownloadStartFn = Rc<dyn Fn(&str, &str) -> Option<(u64, PathBuf)>>;
 /// `(url, explicit destination path)` -> session id.
 pub type DownloadStartAtFn = Rc<dyn Fn(&str, PathBuf) -> (u64, PathBuf)>;
+/// `(session id, bytes, size)`: how far a download is. `false`: nobody wants it any more.
+pub type DownloadProgressFn = Rc<dyn Fn(u64, u64, Option<u64>) -> bool>;
 /// URL -> session id of the running download.
 pub type DownloadLookupFn = Rc<dyn Fn(&str) -> Option<u64>>;
 
@@ -598,7 +746,7 @@ pub struct DownloadHooks {
     /// `(url, path chosen in the save dialog)` -> session id and destination.
     pub start_at: DownloadStartAtFn,
     /// `(id, received bytes, total bytes)` -> `false` when the user cancelled and the engine must stop.
-    pub progress: Rc<dyn Fn(u64, u64, Option<u64>) -> bool>,
+    pub progress: DownloadProgressFn,
     /// `(id, success, final path)`.
     pub finish: Rc<dyn Fn(u64, bool, Option<PathBuf>)>,
     /// Why a download failed, before `finish` says so: a text for `downloader::reason_text`.
@@ -613,6 +761,9 @@ pub struct DownloadHooks {
     /// The folder downloads go to right now.
     pub folder: Rc<dyn Fn() -> PathBuf>,
 }
+
+/// Every new window opens in the middle of the screen, the second one right over the first.
+pub const OPENS_IN_ONE_PLACE: bool = cfg!(target_os = "macos");
 
 /// Cmd does what Ctrl does elsewhere, and both exist.
 pub const MAC_KEYS: bool = cfg!(target_os = "macos");
@@ -634,6 +785,8 @@ pub enum WindowEventSignal {
     PowerChanged,
     /// The system went from light to dark, or back.
     SystemThemeChanged,
+    /// The engine draws the pages in another size now ([`scale_of`]).
+    ScaleChanged,
 }
 
 /// Draggable titlebar geometry in logical pixels, used by native frameless
@@ -651,6 +804,20 @@ pub struct TitlebarMetrics {
     /// True when maximized (removes extra resize border padding).
     pub maximized: bool,
 }
+
+impl TitlebarMetrics {
+    /// Whether the window is dragged from here: the empty part of the row of tabs. All in logical pixels,
+    /// from the top left corner of a window that is `width` wide.
+    pub fn drags_at(&self, x: f64, y: f64, width: f64) -> bool {
+        !self.fullscreen
+            && (0.0..f64::from(self.drag_height)).contains(&y)
+            && (f64::from(self.left_reserved)..width - f64::from(self.right_reserved)).contains(&x)
+    }
+}
+
+/// Only the engine of Linux needs help to let a text cursor rest.
+#[cfg(not(target_os = "linux"))]
+pub fn rest_caret(_on: bool) {}
 
 /// Fill the monitor that the window is on (`metrics.fullscreen`), or go back to the place and size from
 /// before. The hooks of the window learn it first: Windows asks them for the inside of the window while
@@ -677,4 +844,22 @@ pub struct ClearKinds {
     pub everything: bool,
     /// Optional Unix timestamp cutoff (when set, clear only data at or after this time).
     pub since_epoch_secs: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_dragged_by_the_empty_part_of_the_row_of_tabs() {
+        let row = TitlebarMetrics { drag_height: 40, left_reserved: 300, right_reserved: 44, ..Default::default() };
+        let drags = |x, y| row.drags_at(x, y, 1000.0);
+        assert!(drags(300.0, 0.0) && drags(955.0, 39.0));
+        assert!(!drags(299.0, 10.0), "a tab");
+        assert!(!drags(956.0, 10.0), "a button");
+        assert!(!drags(500.0, 40.0) && !drags(500.0, -1.0), "the row under it, and outside");
+        assert!(!TitlebarMetrics { fullscreen: true, ..row }.drags_at(500.0, 10.0, 1000.0));
+        assert!(!TitlebarMetrics::default().drags_at(500.0, 0.0, 1000.0), "nobody has said yet where it is");
+        assert!(!TitlebarMetrics { left_reserved: 1000, ..row }.drags_at(990.0, 10.0, 1000.0), "no room is left");
+    }
 }

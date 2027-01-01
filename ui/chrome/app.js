@@ -6,11 +6,17 @@
   var MB = window.MB;
   var $ = function (id) { return document.getElementById(id); };
 
+  // For the few things that one system draws differently.
+  document.documentElement.dataset.os = MB.meta.platform;
+
   var els = {
     top: $("top"),
     bar: $("bar"),
     tabRow: $("tab-row"),
     toolRow: $("tool-row"),
+    railLeft: $("rail-left"),
+    railRight: $("rail-right"),
+    more: $("more"),
     tabs: $("tabs"),
     newTab: $("new-tab"),
     tabCount: $("tab-count"),
@@ -18,6 +24,11 @@
     splitBtn: $("split-btn"),
     capture: $("capture"),
     timeMachine: $("time-machine"),
+    extensions: $("extensions"),
+    addExtension: $("add-extension"),
+    sidePanel: $("side-panel"),
+    sideIcon: $("side-icon"),
+    sideName: $("side-name"),
     sidebarToggle: $("sidebar-toggle"),
     sidebar: $("sidebar"),
     sidebarScroll: $("sidebar-scroll"),
@@ -29,7 +40,8 @@
     reload: $("reload"),
     home: $("home"),
     statsBtn: $("stats-btn"),
-    settings: $("settings"),
+    mainMenu: $("main-menu"),
+    darkSites: $("dark-sites"),
     omnibox: $("omnibox"),
     address: $("address"),
     security: $("security"),
@@ -44,6 +56,8 @@
     bookmarksBar: $("bookmarks-bar"),
     statusPills: $("status-pills"),
     privateBadge: $("private-badge"),
+    profileBadge: $("profile-badge"),
+    profileName: $("profile-name"),
     splitControls: $("split-controls"),
     splitSwap: $("split-swap"),
     splitClose: $("split-close"),
@@ -76,6 +90,7 @@
     downloads: els.downloads,
     tabSearch: els.tabSearch,
     timeMachine: els.timeMachine,
+    extensions: els.extensions,
   };
 
   // The system draws tooltips above everything, so while a popover, a menu or the tab card is
@@ -180,7 +195,8 @@
   var composing = false; // an accent or an input method is not done with the text
   var typing = false; // a key arrived since the bar last lost the keyboard
 
-  var ICON_INTERNAL_LOGO = '<svg class="internal-logo" aria-hidden="true"><use href="#ship-mark-small"/></svg>';
+  var ICON_INTERNAL_LOGO = '<svg class="internal-logo" aria-hidden="true"><use href="#ship-mark"/></svg>';
+  var ICON_FOLDER = '<svg class="icon" viewBox="0 0 16 16"><path d="M2.5 4.8a1 1 0 0 1 1-1h2.7l1.3 1.4h5a1 1 0 0 1 1 1v5.3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z"/></svg>';
   var ICON_CLOSE = '<svg class="icon" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
   var ICON_SOUND = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8"/></svg>';
   var ICON_MUTED = '<svg class="icon" viewBox="0 0 16 16"><path d="M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3Z"/><path d="m10.5 6.3 3.2 3.4m0-3.4-3.2 3.4"/></svg>';
@@ -402,7 +418,7 @@
       el.classList.toggle("in-group", !!group);
       el.classList.toggle("group-first", isGroupFirst);
       el.classList.toggle("group-last", isGroupLast);
-      el.classList.toggle("in-split", inSplit);
+      el.classList.toggle("in-split", !!tab.paired);
       if (group) el.dataset.groupColor = group.color || "blue";
       else delete el.dataset.groupColor;
       // What is on screen stays in the strip, also when its group is closed.
@@ -434,6 +450,8 @@
         groupChipEls.delete(gid);
       }
     });
+    // What changed while a tab is held changes where the others stand.
+    if (drag && drag.moved && drag.lands === "stays" && !drag.outside && !drag.splitEdge) arrange(drag);
   }
 
   function revealActiveTab() {
@@ -554,15 +572,15 @@
     if (sidebar) {
       if (els.tabs.parentNode !== els.sidebarScroll) els.sidebarScroll.appendChild(els.tabs);
       if (els.newTab.parentNode !== els.sidebarFooter) els.sidebarFooter.appendChild(els.newTab);
-      if (els.statusPills.parentNode !== els.toolRow) els.toolRow.insertBefore(els.statusPills, els.tabSearch);
-      if (els.windowControls.parentNode !== els.toolRow) els.toolRow.appendChild(els.windowControls);
+      if (els.statusPills.parentNode !== els.railRight) els.railRight.insertBefore(els.statusPills, els.tabCount);
+      if (els.windowControls.parentNode !== els.railRight) els.railRight.appendChild(els.windowControls);
       els.sidebar.hidden = false;
     } else {
       if (els.tabs.parentNode !== els.tabRow) els.tabRow.insertBefore(els.tabs, els.tabRow.firstChild);
       if (els.newTab.parentNode !== els.tabRow) els.tabRow.insertBefore(els.newTab, els.spacer);
       if (els.statusPills.parentNode !== els.tabRow) els.tabRow.appendChild(els.statusPills);
       if (layout === "compact") {
-        if (els.windowControls.parentNode !== els.toolRow) els.toolRow.appendChild(els.windowControls);
+        if (els.windowControls.parentNode !== els.railRight) els.railRight.appendChild(els.windowControls);
       } else if (els.windowControls.parentNode !== els.tabRow) {
         els.tabRow.appendChild(els.windowControls);
       }
@@ -628,6 +646,202 @@
   // Toolbar
   // ------------------------------------------------------------------
 
+  // The extensions that the person pinned, before the button of all of them.
+  var pinnedExtensions = "";
+  function renderExtensions() {
+    var ext = state.extensions || {};
+    var pinned = ext.pinned || [];
+    els.extensions.hidden = !ext.any;
+    els.addExtension.hidden = !ext.canAdd;
+    els.extensions.classList.toggle("asks", !!ext.asks);
+    var label = MB.t(ext.asks ? "chrome.extensionsAsk" : "chrome.extensions");
+    if (setTip(els.extensions, label)) els.extensions.setAttribute("aria-label", label);
+    // A number on a button changes often: the buttons stay.
+    var key = JSON.stringify(pinned, function (name, value) { return name === "badge" ? undefined : value; });
+    if (key !== pinnedExtensions) {
+      pinnedExtensions = key;
+      els.railRight.querySelectorAll(".extension-btn").forEach(function (b) { b.remove(); });
+      pinned.forEach(function (e) { els.extensions.before(extensionButton(e)); });
+    }
+    els.railRight.querySelectorAll(".extension-btn").forEach(function (b) {
+      b.classList.toggle("panel-open", b.dataset.id === ext.open);
+      var e = pinned.filter(function (p) { return p.id === b.dataset.id; })[0];
+      if (e) showBadge(b, e);
+    });
+  }
+
+  // The head of the side panel: Rust says which extension has it open, or nothing.
+  function renderSidePanel() {
+    var side = state.side, root = document.documentElement;
+    els.sidePanel.hidden = !side;
+    if (!side) {
+      delete root.dataset.side;
+      return;
+    }
+    root.dataset.side = "";
+    root.style.setProperty("--side-size", side.width + "px");
+    setText(els.sideName, side.name);
+    els.sideIcon.hidden = !side.icon;
+    if (side.icon) els.sideIcon.src = side.icon;
+  }
+
+  function extensionButton(e) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "icon-btn extension-btn";
+    b.dataset.id = e.id;
+    b.setAttribute("aria-label", e.name);
+    setTip(b, e.name);
+    if (e.icon) {
+      var img = new Image();
+      img.alt = "";
+      img.src = e.icon;
+      b.appendChild(img);
+    } else {
+      b.appendChild(els.extensions.querySelector(".icon").cloneNode(true));
+    }
+    b.addEventListener("click", function () { MB.send({ cmd: "extension", act: "use", id: e.id }); });
+    return b;
+  }
+
+  // The number that an extension puts on its button.
+  function showBadge(b, e) {
+    var badge = b.querySelector(".badge");
+    var text = e.badge ? e.badge.text : "";
+    if (!text) {
+      if (badge) {
+        badge.remove();
+        b.setAttribute("aria-label", e.name);
+      }
+      return;
+    }
+    if (!badge) {
+      badge = b.appendChild(document.createElement("span"));
+      badge.className = "badge";
+    }
+    var color = e.badge.color ? "rgb(" + e.badge.color.join(",") + ")" : "";
+    if (badge.textContent === text && badge.style.background === color) return;
+    badge.textContent = text;
+    badge.style.background = color;
+    b.setAttribute("aria-label", e.name + " " + text);
+  }
+
+  // ------------------------------------------------------------------
+  // How many buttons have room. The address bar stays in the middle (the grid of #tool-row), so both
+  // sides are as wide as the fuller one. What has no room is in the menu of the last button.
+  // ------------------------------------------------------------------
+
+  var MOST_BUTTONS = 10; // on one side
+  var LEAST = 196; // pixels of the address bar, as in #tool-row
+  // Who goes first when it gets narrow, after the pinned extensions (the last one first).
+  var LEAVES = ["stats", "darkSites", "privateWindow", "capture", "bookmarks", "timeMachine", "tabCount", "splitView", "tabSearch", "extensions", "downloads"];
+  var LEAVES_LEFT = ["home", "forward"];
+  var MORE_BUTTONS = {
+    stats: els.statsBtn, darkSites: els.darkSites, privateWindow: els.newPrivate, capture: els.capture, bookmarks: els.bookmarksBtn,
+    timeMachine: els.timeMachine, tabCount: els.tabCount, splitView: els.splitBtn, tabSearch: els.tabSearch,
+    extensions: els.extensions, downloads: els.downloads, home: els.home, forward: els.forward,
+  };
+
+  // `leaves`: what may go, in that order. `stays`: how many buttons never do. `more`: the menu is there already.
+  // Returns how many go, for `room` pixels.
+  function howManyLeave(leaves, stays, room, slot, more) {
+    var gone = 0;
+    while (gone < leaves) {
+      var shown = stays + leaves - gone + (more || gone ? 1 : 0);
+      if (shown <= MOST_BUTTONS && shown * slot <= room) break;
+      gone += 1;
+    }
+    // The menu takes the place of one: alone it would win nothing.
+    return gone;
+  }
+
+  // The narrowest address bar for a window of this width, before the first button goes.
+  function leastBar(width) {
+    return Math.max(LEAST, Math.min(420, width * 0.32));
+  }
+
+  var barKey = "";
+  function fitBar() {
+    if (!state || state.app || state.fullscreen) return;
+    var pad = 2 * (parseFloat(getComputedStyle(els.toolRow).paddingLeft) || 0);
+    var width = (els.toolRow.clientWidth || els.bar.clientWidth) - pad;
+    var slot = els.mainMenu.offsetWidth;
+    if (width <= 0 || !slot) return;
+    var gap = parseFloat(getComputedStyle(els.railRight).columnGap) || 0;
+    var compact = state.appearance.layout === "compact";
+    var there = function (key) { return !MORE_BUTTONS[key].hidden; };
+    var pinned = Array.from(els.railRight.querySelectorAll(".extension-btn")).reverse();
+    // A running download has to be seen.
+    var right = pinned.concat(LEAVES.filter(function (key) {
+      return there(key) && !(key === "downloads" && els.downloads.classList.contains("active"));
+    }).map(function (key) { return MORE_BUTTONS[key]; }));
+    var left = LEAVES_LEFT.filter(there).map(function (key) { return MORE_BUTTONS[key]; });
+
+    var own = function (list) { return list.filter(function (el) { return !el.hidden; }).length; };
+    var leftStays = own([els.sidebarToggle, els.back, els.reload]);
+    var rightStays = 1 + (els.downloads.classList.contains("active") && there("downloads") ? 1 : 0);
+    // What is there beside the buttons: the state of the tabs, the window's own buttons, the traffic lights.
+    var beside = function (el) { return el.parentNode === els.railRight && el.offsetWidth ? el.offsetWidth + gap : 0; };
+    var rightOther = beside(els.statusPills) + beside(els.windowControls) + (compact || !isSidebarLayout(state.appearance.layout) ? 0 : 16 + gap);
+    var leftOther = parseFloat(getComputedStyle(els.railLeft).paddingLeft) || 0;
+    var step = slot + gap;
+    var half = (width - leastBar(width)) / 2 - gap;
+    var leftRoom = half - leftOther;
+    var rightRoom = half - rightOther;
+    if (compact) {
+      // One row for everything: the tabs keep a quarter of it.
+      leftRoom = width < 620 ? leftStays * step : width;
+      rightRoom = width * 0.66 - Math.max(200, width * 0.26) - (leftStays + left.length) * step - beside(els.windowControls);
+    }
+    var goneLeft = howManyLeave(left.length, leftStays, leftRoom, step, false);
+    var goneRight = howManyLeave(right.length, rightStays, rightRoom, step, goneLeft > 0);
+    // The buttons of the window have to stay. Where they need more than their half, the left side has less.
+    if (!compact && !goneLeft && goneRight === right.length) {
+      var rest = width - LEAST - 2 * gap - rightOther - (rightStays + 1) * step;
+      goneLeft = howManyLeave(left.length, leftStays - 1, Math.min(leftRoom, rest - leftOther) - step, step, true);
+    }
+    var gone = left.slice(0, goneLeft).concat(right.slice(0, goneRight));
+    left.concat(right).forEach(function (el) { el.classList.toggle("in-more", gone.indexOf(el) >= 0); });
+    els.more.hidden = !gone.length;
+
+    var leftWidth = leftOther + (leftStays + left.length - goneLeft) * step;
+    var rightWidth = rightOther + (rightStays + right.length - goneRight + (gone.length ? 1 : 0)) * step;
+    var key = leftWidth + " " + Math.max(leftWidth, rightWidth);
+    if (key === barKey) return;
+    barKey = key;
+    els.toolRow.style.setProperty("--left", leftWidth + "px");
+    els.toolRow.style.setProperty("--rail", Math.max(leftWidth, rightWidth) + "px");
+  }
+  // Most news change no button. The sizes are watched below.
+  var lastButtons = "";
+  function buttonsChanged() {
+    var now = state.appearance.layout + (state.app ? "app" : "") + Array.from(els.railLeft.querySelectorAll(".icon-btn"))
+      .concat(Array.from(els.railRight.querySelectorAll(".icon-btn"))).map(function (b) {
+        return (b.dataset.id || "") + (b === els.more || b.hidden ? 0 : 1) + (b.classList.contains("active") ? "a" : "");
+      }).join();
+    return now !== lastButtons && ((lastButtons = now), true);
+  }
+  // Both answer before the next picture: a button never shows where it has no room.
+  var barWatch = new ResizeObserver(fitBar);
+  barWatch.observe(els.bar);
+  barWatch.observe(els.statusPills);
+
+  function showMore() {
+    var all = Array.from(els.railLeft.querySelectorAll(".in-more")).concat(Array.from(els.railRight.querySelectorAll(".in-more")));
+    var keyOf = function (el) {
+      return Object.keys(MORE_BUTTONS).find(function (key) { return MORE_BUTTONS[key] === el; });
+    };
+    var r = els.more.getBoundingClientRect();
+    MB.send({
+      cmd: "toolbarContextMenu",
+      more: all.filter(function (el) { return !el.hidden; }).map(function (el) {
+        return el.dataset.id ? { extension: el.dataset.id } : { button: keyOf(el), off: el.disabled };
+      }),
+      x: r.right,
+      y: r.bottom,
+    });
+  }
+
   function renderToolbar() {
     var a = state.appearance || {};
     var tb = a.toolbarButtons && typeof a.toolbarButtons === "object" ? a.toolbarButtons : {};
@@ -659,15 +873,25 @@
     els.tabSearch.hidden = !showTabSearch;
     els.newPrivate.hidden = !showPrivate;
     els.statsBtn.hidden = !showStatsBtn;
+    els.darkSites.hidden = !tb.darkSites;
+    if (tb.darkSites) {
+      var dark = !!state.darkSites;
+      els.darkSites.classList.toggle("on", dark);
+      els.darkSites.setAttribute("aria-pressed", String(dark));
+      var darkLabel = MB.t(dark ? "chrome.darkSitesOn" : "chrome.darkSitesOff");
+      if (setTip(els.darkSites, darkLabel)) els.darkSites.setAttribute("aria-label", darkLabel);
+    }
     els.sidebarToggle.hidden = !(tb.sidebar || isSidebarLayout(a.layout));
     els.bookmarksBtn.hidden = !tb.bookmarks;
     els.capture.hidden = !tb.capture;
     els.capture.disabled = !!state.newTab;
-    els.timeMachine.hidden = !tb.timeMachine || !!state.isPrivate;
+    els.timeMachine.hidden = !state.timeMachineButton;
     els.timeMachine.classList.toggle("has-snapshots", !!state.hasSnapshots);
     els.splitBtn.hidden = !tb.splitView;
     els.splitBtn.classList.toggle("on", !!state.split);
-    els.splitBtn.disabled = tabs < 2 && !state.split;
+    els.splitBtn.setAttribute("aria-pressed", String(!!state.split));
+    els.splitBtn.disabled = !state.split && splitPartner({ id: state.activeId }) === null;
+    setTip(els.splitBtn, els.splitBtn.disabled ? MB.t("chrome.splitNeedsTwo") : MB.withKeys(MB.t("chrome.splitView"), "toggle-split"));
     els.tabCount.hidden = !tb.tabCount;
     if (tb.tabCount) {
       setText(els.tabCount.firstChild, tabs > 99 ? "99+" : String(tabs));
@@ -685,6 +909,9 @@
       setTip(els.zoom, MB.t("chrome.zoom", { percent: state.zoom }));
     }
 
+    renderExtensions();
+    renderSidePanel();
+
     // Saved passwords key icon (visible only when site has saved logins).
     els.pwKey.hidden = !state.hasSavedPasswords;
 
@@ -693,10 +920,12 @@
     els.shield.hidden = !sh || !showShieldBtn;
     if (sh && showShieldBtn) {
       els.shield.classList.toggle("paused", !sh.active);
+      els.shield.classList.toggle("off", sh.off);
       // A window that the site tried to open by itself counts with the blocker off, too.
       var shCount = sh.blocked > 0 ? String(sh.blocked > 99 ? "99+" : sh.blocked) : "";
       setText(els.shieldCount, shCount);
-      var label = sh.active || shCount ? MB.plural("chrome.blocker", sh.blocked) : MB.t("chrome.blockerPaused");
+      var idle = sh.off ? "chrome.blockerOff" : "chrome.blockerPaused";
+      var label = sh.active || shCount ? MB.plural("chrome.blocker", sh.blocked) : MB.t(idle);
       if (setTip(els.shield, label)) els.shield.setAttribute("aria-label", label);
     }
 
@@ -718,6 +947,7 @@
         var panelBtn = PANEL_BUTTONS[panel];
         panelBtn.classList.toggle("panel-open", panel === lastActivePanel);
       }
+      els.mainMenu.classList.toggle("panel-open", lastActivePanel === "menu");
     }
     var ringOffset = String(RING * (1 - (dl.active > 0 ? (dl.progress == null ? 0.25 : dl.progress) : 0)));
     if (els.ring.style.strokeDashoffset !== ringOffset) {
@@ -735,6 +965,13 @@
 
     // Private badge, split view controls & energy saver indicator.
     els.privateBadge.hidden = !state.isPrivate;
+    // Which profile it is, in words. With only one there is nothing to say.
+    els.profileBadge.hidden = !state.profile;
+    if (state.profile) {
+      setText(els.profileName, state.profile);
+      setTip(els.profileBadge, MB.t("chrome.profileTitle", { name: state.profile }));
+      els.profileBadge.disabled = !!state.isPrivate;
+    }
     els.splitControls.hidden = !state.split;
     els.energyIndicator.hidden = !(state.energySaverActive && showEnergyBtn);
 
@@ -810,12 +1047,11 @@
   function renderBookmarksBar() {
     var a = state.appearance || {};
     var mode = a.bookmarksBarMode;
-    var show = mode ? (mode === "always" || (mode === "newTab" && !!state.newTab)) : !!a.showBookmarksBar;
-    if (state.isPrivate) show = false;
+    var show = mode ? (mode === "always" || (mode === "newTab" && (!!state.newTab || newTabStays()))) : !!a.showBookmarksBar;
     els.bookmarksBar.hidden = !show;
     if (!show) return;
     var pinnedGroups = Array.isArray(state.pinnedTabGroups) ? state.pinnedTabGroups : [];
-    var key = JSON.stringify({ bm: state.bookmarksBar, pg: pinnedGroups });
+    var key = JSON.stringify([state.bookmarksBar, state.bookmarksMore, pinnedGroups, a.uiFont, a.uiScale]);
     if (key === barKey) return;
     barKey = key;
     var bar = els.bookmarksBar;
@@ -855,18 +1091,61 @@
       var btn = document.createElement("button");
       btn.className = "bm";
       btn.type = "button";
-      btn.title = b.title + "\n" + b.url;
-      btn.dataset.url = b.url;
-      var icon = document.createElement("span");
-      icon.className = "tab-icon";
-      renderIcon(icon, b, false);
-      var label = document.createElement("span");
-      label.textContent = b.title || MB.hostOf(b.url) || b.url;
-      btn.appendChild(icon);
-      btn.appendChild(label);
+      if (b.folder != null) {
+        btn.dataset.folder = String(b.folder);
+        btn.title = b.title;
+        btn.setAttribute("aria-haspopup", "menu");
+        btn.innerHTML = ICON_FOLDER;
+      } else {
+        var icon = document.createElement("span");
+        icon.className = "tab-icon";
+        btn.dataset.url = b.url;
+        btn.title = b.title ? b.title + "\n" + b.url : b.url;
+        btn.draggable = true;
+        renderIcon(icon, b, false);
+        btn.appendChild(icon);
+      }
+      // A bookmark without a name shows its picture only.
+      if (b.title) {
+        var label = document.createElement("span");
+        label.className = "bm-name";
+        label.textContent = b.title;
+        btn.appendChild(label);
+      } else btn.setAttribute("aria-label", MB.hostOf(b.url) || b.url);
       bar.appendChild(btn);
     });
+    bar.appendChild(moreBookmarks);
+    fitBookmarks();
   }
+
+  var moreBookmarks = document.createElement("button");
+  moreBookmarks.className = "bm bm-more";
+  moreBookmarks.type = "button";
+  moreBookmarks.setAttribute("aria-haspopup", "menu");
+  moreBookmarks.innerHTML = '<svg class="icon" viewBox="0 0 16 16"><path d="m4 4.5 3.5 3.5L4 11.5m4.5-7L12 8l-3.5 3.5"/></svg>';
+
+  // What has no room on the bar is in the menu of its last button.
+  function fitBookmarks() {
+    var bar = els.bookmarksBar;
+    if (moreBookmarks.parentNode !== bar || !bar.clientWidth) return;
+    var all = Array.from(bar.querySelectorAll(".bm")).filter(function (b) { return b !== moreBookmarks; });
+    all.concat(moreBookmarks).forEach(function (b) { b.hidden = false; });
+    var ends = all.map(function (b) { return b.offsetLeft + b.offsetWidth; });
+    var room = bar.clientWidth - parseFloat(getComputedStyle(bar).paddingRight);
+    var fits = function () { return ends.filter(function (end) { return end <= room; }).length; };
+    var shown = fits();
+    if (shown === all.length && !state.bookmarksMore) {
+      moreBookmarks.hidden = true;
+      return;
+    }
+    room -= moreBookmarks.offsetWidth + 2;
+    shown = fits();
+    all.forEach(function (b, i) { b.hidden = i >= shown; });
+    moreBookmarks.dataset.from = String(shown);
+    moreBookmarks.title = MB.t("chrome.moreBookmarks");
+    moreBookmarks.setAttribute("aria-label", moreBookmarks.title);
+  }
+  new ResizeObserver(fitBookmarks).observe(els.bookmarksBar);
 
   els.bookmarksBar.addEventListener("click", function (e) {
     var gp = e.target.closest(".bm-group-pill");
@@ -901,19 +1180,36 @@
       return;
     }
     var b = e.target.closest(".bm");
-    if (b) MB.openLink(e, b.dataset.url);
+    if (b && b.dataset.url) MB.openLink(e, b.dataset.url);
+    else if (b) openBookmarkMenu(e);
   });
   els.bookmarksBar.addEventListener("auxclick", function (e) {
     var b = e.target.closest(".bm");
-    if (b && e.button === 1) MB.openLink(e, b.dataset.url);
+    if (b && b.dataset.url && e.button === 1) MB.openLink(e, b.dataset.url);
   });
   function openBookmarkMenu(e) {
     var b = e.target.closest(".bm");
-    if (!b) return;
+    if (!b) {
+      // The bar itself: only what can be done with it, not what it shows already.
+      if (e.type !== "contextmenu" || e.target.closest(".bm-group-pill")) return;
+      e.preventDefault();
+      MB.send({ cmd: "bookmarksMenu", from: 1e6, x: e.clientX, y: e.clientY });
+      return;
+    }
     e.preventDefault();
     var r = b.getBoundingClientRect();
-    MB.send({ cmd: "toolbarContextMenu", bookmark: b.dataset.url, x: r.left, y: r.bottom });
+    if (b.dataset.url) {
+      MB.send({ cmd: "toolbarContextMenu", bookmark: b.dataset.url, x: r.left, y: r.bottom });
+      return;
+    }
+    var folder = b.dataset.folder ? Number(b.dataset.folder) : null;
+    MB.send({ cmd: "bookmarksMenu", folder: folder, from: Number(b.dataset.from || 0), x: r.left, y: r.bottom });
   }
+  MB.dragRows(els.bookmarksBar, ".bm:not(.bm-more)", true, function (row, target, after) {
+    if (target.dataset.folder) {
+      MB.send({ cmd: "moveBookmarkToFolder", url: row.dataset.url, folderId: Number(target.dataset.folder) });
+    } else MB.send({ cmd: "placeBookmark", url: row.dataset.url, nextTo: target.dataset.url, after: after });
+  });
   els.bookmarksBar.addEventListener("contextmenu", openBookmarkMenu);
   // WebKit on Linux sends no "contextmenu" for these keys.
   els.bookmarksBar.addEventListener("keydown", function (e) {
@@ -953,14 +1249,23 @@
     lastLoading = { id: state.activeId, loading: loading };
   }
 
+  // The New Tab page covers the next one until that is drawn. The bookmarks bar over it stays as long,
+  // or everything on it would jump up first.
+  function newTabStays() {
+    return !state.newTab && (newTabShown !== null || newTabLeaves !== null);
+  }
+
+  function renderHeight() {
+    if (state.chromeHeight === lastChromeH || newTabStays()) return;
+    lastChromeH = state.chromeHeight;
+    document.documentElement.style.setProperty("--chrome-h", state.chromeHeight + "px");
+  }
+
   function update(next) {
     state = next;
     MB.applyAppearance(state.appearance);
     var root = document.documentElement;
-    if (state.chromeHeight !== lastChromeH) {
-      lastChromeH = state.chromeHeight;
-      root.style.setProperty("--chrome-h", state.chromeHeight + "px");
-    }
+    renderHeight();
     var a = state.appearance || {};
     var layout = a.layout || "standard";
     if (layout !== lastLayoutMode) {
@@ -1005,6 +1310,7 @@
     syncAddress();
     renderTabs();
     renderToolbar();
+    if (buttonsChanged()) fitBar();
     renderBookmarksBar();
     renderProgress();
     // Last, so the strip already has its final width.
@@ -1019,7 +1325,7 @@
         // Back where the person was writing.
         if (tabChanged && state.searchDraft && draft === null) window.mbNtp.focusSearch();
       } else if (newTabShown !== null) {
-        // It covers the next page until that is drawn. This view gets small then.
+        // This view gets small once the next page is drawn.
         clearTimeout(newTabLeaves);
         newTabLeaves = setTimeout(leaveNewTab, 300);
       }
@@ -1052,7 +1358,11 @@
   function leaveNewTab() {
     clearTimeout(newTabLeaves);
     newTabLeaves = null;
-    if (!state.newTab) window.mbNtp.render(null, state.activeId);
+    if (state.newTab) return;
+    window.mbNtp.render(null, state.activeId);
+    renderHeight();
+    renderBookmarksBar();
+    scheduleTitlebarMetrics();
   }
 
   window.addEventListener("resize", function () {
@@ -1154,7 +1464,11 @@
   }
 
   var drag = null;
+  // A tab of another window that is over this one.
+  var visitor = null;
   var dropLineEl = null;
+  // How far from the strip the pointer has to be, in pixels, until the tab leaves it.
+  var LEAVES_AT = 48;
 
   function ensureDropLine() {
     if (!dropLineEl) {
@@ -1168,9 +1482,12 @@
     return dropLineEl;
   }
 
+  // Also puts the tabs that moved aside back where they belong.
   function clearDragIndicators() {
+    tabEls.forEach(function (el) { el.style.transform = ""; });
     groupChipEls.forEach(function (chip) {
       chip.classList.remove("drop-target");
+      chip.style.transform = "";
     });
     if (dropLineEl) {
       dropLineEl.hidden = true;
@@ -1305,6 +1622,9 @@
     if (afterItem) {
       if (dropGroupId === null && afterG !== null && beforeG !== afterG && afterChipRect) {
         lineCoord = (d.vertical ? afterChipRect.top : afterChipRect.left) - 2;
+      } else if (beforeItem && beforeG === afterG) {
+        // In the middle of the gap between the two.
+        lineCoord = (beforeItem.end + afterItem.start) / 2 - 1;
       } else {
         lineCoord = afterItem.start - 1;
       }
@@ -1318,11 +1638,12 @@
     if (lineCoord !== null) {
       var tabsRect = els.tabs.getBoundingClientRect();
       if (d.vertical) {
-        var localY = Math.max(0, Math.round(lineCoord - tabsRect.top + els.tabs.scrollTop));
+        // Behind the last tab the list ends: the line stays inside of it.
+        var localY = Math.max(0, Math.round(Math.min(lineCoord - tabsRect.top, els.tabs.clientHeight - 2) + els.tabs.scrollTop));
         line.style.top = localY + "px";
         line.style.left = "";
       } else {
-        var localX = Math.max(0, Math.round(lineCoord - tabsRect.left + els.tabs.scrollLeft));
+        var localX = Math.max(0, Math.round(Math.min(lineCoord - tabsRect.left, els.tabs.clientWidth - 2) + els.tabs.scrollLeft));
         line.style.left = localX + "px";
         line.style.top = "";
       }
@@ -1340,11 +1661,205 @@
     return { index: targetIndex, dropChipGroupId: null, dropGroupId: dropGroupId };
   }
 
+  // The tabs and group names that the strip shows, as `MBReorder` takes them. They are where the
+  // layout has them: what one has moved aside doesn't count.
+  function stripItems(vertical) {
+    var known = new Map();
+    state.tabs.forEach(function (t) {
+      var el = tabEls.get(t.id);
+      var group = t.groupId != null ? t.groupId : null;
+      if (el) known.set(el, { id: t.id, pinned: !!t.pinned, chip: null, group: group, collapsed: false });
+    });
+    (state.groups || []).forEach(function (g) {
+      var chip = groupChipEls.get(g.id);
+      if (chip) known.set(chip, { id: null, pinned: false, chip: g.id, group: null, collapsed: !!g.collapsed });
+    });
+    var items = [];
+    Array.prototype.forEach.call(els.tabs.children, function (el) {
+      var item = known.get(el);
+      if (!item || el.hidden) return;
+      item.el = el;
+      item.start = vertical ? el.offsetTop : el.offsetLeft;
+      item.size = vertical ? el.offsetHeight : el.offsetWidth;
+      item.crossStart = vertical ? el.offsetLeft : el.offsetTop;
+      item.crossSize = vertical ? el.offsetWidth : el.offsetHeight;
+      items.push(item);
+    });
+    return items;
+  }
+
+  // A point of the window in the strip, along it and across it, however far it has scrolled.
+  function inStrip(vertical, x, y) {
+    var r = els.tabs.getBoundingClientRect();
+    var across = x - r.left + els.tabs.scrollLeft;
+    var down = y - r.top + els.tabs.scrollTop;
+    return vertical ? { along: down, across: across } : { along: across, across: down };
+  }
+
+  // The dragged tab under the pointer, and the others out of the way of where it would land.
+  function arrange(d) {
+    var items = stripItems(d.vertical);
+    var from = items.findIndex(function (item) { return item.id === d.id; });
+    if (from < 0) return null;
+    var now = inStrip(d.vertical, d.x, d.y);
+    var own = items[from], last = items[items.length - 1];
+    var delta = Math.max(items[0].start - own.start,
+      Math.min(now.along - d.grabAt, last.start + last.size - own.size - own.start));
+    var found = MBReorder.place(items, from, delta, now.along, now.across);
+    items.forEach(function (item, i) {
+      var by = Math.round(i === from ? delta : found.shifts[i]);
+      item.el.style.transform = by ? (d.vertical ? "translateY(" : "translateX(") + by + "px)" : "";
+      if (item.chip !== null) item.el.classList.toggle("drop-target", item.chip === found.onChip);
+    });
+    d.items = items;
+    d.from = from;
+    return found;
+  }
+
+  // Which place among the other tabs that is. Those of a closed group stand where its name does.
+  function indexOfSlot(d, slot) {
+    var places = new Map();
+    d.items.filter(function (_, i) { return i !== d.from; }).forEach(function (item, i) {
+      places.set(item.chip !== null ? "g" + item.chip : "t" + item.id, i);
+    });
+    return state.tabs.filter(function (t) {
+      var at = places.has("t" + t.id) ? places.get("t" + t.id) : places.get("g" + t.groupId);
+      return t.id !== d.id && at !== undefined && at < slot;
+    }).length;
+  }
+
+  // While a tab is held near an end of a strip that has more, the strip scrolls. A step for each
+  // frame, and no more frames once it can't go on or the pointer leaves.
+  var SCROLL_ZONE = 32;
+
+  function scrollSpeed(d) {
+    if (d.lands !== "stays" || d.outside || d.splitEdge) return 0;
+    var r = (d.vertical ? els.sidebarScroll : els.tabs).getBoundingClientRect();
+    var at = d.vertical ? d.y : d.x;
+    var start = d.vertical ? r.top : r.left, end = d.vertical ? r.bottom : r.right;
+    var deep = at < start + SCROLL_ZONE ? at - start - SCROLL_ZONE : Math.max(0, at - end + SCROLL_ZONE);
+    return Math.round(Math.max(-SCROLL_ZONE, Math.min(SCROLL_ZONE, deep)) / 2);
+  }
+
+  function scrollAtEdge(d) {
+    if (d.frame || !scrollSpeed(d)) return;
+    d.frame = requestAnimationFrame(function () {
+      d.frame = 0;
+      if (drag !== d) return;
+      var box = d.vertical ? els.sidebarScroll : els.tabs;
+      var side = d.vertical ? "scrollTop" : "scrollLeft";
+      var before = box[side];
+      box[side] = before + scrollSpeed(d);
+      if (box[side] === before) return;
+      arrange(d);
+      scrollAtEdge(d);
+    });
+  }
+
+  // Whether the pointer is over the right edge of the page, where a tab goes into Split View.
+  function atSplitEdge(d, x, y) {
+    if (!state || !state.appearance || !state.appearance.allowDragSplit) return false;
+    // The strip itself is no part of the page: a tab is put in order up to its end.
+    var strip = (d.vertical ? els.sidebar : els.tabs).getBoundingClientRect();
+    if (x >= strip.left && x <= strip.right && y >= strip.top && y <= strip.bottom) return false;
+    var inside = x >= window.innerWidth - 72 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
+    return inside && splitPartner(d) !== null;
+  }
+
+  // Whether the pointer is clear of the strip: of its row, or of the sidebar.
+  function isOutside(d, x, y) {
+    if (atSplitEdge(d, x, y)) return false;
+    var r = (d.vertical ? els.sidebar : els.tabs).getBoundingClientRect();
+    var beside = d.vertical ? Math.max(r.left - x, x - r.right) : Math.max(-x, x - window.innerWidth);
+    var over = d.vertical ? Math.max(-y, y - window.innerHeight) : Math.max(r.top - y, y - r.bottom);
+    return Math.max(beside, over) > LEAVES_AT;
+  }
+
+  // Tell the window about the drag (only it sees the other windows). Private tabs never leave theirs.
+  function tellDrag(d, step) {
+    if (state && !state.isPrivate) {
+      MB.send({ cmd: "tabDrag", id: d.id, step: step, outside: d.outside, x: d.grabX, y: d.grabY });
+    }
+  }
+
+  // How the dragged tab looks: it follows the pointer in the strip, and stays pale in its place while it
+  // would go to another window.
+  function showLanding(d, lands) {
+    d.lands = lands;
+    d.el.classList.toggle("leaving", lands !== "stays");
+    document.documentElement.classList.toggle("tab-goes", lands === "own" || lands === "into");
+    document.documentElement.classList.toggle("tab-refused", lands === "refused");
+    if (lands !== "stays") {
+      d.el.style.transform = "";
+      d.splitEdge = null;
+      els.splitDropCue.hidden = true;
+      clearDragIndicators();
+    }
+  }
+
+  function endDrag() {
+    var d = drag;
+    drag = null;
+    els.splitDropCue.hidden = true;
+    // First, so that nothing slides back.
+    els.tabs.classList.remove("reordering");
+    clearDragIndicators();
+    if (!d) return;
+    if (d.frame) cancelAnimationFrame(d.frame);
+    showLanding(d, "stays");
+    d.el.classList.remove("dragging");
+    d.el.style.transform = "";
+    if (d.moved) {
+      els.tabs.blur();
+      els.tabs.removeAttribute("tabindex");
+      MB.send({ cmd: "focusPage" });
+    }
+  }
+
+  function cancelDrag() {
+    if (!drag) return;
+    if (drag.moved) tellDrag(drag, "cancel");
+    endDrag();
+  }
+
+  // Where a tab of another window goes in this strip: nearest to the pointer, wherever over the window it is.
+  function tabOver(x, y, pinned, drop) {
+    if (x === null || !state) {
+      visitor = null;
+      if (!drag) clearDragIndicators();
+      return;
+    }
+    if (!visitor) visitor = { id: -1, vertical: isSidebarLayout(state.appearance.layout) };
+    visitor.pinned = pinned;
+    var r = els.tabs.getBoundingClientRect();
+    var place = updateDragDropTarget(visitor, x, Math.min(Math.max(y, r.top + 1), r.bottom - 1));
+    if (!drop) return;
+    visitor = null;
+    clearDragIndicators();
+    var index = place.index;
+    var group = place.dropGroupId;
+    if (index === null) {
+      // On the name of a group: at its end.
+      index = 0;
+      state.tabs.forEach(function (t, i) { if (t.groupId === group) index = i + 1; });
+    }
+    MB.send({ cmd: "tabDropHere", index: index, groupId: pinned ? null : group });
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !drag || !drag.moved) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    cancelDrag();
+  }, true);
+
   // A click on the tab that is already open takes its page to the top, and back (Rust decides).
   // It waits for the time of a double click, which means something else.
   var againTimer = 0;
   els.tabs.addEventListener("mousedown", function (e) {
     cancelTabHover(true);
+    // In a list that scrolls, Chromium begins to scroll with the pointer here and never sends the click.
+    if (e.button === 1) e.preventDefault();
     clearTimeout(againTimer);
     if (e.button !== 0 || e.target.closest(".tab-close") || e.target.closest(".tab-audio") || e.target.closest(".tab-group-chip")) return;
     var id = tabIdFrom(e.target);
@@ -1353,6 +1868,8 @@
     if (id !== prevActiveId) MB.send({ cmd: "activateTab", id: id });
     var el = tabEls.get(id);
     var vertical = !!(state && state.appearance && isSidebarLayout(state.appearance.layout));
+    var box = el.getBoundingClientRect();
+    var strip = els.tabs.getBoundingClientRect();
     drag = {
       id: id,
       el: el,
@@ -1366,10 +1883,22 @@
       dropChipGroupId: null,
       dropGroupId: null,
       targetIndex: null,
+      outside: false,
+      // Where the pointer is, and where in the strip it took the tab.
+      x: e.clientX,
+      y: e.clientY,
+      grabAt: inStrip(vertical, e.clientX, e.clientY).along,
+      items: [],
+      from: -1,
+      frame: 0,
+      lands: "stays",
+      // The first tab of a window has the corner of this strip.
+      grabX: vertical ? e.clientX : strip.left + Math.min(e.clientX - box.left, 180),
+      grabY: vertical ? strip.top + e.clientY - box.top : e.clientY,
     };
   });
 
-  // The tab to put beside the dragged one: the one that was active, or else the first. The New Tab
+  // The tab to put beside this one: the one that was active when it is dragged, or else the first. The New Tab
   // page can't be half of the window, as this page draws it in the whole of it.
   function splitPartner(d) {
     var fits = state ? state.tabs.filter(function (t) { return addressText(t.url, true) !== ""; }) : [];
@@ -1419,24 +1948,40 @@
       return;
     }
     if (!drag) return;
-    var dist = drag.vertical ? (e.clientY - drag.startY) : (e.clientX - drag.startX);
-    if (!drag.moved && Math.abs(dist) < 6) return;
+    // The button was let go where nobody told this page.
+    if (!(e.buttons & 1) || !drag.el.isConnected) return cancelDrag();
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    drag.outside = isOutside(drag, e.clientX, e.clientY);
+    // In any direction: nobody draws a level line.
+    var gone = Math.max(Math.abs(e.clientX - drag.startX), Math.abs(e.clientY - drag.startY));
+    if (!drag.moved && gone < 5 && !drag.outside) return;
     if (!drag.moved) {
       drag.moved = true;
       drag.el.classList.add("dragging");
       els.tabs.classList.add("reordering");
+      // For Escape: the page has the keyboard since the tab was clicked.
+      els.tabs.tabIndex = -1;
+      els.tabs.focus({ preventScroll: true });
+      MB.send({ cmd: "focusStrip" });
     }
-    drag.el.style.transform = drag.vertical ? "translateY(" + dist + "px)" : "translateX(" + dist + "px)";
-    var canSplit = !!(state && state.appearance && state.appearance.allowDragSplit);
-    var nearRight = canSplit && e.clientX >= window.innerWidth - 72 && splitPartner(drag) !== null;
+    tellDrag(drag, "move");
+    if (state && state.isPrivate) showLanding(drag, drag.outside ? "refused" : "stays");
+    if (drag.lands !== "stays") return;
+    if (drag.outside) {
+      // The only tab of its window, over that window: nothing would happen.
+      return clearDragIndicators();
+    }
+    var nearRight = atSplitEdge(drag, e.clientX, e.clientY);
     drag.splitEdge = nearRight ? "right" : null;
     els.splitDropCue.hidden = !nearRight;
     if (nearRight) {
       clearDragIndicators();
-      drag.dropChipGroupId = null;
-      drag.dropGroupId = null;
+      var by = (drag.vertical ? e.clientY - drag.startY : e.clientX - drag.startX) + "px)";
+      drag.el.style.transform = (drag.vertical ? "translateY(" : "translateX(") + by;
     } else {
-      updateDragDropTarget(drag, e.clientX, e.clientY);
+      arrange(drag);
+      scrollAtEdge(drag);
     }
   });
 
@@ -1468,10 +2013,8 @@
     }
     if (!drag) return;
     var d = drag;
-    drag = null;
-    els.splitDropCue.hidden = true;
     if (!d.moved) {
-      clearDragIndicators();
+      endDrag();
       if (d.prevActiveId === d.id && e.detail === 1) {
         againTimer = setTimeout(function () {
           if (state && state.activeId === d.id) MB.send({ cmd: "activateTab", id: d.id, again: true });
@@ -1479,50 +2022,51 @@
       }
       return;
     }
-    var drop = d.splitEdge ? null : updateDragDropTarget(d, e.clientX, e.clientY);
-    clearDragIndicators();
-    d.el.classList.remove("dragging");
-    els.tabs.classList.remove("reordering");
-    d.el.style.transform = "";
-    if (d.splitEdge) {
-      var partnerId = splitPartner(d);
-      var first = partnerId === d.prevActiveId;
-      MB.send({
-        cmd: "enterSplitView",
-        primary: first ? partnerId : d.id,
-        secondary: first ? d.id : partnerId,
-        orientation: "horizontal",
-      });
-      return;
+    d.outside = isOutside(d, e.clientX, e.clientY);
+    var leaves = d.outside || d.lands !== "stays";
+    tellDrag(d, leaves ? "drop" : "cancel");
+    d.x = e.clientX;
+    d.y = e.clientY;
+    var drop = leaves || d.splitEdge || !state || !Array.isArray(state.tabs) ? null : arrange(d);
+    var move = drop && moveOf(d, drop);
+    // The strip shows the new order at once, not the old one until the window answers.
+    if (move && drop.onChip === null) {
+      var next = d.items.filter(function (_, i) { return i !== d.from; })[drop.slot];
+      els.tabs.insertBefore(d.el, next ? next.el : null);
     }
-    if (!state || !Array.isArray(state.tabs) || !drop) return;
-    var draggedTab = null;
-    var order = [];
-    for (var ti = 0; ti < state.tabs.length; ti++) {
-      order.push(state.tabs[ti].id);
-      if (state.tabs[ti].id === d.id) draggedTab = state.tabs[ti];
-    }
-    var oldGroupId = (draggedTab && draggedTab.groupId != null) ? draggedTab.groupId : null;
-    if (!d.pinned && drop.dropChipGroupId != null) {
-      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropChipGroupId, index: null });
-    } else if (!d.pinned && drop.dropGroupId !== oldGroupId) {
-      MB.send({ cmd: "moveTabToGroup", id: d.id, groupId: drop.dropGroupId, index: drop.index });
-    } else if (drop.index != null && order.indexOf(d.id) !== drop.index) {
-      MB.send({ cmd: "moveTab", id: d.id, index: drop.index });
-    }
+    endDrag();
+    if (move) return MB.send(move);
+    if (leaves || !d.splitEdge) return;
+    var partnerId = splitPartner(d);
+    var first = partnerId === d.prevActiveId;
+    MB.send({
+      cmd: "enterSplitView",
+      primary: first ? partnerId : d.id,
+      secondary: first ? d.id : partnerId,
+      orientation: "horizontal",
+    });
   });
+
+  // What letting go there changes, if anything.
+  function moveOf(d, drop) {
+    var order = state.tabs.map(function (t) { return t.id; });
+    var dragged = state.tabs[order.indexOf(d.id)];
+    if (!dragged) return null;
+    var group = dragged.groupId != null ? dragged.groupId : null;
+    if (!d.pinned && drop.onChip !== null) {
+      return drop.onChip === group ? null : { cmd: "moveTabToGroup", id: d.id, groupId: drop.onChip, index: null };
+    }
+    var index = indexOfSlot(d, drop.slot);
+    if (!d.pinned && drop.group !== group) return { cmd: "moveTabToGroup", id: d.id, groupId: drop.group, index: index };
+    return order.indexOf(d.id) !== index ? { cmd: "moveTab", id: d.id, index: index } : null;
+  }
 
   window.addEventListener("blur", function () {
     winDrag = null;
     cancelTabHover(true);
-    clearDragIndicators();
-    els.splitDropCue.hidden = true;
-    if (drag) {
-      drag.el.classList.remove("dragging");
-      drag.el.style.transform = "";
-      els.tabs.classList.remove("reordering");
-      drag = null;
-    }
+    // The page of the tab gets the keyboard while the button is still down: the next move of the pointer
+    // says whether it is.
+    if (!drag || !drag.moved) clearDragIndicators();
   });
 
   els.tabs.addEventListener("click", function (e) {
@@ -1693,7 +2237,7 @@
   els.capture.addEventListener("click", function () { MB.send({ cmd: "capturePage" }); });
   els.tabCount.addEventListener("click", function () { openPanel("tabSearch", els.tabCount); });
   els.statsBtn.addEventListener("click", function () { MB.send({ cmd: "openPage", page: "stats" }); });
-  els.settings.addEventListener("click", function () { MB.send({ cmd: "openSettings" }); });
+  els.darkSites.addEventListener("click", function () { MB.send({ cmd: "toggleDarkSites" }); });
   els.sleep.addEventListener("click", function () { MB.send({ cmd: "sleepInactiveTabs" }); });
   els.zoom.addEventListener("click", function () { MB.send({ cmd: "zoomReset" }); });
   els.updateOpen.addEventListener("click", function () { MB.send({ cmd: "showUpdate" }); });
@@ -1714,7 +2258,7 @@
     selected = -1;
     var r = el.getBoundingClientRect();
     // A narrow window can drop the button; its shortcut still opens the panel.
-    if (r.width === 0) r = els.settings.getBoundingClientRect();
+    if (r.width === 0) r = (els.more.hidden ? els.mainMenu : els.more).getBoundingClientRect();
     MB.send({ cmd: "openPanel", panel: name, x: r.right, y: r.bottom });
   }
   // The view that shows the panels exists only while it is used, and a new one takes a moment.
@@ -1740,6 +2284,30 @@
       openPanel(panelName, btn);
     });
   }
+  prepareOnHover(els.more);
+  els.more.addEventListener("click", showMore);
+
+  // The main menu, under its button. `keyboard`: asked for with a key. `onButton`: with the keyboard on it.
+  function openMenu(keyboard, onButton) {
+    var r = els.mainMenu.getBoundingClientRect();
+    // Full screen has no toolbar, and so no menu.
+    if (!r.width) return;
+    clearTimeout(blurTimer);
+    suggestions = [];
+    selected = -1;
+    MB.send({ cmd: "mainMenu", x: r.right, y: r.bottom, keyboard: keyboard, button: onButton });
+  }
+  prepareOnHover(els.mainMenu);
+  els.mainMenu.addEventListener("mousedown", function (e) {
+    if (e.button === 0) e.preventDefault();
+  });
+  els.mainMenu.addEventListener("click", function (e) {
+    e.stopPropagation();
+    // A click that a key made has no count.
+    openMenu(e.detail === 0, e.detail === 0);
+  });
+  els.addExtension.addEventListener("click", MB.single(function () { MB.send({ cmd: "extension", act: "get" }); }));
+  $("side-close").addEventListener("click", function () { MB.send({ cmd: "extension", act: "closeSide" }); });
   for (var panelName in PANEL_BUTTONS) bindPopoverButton(PANEL_BUTTONS[panelName], panelName);
 
   // ------------------------------------------------------------------
@@ -1911,8 +2479,17 @@
   ["focusin", "keydown", "input", "pointerdown"].forEach(function (type) {
     document.addEventListener(type, blinkAgain, true);
   });
+  // WebKit doesn't know how to let it rest: there it doesn't blink while it is in the bar. Stopped later it
+  // could be out of sight just then, and nothing brings it back but a letter.
+  if (!CSS.supports("caret-animation", "manual")) {
+    window.addEventListener("focus", function () { MB.send({ cmd: "caretRests", on: true }); });
+    window.addEventListener("blur", function () { MB.send({ cmd: "caretRests", on: false }); });
+    if (document.hasFocus()) MB.send({ cmd: "caretRests", on: true });
+  }
 
   els.address.addEventListener("focus", function () {
+    // WebKitGTK goes on to the next field when this page gets the keyboard for a dragged tab.
+    if (drag && drag.moved) return els.tabs.focus({ preventScroll: true });
     clearTimeout(blurTimer);
     if (draft !== null) return;
     if (state) els.address.value = addressText(state.url, true);
@@ -2008,8 +2585,17 @@
   }
   els.toolRow.addEventListener("contextmenu", onToolbarContextMenu);
   els.statusPills.addEventListener("contextmenu", onToolbarContextMenu);
+  els.profileBadge.addEventListener("click", function () { MB.send({ cmd: "profile", act: "show" }); });
 
   // No browser context menu on the bar itself (text fields keep theirs).
+  // A file that is dropped on a field: WebKit writes its address there, and nothing else happens.
+  document.addEventListener("input", function (e) {
+    var dropped = e.inputType === "insertFromDrop" && e.target.matches("[data-address]") && e.target.value;
+    if (!/^file:\/\/\/\S+$/.test(dropped || "")) return;
+    e.target.value = "";
+    MB.send({ cmd: "navigate", input: dropped });
+  });
+
   document.addEventListener("contextmenu", function (e) {
     if (e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") e.preventDefault();
   });
@@ -2046,6 +2632,8 @@
   window.mb = {
     update: update,
     openNtpCustomize: function () { window.mbNtp.openCustomize(); },
+    openMenu: function () { openMenu(true, false); },
+    focusMenuButton: function () { els.mainMenu.focus(); },
     renameGroup: startGroupRename,
     setLocale: function (strings, meta) {
       MB.setLocale(strings, meta);
@@ -2069,6 +2657,9 @@
       closeSuggestions();
       syncAddress();
     },
+    // Where the dragged tab of this window would go now.
+    tabLands: function (lands) { if (drag) showLanding(drag, lands); },
+    tabOver: tabOver,
     blurAddress: function () {
       suggestions = [];
       selected = -1;
@@ -2103,6 +2694,7 @@
     openPanel: function (name) {
       openPanel(name, PANEL_BUTTONS[name]);
     },
+    pressButton: function (key) { if (MORE_BUTTONS[key]) MORE_BUTTONS[key].click(); },
     onDownloadStarted: showDownloads,
     onDownloadComplete: showDownloads,
   };

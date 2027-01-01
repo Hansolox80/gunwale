@@ -33,10 +33,10 @@
         <div id="folder-list"></div>
         <button class="folder-btn" id="new-folder-toggle" type="button">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
-          <span data-i18n="bookmarks.newFolder"></span>
+          <span class="folder-label" id="new-folder-label"></span>
         </button>
         <form class="folder-inline-form" id="new-folder-form" hidden>
-          <input class="field" id="new-folder-name" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="bookmarks.folderNamePlaceholder">
+          <input class="field" id="new-folder-name" type="text" maxlength="64" autocomplete="off">
           <div class="folder-inline-actions">
             <button class="btn ghost" id="new-folder-cancel" type="button" data-i18n="bookmarks.cancel"></button>
             <button class="btn primary" type="submit" data-i18n="bookmarks.create"></button>

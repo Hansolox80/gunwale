@@ -32,21 +32,6 @@
   var privateNotice = $("pw-private-notice");
 
   // Modal elements
-  var modalBackdrop = $("modal-backdrop");
-  var modalTitle = $("modal-title");
-  var modalDesc = $("modal-desc");
-  var modalCheckRow = $("modal-check-row");
-  var modalAck = $("modal-ack");
-  var modalAckLabel = $("modal-ack-label");
-  var modalTypeRow = $("modal-type-row");
-  var modalTypeLabel = $("modal-type-label");
-  var modalTypeInput = $("modal-type-input");
-  var modalCancel = $("modal-cancel");
-  var modalConfirm = $("modal-confirm");
-
-  var activeModal = null;
-  var lastFocused = null;
-
   function toast(message) {
     var node = $("toast");
     node.textContent = message;
@@ -54,84 +39,6 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { node.classList.remove("show"); }, 1800);
   }
-
-  // ------------------------------------------------------------------
-  // Double-Confirmation Modal
-  // ------------------------------------------------------------------
-
-  function updateModalState() {
-    if (!activeModal) return;
-    if (activeModal.mode === "checkbox") {
-      modalConfirm.disabled = !modalAck.checked;
-    } else if (activeModal.mode === "type") {
-      modalConfirm.disabled = modalTypeInput.value.trim() !== activeModal.word;
-    } else {
-      modalConfirm.disabled = false;
-    }
-  }
-
-  function closeModal() {
-    modalBackdrop.hidden = true;
-    activeModal = null;
-    if (lastFocused && typeof lastFocused.focus === "function" && document.contains(lastFocused)) {
-      lastFocused.focus();
-    }
-    lastFocused = null;
-  }
-
-  function openModal(opts) {
-    lastFocused = document.activeElement;
-    activeModal = opts;
-    modalTitle.textContent = opts.title || "";
-    modalDesc.textContent = opts.desc || "";
-    modalConfirm.textContent = opts.confirmLabel || MB.t("modal.confirmAction");
-    modalConfirm.className = opts.tone === "primary" ? "btn primary" : "btn confirm";
-
-    modalCheckRow.hidden = opts.mode !== "checkbox";
-    modalTypeRow.hidden = opts.mode !== "type";
-    if (opts.mode === "checkbox") {
-      modalAck.checked = false;
-      modalAckLabel.textContent = opts.ackLabel || "";
-    } else if (opts.mode === "type") {
-      modalTypeLabel.textContent = MB.t("modal.typeToConfirm", { word: opts.word || "" });
-      modalTypeInput.value = "";
-      modalTypeInput.placeholder = opts.word || "";
-    }
-
-    updateModalState();
-    modalBackdrop.hidden = false;
-    (opts.mode === "type" ? modalTypeInput : opts.mode === "checkbox" ? modalAck : modalCancel).focus();
-  }
-
-  modalAck.addEventListener("change", updateModalState);
-  modalTypeInput.addEventListener("input", updateModalState);
-  modalTypeInput.addEventListener("keydown", function (e) {
-    if (e.key === "Enter" && !modalConfirm.disabled) {
-      e.preventDefault();
-      modalConfirm.click();
-    }
-  });
-  modalCancel.addEventListener("click", closeModal);
-  modalBackdrop.addEventListener("mousedown", function (e) {
-    if (e.target === modalBackdrop) e.preventDefault(); // the focus stays in the dialog
-  });
-  // Not with the second click of a double click, which opened the dialog.
-  modalBackdrop.addEventListener("click", MB.single(function (e) {
-    if (e.target === modalBackdrop) closeModal();
-  }));
-  modalConfirm.addEventListener("click", function () {
-    if (!activeModal || modalConfirm.disabled) return;
-    var cb = activeModal.onConfirm;
-    closeModal();
-    if (typeof cb === "function") cb();
-  });
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !modalBackdrop.hidden) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeModal();
-    }
-  });
 
   // ------------------------------------------------------------------
   // Form & List Rendering
@@ -210,7 +117,7 @@
       askSecret(item.id, function (value) { openForm(item, value); });
     });
     var remove = L.iconButton("trash", "settings.autofill.delete", function () {
-      openModal({
+      MB.confirm({
         title: MB.t("modal.deleteItemTitle", { name: host }),
         desc: MB.t("modal.deleteVaultItemDesc"),
         confirmLabel: MB.t("modal.delete"),
@@ -302,12 +209,11 @@
   });
 
   exportBtn.addEventListener("click", function () {
-    openModal({
-      mode: "checkbox",
-      tone: "primary",
+    MB.confirm({
+      safe: true,
       title: MB.t("settings.autofill.exportCsv"),
       desc: MB.t("settings.autofill.exportCsvWarning"),
-      ackLabel: MB.t("modal.clearAcknowledge"),
+      ack: MB.t("modal.clearAcknowledge"),
       confirmLabel: MB.t("settings.autofill.exportCsv"),
       onConfirm: function () {
         MB.send({ cmd: "vaultExportPasswordsCsv" });
@@ -317,8 +223,7 @@
 
   clearAllBtn.addEventListener("click", function () {
     var word = MB.t("modal.confirmWordDelete");
-    openModal({
-      mode: "type",
+    MB.confirm({
       title: MB.t("settings.autofill.clearPasswords"),
       desc: MB.t("passwords.clearAllBody"),
       word: word,

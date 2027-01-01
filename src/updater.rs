@@ -406,6 +406,22 @@ pub fn next_auto_check(prefs: &UpdatePrefs, now_secs: i64) -> Option<u64> {
     Some(if since < 0 { 0 } else { u64::try_from(CHECK_INTERVAL_SECS - since).unwrap_or(0) })
 }
 
+/// When a window that looks for updates plans its first check: at the start, and again when the
+/// person turns automatic updates on. `None`: they are off, nothing is planned.
+pub fn first_check(prefs: &UpdatePrefs, now_secs: i64) -> Option<u64> {
+    if prefs.is_automatic() {
+        // At every start, not once a day. Nothing new costs one short answer (304).
+        Some(AUTO_INSTALL_DELAY_SECS)
+    } else {
+        next_auto_check(prefs, now_secs).map(|secs| secs.max(STARTUP_DELAY_SECS))
+    }
+}
+
+/// Whether a check may go out now. One that nobody asked for only while automatic checks are on.
+pub fn may_check(prefs: &UpdatePrefs, manual: bool) -> bool {
+    manual || prefs.auto_check
+}
+
 /// Whether `version` can be installed without a click: automatic updates are on, it was not skipped,
 /// and it is newer than the last one that failed.
 pub fn may_install_itself(prefs: &UpdatePrefs, current_version: &str, version: &str) -> bool {
@@ -842,6 +858,43 @@ mod tests {
         assert!(!legacy.auto_check);
         assert_eq!(legacy.etag, "x");
         assert_eq!(legacy.channel, UpdateChannel::default_for_version(crate::branding::APP_VERSION));
+    }
+
+    #[test]
+    fn with_automatic_updates_off_nothing_is_planned_and_nothing_goes_out() {
+        const NOW: i64 = 1_700_000_000;
+        let off = UpdatePrefs { auto_check: false, last_checked: 0, ..UpdatePrefs::default() };
+        // At the start, and whenever a window plans the next one.
+        assert_eq!(first_check(&off, NOW), None);
+        assert_eq!(next_auto_check(&off, NOW), None);
+        assert!(!may_check(&off, false), "not even one that was planned before");
+        assert!(may_check(&off, true), "Check now works");
+        // On again, without a restart of the browser: it looks as at a start, however lately it did.
+        let on = UpdatePrefs { auto_check: true, last_checked: NOW, ..off.clone() };
+        assert_eq!(first_check(&on, NOW), Some(AUTO_INSTALL_DELAY_SECS));
+        assert!(may_check(&on, false));
+        // Looking without installing keeps to once a day.
+        let tells = UpdatePrefs { auto_install: false, ..on };
+        assert_eq!(first_check(&tells, NOW), Some(CHECK_INTERVAL_SECS as u64));
+    }
+
+    #[test]
+    fn the_choice_stays_through_a_save_a_new_version_and_a_check_by_hand() {
+        const NOW: i64 = 1_700_000_000;
+        // As an older version wrote it: the same two names.
+        let mut saved: UpdatePrefs =
+            serde_json::from_str(r#"{"autoCheck":false,"autoInstall":true,"checkedBy":"1.0.0-beta.7"}"#).unwrap();
+        saved.sanitize("1.0.0-beta.9");
+        assert!(!saved.auto_check && saved.auto_install, "neither turned around nor lost");
+        // A check by hand, another channel, a newer version installed: none turns it on.
+        saved.choose_channel(UpdateChannel::Stable);
+        saved.last_checked = NOW;
+        saved.sanitize("1.0.0");
+        let again: UpdatePrefs = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(!again.auto_check);
+        assert!(!again.is_automatic() && first_check(&again, NOW).is_none());
+        let tells: UpdatePrefs = serde_json::from_str(r#"{"autoInstall":false}"#).unwrap();
+        assert!(tells.auto_check && !tells.auto_install);
     }
 
     #[test]

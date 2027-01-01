@@ -3,12 +3,14 @@
 //! and granular double-confirmed data clearing.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::windows::News;
 use super::{
+    FILE_NOT_SHOWN, SHOWS_WITHIN,
     Browser, ClearJob, DownloadNotice, KeyringRequest, MigrationPayload, PendingDownload, QueryTarget,
     UserEvent, is_new_tab, is_web, maybe_shrink_map,
 };
@@ -17,11 +19,14 @@ use crate::customization;
 use crate::downloader::{self, DownloadRequest, DownloaderEvent};
 use crate::downloads::{self, DownloadItem};
 use crate::energy;
+use crate::files;
 use crate::i18n;
 use crate::import_preview;
-use crate::ipc::{self, Capability, ClearRange, IpcMessage, Source};
+use crate::ipc::{self, Capability, ClearRange, ExtensionAct, IpcMessage, Source};
 use crate::migration::{self, BrowserPreview, DuplicatePolicy, HistoryRange, ImportOptions};
 use crate::platform::{self, ClearKinds};
+use crate::profiles;
+use crate::prompts::Known;
 use crate::protocol::{self, InternalPage};
 use crate::startup;
 use crate::storage::{
@@ -117,13 +122,22 @@ fn extract_warning_target(tab_url: &str) -> String {
     String::new()
 }
 
-/// Letters kept of the notes on the New Tab page.
-const NOTES_LIMIT: usize = 16_384;
 
 /// How long our own downloader may take to get the file that the web engine holds already.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 /// How often to look whether the engine is faster.
 const OFFER_CHECK: Duration = Duration::from_millis(200);
+
+/// How long the engine may take to remove what it wrote of a file that our own downloader begins anew.
+const REMOVAL_LIMIT: Duration = Duration::from_secs(3);
+
+/// A download of the web engine whose server fell silent. Our own downloader asks for the file once more, as
+/// soon as the engine has let go of it.
+pub(super) struct TakenOver {
+    id: u64,
+    request: PendingDownload,
+    until: Instant,
+}
 
 /// What the web engine holds while our own downloader asks for the same file.
 pub(super) struct Offered {
@@ -268,6 +282,19 @@ impl Browser {
     pub(super) fn send_page_state(&self, tab: TabId, cap: Capability) {
         let state = self.page_state(tab, cap);
         self.send_to_page(tab, cap, &state);
+        if cap == Capability::ErrorPage
+            && let Some(url) = self.tab_errors.get(&tab).filter(|e| e.code == FILE_NOT_SHOWN).map(|e| e.url.clone())
+        {
+            self.describe_file(tab, url);
+        }
+    }
+
+    /// Settings saves all settings at once: with its older copy, the next choice there took back what
+    /// was changed somewhere else.
+    pub(super) fn settings_pages_follow(&self) {
+        for tab in self.tabs_showing(InternalPage::Settings) {
+            self.send_page_state(tab, Capability::Settings);
+        }
     }
 
     /// Reply to an internal page, re-checking that the tab still shows that
@@ -396,11 +423,22 @@ impl Browser {
                     tab,
                     cap,
                     source_name,
+                    left_out,
                     quick_links_added,
                     search_engines_found,
-                    warning,
+                    tabs,
+                    mut warning,
                 }) = target
                 {
+                    let tabs_found = tabs.as_ref().map_or(0, |session| session.tabs.len());
+                    let workspace = tabs.and_then(|session| self.keep_imported_tabs(&source_name, *session, &batch_id));
+                    let tabs_added = if workspace.is_some() { tabs_found } else { 0 };
+                    if tabs_added < tabs_found {
+                        let lost = i18n::t(&self.config.language, "settings.migration.tabsNotSaved");
+                        warning = Some(warning.map_or(lost.clone(), |before| format!("{before} {lost}")));
+                    }
+                    let added =
+                        bookmarks_added + folders_added + history_added + quick_links_added + search_engines_found + tabs_added;
                     let summary = ImportBatchSummary {
                         id: batch_id.clone(),
                         source_name,
@@ -411,7 +449,10 @@ impl Browser {
                         quick_links_count: quick_links_added,
                         search_engines_count: search_engines_found,
                     };
-                    self.latest_import_batch = Some(summary.clone());
+                    // Nothing new came: the import before it is still the one to undo.
+                    if added > 0 {
+                        self.latest_import_batch = Some(summary);
+                    }
                     self.send_to_page(
                         tab,
                         cap,
@@ -420,19 +461,22 @@ impl Browser {
                             "ok": true,
                             "batchId": batch_id,
                             "bookmarksImported": bookmarks_added,
-                            "bookmarksSkipped": duplicates_skipped,
+                            "bookmarksSkipped": duplicates_skipped + left_out,
                             "foldersAdded": folders_added,
                             "historyImported": history_added,
                             "historySkipped": history_skipped,
                             "quickLinksAdded": quick_links_added,
                             "searchEnginesFound": search_engines_found,
+                            "tabsAdded": tabs_added,
+                            "workspace": workspace,
                             "warning": warning,
-                            "latestImportBatch": summary,
+                            "latestImportBatch": self.latest_import_batch,
                         }),
                     );
                 }
             }
             Answer::ImportUndone(undone) => {
+                self.forget_imported_tabs(&undone.batch_id);
                 if self.latest_import_batch.as_ref().is_some_and(|b| b.id == undone.batch_id) {
                     self.latest_import_batch = None;
                 }
@@ -499,10 +543,23 @@ impl Browser {
             },
             Answer::StatsLoaded(snap) => self.on_stats_loaded(*snap),
             Answer::StatsReset => self.on_stats_reset(),
+            Answer::KnownAnswers(known) => {
+                if let Some(QueryTarget::Question(id)) = target {
+                    self.on_known_answers(id, known);
+                }
+            }
+            Answer::SiteAnswers(answers) => {
+                if let Some(QueryTarget::Page(tab, cap)) = target {
+                    self.on_site_answers(tab, cap, &answers, false);
+                }
+            }
             Answer::Failed => {
                 let failed = json!({ "type": "readFailed" });
                 match target {
+                    // Nothing is known: the person decides.
+                    Some(QueryTarget::Question(id)) => self.on_known_answers(id, Known::default()),
                     Some(QueryTarget::Page(tab, cap)) => self.send_to_page(tab, cap, &failed),
+                    Some(QueryTarget::ImportReply { tab, cap, .. }) => self.import_failed(tab, cap, "importNotSaved"),
                     // The numbers of the statistics come without a tag.
                     None if event.tag == 0 => {
                         for tab in self.tabs_showing(InternalPage::Stats) {
@@ -516,7 +573,6 @@ impl Browser {
     }
 
     pub(super) fn on_stats_loaded(&mut self, mut snap: crate::stats::StatsSnapshot) {
-        snap.live_rust_ram_bytes = crate::stats::current_process_ram_bytes();
         snap.live_awake_tabs = self.views.awake_count();
         snap.live_sleeping_tabs = self.tabs.sleeping_count();
         for d in &mut snap.top_visited_domains {
@@ -558,6 +614,7 @@ impl Browser {
             if result.is_ok() {
                 // They would open nothing.
                 super::webapps::forget_all(&paths);
+                profiles::forget_outside(&paths, delete_data);
             }
             let _ = proxy.send_event(UserEvent::UninstallStarted { window, reply, result });
         });
@@ -626,6 +683,10 @@ impl Browser {
     }
 
     pub(super) fn on_download_requested(&mut self, req: PendingDownload) {
+        if self.is_extension_wanted(&req.url) {
+            req.offer.into_iter().for_each(platform::drop_offer);
+            return self.on_extension_act(ExtensionAct::Get, "", "");
+        }
         if self.config.downloads.ask_before_download {
             return self.start_save_as_download(req);
         }
@@ -776,7 +837,55 @@ impl Browser {
         }
         let look = platform::check_downloads(now);
         self.views.release_parked();
-        (!self.offered.is_empty()).then_some(now + OFFER_CHECK).into_iter().chain(look).min()
+        let silence = self.end_silence(now);
+        let soon = (!self.offered.is_empty() || !self.taken_over.is_empty()).then_some(now + OFFER_CHECK);
+        soon.into_iter().chain(look).chain(silence).min()
+    }
+
+    /// A server can keep a connection open and send nothing, and no engine gives such a download up: it stood
+    /// at 1 % for good. Our own downloader asks once more, and says why when that doesn't help either.
+    /// Returns when the next one has waited for long enough.
+    fn end_silence(&mut self, now: Instant) -> Option<Instant> {
+        let ours = |id| self.active_downloads.contains_key(&id) || self.offered.contains_key(&id);
+        let (silent, next) = self.downloads.borrow().silent(now, |id| ours(id) || self.taken_over.iter().any(|t| t.id == id));
+        for id in silent {
+            tracing::info!("download {id}: the server fell silent");
+            let known = self.download_requests.get(&id).filter(|req| is_web(&req.url));
+            let known = known.filter(|req| !downloads::only_through_engine(&req.suggested_name, None, self.checks_files()));
+            match known.cloned() {
+                Some(request) => {
+                    self.download_requests.remove(&id);
+                    self.download_peak_speed.remove(&id);
+                    let Some(new) = self.downloads.borrow_mut().begin_anew(id) else { continue };
+                    self.views.engine().cancel_download(id);
+                    self.remember_download_request(new, request.clone());
+                    // What the engine called a file is one. A page instead of it asks for something else first.
+                    let request = PendingDownload { not_a_page: true, offer: None, ..request };
+                    self.taken_over.push(TakenOver { id: new, request, until: now + REMOVAL_LIMIT });
+                }
+                None => {
+                    self.end_download(id, false, false, None, None, Some(downloader::SILENT.into()));
+                    self.views.engine().cancel_download(id);
+                }
+            }
+            self.downloads_dirty = true;
+            self.chrome_dirty = true;
+        }
+        let model = Rc::clone(&self.downloads);
+        let left = |path: &Path| downloads::is_taken(path) || downloads::is_taken(&downloader::part_path_for(path));
+        let ready = |t: &mut TakenOver| now >= t.until || model.borrow().get(t.id).is_none_or(|d| !left(&d.path));
+        let ready: Vec<TakenOver> = self.taken_over.extract_if(.., ready).collect();
+        for TakenOver { id, request, .. } in ready {
+            let found = self.downloads.borrow().get(id).filter(|d| downloads::is_running(d)).map(|d| (d.path.clone(), d.state));
+            let Some((path, state)) = found else { continue };
+            self.fetch(id, request, path, false);
+            if state == DownloadState::Paused
+                && let Some(ctrl) = self.active_downloads.get(&id)
+            {
+                ctrl.pause();
+            }
+        }
+        next
     }
 
     pub(super) fn on_download(&mut self, notice: DownloadNotice) {
@@ -905,6 +1014,7 @@ impl Browser {
         self.store_end(id);
         let peak = self.download_peak_speed.remove(&id).unwrap_or_default();
         maybe_shrink_map(&mut self.download_peak_speed);
+        let mut show_panel = show_panel;
         let open = self.downloads.borrow_mut().take_open_when_done(id);
         let done = self.downloads.borrow().get(id).filter(|d| d.state == DownloadState::Completed).cloned();
         if let Some(item) = done {
@@ -915,6 +1025,7 @@ impl Browser {
                 peak,
                 item.accelerated,
             );
+            show_panel &= !self.show_after_all(&item.url, &item.path);
             if open && item.path.is_file() {
                 // Nobody looks when a program would start by itself.
                 if downloads::runs(&item.file_name) {
@@ -958,7 +1069,7 @@ impl Browser {
                 ctrl.resume();
                 true
             }
-            None => platform::pause_download(id, paused),
+            None => self.taken_over.iter().any(|t| t.id == id) || platform::pause_download(id, paused),
         };
         if done && self.downloads.borrow_mut().set_paused(id, paused) {
             self.downloads_dirty = true;
@@ -995,12 +1106,13 @@ impl Browser {
     /// The window closes, and what runs in it ends, except where the engine goes on without it. It may have a
     /// whole file whose end it didn't tell: that one stays.
     pub(super) fn end_downloads(&mut self) {
-        let ours: Vec<u64> = self.active_downloads.keys().copied().collect();
+        let mut ours: Vec<u64> = self.active_downloads.keys().copied().collect();
         for ctrl in self.active_downloads.values() {
             ctrl.cancel();
         }
         self.active_downloads.clear();
         self.offered.clear();
+        ours.extend(self.taken_over.drain(..).map(|t| t.id));
         let ids: Vec<u64> =
             self.downloads.borrow().items().iter().filter(|d| downloads::is_running(d)).map(|d| d.id).collect();
         self.gone.set(true);
@@ -1296,6 +1408,7 @@ impl Browser {
                 zoom: site_prefs,
                 favicons: clear_favicons,
                 bookmarks: false,
+                permissions: site_prefs,
                 since: cutoff,
             };
             self.storage.send(Job::Clear { tag, what });
@@ -1325,6 +1438,8 @@ impl Browser {
             self.chrome_dirty = true;
         }
         if site_prefs {
+            self.prompts.forget(None);
+            self.tell_windows(News::ForgetAnswers(None));
             self.zoom_levels.clear();
             let mut next = self.config.clone();
             next.privacy.paused_sites.clear();
@@ -1340,14 +1455,14 @@ impl Browser {
     }
 
     /// The end is told as [`UserEvent::DataCleared`].
-    fn clear_engine(&self, kinds: ClearKinds) {
+    fn clear_engine(&mut self, kinds: ClearKinds) {
         let (proxy, window) = (self.proxy.clone(), self.views.window_id());
         let done = move |ok| drop(proxy.send_event(UserEvent::DataCleared { window, ok }));
         self.views.clear_data(kinds, Box::new(done));
     }
 
     /// The engine forgets what was typed in the forms of every website.
-    pub fn forget_forms(&self) {
+    pub fn forget_forms(&mut self) {
         self.views.clear_data(ClearKinds { forms: true, ..Default::default() }, Box::new(|_| {}));
     }
 
@@ -1444,11 +1559,10 @@ impl Browser {
         let _ = std::fs::remove_file(self.paths.userscripts_file());
         let _ = std::fs::remove_file(self.paths.workspaces_file());
         super::webapps::forget_all(&self.paths);
+        self.forget_extensions();
         self.workspace = None;
         self.paths.wallpaper().remove();
-        self.notes_text.clear();
-        // After the last words that may still wait to be saved.
-        self.storage.send(Job::RemoveFile { path: self.paths.notes_file() });
+        self.forget_notes();
         let vault = self.erase_vault();
         if let Err(e) = &vault {
             tracing::error!("the vault was not erased: {e}");
@@ -1477,6 +1591,7 @@ impl Browser {
                 zoom: true,
                 favicons: true,
                 bookmarks: true,
+                permissions: true,
                 since: None,
             },
         });
@@ -1559,16 +1674,20 @@ impl Browser {
     }
 
     pub(super) fn on_migration_preview(&self, tab: TabId, cap: Capability, preview: BrowserPreview) {
-        let warning = self.not_read(&preview.unread);
+        let name = self.detected_browsers.iter().find(|b| b.id == preview.browser_id).map_or("", |b| b.name.as_str());
+        let warning = self.not_read(name, &preview.unread);
         self.send_to_page(tab, cap, &json!({ "type": "browserPreview", "preview": preview, "warning": warning }));
     }
 
-    /// What of another browser could not be read, for the person.
-    fn not_read(&self, unread: &[&str]) -> Option<String> {
-        let name = |key: &&str| i18n::t(&self.config.language, &format!("settings.migration.{key}"));
-        let list = unread.iter().map(name).collect::<Vec<_>>().join(", ");
-        let text = || i18n::t(&self.config.language, "settings.migration.notRead").replace("{list}", &list);
-        (!list.is_empty()).then(text)
+    /// What of the browser `from` could not be read, for the person.
+    fn not_read(&self, from: &str, unread: &[&str]) -> Option<String> {
+        let text = |key: &str| i18n::t(&self.config.language, &format!("settings.migration.{key}")).replace("{name}", from);
+        // Closing the other browser, as the first sentence says, doesn't help with these.
+        let (locked, files): (Vec<&str>, Vec<&str>) = unread.iter().partition(|&&what| what == "tabsLocked");
+        let list = files.into_iter().map(text).collect::<Vec<_>>().join(", ");
+        let files = (!list.is_empty()).then(|| text("notRead").replace("{list}", &list));
+        let said: Vec<String> = files.into_iter().chain(locked.into_iter().map(text)).collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     pub(super) fn import_from_browser(&mut self, tab: TabId, cap: Capability, browser_id: &str, opts: ImportOptions) {
@@ -1584,7 +1703,7 @@ impl Browser {
         let window = self.views.window_id();
         let existing_links = self.config.quick_links.clone();
         let lang = self.config.language.clone();
-        let _ = std::thread::Builder::new().name("migration".into()).spawn(move || {
+        let reads = std::thread::Builder::new().name("migration".into()).spawn(move || {
             let source_name = if browser.profile_name.is_empty() || browser.profile_name == browser.name {
                 browser.name.clone()
             } else {
@@ -1597,6 +1716,9 @@ impl Browser {
             let payload = Box::new(MigrationPayload { source_name, found, duplicate_policy: opts.duplicate_policy });
             let _ = proxy.send_event(UserEvent::MigrationLoaded { window, tab, cap, payload });
         });
+        if let Err(e) = reads {
+            self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": e.to_string() }));
+        }
     }
 
     pub(super) fn on_migration_progress(&self, tab: TabId, cap: Capability, stage: &str, percent: u8) {
@@ -1627,17 +1749,12 @@ impl Browser {
         self.query(QueryTarget::Page(tab, cap), Query::BookmarkFolders);
     }
 
-    pub(super) fn create_bookmark_folder(&mut self, name: &str, parent_id: Option<i64>, is_toolbar: bool) {
+    pub(super) fn create_bookmark_folder(&mut self, name: &str, parent_id: Option<i64>) {
         if self.is_private() {
             return;
         }
         let tag = self.new_tag(QueryTarget::BookmarkCache);
-        self.storage.send(Job::CreateBookmarkFolder {
-            tag,
-            name: name.trim().to_string(),
-            parent_id,
-            is_toolbar,
-        });
+        self.storage.send(Job::CreateBookmarkFolder { tag, name: name.trim().to_string(), parent_id });
     }
 
     pub(super) fn rename_bookmark_folder(&mut self, id: i64, name: &str) {
@@ -1723,26 +1840,22 @@ impl Browser {
         }
     }
 
-    pub(super) fn save_notes(&mut self, text: &str) {
-        if self.is_private() {
-            return;
-        }
-        self.notes_text = text.chars().take(NOTES_LIMIT).collect();
-        let bytes = self.notes_text.clone().into_bytes();
-        self.storage.send(Job::SaveFile { path: self.paths.notes_file(), bytes });
-    }
-
     pub(super) fn on_migration_loaded(&mut self, tab: TabId, cap: Capability, payload: MigrationPayload) {
         let MigrationPayload { source_name, found, duplicate_policy } = payload;
-        let warning = self.not_read(&found.unread);
+        let warning = self.not_read(&source_name, &found.unread);
         let nothing = found.bookmarks.is_empty()
             && found.history.is_empty()
             && found.quick_links.is_empty()
-            && found.search_engines.is_empty();
-        if let Some(error) = warning.as_ref().filter(|_| nothing) {
+            && found.search_engines.is_empty()
+            && found.tabs.tabs.is_empty();
+        if nothing {
+            let empty = || i18n::t(&self.config.language, "settings.migration.importNothing").replace("{name}", &source_name);
+            let error = warning.unwrap_or_else(empty);
             self.send_to_page(tab, cap, &json!({ "type": "importResult", "ok": false, "error": error }));
             return;
         }
+        let tabs = self.new_tabs_of_import(found.tabs);
+        let tabs_count = tabs.as_ref().map_or(0, |session| session.tabs.len());
         let added_links = found.quick_links.len();
         let mut search_engines_added = 0;
         if added_links > 0 || !found.search_engines.is_empty() {
@@ -1750,6 +1863,12 @@ impl Browser {
             next.quick_links.extend(found.quick_links);
             search_engines_added = next.search.take_over(found.search_engines.iter().map(|e| (&e.engine, e.is_default)));
             self.apply_config(next);
+            // These pages save all settings at once, and would write the older ones over what just came.
+            for (page, cap) in [(InternalPage::Settings, Capability::Settings), (InternalPage::Welcome, Capability::Welcome)] {
+                for tab in self.tabs_showing(page) {
+                    self.send_page_state(tab, cap);
+                }
+            }
         }
         // Light async favicon pre-warm for up to 32 imported bookmarks.
         for bm in found.bookmarks.iter().take(32) {
@@ -1764,8 +1883,10 @@ impl Browser {
             tab,
             cap,
             source_name: source_name.clone(),
+            left_out: found.left_out,
             quick_links_added: added_links,
             search_engines_found: search_engines_added,
+            tabs: tabs.map(Box::new),
             warning,
         });
         self.storage.send(Job::ImportBatch {
@@ -1778,6 +1899,7 @@ impl Browser {
             duplicate_policy,
             quick_links_count: added_links,
             search_engines_count: search_engines_added,
+            tabs_count,
         });
     }
 
@@ -1817,8 +1939,10 @@ impl Browser {
             tab,
             cap,
             source_name: "Netscape HTML".to_string(),
+            left_out: tree.left_out,
             quick_links_added: 0,
             search_engines_found: 0,
+            tabs: None,
             warning: None,
         });
         self.storage.send(Job::ImportBatch {
@@ -1831,6 +1955,7 @@ impl Browser {
             duplicate_policy: DuplicatePolicy::Skip,
             quick_links_count: 0,
             search_engines_count: 0,
+            tabs_count: 0,
         });
     }
 
@@ -1950,6 +2075,7 @@ impl Browser {
     /// Settings that go back to how they came don't open the browser with the system.
     pub(super) fn stay_out_of_startup(&mut self) {
         if self.config.start_with_os
+            && profiles::here().is_none()
             && let Err(e) = startup::forget_autostart()
         {
             tracing::warn!("the browser still starts with the system: {e}");
@@ -1957,7 +2083,9 @@ impl Browser {
     }
 
     pub(super) fn set_autostart(&mut self, tab: TabId, cap: Capability, enabled: bool) {
-        match startup::set_autostart(enabled) {
+        // The entry of the system starts the main profile, which has the switch for it.
+        let done = if profiles::here().is_none() { startup::set_autostart(enabled) } else { Err("another profile".into()) };
+        match done {
             Ok(()) => {
                 self.config.start_with_os = enabled;
                 self.save_config();
@@ -2392,6 +2520,33 @@ impl Browser {
             let payload = run_network_diagnostics(&url, &host);
             let _ = proxy.send_event(UserEvent::DiagnosticsReady { window, tab, url, payload });
         });
+    }
+
+    /// Tell the page about a file that the engine doesn't show what it is. A disk can be slow.
+    fn describe_file(&self, tab: TabId, url: String) {
+        let (proxy, window) = (self.proxy.clone(), self.views.window_id());
+        let _ = std::thread::Builder::new().name("gw-file".into()).spawn(move || {
+            let Some(path) = files::local_path(&url) else { return };
+            let kind = files::look_at(&path);
+            let text = kind.filter(|kind| *kind == files::Kind::Text).and_then(|_| files::read_text(&path));
+            let (text, more) = text.unzip();
+            let kind = kind.map_or("missing", files::Kind::name);
+            let payload = json!({ "type": "fileState", "kind": kind, "text": text, "more": more });
+            let _ = proxy.send_event(UserEvent::DiagnosticsReady { window, tab, url, payload });
+        });
+    }
+
+    /// A link led to this file, and only the type that the server gave it made it a download.
+    fn show_after_all(&mut self, url: &str, path: &Path) -> bool {
+        let Some(at) = self.not_shown.iter().position(|(given, ..)| given == url) else { return false };
+        let (_, declared, since) = self.not_shown.swap_remove(at);
+        let kind = files::look_at(path).filter(|kind| files::is_for_a_tab(*kind, &declared));
+        let Some(address) = kind.and_then(|_| url::Url::from_file_path(path).ok()) else { return false };
+        if since.elapsed() > SHOWS_WITHIN {
+            return false;
+        }
+        self.open_tab(address.as_str(), Placement::AfterActive);
+        true
     }
 
     pub(super) fn open_network_settings(&self) -> bool {

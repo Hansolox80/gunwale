@@ -225,6 +225,7 @@ select.field option,
 
 .segmented input:disabled + span {
   cursor: default;
+  color: var(--text-tertiary);
 }
 
 .check {
@@ -351,39 +352,50 @@ select.field option,
   gap: 12px;
 }
 
-.modal h2,
-.modal h3 {
+.modal .title {
   font-size: var(--text-lg);
+  overflow-wrap: anywhere;
 }
 
-.modal-desc {
+.modal .body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal .note {
   margin: 0;
   color: var(--text-secondary);
 }
 
-.modal-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-}
-
-.modal-type {
+.modal .field-label {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.modal-type label {
   color: var(--text-secondary);
 }
 
-.modal-actions {
+.modal .actions {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.modal .items {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.check-row .check {
+  margin-top: 1px;
 }
 
 /* ---------- Settings page frame ---------- */
@@ -433,6 +445,20 @@ select.field option,
 /* ---------- Label and value rows (Statistics, About, Welcome) ---------- */
 .facts {
   margin: 0;
+}
+
+/* The place of a text that comes later: what is under it doesn't move. */
+.one-line {
+  min-height: 1.45em;
+}
+
+.two-lines {
+  min-height: 2.9em;
+}
+
+/* Nothing is known yet: all of it appears together. */
+.waits > :not(header):not([role="status"]) {
+  visibility: hidden;
 }
 
 .facts > div {
@@ -685,6 +711,26 @@ select.field option,
 .list-row:hover,
 .list-row.editing {
   background: var(--bg-hover);
+}
+
+button.list-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+button.list-row:hover {
+  background: var(--bg-hover);
+}
+
+.list-row.drop-before {
+  box-shadow: inset 0 2px var(--accent);
+}
+
+.list-row.drop-after {
+  box-shadow: inset 0 -2px var(--accent);
 }
 
 .list-row.editing .field {
@@ -1062,6 +1108,15 @@ a.row-main:hover {
 
 .folder-indent-4 { padding-left: 76px; }
 
+.folder-inside .icon {
+  width: 24px;
+  color: var(--text-secondary);
+}
+
+.folder-inside .row-title {
+  flex: 1;
+}
+
 .folder-inline-form {
   display: flex;
   flex-direction: column;
@@ -1104,6 +1159,12 @@ a.row-main:hover {
 @media (max-width: 720px) {
   .bookmarks-layout {
     grid-template-columns: 1fr;
+  }
+
+  /* The bookmarks are under the folders here, and have to be on the screen too. */
+  #folder-list {
+    max-height: 240px;
+    overflow-y: auto;
   }
 }
 

@@ -74,7 +74,11 @@
   function sheetsOf(root) {
     var all = [];
     [root.styleSheets, root.adoptedStyleSheets].forEach(function (list) {
-      for (var i = 0; list && i < list.length; i++) all = all.concat(sheet(list[i]));
+      for (var i = 0; list && i < list.length; i++) {
+        // Ours, of `dark_sites.rs`: the snapshot has the colours of the site.
+        if (list === root.adoptedStyleSheets && list[i].cssRules[0] && list[i].cssRules[0].selectorText === "mb-dark") continue;
+        all = all.concat(sheet(list[i]));
+      }
     });
     return all;
   }

@@ -9,8 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build");
 
+    name_the_build();
     asset_minify::build_all();
     suffix_table::build();
+    icons::build();
     web_process_libraries::build();
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // The libraries that Windows loads before `main` come from System32 only, not from the folder of the
@@ -22,6 +24,29 @@ fn main() {
     windows_rc::embed_resources();
 }
 
+/// `GW_BUILD`: the commit that is built. Two builds between two releases have the same version, and this
+/// tells them apart. Source without its history (an archive) has none.
+fn name_the_build() {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).output().ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|text| !text.is_empty())
+    };
+    // Never the repository of a folder further up.
+    if !std::path::Path::new(".git").exists() {
+        return;
+    }
+    let Some(commit) = git(&["rev-parse", "--short=7", "HEAD"]) else { return };
+    println!("cargo:rustc-env=GW_BUILD={commit}");
+    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+    for name in [Some("HEAD".to_string()), branch].into_iter().flatten() {
+        if let Some(path) = git(&["rev-parse", "--git-path", &name]).filter(|path| std::path::Path::new(path).exists()) {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+}
+
+#[path = "build/icons.rs"]
+mod icons;
 #[path = "build/minify.rs"]
 mod minify;
 #[path = "build/suffix_hash.rs"]
@@ -148,9 +173,11 @@ mod asset_minify {
     const JS_FILES: &[&str] = &[
         "ui/shared/common.js",
         "ui/shared/newtab.js",
+        "ui/shared/question.js",
         "ui/shared/link_preview.js",
         "ui/chrome/app.js",
         "ui/chrome/ntp.js",
+        "ui/chrome/reorder.js",
         "ui/overlay/overlay.js",
         "ui/pages/lists.js",
         "ui/pages/history.js",
@@ -158,6 +185,7 @@ mod asset_minify {
         "ui/pages/downloads.js",
         "ui/pages/settings.js",
         "ui/pages/settings_search.js",
+        "ui/pages/default_browser.js",
         "ui/pages/about.js",
         "ui/pages/notfound.js",
         "ui/pages/https_warning.js",
@@ -191,6 +219,8 @@ mod asset_minify {
         "ui/locales/pt-BR.json",
         "ui/locales/fr.json",
         "ui/locales/ru.json",
+        "ui/locales/tr.json",
+        "ui/locales/hi.json",
     ];
 
     pub fn build_all() {
@@ -229,7 +259,6 @@ mod asset_minify {
     /// that an `<img>` or a CSS mask loads, about 0.5 MB each for as long as it is shown.
     const MARKS: &[(&str, &str)] = &[
         ("ship-mark", "assets/icons/ship-mark.svg"),
-        ("ship-mark-small", "assets/icons/ship-mark-small.svg"),
         ("ql-wikipedia", "assets/icons/quicklinks/wikipedia.svg"),
         ("ql-github", "assets/icons/quicklinks/github.svg"),
         ("ql-youtube", "assets/icons/quicklinks/youtube.svg"),

@@ -16,9 +16,19 @@ fn fields() -> String {
         .join(",")
 }
 
+fn run_all(steps: &[(&str, &str)]) {
+    let context = Context::new();
+    for (name, code) in steps {
+        let _ = context.evaluate_with_source_uri(code, name, 1);
+        if let Some(e) = context.exception() {
+            let file = e.source_uri().unwrap_or_default();
+            panic!("{file}:{}: {}", e.line_number(), e.message().unwrap_or_default());
+        }
+    }
+}
+
 /// Load the top bar and run `scenario`, which throws when something is wrong.
 fn run(scenario: &str) {
-    let context = Context::new();
     let state = r#"
         var ADDRESS = document.getElementById("address"), QUERY = document.getElementById("ntp-query");
         // What Rust sends: the tab that shows, its address and what else a scenario needs.
@@ -30,23 +40,30 @@ fn run(scenario: &str) {
             }, more));
         }
     "#;
-    let steps = [
+    run_all(&[
         ("fields", &*format!("var FIELDS = {{{}}};", fields())),
         ("dom.js", include_str!("top_bar/dom.js")),
         ("common.js", include_str!("../ui/shared/common.js")),
         ("newtab.js", include_str!("../ui/shared/newtab.js")),
         ("ntp.js", include_str!("../ui/chrome/ntp.js")),
+        ("reorder.js", include_str!("../ui/chrome/reorder.js")),
         ("app.js", include_str!("../ui/chrome/app.js")),
         ("state", state),
         ("scenario", scenario),
-    ];
-    for (name, code) in steps {
-        let _ = context.evaluate_with_source_uri(code, name, 1);
-        if let Some(e) = context.exception() {
-            let file = e.source_uri().unwrap_or_default();
-            panic!("{file}:{}: {}", e.line_number(), e.message().unwrap_or_default());
-        }
-    }
+    ]);
+}
+
+/// WebKit draws a cursor twice a second for as long as it blinks. Only that of the bar is ours to stop.
+#[test]
+fn the_cursor_of_the_bar_does_not_blink_where_the_engine_cannot_let_it_rest() {
+    run(r#"
+        var told = function () { return messages("caretRests").map(function (m) { return m.on; }); };
+        same(told(), [true], "the bar has the keyboard at the start");
+        show(1, "https://a.example/"); ADDRESS.focus(); leave();
+        same(told(), [true, false], "a page has it: its cursor blinks as the person chose");
+        enter(); type("a"); wait(6000);
+        same(told(), [true, false, true], "and once more for the bar, not for each letter");
+    "#);
 }
 
 #[test]
@@ -623,7 +640,11 @@ fn optional_buttons_show_only_when_chosen_and_when_they_can_do_something() {
         show(1, "https://a.example/", { tabs: tabs(1), appearance: all }); same(hidden(), [false, false, false, false, false], "all of them");
         same([el("split-btn").disabled, el("capture").disabled, el("tab-count").firstChild.textContent], [true, false, "1"], "one page");
         show(2, "", { tabs: tabs(100), appearance: all });
-        same([el("split-btn").disabled, el("capture").disabled, el("tab-count").firstChild.textContent], [false, true, "99+"], "a new tab, and many");
+        same([el("split-btn").disabled, el("capture").disabled, el("tab-count").firstChild.textContent], [true, true, "99+"], "a new tab, and many");
+        var pages = ["", "https://a.example/", "https://b.example/"].map(function (url, i) { return { id: i + 1, title: "T", state: "background", url: url }; });
+        show(1, "", { tabs: pages, appearance: all }); same(el("split-btn").disabled, true, "the New Tab page is no half of the window");
+        show(2, "https://a.example/", { tabs: pages.slice(0, 2), appearance: all }); same(el("split-btn").disabled, true, "nor the other half of a page");
+        show(2, "https://a.example/", { tabs: pages, appearance: all }); same([el("split-btn").disabled, el("split-btn").getAttribute("aria-pressed")], [false, "false"], "two pages");
         show(1, "https://a.example/", { tabs: tabs(1), appearance: { layout: "sidebarRight" } }); same(el("sidebar-toggle").hidden, false, "side tabs always have theirs");
         show(1, "https://a.example/", { tabs: tabs(1), zoom: 120 }); same(el("zoom").hidden, false, "another zoom level");
         show(1, "https://a.example/", { tabs: tabs(1), zoom: 120, appearance: { layout: "standard", toolbarButtons: { zoom: false } } });
@@ -766,6 +787,53 @@ fn a_tooltip_that_is_showing_gets_its_new_text() {
     "#);
 }
 
+/// Asked for in issue #35: what had no room on the bar was cut off, and nothing said that it was there.
+#[test]
+fn the_bookmarks_bar_has_folders_and_a_menu_with_what_does_not_fit() {
+    run(r#"
+        var bar = document.getElementById("bookmarks-bar"), room = 450;
+        window.getComputedStyle = function () { return { colorScheme: "dark", paddingRight: "10px", getPropertyValue: function () { return ""; } }; };
+        Object.defineProperty(Element.prototype, "clientWidth", { get: function () { return room; } });
+        Object.defineProperty(Element.prototype, "offsetWidth", { get: function () { return /bm-more/.test(this.className) ? 28 : 100; } });
+        Object.defineProperty(Element.prototype, "offsetLeft", { get: function () { return 100 * this.parentNode.children.indexOf(this); } });
+        Element.prototype.closest = function (q) {
+            var names = this.className.split(" ");
+            return names.indexOf("bm") >= 0 && (q === ".bm" || (q === ".bm:not(.bm-more)" && names.length === 1)) ? this : null;
+        };
+        function page(name, title) { return { title: title === undefined ? name : title, url: "https://" + name + ".test/" }; }
+        function show5(more) {
+            show(1, "https://a.example/", {
+                appearance: { layout: "standard", bookmarksBarMode: "always" }, bookmarksMore: more,
+                bookmarksBar: [{ title: "Work", folder: 7 }, page("a"), page("b", ""), page("c"), page("d")],
+            });
+            return bar.children.filter(function (b) { return !b.hidden; }).map(function (b) { return b.dataset.url || b.dataset.folder || "+" + b.dataset.from; });
+        }
+        same(show5(false), ["7", "https://a.test/", "https://b.test/", "https://c.test/", "+4"], "the fifth is in the menu");
+        same(/b\.test/.test(bar.children[2].attrs["aria-label"]), true, "without a name there is a picture, and a name for who can't see it");
+        same(bar.children[2].querySelectorAll(".bm-name").length, 0, "no text");
+        fire(bar, "click", { target: bar.children[0] });
+        fire(bar, "click", { target: bar.children[5] });
+        same(messages("bookmarksMenu").map(function (m) { return [m.folder, m.from]; }), [[7, 0], [null, 4]], "both open a menu");
+        fire(bar, "click", { target: bar.children[1], button: 0 });
+        same(messages("navigate").map(function (m) { return m.input; }), ["https://a.test/"], "a bookmark opens its page");
+
+        function drag(from, to, x) {
+            fire(bar, "dragstart", { target: bar.children[from] });
+            fire(bar, "dragover", { target: bar.children[to], clientX: x });
+            fire(bar, "drop", { target: bar.children[to] });
+            fire(bar, "dragend", { target: bar.children[from] });
+        }
+        drag(3, 1, 20); drag(1, 3, 80); drag(3, 0, 80); drag(1, 1, 80); drag(1, 5, 5);
+        same(messages("placeBookmark").map(function (m) { return [m.url, m.nextTo, m.after]; }),
+            [["https://c.test/", "https://a.test/", false], ["https://a.test/", "https://c.test/", true]], "next to the other one");
+        same(messages("moveBookmarkToFolder").map(function (m) { return [m.url, m.folderId]; }), [["https://c.test/", 7]], "into the folder");
+
+        room = 520;
+        same(show5(true).pop(), "+4", "there is more than the bar was told of");
+        same(show5(false).length, 5, "all fit, and the last button is gone");
+    "#);
+}
+
 /// Asked for in issue #14: only Remove in the popover or in a menu removes a bookmark.
 #[test]
 fn the_star_of_a_saved_page_edits_the_bookmark_and_never_removes_it() {
@@ -840,6 +908,38 @@ fn the_new_tab_page_gives_back_every_preference_when_one_changes() {
         var saved = messages("saveNewTabPrefs")[0].prefs;
         var changed = Object.keys(Object.assign({{}}, prefs, saved)).filter(function (key) {{ return saved[key] !== prefs[key]; }});
         same([changed, saved.notesCollapsed], [["notesCollapsed"], true], "only that one is different");
+        "##
+    ));
+}
+
+#[test]
+fn a_note_follows_what_another_window_writes_and_never_goes_back() {
+    let prefs = new_tab_prefs(|p| p.show_notes = true);
+    run(&format!(
+        r##"
+        function given(notes, edit) {{
+            show(1, "", {{ newTab: {{ quickLinks: [], prefs: {prefs}, notes: notes, notesEdit: edit, engines: [] }} }});
+        }}
+        function saved() {{ var all = messages("saveNotes"), last = all[all.length - 1]; return [all.length, last.text, last.known, last.edit]; }}
+        given("milk", 0);
+        var field = document.getElementById("ntp-inner").children.slice(-1)[0].querySelector("#ntp-notes");
+        field.focus();
+        // Written in another window: this one shows it, also while it has the keyboard.
+        given("milk\neggs", 0);
+        same([field.value, field.selectionStart], ["milk\neggs", 9], "the new text, and the cursor at its end");
+        type("\nbread"); wait(400);
+        same(saved(), [1, "milk\neggs\nbread", "milk\neggs", 1], "nothing of it is written over");
+        // What Rust sent before it had that.
+        given("milk\neggs", 0);
+        same(field.value, "milk\neggs\nbread", "an older text doesn't come back");
+        // The other window writes while this one does: what is typed here stays until Rust has joined them.
+        type("\ntea");
+        given("milk\neggs\nbread\nsalt", 1);
+        same(field.value, "milk\neggs\nbread\ntea", "nobody takes away what is being typed");
+        wait(400);
+        same(saved(), [2, "milk\neggs\nbread\ntea", "milk\neggs\nbread", 2], "Rust hears which text it was written over");
+        given("milk\neggs\nbread\ntea\nsalt", 2);
+        same(field.value, "milk\neggs\nbread\ntea\nsalt", "both are there");
         "##
     ));
 }
@@ -948,5 +1048,382 @@ fn numbers_follow_the_forms_of_each_language() {
         same(texts("pt-BR"), ["0 things", "1 thing", "2 things", "33%"], "Portuguese");
         same(texts("fr"), ["0 thing", "1 thing", "2 things", "33\u00a0%"], "French has one form for 0 and 1");
         same(texts("ru"), ["0 things", "1 thing", "2 things", "33\u00a0%"], "Russian");
+        same(texts("tr"), ["0 things", "1 thing", "2 things", "%33"], "Turkish writes the sign first");
+        same(texts("hi"), ["0 thing", "1 thing", "2 things", "33%"], "Hindi has one form for 0 and 1");
+    "#);
+}
+
+/// The pinned ones come before the button of all of them, in their order, and stay the same elements
+/// while the rest of the bar changes: a click needs its button until the pointer is up.
+#[test]
+fn pinned_extensions_have_their_own_buttons() {
+    run(r#"
+        function names() {
+            return row.children.filter(function (b) { return b.dataset.id; }).map(function (b) { return b.dataset.id; });
+        }
+        function withExtensions(ext, more) { show(1, "https://a.example/", Object.assign({ extensions: ext }, more)); }
+        var row = document.getElementById("rail-right"), all = document.getElementById("extensions");
+        var add = document.getElementById("add-extension");
+        row.appendChild(all);
+        withExtensions(null);
+        same([all.hidden, add.hidden, names().length], [true, true, 0], "nothing without extensions");
+        withExtensions({ any: false, canAdd: true, pinned: [] });
+        same([all.hidden, add.hidden], [true, false], "the store page of one");
+        fire(add, "click");
+        same(messages("extension")[0].act, "get", "it is asked for");
+
+        var two = [{ id: "a", name: "A", icon: "data:," }, { id: "b", name: "B", icon: "data:," }];
+        withExtensions({ any: true, pinned: two, open: null });
+        same([all.hidden, names(), row.children.indexOf(all)], [false, ["a", "b"], 2], "in their order");
+        var first = row.children[0];
+        withExtensions({ any: true, pinned: two, open: "a", asks: true }, { loading: true });
+        same([row.children[0] === first, first.classList.contains("panel-open"), all.classList.contains("asks")], [true, true, true], "marked");
+        fire(first, "click");
+        same([messages("extension")[1].act, messages("extension")[1].id], ["use", "a"], "its own button");
+        withExtensions({ any: true, pinned: [], open: null });
+        same(names(), [], "unpinned");
+    "#);
+}
+
+/// The buttons beside the address bar have a limit on each side, and less room in a narrow window. The rest
+/// is in a menu, but never a button that the person hid.
+#[test]
+fn buttons_without_room_go_into_a_menu_and_hidden_ones_do_not() {
+    run(r#"
+        var width = 1280, right = document.getElementById("rail-right"), left = document.getElementById("rail-left");
+        var row = document.getElementById("tool-row"), more = document.getElementById("more"), set = {};
+        window.getComputedStyle = function () { return { colorScheme: "dark", columnGap: "4px", paddingLeft: "0px", getPropertyValue: function () { return ""; } }; };
+        Object.defineProperty(Element.prototype, "clientWidth", { get: function () { return width; } });
+        Object.defineProperty(Element.prototype, "offsetWidth", { get: function () { return 32; } });
+        row.style.setProperty = function (name, value) { set[name] = parseFloat(value); };
+        ["sidebar-toggle", "back", "forward", "reload", "home"].forEach(function (id) { left.appendChild(document.getElementById(id)); });
+        ["tab-search", "extensions", "downloads", "new-private", "stats-btn", "more", "settings"].forEach(function (id) { right.appendChild(document.getElementById(id)); });
+        function bar(pinned, more) {
+            var list = [];
+            for (var i = 0; i < pinned; i++) list.push({ id: "e" + i, name: "E" + i, icon: "data:," });
+            show(1, "https://a.example/", {
+                appearance: { layout: "standard", toolbarButtons: { stats: false } },
+                extensions: { any: pinned > 0, pinned: list }, loading: !!more,
+                downloads: { visible: false, active: more ? 1 : 0, progress: null },
+            });
+        }
+        function seen(side) {
+            return side.children.filter(function (b) { return !b.hidden && !b.classList.contains("in-more"); }).length;
+        }
+        function menu() {
+            sent.length = 0;
+            fire(more, "click");
+            return messages("toolbarContextMenu")[0].more.map(function (m) { return m.extension || m.button; });
+        }
+
+        bar(3);
+        same([more.hidden, set["--rail"]], [true, 36 * seen(right)], "all fit, and both sides are as wide as the fuller one");
+        bar(15);
+        same([more.hidden, seen(right)], [false, 10], "at most ten on a side");
+        same(menu().length + seen(right) - 2, 15 + 4, "and nothing got lost");
+        same(menu().slice(0, 1).concat(menu().indexOf("stats")), ["e4", -1], "the last ones went first; the hidden button isn't there");
+
+        // Narrow: fewer buttons before the address bar gets too small, and a running download stays.
+        bar(15, true); width = 700; resized();
+        same([seen(right) < 10, menu().indexOf("downloads"), 700 - 2 * set["--rail"] >= 196], [true, -1, true], "room for the address");
+        width = 1280; bar(0); resized();
+        same([more.hidden, seen(right)], [true, 4], "all of them are back");
+    "#);
+}
+
+/// A folder with nothing but folders in it said "0" and "empty", with all its bookmarks further down.
+#[test]
+fn a_folder_of_the_bookmarks_page_shows_what_is_in_the_folders_inside_it() {
+    let page = r#"
+        Element.prototype.cloneNode = function () { return new Element(this.tagName); };
+        Object.defineProperty(Element.prototype, "content", { get: function () { return this; } });
+        window.Option = function (text) { var o = new Element("option"); o.textContent = text; return o; };
+    "#;
+    let scenario = r#"
+        mbReceive({ type: "bookmarks",
+            folders: [{ id: 1, name: "Trips", position: 1 }, { id: 2, name: "Japan", parentId: 1, position: 1 },
+                { id: 3, name: "Kyoto", parentId: 2, position: 1 }, { id: 4, name: "Empty", position: 2 }],
+            items: [{ url: "https://a.example/", title: "A", folderId: 3 }, { url: "https://b.example/", title: "B", folderId: 3 },
+                { url: "https://c.example/", title: "C", folderId: 1 }] });
+        var texts = function (id, name) {
+            return document.getElementById(id).querySelectorAll("." + name).map(function (e) { return e.textContent; }).join();
+        };
+        var open = function (at) { fire(document.getElementById("folder-list").querySelectorAll(".folder-btn")[at], "click"); };
+        same(texts("folder-list", "folder-count"), "3,0,3,2,2,0", "all, no folder, Trips, Japan, Kyoto, Empty");
+        open(2);
+        same(texts("list", "row-title"), "Japan,C", "the folder inside comes first");
+        fire(document.getElementById("list").querySelectorAll(".folder-inside")[0], "click");
+        same(texts("list", "row-title"), "Kyoto", "and opens");
+        same(document.getElementById("empty").hidden, true, "a folder with a folder is not empty");
+        open(5);
+        same(document.getElementById("empty").hidden, false, "this one is");
+    "#;
+    run_all(&[
+        ("fields", "var FIELDS = {}, location = { hash: \"\" };"),
+        ("dom.js", include_str!("top_bar/dom.js")),
+        ("page", page),
+        ("common.js", include_str!("../ui/shared/common.js")),
+        ("lists.js", include_str!("../ui/pages/lists.js")),
+        ("bookmarks.js", include_str!("../ui/pages/bookmarks.js")),
+        ("scenario", scenario),
+    ]);
+}
+
+/// #59: Chromium scrolls with the pointer from this press on when the list is long, and then no click comes.
+#[test]
+fn the_middle_button_closes_a_tab_and_never_scrolls_the_list() {
+    run(r#"
+        ["standard", "sidebarLeft"].forEach(function (layout) {
+            show(1, "https://a.example/", {
+                appearance: { layout: layout },
+                tabs: [{ id: 1, url: "https://a.example/", title: "A" }, { id: 2, url: "https://b.example/", title: "B" }],
+            });
+            var tabs = document.getElementById("tabs"), tab = new Element("div");
+            tab.dataset.id = "2";
+            tab.closest = function (q) { return q === ".tab" ? tab : null; };
+            var held = [0, 1].map(function (button) { return fire(tabs, "mousedown", { target: tab, button: button }).prevented; });
+            same(held, [false, true], layout);
+            sent.length = 0;
+            fire(tabs, "auxclick", { target: tab, button: 1 });
+            same(messages("closeTab").map(function (m) { return m.id; }), [2], layout);
+        });
+    "#);
+}
+
+#[test]
+fn the_shield_says_whether_one_site_or_every_site_is_left_alone() {
+    run(r#"
+        var shield = document.getElementById("shield");
+        var look = function () {
+            return [shield.classList.contains("paused"), shield.classList.contains("off"), shield.getAttribute("aria-label")];
+        };
+        function on(site, more) { show(1, site, { shield: Object.assign({ active: true, off: false, blocked: 0 }, more) }); }
+        on("https://a.example/", { active: false });
+        same(look(), [true, false, "chrome.blockerPaused"], "paused on this site");
+        on("https://b.example/", { active: false, off: true });
+        same(look(), [true, true, "chrome.blockerOff"], "off for every site");
+        on("https://b.example/", {});
+        same([look()[0], look()[1]], [false, false], "on again");
+    "#);
+}
+
+/// The switch to darken websites is only for who asks for it, shows the state of the one choice there
+/// is, and does nothing by itself.
+#[test]
+fn the_switch_of_dark_sites_shows_the_choice_and_sends_it() {
+    run(r#"
+        var button = document.getElementById("dark-sites");
+        var bar = function (shown, dark) {
+            show(1, "https://a.example/", { appearance: { layout: "standard", toolbarButtons: { darkSites: shown } }, darkSites: dark });
+        };
+        bar(false, false);
+        same(button.hidden, true, "not on the bar unless it was asked for");
+        bar(true, false);
+        same([button.hidden, button.getAttribute("aria-pressed"), button.classList.contains("on")], [false, "false", false], "off");
+        bar(true, true);
+        same([button.getAttribute("aria-pressed"), button.classList.contains("on")], ["true", true], "on");
+        sent.length = 0;
+        fire(button, "click");
+        same(messages("toggleDarkSites").length, 1, "one click, one message");
+        sent.length = 0;
+        wait(600000);
+        same(messages("toggleDarkSites").length, 0, "nothing repeats it later");
+    "#);
+}
+
+/// A strip with sizes. `parts`: "t1" a tab, "p1" a pinned one, "g10" the name of a group, and
+/// "t2:10" a tab of that group. Tabs are 200 long, pinned ones 40, names 60, with 2 between them.
+const SIZED: &str = r#"
+    var TABS = document.getElementById("tabs"), VERTICAL = false, parts = {};
+    function lay(spec, layout, more) {
+        VERTICAL = !!layout && layout !== "standard";
+        var tabs = [], groups = [];
+        spec.split(" ").forEach(function (p) {
+            var id = Number(p.slice(1).split(":")[0]), group = p.split(":")[1];
+            if (p[0] === "g") groups.push({ id: id, name: "g", color: "blue", collapsed: false });
+            else tabs.push({ id: id, url: "https://" + id + ".example/", title: p, pinned: p[0] === "p", groupId: group ? Number(group) : null });
+        });
+        (more && more.collapsed || []).forEach(function (id) { groups.forEach(function (g) { if (g.id === id) g.collapsed = true; }); });
+        mb.update({ tabs: tabs, activeId: more && more.active || tabs[0].id, url: tabs[0].url, security: "none", newTab: null,
+            appearance: Object.assign({ layout: layout || "standard" }, more && more.appearance), groups: groups,
+            pinnedTabGroups: [], bookmarksBar: [] });
+        var at = 4;
+        parts = {};
+        var names = spec.split(" "), t = 0, g = 0;
+        TABS.children.forEach(function (node) {
+            if (node.id === "tab-drop-line") return;
+            var name = names[t++];
+            var size = node.hidden ? 0 : name[0] === "g" ? 60 : name[0] === "p" ? 40 : 200;
+            var start = at;
+            if (!node.hidden) at += size + 2;
+            node.isConnected = true;
+            node.closest = function (q) { return q === ".tab" && name[0] !== "g" ? node : null; };
+            var along = [VERTICAL ? "offsetTop" : "offsetLeft", VERTICAL ? "offsetHeight" : "offsetWidth"];
+            var across = [VERTICAL ? "offsetLeft" : "offsetTop", VERTICAL ? "offsetWidth" : "offsetHeight"];
+            node[along[0]] = start; node[along[1]] = size; node[across[0]] = 4; node[across[1]] = 30;
+            node.getBoundingClientRect = function () {
+                var r = VERTICAL ? { left: 4, top: start, width: 30, height: size } : { left: start, top: 4, width: size, height: 30 };
+                r.right = r.left + r.width; r.bottom = r.top + r.height;
+                return r;
+            };
+            parts[name.split(":")[0]] = node;
+        });
+        TABS.getBoundingClientRect = function () {
+            return VERTICAL ? { left: 0, top: 0, right: 240, bottom: 800 } : { left: 0, top: 0, right: 1280, bottom: 38 };
+        };
+        document.getElementById("sidebar").getBoundingClientRect = TABS.getBoundingClientRect;
+        sent.length = 0;
+    }
+    function point(along, across) {
+        across = across === undefined ? 20 : across;
+        return { button: 0, buttons: 1, detail: 1, clientX: VERTICAL ? across : along, clientY: VERTICAL ? along : across };
+    }
+    // Take the tab in its middle, or `at` this far from its start.
+    var taken = 0;
+    function take(name, at) {
+        var node = parts[name];
+        taken = (VERTICAL ? node.offsetTop : node.offsetLeft) + (at === undefined ? (VERTICAL ? node.offsetHeight : node.offsetWidth) / 2 : at);
+        fire(TABS, "mousedown", Object.assign({ target: node }, point(taken)));
+    }
+    function drag(by, across) { fire(window, "mousemove", point(taken + by, across)); }
+    function drop(by, across) { drag(by, across); fire(window, "mouseup", point(taken + by, across)); }
+    function moved(name) { var m = /\((-?\d+)px\)/.exec(parts[name].style.transform || ""); return m ? Number(m[1]) : 0; }
+    function all() { return Object.keys(parts).map(moved); }
+    function moves() { return sent.filter(function (m) { return /^moveTab/.test(m.cmd); }); }
+"#;
+
+fn sized(scenario: &str) {
+    run(&format!("{SIZED}\n{scenario}"));
+}
+
+#[test]
+fn the_others_make_room_exactly_where_a_dragged_tab_would_land() {
+    for layout in ["standard", "sidebarLeft", "sidebarRight"] {
+        sized(&format!(
+            r#"
+            var L = "{layout}";
+            lay("t1 t2 t3", L); take("t1"); drag(90);
+            same(all(), [90, 0, 0], "not yet half of the next one");
+            drag(110);
+            same(all(), [110, -202, 0], "the next one steps into the place that was left");
+            drop(110);
+            same(moves(), [{{ cmd: "moveTab", id: 1, index: 1 }}], "and it lands in the gap");
+
+            lay("t1 t2 t3", L); take("t3"); drag(-110);
+            same(all(), [0, 202, -110], "backwards the same");
+            drop(-450);
+            same(moves(), [{{ cmd: "moveTab", id: 3, index: 0 }}], "far past the start is the start");
+            same(all(), [0, 0, 0], "nothing stays moved aside");
+
+            lay("t1 t2 t3", L); take("t1"); drag(700);
+            same(moved("t1"), 404, "it stays in the strip");
+            drop(700);
+            same(moves(), [{{ cmd: "moveTab", id: 1, index: 2 }}], "the end");
+
+            lay("t1 t2 t3", L); take("t2"); drag(60); drop(20);
+            same(moves(), [], "let go near its own place, it stays");
+            "#
+        ));
+    }
+}
+
+#[test]
+fn a_tab_begins_to_move_in_any_direction_and_escape_puts_all_back() {
+    sized(r#"
+        lay("t1 t2 t3"); take("t1");
+        drag(2, 22);
+        same(parts.t1.classList.contains("dragging"), false, "a shaky click");
+        drag(1, 27);
+        same(parts.t1.classList.contains("dragging"), true, "down counts as well as along");
+        drag(300);
+        same(all().slice(1), [-202, 0], "half over the next is enough");
+        fire(document, "keydown", { key: "Escape" });
+        same([all(), parts.t1.classList.contains("dragging"), moves()], [[0, 0, 0], false, []], "as before");
+    "#);
+}
+
+#[test]
+fn the_gap_never_overlaps_another_tab_wherever_the_pointer_is() {
+    sized(r#"
+        ["p1 p2 g10 t3:10 t4:10 t5 t6", "t1 t2 t3", "t1 g10 t2:10 t3:10 t4"].forEach(function (spec) {
+            lay(spec);
+            Object.keys(parts).filter(function (name) { return name[0] !== "g"; }).forEach(function (held) {
+                for (var by = -600; by <= 1200; by += 17) {
+                    lay(spec); take(held); drag(by > 0 && by < 6 ? 6 : by);
+                    if (!parts[held].classList.contains("dragging")) continue;
+                    var others = Object.keys(parts).filter(function (n) { return n !== held; }).map(function (n) {
+                        return [parts[n].offsetLeft + moved(n), parts[n].offsetLeft + moved(n) + parts[n].offsetWidth];
+                    }).sort(function (a, b) { return a[0] - b[0]; });
+                    var free = [], end = 4;
+                    others.forEach(function (r) {
+                        if (r[0] - end < -1) throw new Error(spec + " " + held + " " + by + ": two on one place");
+                        if (r[0] - end > 10) free.push(r[0] - end);
+                        end = r[1];
+                    });
+                    if (free.length > 1 || (free.length && Math.abs(free[0] - parts[held].offsetWidth) > 8))
+                        throw new Error(spec + " " + held + " " + by + ": gaps " + free);
+                    // Pinned tabs stay before the others.
+                    if (held[0] === "t" && parts.p2 && parts[held].offsetLeft + moved(held) < 0) throw new Error("out of the strip");
+                    drop(by > 0 && by < 6 ? 6 : by);
+                    moves().forEach(function (m) {
+                        var pinned = spec.indexOf("p2") >= 0 ? 2 : 0;
+                        if (m.index !== null && (held[0] === "p") !== (m.index < pinned)) throw new Error(held + " to " + m.index);
+                    });
+                }
+            });
+        });
+    "#);
+}
+
+#[test]
+fn groups_are_joined_and_left_where_the_gap_shows_it() {
+    sized(r#"
+        var spec = "t1 g10 t2:10 t3:10 t4";
+        // Places: t1 4, name 206, t2 268, t3 470, t4 672. With the group closed, t4 is at 268.
+        lay(spec); take("t1"); drag(132);
+        same([parts.g10.classList.contains("drop-target"), moved("g10")], [true, 0], "on the name: into the group");
+        drop(132);
+        same(moves(), [{ cmd: "moveTabToGroup", id: 1, groupId: 10, index: null }]);
+        lay(spec); take("t1"); drop(290);
+        same(moves(), [{ cmd: "moveTabToGroup", id: 1, groupId: 10, index: 1 }], "past a tab of the group: inside it");
+
+        lay(spec); take("t3"); drop(40);
+        same(moves(), [], "the last of a group, moved a little, stays in it");
+        lay(spec); take("t3"); drop(70);
+        same(moves(), [{ cmd: "moveTabToGroup", id: 3, groupId: null, index: 2 }], "pushed past its place, it leaves");
+
+        lay(spec, "standard", { collapsed: [10] }); take("t4"); drag(-100);
+        same(parts.g10.classList.contains("drop-target"), false, "beside a closed group");
+        drop(-132);
+        same(moves(), [{ cmd: "moveTabToGroup", id: 4, groupId: 10, index: null }], "on its name");
+        lay(spec, "standard", { collapsed: [10] }); take("t4"); drop(-160);
+        same(moves(), [{ cmd: "moveTab", id: 4, index: 1 }], "past its name: before it, tabs that it hides counted");
+    "#);
+}
+
+#[test]
+fn a_full_strip_scrolls_while_a_tab_is_held_at_its_end_and_only_then() {
+    sized(r#"
+        lay("t1 t2 t3 t4 t5 t6", "standard", { appearance: { allowDragSplit: true } });
+        TABS.getBoundingClientRect = function () { return { left: 0, top: 0, right: 500, bottom: 38 }; };
+        window.innerWidth = 500;
+        var scrolled = 0;
+        Object.defineProperty(TABS, "scrollLeft", { get: function () { return scrolled; },
+            set: function (v) { scrolled = Math.max(0, Math.min(v, 712)); } });
+        take("t1", 100); drag(200);
+        wait(500);
+        same(scrolled, 0, "the middle of the strip");
+        drag(385);
+        same(document.getElementById("split-drop-cue").hidden, true, "the end of the strip is no place to split the window");
+        wait(100);
+        same(scrolled > 0 && scrolled < 712, true, "it goes on by itself");
+        wait(3000);
+        same([scrolled, moved("t1")], [712, 1010], "to the last tab, which the dragged one reaches");
+        same(timers.filter(function (t) { return t.fn && t.at > now && t.at < now + 100; }).length, 0, "and no more frames");
+        drop(385);
+        same(moves(), [{ cmd: "moveTab", id: 1, index: 5 }]);
+        scrolled = 0; lay("t1 t2 t3"); take("t1"); drag(300); fire(document, "keydown", { key: "Escape" });
+        wait(1000);
+        same(scrolled, 0, "nothing scrolls after the drag");
     "#);
 }

@@ -19,7 +19,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::config::{Config, KeywordEngine, MAX_QUICK_LINKS, QuickLink};
+use crate::config::{Config, KeywordEngine, MAX_QUICK_LINKS, QuickLink, Session};
 use crate::favicons;
 use crate::navigation;
 use crate::owner_only;
@@ -27,6 +27,8 @@ pub use crate::storage::DuplicatePolicy;
 use crate::storage::{
     Bookmark, BookmarkFolder, HistoryEntry, ImportBookmark, ImportFolder, unix_now,
 };
+
+mod open_tabs;
 
 /// Seconds between the Windows/WebKit epoch (`1601-01-01`) and Unix epoch (`1970-01-01`).
 const WEBKIT_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
@@ -106,6 +108,7 @@ pub struct ImportOptions {
     pub history_range: HistoryRange,
     pub quick_links: bool,
     pub search_engines: bool,
+    pub tabs: bool,
     pub duplicate_policy: DuplicatePolicy,
 }
 
@@ -127,6 +130,7 @@ pub struct BrowserPreview {
     pub history_count: usize,
     pub quick_links_count: usize,
     pub search_engines_count: usize,
+    pub tabs_count: usize,
     pub detected_default_search: Option<DetectedSearchEngine>,
     /// As in [`Found`].
     #[serde(skip)]
@@ -138,6 +142,17 @@ pub struct BrowserPreview {
 pub struct BookmarkTree {
     pub folders: Vec<ImportFolder>,
     pub bookmarks: Vec<ImportBookmark>,
+    /// Bookmarks that stay behind: an address that is there already, or that is not of a web page.
+    pub left_out: usize,
+}
+
+impl BookmarkTree {
+    /// Whether the address is one to bring. Counts it as left out otherwise.
+    fn takes(&mut self, url: &str, seen: &mut HashSet<String>) -> bool {
+        let new = is_http_url(url) && seen.insert(url.to_string());
+        self.left_out += usize::from(!new);
+        new
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,9 +169,13 @@ pub struct ImportedHistoryEntry {
 pub struct Found {
     pub folders: Vec<ImportFolder>,
     pub bookmarks: Vec<ImportBookmark>,
+    /// See [`BookmarkTree::left_out`].
+    pub left_out: usize,
     pub history: Vec<HistoryEntry>,
     pub quick_links: Vec<QuickLink>,
     pub search_engines: Vec<DetectedSearchEngine>,
+    /// The tabs that are open there, of all windows.
+    pub tabs: Session,
     /// What could not be read, by the keys of `settings.migration` that name it.
     pub unread: Vec<&'static str>,
 }
@@ -752,6 +771,13 @@ fn platform_browser_roots() -> Vec<BrowserRoot> {
             path: l.join("Chromium").join("User Data"),
             flat_profile: false,
         });
+        roots.push(BrowserRoot {
+            slug: "helium",
+            name: "Helium",
+            family: BrowserFamily::Chromium,
+            path: l.join("imput").join("Helium").join("User Data"),
+            flat_profile: false,
+        });
         // Arc on Windows (MSIX package under %LOCALAPPDATA%\Packages\TheBrowserCompany.Arc_*).
         let packages = l.join("Packages");
         if let Ok(entries) = fs::read_dir(&packages) {
@@ -879,6 +905,20 @@ fn platform_browser_roots() -> Vec<BrowserRoot> {
             flat_profile: false,
         },
         BrowserRoot {
+            slug: "helium",
+            name: "Helium",
+            family: BrowserFamily::Chromium,
+            path: app_support.join("net.imput.helium"),
+            flat_profile: false,
+        },
+        BrowserRoot {
+            slug: "arc",
+            name: "Arc",
+            family: BrowserFamily::Chromium,
+            path: app_support.join("Arc").join("User Data"),
+            flat_profile: false,
+        },
+        BrowserRoot {
             slug: "firefox",
             name: "Mozilla Firefox",
             family: BrowserFamily::Gecko,
@@ -980,6 +1020,13 @@ fn browser_roots_in(home: &Path, config: &Path) -> Vec<BrowserRoot> {
             path: config.join("chromium"),
             flat_profile: false,
         },
+        BrowserRoot {
+            slug: "helium",
+            name: "Helium",
+            family: BrowserFamily::Chromium,
+            path: config.join("net.imput.helium"),
+            flat_profile: false,
+        },
         // Snap and Flatpak keep each app's files in a folder of its own.
         BrowserRoot {
             slug: "chromium",
@@ -1016,6 +1063,21 @@ fn browser_roots_in(home: &Path, config: &Path) -> Vec<BrowserRoot> {
             path: home.join(".zen"),
             flat_profile: false,
         },
+        // New profiles since Zen 1.18.6.
+        BrowserRoot {
+            slug: "zen",
+            name: "Zen Browser",
+            family: BrowserFamily::Gecko,
+            path: config.join("zen"),
+            flat_profile: false,
+        },
+        BrowserRoot {
+            slug: "zen",
+            name: "Zen Browser",
+            family: BrowserFamily::Gecko,
+            path: home.join(".var/app/app.zen_browser.zen/.zen"),
+            flat_profile: false,
+        },
     ]
 }
 
@@ -1048,12 +1110,18 @@ fn add_chromium_bookmarks(json: &str, tree: &mut BookmarkTree, seen: &mut HashSe
     let Some(roots) = root.get("roots").and_then(|v| v.as_object()) else {
         return Err("missing 'roots' object in Chromium bookmarks JSON".to_string());
     };
+    // Opera has the bar where the others do, and nearly everything else in roots of its own. Its trash
+    // and its pinboards stay there.
+    let of_opera = roots.get("custom_root");
     for (key, fallback_name, is_toolbar) in [
         ("bookmark_bar", "Bookmarks bar", true),
         ("other", "Other bookmarks", false),
         ("synced", "Mobile bookmarks", false),
+        ("userRoot", "Other bookmarks", false),
+        ("unsorted", "Unsorted bookmarks", false),
+        ("speedDial", "Speed Dials", false),
     ] {
-        if let Some(node) = roots.get(key) {
+        if let Some(node) = roots.get(key).or_else(|| of_opera?.get(key)) {
             walk_chromium_tree_node(node, None, Some(fallback_name), is_toolbar, 0, tree, seen);
         }
     }
@@ -1079,7 +1147,7 @@ fn walk_chromium_tree_node(
     if kind == "url" {
         if let Some(raw_url) = obj.get("url").and_then(|v| v.as_str()) {
             let url = raw_url.trim();
-            if is_http_url(url) && seen.insert(url.to_string()) {
+            if tree.takes(url, seen) {
                 let title = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
                 let raw_ts = obj
                     .get("date_added")
@@ -1219,7 +1287,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
                  FROM moz_bookmarks b
                  INNER JOIN moz_places p ON b.fk = p.id
                  WHERE b.type = 1
-                   AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')
+                   AND p.url NOT LIKE 'place:%'
                  ORDER BY b.dateAdded ASC, b.id ASC",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -1230,7 +1298,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
             for row in rows {
                 let (raw_url, title, date_added) = row?;
                 let url = raw_url.trim();
-                if is_http_url(url) && seen.insert(url.to_string()) {
+                if tree.takes(url, &mut seen) {
                     tree.bookmarks.push(ImportBookmark {
                         url: url.to_string(),
                         title: title.trim().to_string(),
@@ -1298,7 +1366,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
                  FROM moz_bookmarks b
                  INNER JOIN moz_places p ON b.fk = p.id
                  WHERE b.type = 1
-                   AND (p.url LIKE 'http://%' OR p.url LIKE 'https://%')"
+                   AND p.url NOT LIKE 'place:%'"
             );
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map([], |r| {
@@ -1372,7 +1440,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
             if let Some(bms) = child_bms.get(&folder_id) {
                 for bm in bms {
                     let url = bm.url.trim();
-                    if is_http_url(url) && seen_urls.insert(url.to_string()) {
+                    if tree.takes(url, seen_urls) {
                         tree.bookmarks.push(ImportBookmark {
                             url: url.to_string(),
                             title: bm.title.trim().to_string(),
@@ -1399,7 +1467,7 @@ pub fn read_firefox_bookmarks_tree(places_db: &Path, lang: &str) -> Result<Bookm
         if let Some(bms) = child_bms.get(&0) {
             for bm in bms {
                 let url = bm.url.trim();
-                if is_http_url(url) && seen_urls.insert(url.to_string()) {
+                if tree.takes(url, &mut seen_urls) {
                     tree.bookmarks.push(ImportBookmark {
                         url: url.to_string(),
                         title: bm.title.trim().to_string(),
@@ -1832,7 +1900,7 @@ pub fn read_browser(
         let tree =
             if gecko { read_firefox_bookmarks_tree(&places, lang) } else { read_chromium_bookmarks(dir) };
         let tree = or_note(tree, "importBookmarks", opts.bookmarks, &mut found.unread);
-        (found.folders, found.bookmarks) = (tree.folders, tree.bookmarks);
+        (found.folders, found.bookmarks, found.left_out) = (tree.folders, tree.bookmarks, tree.left_out);
     }
 
     let room = if opts.quick_links { MAX_QUICK_LINKS.saturating_sub(existing_quick_links.len()) } else { 0 };
@@ -1869,7 +1937,14 @@ pub fn read_browser(
         found.search_engines = or_note(engines, "importSearchEngines", true, &mut found.unread);
     }
 
+    if opts.tabs {
+        let tabs = if gecko { open_tabs::of_gecko(dir) } else { open_tabs::of_chromium(dir) };
+        let what = if tabs.as_ref().is_err_and(|e| e == open_tabs::LOCKED) { "tabsLocked" } else { "importTabs" };
+        found.tabs = or_note(tabs, what, true, &mut found.unread);
+    }
+
     if !opts.bookmarks {
+        found.left_out = 0;
         found.bookmarks.clear();
     }
     if !opts.bookmarks || !opts.preserve_folders {
@@ -1901,6 +1976,7 @@ pub fn preview_browser(
         history_range: range,
         quick_links: true,
         search_engines: true,
+        tabs: true,
         duplicate_policy: DuplicatePolicy::Skip,
     };
     let found = read_browser(browser, &everything, existing_quick_links, lang, |_, _| {});
@@ -1912,6 +1988,7 @@ pub fn preview_browser(
         history_count: found.history.len(),
         quick_links_count: found.quick_links.len(),
         search_engines_count: found.search_engines.len(),
+        tabs_count: found.tabs.tabs.len(),
         detected_default_search: found.search_engines.into_iter().find(|e| e.is_default),
         unread: found.unread,
     }
@@ -2052,8 +2129,7 @@ pub fn export_netscape_html_with_folders(bookmarks: &[Bookmark], folders: &[Book
 /// from a Netscape Bookmarks HTML file, deduplicating by URL and omitting empty
 /// folders.
 pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
-    let mut raw_folders: Vec<ImportFolder> = Vec::new();
-    let mut raw_bookmarks: Vec<ImportBookmark> = Vec::new();
+    let mut tree = BookmarkTree::default();
     let mut seen = HashSet::new();
     let mut stack: Vec<Option<usize>> = Vec::new();
     let mut pending_folder: Option<(String, bool)> = None;
@@ -2096,8 +2172,8 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
             if let Some((name, is_toolbar)) = pending_folder.take() {
                 if stack.len() <= MAX_BOOKMARK_DEPTH {
                     let parent_index = stack.iter().rev().find_map(|o| *o);
-                    let idx = raw_folders.len();
-                    raw_folders.push(ImportFolder { parent_index, name, is_toolbar });
+                    let idx = tree.folders.len();
+                    tree.folders.push(ImportFolder { parent_index, name, is_toolbar });
                     stack.push(Some(idx));
                 } else {
                     stack.push(None);
@@ -2155,10 +2231,10 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
             if let Some(raw_href) = href_opt {
                 let url = unescape_html(raw_href.trim());
                 let url = url.trim();
-                if is_http_url(url) && seen.insert(url.to_string()) {
+                if tree.takes(url, &mut seen) {
                     let title = unescape_html(html[content_start..content_end].trim());
                     let folder_index = stack.iter().rev().find_map(|o| *o);
-                    raw_bookmarks.push(ImportBookmark {
+                    tree.bookmarks.push(ImportBookmark {
                         url: url.to_string(),
                         title,
                         added_at: add_date.max(0),
@@ -2173,10 +2249,10 @@ pub fn import_netscape_html_tree(html: &str) -> BookmarkTree {
         i = tag_start + 1;
     }
 
-    prune_empty_import_folders(raw_folders, raw_bookmarks)
+    prune_empty_import_folders(tree)
 }
 
-fn prune_empty_import_folders(folders: Vec<ImportFolder>, mut bookmarks: Vec<ImportBookmark>) -> BookmarkTree {
+fn prune_empty_import_folders(BookmarkTree { folders, mut bookmarks, left_out }: BookmarkTree) -> BookmarkTree {
     let mut keep = vec![false; folders.len()];
     for bm in &bookmarks {
         let mut cur = bm.folder_index;
@@ -2205,7 +2281,7 @@ fn prune_empty_import_folders(folders: Vec<ImportFolder>, mut bookmarks: Vec<Imp
     for bm in &mut bookmarks {
         bm.folder_index = bm.folder_index.and_then(|fi| remap.get(fi).copied().flatten());
     }
-    BookmarkTree { folders: kept_folders, bookmarks }
+    BookmarkTree { folders: kept_folders, bookmarks, left_out }
 }
 
 fn find_tag_end(html: &str, from: usize) -> Option<usize> {
@@ -2409,6 +2485,9 @@ mod tests {
             "snap/firefox/common/.config/mozilla/firefox/d.default",
             ".var/app/org.mozilla.firefox/.mozilla/firefox/e.default",
             ".var/app/org.mozilla.firefox/config/mozilla/firefox/f.default",
+            ".zen/g.default",
+            ".config/zen/h.default",
+            ".var/app/app.zen_browser.zen/.zen/i.default",
         ] {
             let dir = home.path().join(profile);
             fs::create_dir_all(&dir).expect("profile");
@@ -2417,19 +2496,26 @@ mod tests {
         let chromium = home.path().join("snap/chromium/common/chromium/Default");
         fs::create_dir_all(&chromium).expect("profile");
         fs::write(chromium.join("Bookmarks"), b"{}").expect("bookmarks");
+        let helium = home.path().join(".config/net.imput.helium/Default");
+        fs::create_dir_all(&helium).expect("profile");
+        fs::write(helium.join("Bookmarks"), b"{}").expect("bookmarks");
 
         let found = scan_roots(browser_roots_in(home.path(), &home.path().join(".config")));
         let ids: Vec<&str> = found.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(
             ids,
             [
+                "helium:default",
                 "chromium:default",
                 "firefox:a-default",
                 "firefox:b-default",
                 "firefox:c-default",
                 "firefox:d-default",
                 "firefox:e-default",
-                "firefox:f-default"
+                "firefox:f-default",
+                "zen:g-default",
+                "zen:h-default",
+                "zen:i-default"
             ]
         );
     }
@@ -2517,6 +2603,38 @@ mod tests {
         assert_eq!(list[1].title, "Docs.rs");
         assert_eq!(list[2].url, "http://example.com/path");
         assert_eq!(list[2].added_at, 0);
+    }
+
+    #[test]
+    fn opera_keeps_most_bookmarks_in_roots_of_its_own() {
+        let root = |name: &str, link: &str| {
+            format!(
+                r#"{{"type":"folder","name":"{name}","children":[{{"type":"url","name":"{link}","url":"https://{link}.example/"}}]}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"roots":{{"bookmark_bar":{},"custom_root":{{"speedDial":{},"trash":{},"unsorted":{},"userRoot":{}}},
+               "other":{{"type":"folder","name":"Other bookmarks","children":[]}}}}}}"#,
+            root("Bookmarks bar", "bar"),
+            root("Speed Dials", "dial"),
+            root("Trash", "thrown-away"),
+            root("Unsorted bookmarks", "bar"),
+            root("Other bookmarks", "mine"),
+        );
+        let tree = parse_chromium_bookmarks_tree(&json).unwrap();
+        let place = |b: &ImportBookmark| (tree.folders[b.folder_index.unwrap()].name.clone(), b.title.clone());
+        let found: Vec<_> = tree.bookmarks.iter().map(place).collect();
+        let want = [("Bookmarks bar", "bar"), ("Other bookmarks", "mine"), ("Speed Dials", "dial")];
+        assert_eq!(found, want.map(|(folder, title)| (folder.to_string(), title.to_string())));
+        assert_eq!(tree.left_out, 1, "the one that is on the bar already is counted, and not lost in silence");
+    }
+
+    #[test]
+    fn what_a_file_has_and_we_leave_out_is_counted() {
+        let link = |address: &str| format!("<DT><A HREF=\"{address}\">x</A>\n");
+        let all = ["https://a.test/", "javascript:alert(1)", "https://a.test/", "file:///home/me/a.html", "https://b.test/"];
+        let tree = import_netscape_html_tree(&format!("<DL><p>\n{}</DL><p>", all.map(link).concat()));
+        assert_eq!((tree.bookmarks.len(), tree.left_out), (2, 3));
     }
 
     #[test]
@@ -2747,6 +2865,7 @@ mod tests {
             history_range: HistoryRange::Days30,
             quick_links: true,
             search_engines: false,
+            tabs: false,
             duplicate_policy: DuplicatePolicy::Skip,
         };
         let urls = |found: &Found| found.quick_links.iter().map(|q| q.url.clone()).collect::<Vec<_>>();
@@ -2778,7 +2897,7 @@ mod tests {
 
     #[test]
     fn the_page_tells_how_much_history_comes() {
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for (lang, _) in crate::i18n::available_languages() {
             let digits: String =
                 crate::i18n::t(lang, "settings.migration.historyLimit").chars().filter(char::is_ascii_digit).collect();
             assert_eq!(digits, MAX_IMPORT_HISTORY.to_string(), "{lang}");
@@ -3154,6 +3273,7 @@ mod tests {
             history_range: HistoryRange::Days30,
             quick_links: true,
             search_engines: true,
+            tabs: false,
             duplicate_policy: DuplicatePolicy::Skip,
         };
         let found = read_browser(&browser, &opts, &[], "en", |stage, _| stages.lock().unwrap().push(stage.to_string()));
@@ -3162,9 +3282,9 @@ mod tests {
         assert_eq!(found.quick_links[0].url, "https://github.com/");
         assert_eq!(found.search_engines.len(), 2);
         let (added, folders, _) =
-            store.import_bookmarks_with_folders(&found.folders, &found.bookmarks, "batch", opts.duplicate_policy);
+            store.import_bookmarks_with_folders(&found.folders, &found.bookmarks, "batch", opts.duplicate_policy).unwrap();
         assert_eq!((added, folders), (2, 2));
-        assert_eq!(store.import_history_with_batch_policy(&found.history, Some("batch"), opts.duplicate_policy), (1, 0));
+        assert_eq!(store.import_history_with_batch_policy(&found.history, Some("batch"), opts.duplicate_policy).unwrap(), (1, 0));
         let flat = read_browser(&browser, &ImportOptions { preserve_folders: false, ..opts }, &[], "en", |_, _| {});
         assert!(flat.folders.is_empty() && flat.bookmarks.iter().all(|b| b.folder_index.is_none()));
 

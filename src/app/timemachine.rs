@@ -45,6 +45,8 @@ const COMPARE_AFTER: Duration = Duration::from_millis(2500);
 const SESSION_AFTER: Duration = Duration::from_secs(12 * 60);
 /// Closing this many tabs at once is worth a session before.
 const MANY_TABS: usize = 5;
+/// The state of the panel while the Time Machine is turned off.
+const OFF: &str = "off";
 /// Rows of the panel.
 const LAST: usize = 3;
 const MOST_IN_TIMELINE: usize = 400;
@@ -290,7 +292,9 @@ impl Browser {
     /// The page of a tab has loaded, changed its address or came on the screen.
     pub(super) fn notice_page(&mut self, tab: TabId) {
         let Some(library) = self.machine.library.clone() else { return };
-        let Some(url) = self.tabs.get(tab).filter(|t| is_web(&t.url)).map(|t| address::clean(&t.url)) else {
+        // Turned off, a page costs nothing: not even the question whether it was saved before.
+        let page = self.tabs.get(tab).filter(|t| self.config.time_machine.enabled && is_web(&t.url));
+        let Some(url) = page.map(|t| address::clean(&t.url)) else {
             self.machine.marks.remove(&tab);
             self.machine.due.remove(&tab);
             return;
@@ -345,6 +349,9 @@ impl Browser {
 
     fn look_at(&mut self, tab: TabId, kind: Kind, purpose: Purpose) -> bool {
         self.machine.due.remove(&tab);
+        if !self.config.time_machine.enabled {
+            return false;
+        }
         let Some(library) = self.machine.library.clone().filter(|_| self.can_look_at(tab)) else { return false };
         let Some(url) = self.tabs.get(tab).map(|t| address::clean(&t.url)) else { return false };
         self.machine.drop_look(tab);
@@ -797,6 +804,7 @@ impl Browser {
             Ask::Session { id } => {
                 self.ask_library(page, cap, n, false, move |lib| lib.ask(|store| Ok(to_json(store.session(id)?))));
             }
+            Ask::SaveSession { .. } if !self.config.time_machine.enabled => self.reply(page, cap, n, None),
             Ask::SaveSession { name } => {
                 let name: String = name.trim().chars().take(NAME_LIMIT).collect();
                 let windows = self.open_session();
@@ -846,6 +854,9 @@ impl Browser {
             self.send_page_state(tab, Capability::TimeMachine);
         }
         self.machine.due.clear();
+        if !self.config.time_machine.enabled {
+            return self.stop_machine();
+        }
         if let Some(tab) = self.tabs.active_id() {
             self.notice_page(tab);
         }
@@ -855,6 +866,32 @@ impl Browser {
                 lib.ask(|store| store.keep_under(limit, None));
             });
         }
+    }
+
+    /// Turned off: what is under way ends here and writes nothing, and no timer stays. The file isn't
+    /// touched.
+    fn stop_machine(&mut self) {
+        let looks: Vec<TabId> = self.machine.looks.keys().copied().collect();
+        for tab in looks {
+            match self.machine.drop_look(tab).map(|look| look.purpose) {
+                Some(Purpose::Asked) => {
+                    self.machine.panel.state = OFF;
+                    self.overlay.data_changed(PanelKind::TimeMachine);
+                }
+                Some(Purpose::Compare { page, n }) => {
+                    self.reply(page, Capability::TimeMachine, n, None);
+                    self.close_after_comparing(tab);
+                }
+                Some(Purpose::Auto) | None => {}
+            }
+        }
+        for (tab, Loading { page, n, .. }) in std::mem::take(&mut self.machine.loading) {
+            self.reply(page, Capability::TimeMachine, n, None);
+            self.close_after_comparing(tab);
+        }
+        self.machine.session_due = None;
+        self.machine.marks.clear();
+        self.chrome_dirty = true;
     }
 
     /// Icons for the page that asked: `origin -> address`.
@@ -868,6 +905,15 @@ impl Browser {
     /// small panel tells how it went.
     pub(super) fn save_active_tab(&mut self, brief: bool) {
         let Some(tab) = self.tabs.active_id().filter(|_| self.machine.library.is_some()) else { return };
+        if !self.config.time_machine.enabled {
+            // Keys pressed to save a page get an answer: why nothing was saved.
+            if brief {
+                self.fill_panel(true);
+                self.machine.panel.state = OFF;
+                self.show_machine_panel();
+            }
+            return;
+        }
         if brief {
             self.fill_panel(true);
         }
@@ -892,7 +938,13 @@ impl Browser {
         self.machine.panel = Panel {
             host: address::domain_of(&tab.url).unwrap_or_default(),
             count: mark.filter(|m| m.url == url).map_or(0, |m| m.count),
-            state: if is_page { refused.map_or("", Refusal::key) } else { Refusal::NotWeb.key() },
+            state: if !self.config.time_machine.enabled {
+                OFF
+            } else if is_page {
+                refused.map_or("", Refusal::key)
+            } else {
+                Refusal::NotWeb.key()
+            },
             url: url.clone(),
             brief,
             ..Panel::default()
@@ -932,7 +984,9 @@ impl Browser {
 
     /// Save the page at `url` as it is now, for the page of the Time Machine.
     fn compare_now(&mut self, page: TabId, n: u32, url: Option<String>) {
-        let Some(url) = url else { return self.reply(page, Capability::TimeMachine, n, None) };
+        let Some(url) = url.filter(|_| self.config.time_machine.enabled) else {
+            return self.reply(page, Capability::TimeMachine, n, None);
+        };
         if let Some(why) = address::refusal(&url, &self.config.time_machine.never) {
             return self.reply(page, Capability::TimeMachine, n, Some(json!({ "why": why.key() })));
         }
@@ -962,21 +1016,26 @@ impl Browser {
 
     /// The tabs changed: the session is saved when some time has passed, not each time.
     pub(super) fn session_changed(&mut self) {
-        if self.machine.library.is_some() && self.config.time_machine.sessions {
+        if self.machine.library.is_some() && self.saves_sessions() {
             self.machine.session_due.get_or_insert_with(|| Instant::now() + SESSION_AFTER);
         }
     }
 
     /// Before many tabs are closed at once.
     pub(super) fn commit_before_closing(&mut self, tabs: usize) {
-        if tabs >= MANY_TABS && self.config.time_machine.sessions {
+        if tabs >= MANY_TABS && self.saves_sessions() {
             self.commit_session("", false);
         }
     }
 
+    /// Sessions that nobody asked for.
+    pub(super) fn saves_sessions(&self) -> bool {
+        self.config.time_machine.enabled && self.config.time_machine.sessions
+    }
+
     pub(super) fn commit_session(&mut self, name: &str, manual: bool) {
         self.machine.session_due = None;
-        let Some(library) = &self.machine.library else { return };
+        let Some(library) = self.machine.library.as_ref().filter(|_| self.config.time_machine.enabled) else { return };
         let (windows, name, now) = (self.open_session(), name.to_string(), unix_now());
         // A browser that shows only its own pages has nothing to come back to.
         if !windows.iter().flat_map(|w| &w.tabs).any(|t| is_web(&t.url)) {

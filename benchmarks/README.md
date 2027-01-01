@@ -17,6 +17,12 @@ under `results/`.
 Memory is sampled `--settle` seconds (default 6) after the state is reached, three
 samples, median.
 
+What the window shows while a page opens (light flashes between dark pages, and pictures drawn while nobody
+does anything) is a measurement of its own, on Windows: `first_paint.py`. It reads the window from the screen.
+Tabs that are dragged from one window to another are tried by `move_tabs.py`, on Windows with the real mouse.
+`leftovers.py` (Windows, Linux) closes tabs, windows and the program, and looks for processes that stay.
+`layouts.py` (Windows, Linux with X11) says where a page begins in every layout and density, with larger text in the system.
+
 ## Scenarios
 
 1. **Idle New Tab**: start, wait for the New Tab page, settle, sample (5 runs, median).
@@ -57,7 +63,8 @@ Useful switches of `bench.py`: `--hwaccel on|off`, `--adblock on|off`,
 more builds in alternating rounds: idle, with tabs awake and with them asleep.
 
 Windows: `benchmarks/run_bench.ps1` (see the header of the script for what it
-measures and how it differs).
+measures and how it differs). `benchmarks/idle.ps1` lists the processes and their memory
+with no tab open; the build on GitHub runs it too.
 
 Each run uses a throw-away profile directory (`HOME`/`XDG_*` point to a temp
 folder), so results never depend on cached data from earlier runs. The Windows
@@ -78,3 +85,15 @@ scripts set `MB_PROFILE_DIR`: they never touch the profile of whoever runs them.
 
 `results/<label>-<platform>-hwaccel-<on|off>.json`, one per label and
 acceleration mode. `phase1-*` is the Phase 1 build, `phase2-*` the Phase 2 build.
+
+## Everyday use (`everyday.py`)
+
+One script for Linux and Windows: start, the first letter, the settings, ten light tabs, changing tabs, the wheel,
+a film, ten real sites, and memory at each step. The browsers take turns with clean profiles, and the median counts.
+
+```sh
+python benchmarks/everyday.py out.jsonl 3 gunwale=target/release/gunwale chrome=/opt/google/chrome/chrome
+```
+
+`everyday.yml` runs it on GitHub's computers, where Chrome is the same on both systems: what Gunwale loses there
+from one system to the other, and Chrome doesn't, is ours or the engine's. They have no graphics card.

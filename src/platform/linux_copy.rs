@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 use gtk::{gdk, gdk_pixbuf, gio, glib};
 use image::RgbaImage;
 use url::Url;
-use webkit2gtk::{CookieManagerExt, SettingsExt, WebContextExt, WebViewExt};
+use webkit2gtk::{CookieManagerExt, SettingsExt, UserMessage, UserMessageExt, WebContextExt, WebViewExt};
 use wry::{WebView, WebViewExtUnix};
 
 use crate::outside;
 
-/// Largest image file downloaded for a copy.
+/// Largest image file downloaded for a copy, or pasted.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
@@ -95,6 +95,26 @@ pub fn copy_image(view: &WebView, url: &str, page: &str) {
             Some(pixels) => clipboard().set_image(&pixels),
             None => tracing::warn!("could not copy the image"),
         }
+    });
+}
+
+/// A picture is pasted in a page and the engine doesn't hand it over: `linux_extension.c` asks for it, only
+/// after a paste of the person, and for the engine's own paste when the page did nothing with it.
+pub fn give_pictures(view: &webkit2gtk::WebView) {
+    view.connect_user_message_received(|view, message| {
+        match message.name().as_deref() {
+            Some("clipboard-picture") => {
+                let question = message.clone();
+                clipboard().request_contents(&gdk::Atom::intern("image/png"), move |_, picture| {
+                    let png = Some(picture.data()).filter(|png| !png.is_empty() && png.len() as u64 <= MAX_BYTES);
+                    let png = png.map(|png| glib::Variant::array_from_fixed_array(&png));
+                    question.send_reply(&UserMessage::new("clipboard-picture", png.as_ref()));
+                });
+            }
+            Some("paste") => view.execute_editing_command("Paste"),
+            _ => return false,
+        }
+        true
     });
 }
 

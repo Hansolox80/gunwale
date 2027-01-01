@@ -60,8 +60,8 @@
   }
 
   // Icon-only row button with an accessible name.
-  function iconButton(name, titleKey, onClick) {
-    var b = button("row-action", null, MB.single(onClick));
+  function iconButton(name, titleKey, onClick, guard) {
+    var b = button("row-action", null, (guard || MB.single)(onClick));
     b.title = MB.t(titleKey);
     b.setAttribute("aria-label", b.title);
     b.appendChild(icon(name));
@@ -77,7 +77,7 @@
       var next = e.detail === 0 && rows[Math.min(at, rows.length - 1)];
       var buttons = next ? next.querySelectorAll(".row-action") : [];
       if (buttons.length) buttons[buttons.length - 1].focus();
-    });
+    }, MB.eachRow);
     return b;
   }
 

@@ -13,8 +13,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::Generate;
 use serde::Serialize;
 
 use crate::downloader::{SpeedTracker, part_path_for};
@@ -274,7 +275,7 @@ pub fn save_secret(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
     let mut hidden = std::ffi::OsString::from(".");
     hidden.push(name);
-    let beside = path.with_file_name(hidden).with_extension(format!("{:016x}.tmp", aes_gcm::aead::OsRng.next_u64()));
+    let beside = path.with_file_name(hidden).with_extension(format!("{:016x}.tmp", u64::generate()));
     let written = create_new(&beside, true)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
         .and_then(|()| std::fs::rename(&beside, path));
@@ -397,6 +398,21 @@ pub struct DownloadItem {
     /// The file is whole, but SmartScreen doesn't know it or gave no answer: the person decides.
     pub asks: bool,
     pub error: Option<String>,
+    /// When its last byte came, or it began.
+    #[serde(skip)]
+    heard: Instant,
+}
+
+/// How long a server without a size for its file may say nothing: it can be making the file right then.
+const LONG_SILENCE: Duration = Duration::from_secs(5 * 60);
+
+/// Until when an engine's download may go on without a new byte. `None`: it has no reason to hurry.
+fn patience(d: &DownloadItem) -> Option<Instant> {
+    // A whole file waits for its name, for a virus scanner or for the person, and not for the server.
+    // One that the engine said nothing about yet can wait for the person as well.
+    let began = d.received > 0 || d.total.is_some();
+    let waits = began && d.state == DownloadState::InProgress && !d.asks && d.total.is_none_or(|total| d.received < total);
+    waits.then(|| d.heard + if d.total.is_some() { crate::downloader::SILENCE } else { LONG_SILENCE })
 }
 
 /// This session's downloads.
@@ -478,6 +494,7 @@ impl Downloads {
                 can_pause: false,
                 asks: false,
                 error: None,
+                heard: Instant::now(),
             },
         );
         // The list forgets the oldest that are over. One that runs stays: without a place here it was
@@ -513,6 +530,9 @@ impl Downloads {
         let Some(d) = self.items.iter_mut().find(|d| d.id == id && running(d)) else {
             return false;
         };
+        if d.received != received {
+            d.heard = Instant::now();
+        }
         d.received = received;
         d.total = total.filter(|t| *t > 0);
         let speed = self.speeds.entry(id).or_insert_with(SpeedTracker::new);
@@ -525,6 +545,24 @@ impl Downloads {
         if let Some(d) = self.items.iter_mut().find(|d| d.id == id && d.state == DownloadState::InProgress) {
             (d.asks, d.can_pause, d.speed_bps, d.eta_secs) = (true, false, 0, None);
         }
+    }
+
+    /// The downloads of the web engine whose server fell silent: no engine gives those up. Also when to look
+    /// at the others again. `ours`: what our own downloader looks after.
+    pub fn silent(&self, now: Instant, ours: impl Fn(u64) -> bool) -> (Vec<u64>, Option<Instant>) {
+        let waiting = || self.items.iter().filter(|d| !ours(d.id)).filter_map(|d| Some((d.id, patience(d)?)));
+        let silent = waiting().filter(|(_, until)| now >= *until).map(|(id, _)| id).collect();
+        (silent, waiting().map(|(_, until)| until).filter(|until| now < *until).min())
+    }
+
+    /// Begin a download anew, in its row and under its name. It gets another id: what the engine still says of
+    /// the old one doesn't count.
+    pub fn begin_anew(&mut self, id: u64) -> Option<u64> {
+        let d = self.items.iter_mut().find(|d| d.id == id && is_running(d))?;
+        d.id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        (d.received, d.speed_bps, d.eta_secs, d.heard) = (0, 0, None, Instant::now());
+        self.speeds.remove(&id);
+        Some(d.id)
     }
 
     /// Mark a download as one that can be paused and resumed.
@@ -573,7 +611,7 @@ impl Downloads {
                 true
             }
             (DownloadState::Paused, false) => {
-                d.state = DownloadState::InProgress;
+                (d.state, d.heard) = (DownloadState::InProgress, Instant::now());
                 true
             }
             _ => false,
@@ -1196,5 +1234,37 @@ mod tests {
         d.allow_pause(own);
         assert!(!d.get(native).unwrap().can_pause);
         assert!(d.get(own).unwrap().can_pause);
+    }
+
+    #[test]
+    fn a_silent_server_is_not_waited_for_without_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = Downloads::default();
+        let mut add = |name: &str, received, total| {
+            let (id, _) = d.start("https://example.org/get", dir.path(), name, |_| false);
+            d.progress(id, received, total);
+            id
+        };
+        let one_percent = add("a.torrent", 400, Some(40_000));
+        let (no_size, whole) = (add("b.zip", 400, None), add("c.zip", 9, Some(9)));
+        let (paused, ours, asks) = (add("d", 1, Some(9)), add("e", 1, Some(9)), add("f", 1, Some(9)));
+        d.set_paused(paused, true);
+        d.ask(asks);
+        let now = Instant::now();
+        let soon = |d: &Downloads, after| d.silent(now + after, |id| id == ours);
+        let (none, next) = soon(&d, Duration::ZERO);
+        assert!(none.is_empty() && next.is_some_and(|at| at <= now + crate::downloader::SILENCE), "{none:?}");
+        assert_eq!(soon(&d, crate::downloader::SILENCE).0, [one_percent]);
+        let (late, never) = soon(&d, LONG_SILENCE);
+        assert_eq!((late, never), (vec![no_size, one_percent], None), "{whole} is only waiting for its name");
+
+        // The row begins anew, and what the engine says about the old one doesn't count.
+        let path = d.get(one_percent).unwrap().path.clone();
+        let anew = d.begin_anew(one_percent).unwrap();
+        assert!(!d.progress(one_percent, 500, Some(40_000)) && d.finish(one_percent, false, None).is_none());
+        let row = d.get(anew).unwrap();
+        assert_eq!((row.received, row.state, &row.path), (0, DownloadState::InProgress, &path));
+        assert!(!d.silent(Instant::now(), |_| false).0.contains(&anew));
+        assert_eq!(d.begin_anew(whole + 1000), None);
     }
 }
