@@ -24,6 +24,13 @@ export function Support() {
             {support.list}
           </a>
         </p>
+        <h3 className="mt-12 text-h3">{support.roadmapTitle}</h3>
+        <p className="mt-2 max-w-[42rem] text-sm text-soft">{support.roadmapNote}</p>
+        <ul className="mt-4 grid max-w-[52rem] list-disc gap-x-10 gap-y-1.5 pl-5 text-soft marker:text-faint sm:grid-cols-2">
+          {support.roadmap.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
       </div>
     </section>
   );

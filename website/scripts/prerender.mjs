@@ -73,6 +73,9 @@ const stylesOf = (page) =>
     .flatMap(({ css = [] }) => css)
     .map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`);
 
+/** The picture for shared links, with the words of the page's language. */
+const pictureOf = (locale) => `${SITE}/og${locale === locales[0] ? "" : `-${locale.toLowerCase()}`}.png`;
+
 const OG_LOCALES = { en: "en_US", "pt-BR": "pt_BR", fr: "fr_FR", ru: "ru_RU", tr: "tr_TR", hi: "hi_IN" };
 
 const softwareIn = (locale, description) => ({
@@ -82,7 +85,7 @@ const softwareIn = (locale, description) => ({
   description,
   inLanguage: locale,
   url: SITE + addressOf("home", locale),
-  image: `${SITE}/og.png`,
+  image: pictureOf(locale),
   applicationCategory: "BrowserApplication",
   operatingSystem: "Windows 10, Windows 11, Linux, macOS",
   softwareVersion: NEWEST.current.tag.replace(/^v/, ""),
@@ -115,7 +118,7 @@ function headOf(page, locale, { title, description, imageAlt }) {
     `<meta property="og:title" content="${escape(title)}">`,
     `<meta property="og:description" content="${escape(description)}">`,
     `<meta property="og:url" content="${url}">`,
-    `<meta property="og:image" content="${SITE}/og.png">`,
+    `<meta property="og:image" content="${pictureOf(locale)}">`,
     '<meta property="og:image:width" content="1200">',
     '<meta property="og:image:height" content="630">',
     `<meta property="og:image:alt" content="${escape(imageAlt)}">`,

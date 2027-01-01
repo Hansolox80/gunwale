@@ -55,7 +55,7 @@ Until there are real ones, the showcase draws the browser window in HTML. Put a 
 | VirusTotal text of the downloads | `verify.scans` in each `home.json`, and `SCANNED` in `src/sections/Downloads.tsx`: it shows only for the release it is about |
 | Release shown until GitHub answers, or when it doesn't | `src/releases.json`, written by `npm run releases` |
 | Date of the privacy policy | `EFFECTIVE` in `src/pages/Privacy.tsx` and `privacy.effective` in each `privacy.json` |
-| Icons and the picture for shared links | `favicon.svg` (the detailed logo of the program, also every logo on the pages; never a simplified drawing), `favicon.ico`, `apple-touch-icon.png` (180 × 180) and `og.png` (1200 × 630) in `public/` |
+| Icons and the picture for shared links | `favicon.svg` (the detailed logo of the program, also every logo on the pages; never a simplified drawing), `favicon.ico`, `apple-touch-icon.png` (180 × 180), `og.png` (1200 × 630) and one `og-<language>.png` for each other language, drawn by `node scripts/og.mjs` after a build, in `public/` |
 
 ## Languages
 

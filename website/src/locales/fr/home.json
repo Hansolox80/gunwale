@@ -48,11 +48,11 @@
     "label": "Gunwale en chiffres",
     "memory": {
       "value": "70 Mo",
-      "text": "de RAM ou moins au repos sous Windows, avec un nouvel onglet ou une page légère"
+      "text": "de RAM ou moins au repos sous Windows, avec un nouvel onglet ou une page légère (1.0-b8)"
     },
     "saver": {
       "value": "jusqu’à −86 %",
-      "text": "de mémoire avec 50 onglets légers en veille sous Windows"
+      "text": "de mémoire avec 50 onglets légers en veille sous Windows (1.0-b8)"
     },
     "telemetry": {
       "value": "0",
@@ -65,7 +65,7 @@
   },
   "why": {
     "title": "Pourquoi Gunwale est différent",
-    "intro": "Beaucoup de navigateurs installent un moteur Web entier rien que pour eux. Gunwale utilise celui que votre système a déjà. C’est pourquoi le programme d’installation pour Windows fait moins de 3 Mo.",
+    "intro": "Beaucoup de navigateurs installent un moteur Web entier rien que pour eux. Gunwale utilise celui que votre système a déjà. C’est pourquoi le programme d’installation pour Windows fait moins de 4 Mo.",
     "steps": [
       {
         "title": "Le système apporte le moteur",
@@ -174,7 +174,7 @@
     },
     "work": {
       "title": "Fait pour aller vite",
-      "text": "Écran partagé, barre latérale, groupes d’onglets et adresses qui se complètent pendant que vous écrivez, avec 47 commandes dont vous pouvez changer les raccourcis. Sous Windows, Netflix fonctionne, et les vidéos apparaissent dans les enregistrements d’OBS et de Discord.",
+      "text": "Écran partagé, barre latérale, groupes d’onglets et adresses qui se complètent pendant que vous écrivez, avec 50 commandes dont vous pouvez changer les raccourcis. Sous Windows, Netflix fonctionne, et les vidéos apparaissent dans les enregistrements d’OBS et de Discord.",
       "address": {
         "typed": "gloss",
         "completed": "aire-nautique.example"
@@ -236,7 +236,7 @@
     },
     "themes": {
       "title": "À votre goût, sans l’alourdir",
-      "text": "Dix-huit thèmes inclus, avec un clair et un sombre si vous voulez, et un éditeur pour créer le vôtre, à exporter et à importer en JSON.",
+      "text": "Dix-huit thèmes inclus, avec un clair et un sombre si vous voulez, et un éditeur pour créer le vôtre, à exporter et à importer en JSON. Et vingt styles d’icône, avec un seul et même navire à toutes les tailles.",
       "group": "Essayez un thème"
     },
     "spaces": {
@@ -251,7 +251,7 @@
     },
     "machine": {
       "title": "Une machine à remonter le temps pour les pages",
-      "text": "Gunwale garde des copies des pages que vous visitez quand elles changent, seulement sur votre ordinateur. Comparez-en deux, lisez-en une hors ligne ou retrouvez les onglets d’un autre jour. Vous choisissez ce qui est enregistré, dans la limite que vous fixez. À partir de la 1.0-b9, elle reste désactivée tant que vous ne l’activez pas.",
+      "text": "Gunwale garde des copies des pages que vous visitez quand elles changent, seulement sur votre ordinateur. Comparez-en deux, lisez-en une hors ligne ou retrouvez les onglets d’un autre jour. Vous choisissez ce qui est enregistré, dans la limite que vous fixez. À partir de la 1.0-b9, elle reste désactivée tant que vous ne l’activez pas. Si vous revenez à la 1.0-b8, elle recommence à enregistrer, car cette version n’a pas d’interrupteur pour elle.",
       "before": "Ferry à 9 h, 24 places",
       "after": "Ferry à 10 h 30, 24 places",
       "same": "Départ du quai 2",
@@ -278,7 +278,8 @@
       "compare": "Comparez le SHA-256 de votre fichier avec sa ligne dans <sums>SHA256SUMS.txt</sums>. La commande pour votre système se trouve dans « Vérifiez l’authenticité de votre téléchargement », ci-dessus.",
       "report": "Ouvrez le <scans>rapport VirusTotal</scans> du même fichier.",
       "stop": "Si quelque chose ne correspond pas, ne lancez pas le fichier et <issues>dites-le-nous</issues>.",
-      "decide": "Aucune vérification ne prouve qu’un fichier est inoffensif. Celles-ci montrent d’où il vient et ce que d’autres ont trouvé, pour que vous puissiez décider."
+      "decide": "Aucune vérification ne prouve qu’un fichier est inoffensif. Celles-ci montrent d’où il vient et ce que d’autres ont trouvé, pour que vous puissiez décider.",
+      "notScanned": "Nous n’avons pas encore publié de rapports VirusTotal pour la {version}. <scans>Les plus récents concernent la 1.0-b9</scans>."
     },
     "title": "Télécharger Gunwale",
     "intro": "Version <version>{version}</version>, gratuite et open source sous licence MIT.",
@@ -356,10 +357,10 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Signée par Microsoft. Le Store installe les mises à jour : cette version ne les cherche donc pas d’elle-même.",
+      "text": "Signée par Microsoft. Le Store installe les mises à jour : cette version ne les cherche donc pas d’elle-même. Une nouvelle version passe d’abord la certification de Microsoft : le Store peut donc avoir une version de retard pendant un temps.",
       "get": "Obtenir dans le Store"
     },
-    "linuxTip": "Pour lire les vidéos MP4, installez aussi <code>gstreamer1.0-libav</code> (sous Fedora, <code>gstreamer1-plugin-libav</code>). Le paquet .deb s’en charge. Pour les autres fichiers, <needs>une commande installe ce qu’il leur faut</needs>.",
+    "linuxTip": "Pour lire les vidéos de YouTube et les MP4, installez aussi <code>gstreamer1.0-libav</code> (sous Fedora, <code>gstreamer1-plugin-libav</code>). Le paquet .deb s’en charge. Pour les autres fichiers, <needs>une commande installe ce qu’il leur faut</needs>.",
     "updates": "<strong>Gunwale s’occupe de ses mises à jour</strong>, y compris en version portable et en AppImage, tant qu’il peut écrire dans son dossier. Il vérifie le SHA-256 de chaque nouvelle version avant de remplacer l’ancienne. Si la nouvelle ne s’ouvre pas, la précédente revient toute seule. Sous Linux pour ARM64, vous installez pour l’instant les nouvelles versions à la main. La version du Microsoft Store est mise à jour par le Store.",
     "macNotice": {
       "title": "macOS est le côté le moins testé",
@@ -385,7 +386,7 @@
       },
       "scans": {
         "title": "Voyez ce que disent les antivirus",
-        "text": "VirusTotal a analysé chaque fichier de la 1.0-b8 avec une soixantaine d’antivirus ou plus. Deux ont signalé le programme d’installation et le programme seul pour Windows, et un a signalé le .dmg pour Apple Silicon. Nous pensons qu’il s’agit de fausses alertes, fréquentes pour les programmes non signés, mais personne ne l’a encore confirmé. <scans>Voir l’analyse de chaque fichier</scans>."
+        "text": "VirusTotal a analysé chaque fichier de la 1.0-b9 avec au moins 60 antivirus, le 1er janvier 2027. Aucun n’a signalé de fichier pour Windows ou macOS. Un seul, celui de Microsoft, a signalé les quatre fichiers Linux isolés (le programme seul et l’AppImage, sur les deux architectures). Nous pensons qu’il s’agit de fausses alertes, fréquentes pour les programmes non signés : les fichiers .deb et .tar.gz, au contenu identique, n’en ont aucune. <scans>Voir l’analyse de chaque fichier</scans>."
       }
     },
     "unchecked": "GitHub n’a pas répondu : il existe peut-être une version plus récente que celle-ci. <releases>Voir toutes les versions</releases>."
@@ -484,15 +485,27 @@
     "title": "Nouveautés",
     "entries": [
       {
-        "version": "1.0-b9",
+        "version": "1.0-b9.1",
         "when": "Janvier 2027, la version à télécharger",
         "items": [
-          "Des extensions sous Windows",
-          "Un menu principal, avec tous vos favoris",
+          "Sur une copie installée sous Windows, le style d’icône choisi s’applique désormais aussi à la barre des tâches, au menu Démarrer et aux raccourcis du bureau. Dans la version du Microsoft Store, l’icône de la barre des tâches vient du paquet et ne change pas",
+          "Sous Linux, s’il manque au système les codecs nécessaires aux vidéos, le navigateur indique désormais quel paquet installer"
+        ]
+      },
+      {
+        "version": "1.0-b9",
+        "when": "Janvier 2027",
+        "items": [
+          "Des extensions sous Windows, du Chrome Web Store et d’Edge Add-ons",
+          "Un menu principal sur le bouton à trois traits, avec tous vos favoris",
           "Le turc et le hindi",
+          "L’assombrissement des sites, désactivé tant que vous ne l’activez pas, avec des exceptions par site",
+          "Des profils séparés, et un onglet déplacé fait de la place là où il va tomber",
+          "Les fichiers ouverts selon leur vrai type, et des téléchargements qui ne restent plus bloqués quand un serveur se tait",
+          "Une importation plus nette, qui peut aussi reprendre vos onglets ouverts",
+          "Des mises à jour automatiques que l’on peut vraiment désactiver, un interrupteur du bloqueur pour tous les sites et une section de soutien dans les paramètres",
           "La machine à remonter le temps reste désactivée tant que vous ne l’activez pas",
-          "Assombrir les sites, des dossiers de favoris et les fichiers ouverts selon leur vrai type",
-          "Des corrections aux téléchargements"
+          "Vingt styles d’icône, avec un seul navire à toutes les tailles"
         ]
       },
       {
@@ -526,11 +539,11 @@
       },
       {
         "q": "Les extensions fonctionnent-elles ?",
-        "a": "Oui, sous Windows, à partir de la 1.0-b9, dont le moteur fait tourner les extensions de Chrome et d’Edge. Chacune indique ce qu’elle peut faire avant d’être ajoutée, et aucune ne tourne dans les fenêtres privées. Tout ne fonctionne pas comme dans Chrome : les scripts que vous ajoutez à une extension (avec un gestionnaire de scripts, par exemple) ne s’exécutent pas, le décompte des requêtes bloquées ne s’affiche pas sur son bouton, un raccourci clavier ne lui donne pas à lui seul accès à la page, et le panneau latéral, que vous activez, affiche la même page sur tous les onglets. Linux et macOS viendront plus tard, sans date."
+        "a": "Oui, sous Windows, à partir de la 1.0-b9 : les extensions du Chrome Web Store et d’Edge Add-ons. Vous voyez ce que chacune peut faire avant de l’ajouter, et aucune ne tourne dans les fenêtres privées. Leurs raccourcis clavier et le nombre sur un bouton épinglé fonctionnent. Le panneau latéral et le nouvel onglet d’une extension sont des options désactivées tant que vous ne les activez pas, et le panneau affiche la même page sur tous les onglets. Tout ne fonctionne pas comme dans Chrome : Tampermonkey s’installe, mais ses scripts ne s’exécutent pas encore, le décompte des requêtes bloquées ne s’affiche pas sur le bouton, et un raccourci clavier ne donne pas à lui seul accès à la page. Linux et macOS ont d’abord besoin d’une couche à eux. Ce sera plus tard, sans date."
       },
       {
         "q": "Est-il dans le Microsoft Store ?",
-        "a": "Oui, pour Windows. La version du <store>Microsoft Store</store> est signée par Microsoft et mise à jour par le Store : elle ne cherche donc pas elle-même de nouvelles versions et n’a pas l’interrupteur « Mises à jour automatiques ». Elle démarre avec son propre profil, sans les données d’une copie installée depuis ce site."
+        "a": "Oui, pour Windows. La version du <store>Microsoft Store</store> est signée par Microsoft et mise à jour par le Store : elle ne cherche donc pas elle-même de nouvelles versions et n’a pas l’interrupteur « Mises à jour automatiques ». Elle démarre avec son propre profil, sans les données d’une copie installée depuis ce site. Une nouvelle version passe d’abord la certification de Microsoft : le Store peut donc avoir une version de retard pendant un temps."
       },
       {
         "q": "Pourquoi mon antivirus m’a-t-il averti ?",
@@ -548,6 +561,16 @@
     "unlock": "Soutenir ne débloque aucune fonction du navigateur. Gunwale reste gratuit pour tout le monde.",
     "tiers": "Les niveaux s’appellent Deckhand, Crew, Captain et Admiral. Le détail de chacun est sur Patreon.",
     "button": "Soutenir sur Patreon",
-    "list": "Voir les soutiens"
+    "list": "Voir les soutiens",
+    "roadmapTitle": "La suite",
+    "roadmapNote": "Une courte liste publique, sans dates.",
+    "roadmap": [
+      "Les extensions sous Linux et macOS",
+      "L’espagnol et d’autres langues, avec la communauté",
+      "Des conteneurs à la manière de Firefox",
+      "Un proxy réservé au navigateur",
+      "Des modules de la communauté, seulement quand ils pourront être sûrs",
+      "Des messages d’erreur clairs à l’installation et à l’ouverture"
+    ]
   }
 }

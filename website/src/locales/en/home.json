@@ -48,11 +48,11 @@
     "label": "Gunwale in numbers",
     "memory": {
       "value": "70 MB",
-      "text": "of RAM or less at rest on Windows, with a New Tab or one light page open"
+      "text": "of RAM or less at rest on Windows, with a New Tab or one light page open (1.0-b8)"
     },
     "saver": {
       "value": "up to −86%",
-      "text": "memory with 50 light tabs asleep on Windows"
+      "text": "memory with 50 light tabs asleep on Windows (1.0-b8)"
     },
     "telemetry": {
       "value": "0",
@@ -65,7 +65,7 @@
   },
   "why": {
     "title": "Why Gunwale is different",
-    "intro": "Many browsers install a whole web engine just for themselves. Gunwale uses the one your system already has, which is why the Windows installer is under 3 MB.",
+    "intro": "Many browsers install a whole web engine just for themselves. Gunwale uses the one your system already has, which is why the Windows installer is under 4 MB.",
     "steps": [
       {
         "title": "The system brings the engine",
@@ -174,7 +174,7 @@
     },
     "work": {
       "title": "Made to work fast",
-      "text": "Split View, a sidebar, tab groups and addresses that complete themselves as you type, with 47 commands whose keys you can change. On Windows, Netflix plays, and videos show up in OBS and Discord recordings.",
+      "text": "Split View, a sidebar, tab groups and addresses that complete themselves as you type, with 50 commands whose keys you can change. On Windows, Netflix plays, and videos show up in OBS and Discord recordings.",
       "address": {
         "typed": "nau",
         "completed": "tical-glossary.example"
@@ -236,7 +236,7 @@
     },
     "themes": {
       "title": "Yours, without the weight",
-      "text": "Eighteen built-in themes, one for light and one for dark if you like, and an editor to make your own, which you can export and import as JSON.",
+      "text": "Eighteen built-in themes, one for light and one for dark if you like, and an editor to make your own, which you can export and import as JSON. And twenty icon styles, with one and the same ship at every size.",
       "group": "Try a theme"
     },
     "spaces": {
@@ -251,7 +251,7 @@
     },
     "machine": {
       "title": "A Time Machine for pages",
-      "text": "Gunwale keeps copies of the pages you visit when they change, only on your computer. Compare two of them, read one offline or bring back the tabs of another day. You choose what is saved, up to the limit you set. From 1.0-b9 it is off until you turn it on.",
+      "text": "Gunwale keeps copies of the pages you visit when they change, only on your computer. Compare two of them, read one offline or bring back the tabs of another day. You choose what is saved, up to the limit you set. From 1.0-b9 it is off until you turn it on. If you go back to 1.0-b8, it saves again, because that version has no switch for it.",
       "before": "Ferry at 9:00, 24 seats",
       "after": "Ferry at 10:30, 24 seats",
       "same": "Leaves from pier 2",
@@ -278,7 +278,8 @@
       "compare": "Compare the SHA-256 of your file with its line in <sums>SHA256SUMS.txt</sums>. The command for your system is in “Check that your download is genuine”, above.",
       "report": "Open the <scans>VirusTotal report</scans> of the same file.",
       "stop": "If something doesn't match, don't run it, and <issues>tell us</issues>.",
-      "decide": "No check can prove that a file is harmless. These show where it came from and what others found, so that you can decide."
+      "decide": "No check can prove that a file is harmless. These show where it came from and what others found, so that you can decide.",
+      "notScanned": "We haven't published VirusTotal reports for {version} yet. <scans>The latest ones are for 1.0-b9</scans>."
     },
     "title": "Download Gunwale",
     "intro": "Version <version>{version}</version>, free and open source under the MIT license.",
@@ -356,10 +357,10 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Signed by Microsoft. The Store installs the updates, so this version doesn't look for them by itself.",
+      "text": "Signed by Microsoft. The Store installs the updates, so this version doesn't look for them by itself. A new version has to pass Microsoft's certification first, so the Store can be a version behind for a while.",
       "get": "Get it from the Store"
     },
-    "linuxTip": "To play MP4 videos, also install <code>gstreamer1.0-libav</code> (on Fedora, <code>gstreamer1-plugin-libav</code>). The .deb package takes care of it. For the other files, <needs>one command installs what they need</needs>.",
+    "linuxTip": "To play videos on YouTube and in MP4, also install <code>gstreamer1.0-libav</code> (on Fedora, <code>gstreamer1-plugin-libav</code>). The .deb package takes care of it. For the other files, <needs>one command installs what they need</needs>.",
     "updates": "<strong>Gunwale takes care of its own updates</strong>, also in the portable version and the AppImage, as long as it can write to its folder. It checks the SHA-256 of each new version before replacing the old one. If the new one doesn't open, the previous version comes back by itself. On Linux for ARM64, you install new versions by hand for now. The Microsoft Store version is updated by the Store.",
     "macNotice": {
       "title": "macOS is the least tested side",
@@ -385,7 +386,7 @@
       },
       "scans": {
         "title": "See what antivirus engines say",
-        "text": "VirusTotal checked each file of 1.0-b8 with around 60 engines or more. Two flagged the Windows installer and the standalone program, and one flagged the .dmg for Apple Silicon. We believe these are false alarms, common in unsigned programs, but nobody has confirmed it yet. <scans>See the report of each file</scans>."
+        "text": "VirusTotal checked each file of 1.0-b9 with 60 engines or more, on January 1, 2027. No engine flagged a Windows or macOS file. One engine, Microsoft's, flagged each of the four loose Linux files (the single program and the AppImage, on both architectures). We believe these are false alarms, common in unsigned programs: the .deb and .tar.gz files, with the same contents, have none. <scans>See the report of each file</scans>."
       }
     },
     "unchecked": "GitHub didn't answer, so there may be a newer version than this one. <releases>See all releases</releases>."
@@ -484,15 +485,27 @@
     "title": "What's new",
     "entries": [
       {
-        "version": "1.0-b9",
+        "version": "1.0-b9.1",
         "when": "January 2027, the current download",
         "items": [
-          "Extensions on Windows",
-          "A main menu, with all your bookmarks",
+          "On an installed copy for Windows, the icon style you choose now also reaches the taskbar, the Start menu and the desktop shortcuts. In the Microsoft Store version, the taskbar icon comes from the package and stays as it is",
+          "On Linux, if the system lacks the codecs that videos need, the browser now says which package to install"
+        ]
+      },
+      {
+        "version": "1.0-b9",
+        "when": "January 2027",
+        "items": [
+          "Extensions on Windows, from the Chrome Web Store and Edge Add-ons",
+          "A main menu on the three-line button, with all your bookmarks",
           "Turkish and Hindi",
+          "Darkening websites, off until you turn it on, with exceptions for each site",
+          "Separate profiles, and a dragged tab opens room where it will land",
+          "Files opened by their real type, and downloads that no longer stand still when a server goes silent",
+          "A cleaner import that can also bring your open tabs",
+          "Automatic updates that can really be turned off, one switch for the blocker on every site and a support section in Settings",
           "The Time Machine is off until you turn it on",
-          "Darkening websites, bookmark folders and files opened by their real type",
-          "Fixes to downloads"
+          "Twenty icon styles, with one ship at every size"
         ]
       },
       {
@@ -526,11 +539,11 @@
       },
       {
         "q": "Do extensions work?",
-        "a": "Yes, on Windows, from 1.0-b9, whose engine runs Chrome and Edge extensions. Each one tells you what it may do before it is added, and none runs in private windows. Not everything works as in Chrome: scripts that you add to an extension (such as with a script manager) don’t run, the count of blocked requests doesn’t show on its button, a keyboard shortcut doesn’t give it access to the page by itself, and a side panel, which you turn on, shows the same page on every tab. Linux and macOS come later, with no date."
+        "a": "Yes, on Windows, from 1.0-b9: extensions from the Chrome Web Store and Edge Add-ons. You see what each one may do before it is added, and none runs in private windows. Their keyboard shortcuts and the number on a pinned button work. A side panel and an extension's own New Tab page are options that stay off until you turn them on, and the side panel shows the same page on every tab. Not everything works as in Chrome: Tampermonkey installs, but its scripts don't run yet, the count of blocked requests doesn't show on the button, and a keyboard shortcut doesn't give an extension access to the page by itself. Linux and macOS need a layer of their own first. That comes later, with no date."
       },
       {
         "q": "Is it in the Microsoft Store?",
-        "a": "Yes, for Windows. The version in the <store>Microsoft Store</store> is signed by Microsoft and updated through the Store, so it doesn't ask for new versions by itself and has no “Automatic updates” switch. It starts with a profile of its own, without the data of a copy installed from this site."
+        "a": "Yes, for Windows. The version in the <store>Microsoft Store</store> is signed by Microsoft and updated through the Store, so it doesn't ask for new versions by itself and has no “Automatic updates” switch. It starts with a profile of its own, without the data of a copy installed from this site. A new version has to pass Microsoft's certification first, so the Store can be a version behind for a while."
       },
       {
         "q": "Why did my antivirus warn me?",
@@ -548,6 +561,16 @@
     "unlock": "Supporting doesn't unlock any feature of the browser. Gunwale stays free for everyone.",
     "tiers": "The tiers are called Deckhand, Crew, Captain and Admiral. What each one includes is on Patreon.",
     "button": "Support on Patreon",
-    "list": "See the supporters"
+    "list": "See the supporters",
+    "roadmapTitle": "What comes next",
+    "roadmapNote": "A short public list, with no dates.",
+    "roadmap": [
+      "Extensions on Linux and macOS",
+      "Spanish and more languages, with the community",
+      "Containers in the style of Firefox",
+      "A proxy for the browser alone",
+      "Community add-ons, only once they can be safe",
+      "Clear error messages when installing and opening"
+    ]
   }
 }

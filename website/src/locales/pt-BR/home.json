@@ -48,11 +48,11 @@
     "label": "Números do Gunwale",
     "memory": {
       "value": "70 MB",
-      "text": "de RAM ou menos em repouso no Windows, com uma Nova aba ou uma página leve aberta"
+      "text": "de RAM ou menos em repouso no Windows, com uma Nova aba ou uma página leve aberta (1.0-b8)"
     },
     "saver": {
       "value": "até −86%",
-      "text": "de memória com 50 abas leves suspensas no Windows"
+      "text": "de memória com 50 abas leves suspensas no Windows (1.0-b8)"
     },
     "telemetry": {
       "value": "0",
@@ -65,7 +65,7 @@
   },
   "why": {
     "title": "Por que o Gunwale é diferente",
-    "intro": "Muitos navegadores instalam um motor web inteiro só para eles. O Gunwale usa o que o seu sistema já tem. Por isso, o instalador para Windows tem menos de 3 MB.",
+    "intro": "Muitos navegadores instalam um motor web inteiro só para eles. O Gunwale usa o que o seu sistema já tem. Por isso, o instalador para Windows tem menos de 4 MB.",
     "steps": [
       {
         "title": "O sistema traz o motor",
@@ -177,7 +177,7 @@
     },
     "work": {
       "title": "Feito para trabalhar rápido",
-      "text": "Split View, barra lateral, grupos de abas e endereços que se completam enquanto você digita, com 47 comandos cujos atalhos você pode mudar. No Windows, a Netflix toca, e os vídeos aparecem nas gravações do OBS e do Discord.",
+      "text": "Split View, barra lateral, grupos de abas e endereços que se completam enquanto você digita, com 50 comandos cujos atalhos você pode mudar. No Windows, a Netflix toca, e os vídeos aparecem nas gravações do OBS e do Discord.",
       "address": {
         "typed": "gloss",
         "completed": "ario-nautico.example"
@@ -239,7 +239,7 @@
     },
     "themes": {
       "title": "Personalização sem pesar",
-      "text": "Dezoito temas prontos, com um para o claro e outro para o escuro se você quiser, e um editor para criar o seu, que você exporta e importa em JSON.",
+      "text": "Dezoito temas prontos, com um para o claro e outro para o escuro se você quiser, e um editor para criar o seu, que você exporta e importa em JSON. E vinte estilos de ícone, com um só navio em todos os tamanhos.",
       "group": "Experimente um tema"
     },
     "spaces": {
@@ -254,7 +254,7 @@
     },
     "machine": {
       "title": "Uma Máquina do Tempo para páginas",
-      "text": "O Gunwale guarda cópias das páginas que você visita quando elas mudam, só no seu computador. Compare duas delas, leia uma offline ou traga de volta as abas de outro dia. Você escolhe o que é salvo, até o limite que definir. A partir da 1.0-b9, ela vem desligada até você ligar.",
+      "text": "O Gunwale guarda cópias das páginas que você visita quando elas mudam, só no seu computador. Compare duas delas, leia uma offline ou traga de volta as abas de outro dia. Você escolhe o que é salvo, até o limite que definir. A partir da 1.0-b9, ela vem desligada até você ligar. Se você voltar para a 1.0-b8, ela volta a salvar, porque essa versão não tem a chave.",
       "before": "Balsa às 9h, 24 lugares",
       "after": "Balsa às 10h30, 24 lugares",
       "same": "Sai do píer 2",
@@ -281,7 +281,8 @@
       "compare": "Compare o SHA-256 do seu arquivo com a linha dele no <sums>SHA256SUMS.txt</sums>. O comando para o seu sistema está em “Verifique a autenticidade do download”, acima.",
       "report": "Abra o <scans>resultado do VirusTotal</scans> desse mesmo arquivo.",
       "stop": "Se algo não bater, não abra o arquivo e <issues>conte para nós</issues>.",
-      "decide": "Nenhuma verificação prova que um arquivo é inofensivo. Estas mostram de onde ele veio e o que outros encontraram, para você decidir."
+      "decide": "Nenhuma verificação prova que um arquivo é inofensivo. Estas mostram de onde ele veio e o que outros encontraram, para você decidir.",
+      "notScanned": "Ainda não publicamos relatórios do VirusTotal para a {version}. <scans>Os mais recentes são da 1.0-b9</scans>."
     },
     "title": "Baixar o Gunwale",
     "intro": "Versão <version>{version}</version>, gratuita e de código aberto sob a licença MIT.",
@@ -359,10 +360,10 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Assinada pela Microsoft. Quem instala as atualizações é a Store, então esta versão não as procura sozinha.",
+      "text": "Assinada pela Microsoft. Quem instala as atualizações é a Store, então esta versão não as procura sozinha. Uma versão nova passa antes pela certificação da Microsoft, então a Store pode ficar uma versão atrás por um tempo.",
       "get": "Obter na Store"
     },
-    "linuxTip": "Para tocar vídeos MP4, instale também o <code>gstreamer1.0-libav</code> (no Fedora, <code>gstreamer1-plugin-libav</code>). O pacote .deb já cuida disso. Para os outros arquivos, <needs>um comando instala o que eles precisam</needs>.",
+    "linuxTip": "Para tocar vídeos do YouTube e em MP4, instale também o <code>gstreamer1.0-libav</code> (no Fedora, <code>gstreamer1-plugin-libav</code>). O pacote .deb já cuida disso. Para os outros arquivos, <needs>um comando instala o que eles precisam</needs>.",
     "updates": "<strong>O Gunwale cuida das próprias atualizações</strong>, também na versão portátil e no AppImage, desde que possa gravar na pasta dele. Ele confere o SHA-256 de cada versão nova antes de trocar a antiga. Se a nova não abrir, a anterior volta sozinha. No Linux para ARM64, por enquanto você instala as versões novas à mão. A versão da Microsoft Store é atualizada pela própria Store.",
     "macNotice": {
       "title": "O macOS é o lado menos testado",
@@ -388,7 +389,7 @@
       },
       "scans": {
         "title": "Veja o que os antivírus dizem",
-        "text": "O VirusTotal analisou cada arquivo da 1.0-b8 com cerca de 60 antivírus ou mais. Dois acusaram o instalador e o executável avulso do Windows, e um acusou o .dmg para Apple Silicon. Acreditamos que são alarmes falsos, comuns em programas sem assinatura, mas ninguém confirmou isso ainda. <scans>Veja a análise de cada arquivo</scans>."
+        "text": "O VirusTotal analisou cada arquivo da 1.0-b9 com 60 antivírus ou mais, em 1º de janeiro de 2027. Nenhum antivírus acusou arquivos do Windows ou do macOS. Um deles, o da Microsoft, acusou os quatro arquivos avulsos do Linux (o programa único e o AppImage, nas duas arquiteturas). Acreditamos que são alarmes falsos, comuns em programas sem assinatura: os arquivos .deb e .tar.gz, com o mesmo conteúdo, não foram acusados. <scans>Veja a análise de cada arquivo</scans>."
       }
     },
     "unchecked": "O GitHub não respondeu, então pode haver uma versão mais nova que esta. <releases>Veja todas as versões</releases>."
@@ -490,15 +491,27 @@
     "title": "Novidades",
     "entries": [
       {
-        "version": "1.0-b9",
+        "version": "1.0-b9.1",
         "when": "Janeiro de 2027, a versão para baixar",
         "items": [
-          "Extensões no Windows",
-          "Um menu principal, com todos os favoritos",
+          "Na cópia instalada no Windows, o estilo de ícone escolhido agora também chega à barra de tarefas, ao menu Iniciar e aos atalhos da área de trabalho. Na versão da Microsoft Store, o ícone da barra de tarefas vem do pacote e continua o mesmo",
+          "No Linux, se o sistema não tiver os codecs que os vídeos exigem, o navegador agora diz qual pacote instalar"
+        ]
+      },
+      {
+        "version": "1.0-b9",
+        "when": "Janeiro de 2027",
+        "items": [
+          "Extensões no Windows, da Chrome Web Store e da Edge Add-ons",
+          "Um menu principal no botão de três linhas, com todos os favoritos",
           "Turco e hindi",
+          "Escurecer sites, desligado até você ligar, com exceção por site",
+          "Perfis separados, e a aba arrastada abre espaço onde vai cair",
+          "Arquivos abertos pelo tipo real, e downloads que não ficam mais parados quando o servidor se cala",
+          "Uma importação mais limpa, que também pode trazer suas abas abertas",
+          "Atualizações automáticas que desligam de verdade, uma chave do bloqueador para todos os sites e uma seção de apoio nas Configurações",
           "A Máquina do Tempo vem desligada até você ligar",
-          "Escurecer sites, pastas de favoritos e arquivos abertos pelo tipo real",
-          "Correções nos downloads"
+          "Vinte estilos de ícone, com um só navio em todos os tamanhos"
         ]
       },
       {
@@ -532,11 +545,11 @@
       },
       {
         "q": "Extensões funcionam?",
-        "a": "Sim, no Windows, a partir da 1.0-b9, cujo motor roda extensões do Chrome e do Edge. Cada uma diz o que pode fazer antes de ser adicionada, e nenhuma roda em janelas privativas. Nem tudo funciona como no Chrome: scripts que você adiciona a uma extensão (como num gerenciador de scripts) não rodam, a contagem de itens bloqueados não aparece no botão dela, um atalho de teclado não dá acesso à página por si só, e o painel lateral, que você liga, mostra a mesma página em todas as abas. No Linux e no macOS vêm depois, sem data."
+        "a": "Sim, no Windows, a partir da 1.0-b9: extensões da Chrome Web Store e da Edge Add-ons. Você vê o que cada uma pode fazer antes de adicionar, e nenhuma roda em janelas privativas. Os atalhos de teclado delas e o número no botão fixado funcionam. O painel lateral e a Nova aba de uma extensão são opções que vêm desligadas, e o painel mostra a mesma página em todas as abas. Nem tudo funciona como no Chrome: o Tampermonkey instala, mas os scripts dele ainda não executam, a contagem de itens bloqueados não aparece no botão, e um atalho de teclado não dá à extensão acesso à página por si só. Linux e macOS precisam antes de uma camada própria. Isso vem depois, sem data."
       },
       {
         "q": "Está na Microsoft Store?",
-        "a": "Sim, para Windows. A versão da <store>Microsoft Store</store> é assinada pela Microsoft e atualizada pela Store, por isso não procura versões novas sozinha e não tem a chave “Atualizações automáticas”. Ela começa com um perfil próprio, sem os dados de uma cópia instalada por este site."
+        "a": "Sim, para Windows. A versão da <store>Microsoft Store</store> é assinada pela Microsoft e atualizada pela Store, por isso não procura versões novas sozinha e não tem a chave “Atualizações automáticas”. Ela começa com um perfil próprio, sem os dados de uma cópia instalada por este site. Uma versão nova passa antes pela certificação da Microsoft, então a Store pode ficar uma versão atrás por um tempo."
       },
       {
         "q": "Por que o antivírus avisou?",
@@ -554,6 +567,16 @@
     "unlock": "Apoiar não desbloqueia nenhuma função do navegador. O Gunwale continua grátis para todo mundo.",
     "tiers": "Os níveis se chamam Deckhand, Crew, Captain e Admiral. O que cada um inclui está no Patreon.",
     "button": "Apoiar no Patreon",
-    "list": "Ver os apoiadores"
+    "list": "Ver os apoiadores",
+    "roadmapTitle": "O que vem por aí",
+    "roadmapNote": "Um roteiro público curto, sem datas.",
+    "roadmap": [
+      "Extensões no Linux e no macOS",
+      "Espanhol e mais idiomas, com a comunidade",
+      "Containers no estilo do Firefox",
+      "Proxy só do navegador",
+      "Complementos da comunidade, só quando puderem ser seguros",
+      "Mensagens de erro claras ao instalar e abrir"
+    ]
   }
 }

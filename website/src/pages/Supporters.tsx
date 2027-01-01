@@ -40,7 +40,15 @@ export function Supporters() {
             <h2 id="empty" className="text-h3">
               {text.emptyTitle}
             </h2>
-            <p className="mt-2 mb-6 text-soft">{text.emptyText}</p>
+            <p className="mt-2 text-soft">{text.emptyText}</p>
+            {/* The tiers, waiting for their names. */}
+            <ul className="my-6 grid w-full max-w-[40rem] grid-cols-2 gap-3 sm:grid-cols-4">
+              {TIERS.map(({ id, name }) => (
+                <li key={id} className="rounded-md border border-dashed border-line-strong px-3 py-4 font-mono text-sm text-soft">
+                  {name}
+                </li>
+              ))}
+            </ul>
             {button}
           </div>
         </section>

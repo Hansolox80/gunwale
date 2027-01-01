@@ -48,11 +48,11 @@
     "label": "Sayılarla Gunwale",
     "memory": {
       "value": "70 MB",
-      "text": "Windows'ta boştayken, Yeni sekme ya da tek hafif sayfa açıkken en fazla bu kadar RAM"
+      "text": "Windows'ta boştayken, Yeni sekme ya da tek hafif sayfa açıkken en fazla bu kadar RAM (1.0-b8)"
     },
     "saver": {
       "value": "%86'ya varan",
-      "text": "Windows'ta uyuyan 50 hafif sekmeyle daha az bellek"
+      "text": "Windows'ta uyuyan 50 hafif sekmeyle daha az bellek (1.0-b8)"
     },
     "telemetry": {
       "value": "0",
@@ -65,7 +65,7 @@
   },
   "why": {
     "title": "Gunwale neden farklı",
-    "intro": "Birçok tarayıcı yalnızca kendisi için koca bir web motoru kurar. Gunwale sisteminizde zaten bulunanı kullanır; Windows yükleyicisinin 3 MB'den küçük olması bundandır.",
+    "intro": "Birçok tarayıcı yalnızca kendisi için koca bir web motoru kurar. Gunwale sisteminizde zaten bulunanı kullanır; Windows yükleyicisinin 4 MB'den küçük olması bundandır.",
     "steps": [
       {
         "title": "Motoru sistem getirir",
@@ -174,7 +174,7 @@
     },
     "work": {
       "title": "Hızlı çalışmak için",
-      "text": "Bölünmüş görünüm, kenar çubuğu, sekme grupları, yazarken kendini tamamlayan adresler ve tuşlarını değiştirebildiğiniz 47 komut. Windows'ta Netflix çalışır ve videolar OBS ile Discord kayıtlarında görünür.",
+      "text": "Bölünmüş görünüm, kenar çubuğu, sekme grupları, yazarken kendini tamamlayan adresler ve tuşlarını değiştirebildiğiniz 50 komut. Windows'ta Netflix çalışır ve videolar OBS ile Discord kayıtlarında görünür.",
       "address": {
         "typed": "den",
         "completed": "izcilik-sozlugu.example"
@@ -236,7 +236,7 @@
     },
     "themes": {
       "title": "Ağırlık olmadan size özel",
-      "text": "Hazır on sekiz tema, isterseniz açık için ayrı koyu için ayrı, ve kendi temanızı yapıp JSON olarak dışa ve içe aktarabileceğiniz bir düzenleyici.",
+      "text": "Hazır on sekiz tema, isterseniz açık için ayrı koyu için ayrı, ve kendi temanızı yapıp JSON olarak dışa ve içe aktarabileceğiniz bir düzenleyici. Ayrıca her boyutta aynı gemiyi taşıyan yirmi simge stili.",
       "group": "Bir tema deneyin"
     },
     "spaces": {
@@ -251,7 +251,7 @@
     },
     "machine": {
       "title": "Sayfalar için Zaman Makinesi",
-      "text": "Gunwale ziyaret ettiğiniz sayfaların kopyalarını değiştiklerinde, yalnızca bilgisayarınızda saklar. İkisini karşılaştırın, birini çevrimdışı okuyun ya da başka bir günün sekmelerini geri getirin. Neyin, hangi sınıra kadar kaydedileceğini siz seçersiniz. 1.0-b9'dan itibaren siz açana kadar kapalıdır.",
+      "text": "Gunwale ziyaret ettiğiniz sayfaların kopyalarını değiştiklerinde, yalnızca bilgisayarınızda saklar. İkisini karşılaştırın, birini çevrimdışı okuyun ya da başka bir günün sekmelerini geri getirin. Neyin, hangi sınıra kadar kaydedileceğini siz seçersiniz. 1.0-b9'dan itibaren siz açana kadar kapalıdır. 1.0-b8'e dönerseniz yeniden kaydeder, çünkü o sürümde bunun için bir seçenek yok.",
       "before": "Feribot 9:00'da, 24 koltuk",
       "after": "Feribot 10:30'da, 24 koltuk",
       "same": "2. iskeleden kalkar",
@@ -278,7 +278,8 @@
       "compare": "Dosyanızın SHA-256'sını <sums>SHA256SUMS.txt</sums> içindeki satırıyla karşılaştırın. Sisteminizin komutu yukarıda, “İndirdiğiniz dosyanın gerçek olduğunu denetleyin” bölümünde.",
       "report": "Aynı dosyanın <scans>VirusTotal raporunu</scans> açın.",
       "stop": "Bir şey uyuşmuyorsa çalıştırmayın ve <issues>bize bildirin</issues>.",
-      "decide": "Hiçbir denetim bir dosyanın zararsız olduğunu kanıtlayamaz. Bunlar nereden geldiğini ve başkalarının ne bulduğunu gösterir; karar sizin."
+      "decide": "Hiçbir denetim bir dosyanın zararsız olduğunu kanıtlayamaz. Bunlar nereden geldiğini ve başkalarının ne bulduğunu gösterir; karar sizin.",
+      "notScanned": "{version} için henüz VirusTotal raporu yayımlamadık. <scans>En yenileri 1.0-b9 için</scans>."
     },
     "title": "Gunwale'ı indirin",
     "intro": "Sürüm <version>{version}</version>, MIT lisansı altında ücretsiz ve açık kaynak.",
@@ -356,10 +357,10 @@
     },
     "store": {
       "name": "Microsoft Store",
-      "text": "Microsoft imzalı. Güncellemeleri Store kurar; bu yüzden bu sürüm onları kendisi aramaz.",
+      "text": "Microsoft imzalı. Güncellemeleri Store kurar; bu yüzden bu sürüm onları kendisi aramaz. Yeni bir sürüm önce Microsoft'un onayından geçer; bu yüzden Store bir süre bir sürüm geride kalabilir.",
       "get": "Store'dan edinin"
     },
-    "linuxTip": "MP4 videoları oynatmak için <code>gstreamer1.0-libav</code> da kurun (Fedora'da <code>gstreamer1-plugin-libav</code>). .deb paketi bunu kendisi halleder. Diğer dosyalar için <needs>tek bir komut gerekenleri kurar</needs>.",
+    "linuxTip": "YouTube videolarını ve MP4 dosyalarını oynatmak için <code>gstreamer1.0-libav</code> da kurun (Fedora'da <code>gstreamer1-plugin-libav</code>). .deb paketi bunu kendisi halleder. Diğer dosyalar için <needs>tek bir komut gerekenleri kurar</needs>.",
     "updates": "<strong>Gunwale güncellemelerini kendi halleder</strong>; klasörüne yazabildiği sürece taşınabilir sürümde ve AppImage'da da. Eskisinin yerine koymadan önce her yeni sürümün SHA-256'sını denetler. Yenisi açılmazsa önceki sürüm kendiliğinden geri gelir. ARM64 Linux'ta şimdilik yeni sürümleri elle kurarsınız. Microsoft Store sürümünü Store günceller.",
     "macNotice": {
       "title": "En az denenen taraf macOS",
@@ -385,7 +386,7 @@
       },
       "scans": {
         "title": "Antivirüs motorlarının ne dediğini görün",
-        "text": "VirusTotal 1.0-b8'in her dosyasını yaklaşık 60 ya da daha fazla motorla denetledi. İki motor Windows yükleyicisini ve tek başına programı, bir motor da Apple Silicon .dmg'sini işaretledi. Bunların imzasız programlarda sık görülen yanlış alarmlar olduğunu düşünüyoruz ama henüz kimse doğrulamadı. <scans>Her dosyanın raporunu görün</scans>."
+        "text": "VirusTotal, 1 Ocak 2027'de 1.0-b9'un her dosyasını 60 ya da daha fazla motorla denetledi. Hiçbir motor Windows ya da macOS dosyalarını işaretlemedi. Tek bir motor, Microsoft'unki, dört ayrı Linux dosyasını (iki mimarideki tek program ve AppImage) işaretledi. Bunların imzasız programlarda sık görülen yanlış alarmlar olduğunu düşünüyoruz: aynı içeriğe sahip .deb ve .tar.gz dosyalarında hiç uyarı yok. <scans>Her dosyanın raporunu görün</scans>."
       }
     },
     "unchecked": "GitHub yanıt vermedi; bundan daha yeni bir sürüm olabilir. <releases>Tüm sürümleri görün</releases>."
@@ -484,15 +485,27 @@
     "title": "Yenilikler",
     "entries": [
       {
-        "version": "1.0-b9",
+        "version": "1.0-b9.1",
         "when": "Ocak 2027, şu anki indirme",
         "items": [
-          "Windows'ta uzantılar",
-          "Tüm yer işaretlerinizin olduğu bir ana menü",
+          "Windows'a kurulu kopyada seçtiğiniz simge stili artık görev çubuğuna, Başlat menüsüne ve masaüstü kısayollarına da uygulanıyor. Microsoft Store sürümünde görev çubuğu simgesi paketten gelir ve değişmez",
+          "Linux'ta sistemde videoların gerektirdiği codec'ler yoksa tarayıcı artık hangi paketin kurulacağını söylüyor"
+        ]
+      },
+      {
+        "version": "1.0-b9",
+        "when": "Ocak 2027",
+        "items": [
+          "Windows'ta Chrome Web Store ve Edge Add-ons uzantıları",
+          "Üç çizgili düğmede, tüm yer işaretlerinizin olduğu bir ana menü",
           "Türkçe ve Hintçe",
+          "Siteleri koyulaştırma: siz açana kadar kapalı, site bazında istisnalarla",
+          "Ayrı profiller; sürüklenen sekme de bırakılacağı yerde yer açar",
+          "Dosyalar gerçek türleriyle açılır; sunucu sustuğunda indirmeler artık öylece beklemez",
+          "Açık sekmelerinizi de getirebilen, daha temiz bir içe aktarma",
+          "Gerçekten kapatılabilen otomatik güncellemeler, tüm siteler için tek engelleyici anahtarı ve Ayarlar'da bir destek bölümü",
           "Zaman Makinesi siz açana kadar kapalı",
-          "Siteleri koyulaştırma, yer işareti klasörleri ve dosyaları gerçek türleriyle açma",
-          "İndirme düzeltmeleri"
+          "Her boyutta tek gemiyle yirmi simge stili"
         ]
       },
       {
@@ -526,11 +539,11 @@
       },
       {
         "q": "Uzantılar çalışır mı?",
-        "a": "Evet, 1.0-b9'dan itibaren, motoru Chrome ve Edge uzantılarını çalıştıran Windows'ta. Her uzantı eklenmeden önce neler yapabileceğini söyler ve hiçbiri gizli pencerelerde çalışmaz. Her şey Chrome'daki gibi çalışmaz: bir uzantıya eklediğiniz betikler (ör. betik yöneticisiyle) çalışmaz, engellenen istek sayısı düğmesinde görünmez, bir klavye kısayolu sayfaya kendiliğinden erişim vermez ve sizin açtığınız yan panel her sekmede aynı sayfayı gösterir. Linux ve macOS daha sonra, henüz tarih yok."
+        "a": "Evet, 1.0-b9'dan itibaren Windows'ta: Chrome Web Store ve Edge Add-ons uzantıları. Her birinin neler yapabileceğini eklemeden önce görürsünüz ve hiçbiri gizli pencerelerde çalışmaz. Klavye kısayolları ve sabitlenmiş düğmedeki sayı çalışır. Yan panel ile uzantının kendi Yeni sekme sayfası, siz açana kadar kapalı seçeneklerdir; panel her sekmede aynı sayfayı gösterir. Her şey Chrome'daki gibi çalışmaz: Tampermonkey kurulur ama betikleri henüz çalışmaz, engellenen istek sayısı düğmede görünmez ve bir klavye kısayolu uzantıya sayfaya kendiliğinden erişim vermez. Linux ve macOS için önce ayrı bir katman gerekiyor. Bu daha sonra gelecek, tarih yok."
       },
       {
         "q": "Microsoft Store'da var mı?",
-        "a": "Evet, Windows için. <store>Microsoft Store</store> sürümü Microsoft tarafından imzalıdır ve Store üzerinden güncellenir; bu yüzden yeni sürümleri kendisi sormaz ve “Otomatik güncellemeler” seçeneği yoktur. Bu siteden kurulan bir kopyanın verileri olmadan, kendi profiliyle başlar."
+        "a": "Evet, Windows için. <store>Microsoft Store</store> sürümü Microsoft tarafından imzalıdır ve Store üzerinden güncellenir; bu yüzden yeni sürümleri kendisi sormaz ve “Otomatik güncellemeler” seçeneği yoktur. Bu siteden kurulan bir kopyanın verileri olmadan, kendi profiliyle başlar. Yeni bir sürüm önce Microsoft'un onayından geçer; bu yüzden Store bir süre bir sürüm geride kalabilir."
       },
       {
         "q": "Antivirüsüm neden uyardı?",
@@ -548,6 +561,16 @@
     "unlock": "Destek vermek tarayıcının hiçbir özelliğini açmaz. Gunwale herkese ücretsiz kalır.",
     "tiers": "Kademelerin adları Deckhand, Crew, Captain ve Admiral. Her birinin neler içerdiği Patreon'da.",
     "button": "Patreon'da destekleyin",
-    "list": "Destekçileri görün"
+    "list": "Destekçileri görün",
+    "roadmapTitle": "Sırada ne var",
+    "roadmapNote": "Tarihsiz, kısa ve herkese açık bir liste.",
+    "roadmap": [
+      "Linux ve macOS'ta uzantılar",
+      "Toplulukla birlikte İspanyolca ve başka diller",
+      "Firefox tarzı kapsayıcılar",
+      "Yalnızca tarayıcı için proxy",
+      "Topluluk eklentileri, ancak güvenli olabildiğinde",
+      "Kurarken ve açarken anlaşılır hata iletileri"
+    ]
   }
 }

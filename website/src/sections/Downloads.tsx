@@ -6,6 +6,7 @@ import { fileSize } from "../lib/format";
 import { fill, rich, useI18n } from "../lib/i18n";
 import {
   type ChannelId,
+  displayVersion,
   type FileKey,
   PATREON,
   REPOSITORY,
@@ -280,7 +281,7 @@ function Verify({ platform, release, recommended }: VerifyProps) {
 }
 
 /** The release that the text about VirusTotal (verify.scans) and the table in the README are about. */
-const SCANNED = "v1.0.0-beta.8";
+const SCANNED = "v1.0.0-beta.9";
 
 const sumsOf = (release: Release) => release.files.sums?.url ?? release.url;
 
@@ -314,6 +315,11 @@ function Trust({ release }: { release: Release }) {
             <li>{rich(trust.stop, { issues: linkTo(`${REPOSITORY}/issues`) })}</li>
           </ol>
           <p className="mt-3 text-sm text-soft">{trust.decide}</p>
+          {!scanned && (
+            <p className="mt-2 text-sm text-soft">
+              {rich(fill(trust.notScanned, { version: displayVersion(release) }), { scans })}
+            </p>
+          )}
         </div>
       </div>
     </div>
