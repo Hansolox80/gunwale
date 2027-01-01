@@ -2359,6 +2359,28 @@ mod tests {
         }
     }
 
+    /// The buttons of the stores sent `navigate`, which Settings may not use, and did nothing.
+    #[test]
+    fn settings_opens_the_extension_stores_in_a_new_tab() {
+        let script = include_str!("../ui/pages/settings.js");
+        for store in ["https://chromewebstore.google.com/", "https://microsoftedge.microsoft.com/addons/"] {
+            assert!(script.contains(&format!(r#"MB.send({{ cmd: "newTab", url: "{store}" }})"#)), "{store}");
+            let open = format!(r#"{{"cmd":"newTab","url":"{store}"}}"#);
+            assert_eq!(
+                authorize(Capability::Settings, &open, None),
+                Ok(IpcMessage::NewTab { url: Some(store.to_string()) })
+            );
+            assert_eq!(authorize(Capability::Web, &open, Some("t")), Err(Denied::NotAllowed), "{store}");
+            for refused in [
+                format!(r#"{{"cmd":"navigate","input":"{store}"}}"#),
+                format!(r#"{{"cmd":"openLink","url":"{store}"}}"#),
+            ] {
+                assert_eq!(authorize(Capability::Settings, &refused, None), Err(Denied::NotAllowed), "{refused}");
+            }
+        }
+        assert!(!script.contains("MB.openLink("), "Settings may not send what it sends");
+    }
+
     #[test]
     fn about_capability_is_narrow_and_web_cannot_toggle_memory_saver() {
         assert_eq!(
