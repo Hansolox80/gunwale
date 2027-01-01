@@ -9,14 +9,14 @@
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{branding, config, i18n, navigation, platform, webapps};
+use crate::{branding, config, i18n, navigation, platform, profiles, webapps};
 
 const LOCK_FILE: &str = "instance.lock";
 /// How long a second copy waits for the first one, which may still be starting or closing.
@@ -41,6 +41,10 @@ pub struct LaunchRequest {
     pub private: bool,
     /// A site that has a window of its own ([`crate::webapps`]).
     pub app: Option<String>,
+    /// Which profile, by its id or its name ([`crate::profiles`]). It only counts where the program starts:
+    /// a copy that runs already belongs to one.
+    #[serde(skip)]
+    pub profile: Option<String>,
     /// Lets the desktop bring the window to the front (Linux launchers).
     pub activation: Option<String>,
 }
@@ -82,6 +86,9 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>, dir: &Path) -> (Comm
                 app if app.strip_prefix(webapps::ARGUMENT).is_some_and(webapps::is_id) => {
                     request.app = app.strip_prefix(webapps::ARGUMENT).map(Into::into);
                 }
+                named if named.strip_prefix(profiles::ARGUMENT).is_some_and(|name| !name.trim().is_empty()) => {
+                    request.profile = named.strip_prefix(profiles::ARGUMENT).map(Into::into);
+                }
                 _ => unknown.push(text.into_owned()),
             }
         } else if let Some(url) = address_of(&text, &dir.join(&arg)) {
@@ -101,17 +108,28 @@ fn address_of(text: &str, path: &Path) -> Option<String> {
     navigation::normalize_url(text)
 }
 
+/// The normal window that answers a launch. `windows`: the last one used first, and whether each is on
+/// the virtual desktop that the person sees. Showing one of another desktop changes the desktop: only
+/// links do that, because they belong to the browser that is open. `None`: a new window, here.
+pub fn window_for<T: Copy>(windows: &[(T, bool)], with_links: bool) -> Option<T> {
+    let here = windows.iter().find(|(_, here)| *here);
+    here.or(windows.first().filter(|_| with_links)).map(|(window, _)| *window)
+}
+
 pub fn version_text() -> String {
-    format!("{} {}", branding::APP_NAME, branding::APP_VERSION)
+    let build = branding::BUILD.map(|commit| format!(" ({commit})")).unwrap_or_default();
+    format!("{} {}{build}", branding::APP_NAME, branding::APP_VERSION)
 }
 
 pub fn help_text(lang: &str) -> String {
     let t = |key: &str| i18n::t(lang, key);
     format!(
-        "{}\n\n{}\n\n  --private        {}\n  -V, --version    {}\n  -h, --help       {}",
+        "{}\n\n{}\n\n  --private         {}\n  --profile={:<7} {}\n  -V, --version     {}\n  -h, --help        {}",
         version_text(),
-        t("cli.usage").replace("{command}", env!("CARGO_PKG_NAME")),
+        t("cli.usage").replace("{command}", env!("CARGO_PKG_NAME")).replace("{count}", &MAX_ADDRESSES.to_string()),
         t("cli.private"),
+        t("cli.profileName"),
+        t("cli.profile"),
         t("cli.version"),
         t("cli.help"),
     )
@@ -131,8 +149,8 @@ pub struct Instance {
 pub enum Launch {
     /// This process is the browser.
     First(Instance),
-    /// Another process took the request.
-    HandedOver,
+    /// Another process took the request. The file of that program, when it isn't the one of this one.
+    HandedOver(Option<PathBuf>),
     /// Another process has the profile but does not answer.
     NotResponding,
 }
@@ -144,7 +162,7 @@ pub fn start(profile: &Path, request: &LaunchRequest) -> Launch {
         match lock_profile(profile) {
             Ok(Some(lock)) => {
                 let listener = platform::InstanceListener::bind(profile)
-                    .inspect_err(|e| eprintln!("{}: {e}", branding::APP_NAME))
+                    .inspect_err(|e| eprintln!("{}: other launches can't reach this one: {e}", branding::APP_NAME))
                     .ok();
                 return Launch::First(Instance { _lock: Some(lock), listener });
             }
@@ -156,8 +174,8 @@ pub fn start(profile: &Path, request: &LaunchRequest) -> Launch {
             }
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        if hand_over(profile, request, left) {
-            return Launch::HandedOver;
+        if let Some(other) = hand_over(profile, request, left) {
+            return Launch::HandedOver(other);
         }
         if left.is_zero() {
             return Launch::NotResponding;
@@ -165,6 +183,12 @@ pub fn start(profile: &Path, request: &LaunchRequest) -> Launch {
         // The first copy is starting (not listening yet) or closing (about to unlock).
         std::thread::sleep(RETRY_EVERY);
     }
+}
+
+/// Whether a copy of the browser has this profile now.
+pub fn is_open(profile: &Path) -> bool {
+    let file = File::options().write(true).open(profile.join(LOCK_FILE));
+    file.is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 fn lock_profile(profile: &Path) -> io::Result<Option<File>> {
@@ -177,10 +201,12 @@ fn lock_profile(profile: &Path) -> io::Result<Option<File>> {
     }
 }
 
-/// `true` once the running copy confirms that it handled the request.
-fn hand_over(profile: &Path, request: &LaunchRequest, timeout: Duration) -> bool {
-    let Ok(mut stream) = platform::connect_instance(profile) else { return false };
-    let Ok(mut line) = serde_json::to_string(request) else { return false };
+/// Something once the running copy confirms that it handled the request: its file, if it is another program.
+fn hand_over(profile: &Path, request: &LaunchRequest, timeout: Duration) -> Option<Option<PathBuf>> {
+    let mut stream = platform::connect_instance(profile).ok()?;
+    let mut line = serde_json::to_string(request).ok()?;
+    // Before it has the request: afterwards it may end.
+    let other = stream.program().filter(|other| !is_this_program(&other.file)).map(|other| other.shown);
     line.push('\n');
     let (done, answer) = mpsc::channel();
     std::thread::spawn(move || {
@@ -189,7 +215,49 @@ fn hand_over(profile: &Path, request: &LaunchRequest, timeout: Duration) -> bool
         let _ = sent.and_then(|()| BufReader::new(stream).take(16).read_line(&mut reply));
         let _ = done.send(reply.trim() == ACK);
     });
-    answer.recv_timeout(timeout).unwrap_or(false)
+    answer.recv_timeout(timeout).unwrap_or(false).then_some(other)
+}
+
+/// The program at the other end of a connection.
+pub struct OtherProgram {
+    /// Where its bytes can be read.
+    pub file: PathBuf,
+    /// What the person knows it by: the AppImage, and not the place where the system opened it.
+    pub shown: PathBuf,
+}
+
+/// The same place, or a copy with the same bytes. Two builds can have the same version. What can't be
+/// read counts as the same: nothing is said then.
+fn is_this_program(other: &Path) -> bool {
+    let Ok(own) = std::env::current_exe() else { return true };
+    own == other || same_bytes(&own, other).unwrap_or(true)
+}
+
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut left, mut right) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let count = a.read(&mut left)?;
+        if count == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut right[..count])?;
+        if left[..count] != right[..count] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Another copy of the browser answered this start: which one, and how to get this one. Two copies in
+/// use at the same time would write the same profile. Said only to a person who just opened the program:
+/// a link or a site is where it belongs.
+pub fn tell_of_other_copy(other: &Path) {
+    let own = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_default();
+    let text = i18n::t(&language(), "launch.otherCopy");
+    platform::say(&text.replace("{other}", &other.display().to_string()).replace("{own}", &own.display().to_string()));
 }
 
 impl Instance {
@@ -279,6 +347,18 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_stays_on_the_virtual_desktop_of_the_person() {
+        let (used, other) = (1, 2);
+        assert_eq!(window_for(&[(used, true), (other, true)], false), Some(used));
+        assert_eq!(window_for(&[(used, false), (other, true)], false), Some(other));
+        assert_eq!(window_for(&[(used, false), (other, true)], true), Some(other));
+        // None is here: a new one, but links go to the browser that is open.
+        assert_eq!(window_for(&[(used, false), (other, false)], false), None);
+        assert_eq!(window_for(&[(used, false), (other, false)], true), Some(used));
+        assert_eq!(window_for::<i32>(&[], true), None);
+    }
+
+    #[test]
     fn a_shortcut_names_a_site_by_its_id() {
         let dir = Path::new("/");
         let asked = |arg: &str| match parse_args([OsString::from(arg)], dir) {
@@ -289,6 +369,24 @@ mod tests {
         for wrong in ["--app=", "--app", "--app=https://a.test/", "--app=../../x", "--app=00000000000000abc"] {
             assert_eq!(asked(wrong), (None, 1), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_profile_is_named_and_never_sent_to_another_copy() {
+        let dir = Path::new("/");
+        let asked = |args: &[&str]| match parse(args, dir) {
+            (Command::Open(request), unknown) => (request, unknown.len()),
+            other => panic!("{other:?}"),
+        };
+        let (request, unknown) = asked(&["--profile=My work", "--private", "https://a.test/"]);
+        assert_eq!((request.profile.as_deref(), request.private, request.urls.len(), unknown), (Some("My work"), true, 1, 0));
+        let sent = serde_json::to_string(&request).unwrap();
+        assert!(!sent.contains("My work"), "{sent}");
+        for nothing in ["--profile=", "--profile", "--profile=  "] {
+            assert_eq!(asked(&[nothing]), (LaunchRequest::default(), 1), "{nothing}");
+        }
+        // As a program of the system hands over a link: never a switch.
+        assert_eq!(asked(&["--", "--profile=x"]), (LaunchRequest::default(), 1));
     }
 
     #[test]
@@ -338,10 +436,35 @@ mod tests {
             seen.send(request).unwrap();
             handled.send(()).unwrap();
         });
-        let request = LaunchRequest { urls: vec!["https://a.test/".into()], private: true, activation: Some("t".into()), app: None };
-        assert!(matches!(start(dir.path(), &request), Launch::HandedOver));
+        let request = LaunchRequest { urls: vec!["https://a.test/".into()], private: true, activation: Some("t".into()), ..Default::default() };
+        assert!(matches!(start(dir.path(), &request), Launch::HandedOver(None)));
         assert_eq!(requests.recv().unwrap(), request);
-        assert!(matches!(start(dir.path(), &request), Launch::HandedOver), "keeps listening");
+        assert!(matches!(start(dir.path(), &request), Launch::HandedOver(None)), "keeps listening");
+    }
+
+    #[test]
+    fn a_start_knows_which_program_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let Launch::First(mut first) = start(dir.path(), &LaunchRequest::default()) else { panic!() };
+        first.listen(|_, handled| handled.send(()).unwrap());
+        let other = platform::connect_instance(dir.path()).unwrap().program().expect("the system says who listens");
+        assert!(is_this_program(&other.file), "{}", other.file.display());
+        assert_eq!(other.shown.canonicalize().unwrap(), std::env::current_exe().unwrap().canonicalize().unwrap());
+
+        // The same bytes in another place are the same program, another build isn't, whatever its version.
+        let at = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let long = vec![7u8; 100_000];
+        let mut changed = long.clone();
+        changed[99_999] = 8;
+        let (a, b, c, d) = (at("a", &long), at("b", &long), at("c", &changed), at("d", b"short"));
+        assert!(same_bytes(&a, &b).unwrap());
+        assert!(!same_bytes(&a, &c).unwrap() && !same_bytes(&a, &d).unwrap());
+        assert!(!is_this_program(&a));
+        assert!(is_this_program(&dir.path().join("nothing")), "nothing is said about what can't be read");
     }
 
     #[test]
@@ -353,12 +476,12 @@ mod tests {
         let mut half = platform::connect_instance(dir.path()).unwrap();
         half.write_all(b"{\"urls\":[").unwrap();
         let asked = Instant::now();
-        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver));
+        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver(None)));
         assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
 
         // With all places taken it still gets through, once those run out of time.
         let _more: Vec<_> = (0..MAX_CONNECTIONS).filter_map(|_| platform::connect_instance(dir.path()).ok()).collect();
-        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver));
+        assert!(matches!(start(dir.path(), &LaunchRequest::default()), Launch::HandedOver(None)));
         assert!(asked.elapsed() < 4 * REQUEST_TIMEOUT, "{:?}", asked.elapsed());
     }
 
@@ -405,7 +528,7 @@ mod tests {
     fn hand_over_soon(profile: &Path) -> bool {
         let until = Instant::now() + 4 * REQUEST_TIMEOUT;
         while Instant::now() < until {
-            if hand_over(profile, &LaunchRequest::default(), REQUEST_TIMEOUT) {
+            if hand_over(profile, &LaunchRequest::default(), REQUEST_TIMEOUT).is_some() {
                 return true;
             }
             std::thread::sleep(RETRY_EVERY);

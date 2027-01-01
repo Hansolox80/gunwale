@@ -18,7 +18,7 @@
 
   var items = [];
   var folders = [];
-  var activeFolder = "all"; // "all" | "toolbar" | "unfiled" | numeric folder id
+  var activeFolder = "all"; // "all" | "unfiled" | numeric folder id
   var text = "";
   var editing = null; // url of the bookmark being edited
   var refuseAddress = null; // says in its row why the new address was not saved
@@ -27,6 +27,8 @@
   var loaded = false;
   var isPrivate = false;
   var renderedText = "";
+  // Removed here. A list from before that can still be on its way: it would bring the row back.
+  var gone = new Set();
 
   function request() {
     MB.send({ cmd: "getBookmarks", query: text });
@@ -46,11 +48,14 @@
     MB.send({ cmd: "getBookmarkFolders" });
   }
 
+  // Once for many changes in a row: the whole list comes each time.
+  var soon = 0;
   function refreshSoon() {
-    setTimeout(function () {
+    clearTimeout(soon);
+    soon = setTimeout(function () {
       requestFolders();
       request();
-    }, 120);
+    }, 200);
   }
 
   function sameBookmarks(a, b) {
@@ -75,7 +80,6 @@
         a[i].id !== b[i].id ||
         a[i].name !== b[i].name ||
         (a[i].parentId || null) !== (b[i].parentId || null) ||
-        !!a[i].isToolbar !== !!b[i].isToolbar ||
         a[i].position !== b[i].position
       ) {
         return false;
@@ -122,25 +126,40 @@
     return out;
   }
 
-  function toolbarFolderIds() {
-    var map = {};
-    folders.forEach(function (f) {
-      if (f.isToolbar) map[f.id] = true;
-    });
-    return map;
-  }
-
   function countFolders() {
-    var toolbar = toolbarFolderIds();
-    counts = { all: items.length, toolbar: 0, unfiled: 0, byId: {} };
+    counts = { all: items.length, unfiled: 0, byId: {} };
     items.forEach(function (b) {
       if (b.folderId == null) {
         counts.unfiled += 1;
         return;
       }
       counts.byId[b.folderId] = (counts.byId[b.folderId] || 0) + 1;
-      if (toolbar[b.folderId]) counts.toolbar += 1;
     });
+    // A folder counts what is in the folders inside it too. The deepest ones are last.
+    flattenedFolders().reverse().forEach(function (entry) {
+      var f = entry.folder;
+      if (f.parentId != null) counts.byId[f.parentId] = (counts.byId[f.parentId] || 0) + (counts.byId[f.id] || 0);
+    });
+  }
+
+  // The folders inside the one that is open, as rows over its bookmarks.
+  function foldersInside() {
+    if (text || typeof activeFolder !== "number") return [];
+    return flattenedFolders().filter(function (entry) { return entry.folder.parentId === activeFolder; });
+  }
+
+  function openFolder(id) {
+    activeFolder = id;
+    closeEditors();
+    render();
+  }
+
+  function insideRow(folder) {
+    var item = L.button("list-row folder-inside", null, function () { openFolder(folder.id); });
+    item.appendChild(L.icon("folder"));
+    item.appendChild(el("span", "row-title", folder.name));
+    item.appendChild(el("span", "row-meta", String(counts.byId[folder.id] || 0)));
+    return item;
   }
 
   function filteredItems() {
@@ -149,21 +168,13 @@
     if (activeFolder === "unfiled") {
       return items.filter(function (b) { return b.folderId == null; });
     }
-    if (activeFolder === "toolbar") {
-      var tb = toolbarFolderIds();
-      return items.filter(function (b) { return b.folderId != null && tb[b.folderId]; });
-    }
     return items.filter(function (b) { return b.folderId === activeFolder; });
   }
 
   function folderRow(id, label, icon, count, depth) {
     var active = activeFolder === id && !text;
     var rowEl = el("div", "folder-row" + (active ? " active" : ""));
-    var btn = L.button("folder-btn" + (depth ? " folder-indent-" + depth : ""), null, function () {
-      activeFolder = id;
-      closeEditors();
-      render();
-    });
+    var btn = L.button("folder-btn" + (depth ? " folder-indent-" + depth : ""), null, function () { openFolder(id); });
     if (active) btn.setAttribute("aria-current", "true");
     btn.appendChild(L.icon(icon));
     btn.appendChild(el("span", "folder-label", label));
@@ -247,10 +258,6 @@
     if (!text || !counts) countFolders();
     var out = document.createDocumentFragment();
     out.appendChild(folderRow("all", MB.t("bookmarks.allBookmarks"), "bookmark", counts.all));
-    var bar = MB.t("bookmarks.toolbarFolder");
-    // The bar that came from another browser takes the place of ours: two rows would say the same.
-    var imported = folders.some(function (f) { return f.isToolbar && f.parentId == null && f.name === bar; });
-    if (!imported) out.appendChild(folderRow("toolbar", bar, "folder", counts.toolbar));
     out.appendChild(folderRow("unfiled", MB.t("bookmarks.unfiled"), "inbox", counts.unfiled));
     flattenedFolders().forEach(function (entry) {
       var f = entry.folder;
@@ -269,16 +276,47 @@
       rowEl.appendChild(actions);
       out.appendChild(rowEl);
     });
+    var scrolled = folderListEl.scrollTop;
     folderListEl.textContent = "";
     folderListEl.appendChild(out);
+    folderListEl.scrollTop = scrolled;
+    labelNewFolder();
   }
 
-  newFolderToggle.addEventListener("click", function () {
+  // A new folder goes into the one that is open: the button and the field say so.
+  function openFolderName() {
+    var open = folders.find(function (f) { return f.id === activeFolder; });
+    return open && !text ? open.name : null;
+  }
+
+  function labelNewFolder() {
+    var name = openFolderName();
+    var label = name === null ? MB.t("bookmarks.newFolder") : MB.t("bookmarks.newFolderIn", { name: name });
+    $("new-folder-label").textContent = label;
+    newFolderToggle.title = label;
+    newFolderName.placeholder = name === null ? MB.t("bookmarks.folderNamePlaceholder") : label;
+    newFolderName.setAttribute("aria-label", label);
+  }
+
+  function openNewFolderForm() {
     newFolderForm.hidden = false;
     newFolderToggle.hidden = true;
     newFolderName.value = "";
     newFolderName.focus();
-  });
+  }
+  newFolderToggle.addEventListener("click", openNewFolderForm);
+
+  // "#new-folder" and "#new-folder=7" come from the menus of the bookmarks bar.
+  function route() {
+    var asked = /^#new-folder(?:=(\d+))?$/.exec(location.hash);
+    if (!asked || !loaded || isPrivate) return;
+    history.replaceState(null, "", location.pathname);
+    var id = Number(asked[1]);
+    query.value = text = "";
+    openFolder(folders.some(function (f) { return f.id === id; }) ? id : "all");
+    openNewFolderForm();
+  }
+  window.addEventListener("hashchange", route);
 
   function closeNewFolderForm() {
     newFolderForm.hidden = true;
@@ -298,14 +336,8 @@
     e.preventDefault();
     var name = newFolderName.value.trim();
     if (!name) return;
-    var parentId = typeof activeFolder === "number" ? activeFolder : null;
-    var isToolbar = activeFolder === "toolbar";
-    MB.send({
-      cmd: "createBookmarkFolder",
-      name: name,
-      parentId: parentId,
-      isToolbar: isToolbar,
-    });
+    var parentId = openFolderName() === null ? null : activeFolder;
+    MB.send({ cmd: "createBookmarkFolder", name: name, parentId: parentId });
     closeNewFolderForm();
     refreshSoon();
   });
@@ -365,10 +397,8 @@
         return;
       }
       var title = input.value.trim();
-      if (title) {
-        MB.send({ cmd: "renameBookmark", url: bookmark.url, title: title });
-        items.forEach(function (b) { if (b.url === bookmark.url) b.title = title; });
-      }
+      MB.send({ cmd: "renameBookmark", url: bookmark.url, title: title });
+      items.forEach(function (b) { if (b.url === bookmark.url) b.title = title; });
       done();
     });
     input.addEventListener("keydown", function (e) {
@@ -417,6 +447,7 @@
   function row(bookmark, selectTemplate) {
     if (editing === bookmark.url) return editRow(bookmark);
     var item = el("div", "list-row");
+    item.dataset.url = bookmark.url;
     var href = L.safeHref(bookmark.url);
     var link = el(href ? "a" : "span", "row-main");
     if (href) link.href = href;
@@ -439,23 +470,32 @@
       MB.send({ cmd: "removeBookmark", url: bookmark.url });
       items = items.filter(function (b) { return b.url !== bookmark.url; });
       if (text) counts.all -= 1;
-      render();
+      gone.add(bookmark.url);
+      item.remove();
+      renderFolders();
+      if (!list.querySelector(".list-row")) renderList();
     }));
     item.appendChild(actions);
     return item;
   }
 
+  MB.dragRows(list, ".list-row[data-url]", false, function (row, target, after) {
+    MB.send({ cmd: "placeBookmark", url: row.dataset.url, nextTo: target.dataset.url, after: after });
+  });
+
   function renderList() {
     renderedText = text;
     list.textContent = "";
     var visible = filteredItems();
-    if (visible.length) {
+    var inside = foldersInside();
+    if (visible.length || inside.length) {
       var card = el("div", "card list-card");
+      inside.forEach(function (entry) { card.appendChild(insideRow(entry.folder)); });
       var template = folders.length ? folderSelectTemplate() : null;
       visible.forEach(function (b) { card.appendChild(row(b, template)); });
       list.appendChild(card);
     }
-    empty.hidden = !loaded || visible.length > 0;
+    empty.hidden = !loaded || visible.length > 0 || inside.length > 0;
     empty.textContent = MB.t(
       isPrivate ? "bookmarks.private" : text ? "bookmarks.noResults" : items.length ? "bookmarks.emptyFolder" : "bookmarks.empty"
     );
@@ -494,6 +534,11 @@
       request();
     } else if (msg.type === "bookmarks") {
       var nextItems = Array.isArray(msg.items) ? msg.items : [];
+      if (gone.size) {
+        var there = new Set(nextItems.map(function (b) { return b.url; }));
+        gone.forEach(function (url) { if (!there.has(url)) gone.delete(url); });
+        nextItems = nextItems.filter(function (b) { return !gone.has(b.url); });
+      }
       var nextFolders = Array.isArray(msg.folders) ? msg.folders : folders;
       var unchanged = loaded && renderedText === text && sameBookmarks(items, nextItems) && sameFolders(folders, nextFolders);
       items = nextItems;
@@ -508,9 +553,9 @@
         unchanged = false;
       }
       if (!unchanged && !isEditing()) render();
+      route();
     } else if (msg.type === "bookmarksChanged") {
-      requestFolders();
-      request();
+      refreshSoon();
     }
   });
 

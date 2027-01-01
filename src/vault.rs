@@ -22,8 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use aes_gcm::aead::rand_core::RngCore;
-use aes_gcm::aead::{Aead, OsRng};
+use aes_gcm::aead::{Aead, Generate};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -1276,11 +1275,9 @@ fn fetch_created_at(conn: &Connection, id: i64, kind: &str) -> Result<Option<i64
 pub fn encrypt_blob(key: &[u8; MASTER_KEY_LEN], plaintext: &[u8]) -> Result<String, String> {
     let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|e| format!("invalid AES-256-GCM key: {e}"))?;
-    let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce_bytes = <[u8; NONCE_LEN]>::generate();
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&Nonce::from(nonce_bytes), plaintext)
         .map_err(|e| format!("AES-256-GCM encryption failed: {e}"))?;
 
     let mut combined = Vec::with_capacity(NONCE_LEN + ciphertext.len());
@@ -1294,15 +1291,12 @@ pub fn decrypt_blob(key: &[u8; MASTER_KEY_LEN], encoded: &str) -> Result<Vec<u8>
     let raw = BASE64
         .decode(encoded.trim())
         .map_err(|e| format!("invalid base64 vault payload: {e}"))?;
-    if raw.len() < NONCE_LEN + GCM_TAG_LEN {
-        return Err("corrupted vault payload: too short".to_string());
-    }
-    let (nonce_bytes, ciphertext) = raw.split_at(NONCE_LEN);
+    let parts = raw.split_first_chunk::<NONCE_LEN>().filter(|(_, rest)| rest.len() >= GCM_TAG_LEN);
+    let Some((nonce, ciphertext)) = parts else { return Err("corrupted vault payload: too short".to_string()) };
     let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|e| format!("invalid AES-256-GCM key: {e}"))?;
-    let nonce = Nonce::from_slice(nonce_bytes);
     cipher
-        .decrypt(nonce, ciphertext)
+        .decrypt(&Nonce::from(*nonce), ciphertext)
         .map_err(|_| "AES-256-GCM decryption failed (wrong key or tampered data)".to_string())
 }
 
@@ -1360,7 +1354,7 @@ pub fn unlock_keyring(data_dir: &Path) -> bool {
 
 /// The id of its entry, once the keyring gave the same key back.
 fn store_in_keyring(key: &[u8; MASTER_KEY_LEN], keyring: &dyn Keyring, ask: bool) -> Result<String, String> {
-    let id = format!("{:032x}", u128::from(OsRng.next_u64()) << 64 | u128::from(OsRng.next_u64()));
+    let id = format!("{:032x}", u128::from(u64::generate()) << 64 | u128::from(u64::generate()));
     let mut stored = keyring.store(&id, key, ask).and_then(|()| keyring.load(&id)).map_err(|e| format!("{e:?}"))?;
     let same = stored[..] == key[..];
     zeroize_bytes(&mut stored);
@@ -1421,8 +1415,7 @@ fn load_or_create_master_key(
         });
     }
 
-    let mut key = [0u8; MASTER_KEY_LEN];
-    OsRng.fill_bytes(&mut key);
+    let key = <[u8; MASTER_KEY_LEN]>::generate();
     // An open keyring takes it at once, and then it never touches the disk. A locked one is asked in
     // the background: what the person saves meanwhile must not be lost.
     match keyring.map(|k| store_in_keyring(&key, k, false)) {
@@ -1563,7 +1556,7 @@ fn write_key_file(key_path: &Path, bytes: &[u8]) -> Result<(), String> {
     // On Windows it was never in the clear.
     let before = cfg!(unix).then(|| fs::OpenOptions::new().write(true).open(key_path).ok()).flatten();
     // A name that nobody can know or prepare, and that two windows never share.
-    let tmp_path = key_path.with_extension(format!("{:016x}.tmp", OsRng.next_u64()));
+    let tmp_path = key_path.with_extension(format!("{:016x}.tmp", u64::generate()));
     let written = crate::owner_only::create_new_file(&tmp_path)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
         .and_then(|()| fs::rename(&tmp_path, key_path));
@@ -1613,6 +1606,25 @@ mod tests {
         raw[last] ^= 0x01;
         let tampered = BASE64.encode(raw);
         assert!(decrypt_blob(&key, &tampered).is_err());
+    }
+
+    /// `tests/vault-1.0-b8.sqlite3` was written by 1.0-b8 with `aes-gcm` 0.10.
+    #[test]
+    fn a_vault_of_an_earlier_version_opens() {
+        let dir = tempdir().expect("tempdir");
+        let file = dir.path().join(VAULT_DB_FILE);
+        fs::write(&file, include_bytes!("../tests/vault-1.0-b8.sqlite3")).expect("the old vault");
+        let vault = Vault::open_with_key(&file, test_key(0x5a)).expect("open");
+        assert_eq!(vault.counts(), VaultCounts { passwords: 1, payments: 1, contacts: 1, documents: 1 });
+        let login = vault.list_passwords().expect("passwords").remove(0);
+        let shown = [&login.origin, &login.username, &login.password, &login.note].map(String::as_str);
+        assert_eq!(shown, ["https://example.com", "ana@example.com", "sénha-пароль-1", "work"]);
+        assert_eq!(vault.list_payments().expect("cards").remove(0).number, "4111111111111111");
+        assert_eq!(vault.list_contacts().expect("contacts").remove(0).full_name, "Ana Example");
+        assert_eq!(vault.list_documents().expect("documents").remove(0).number, "X1234567");
+        // And it goes on with what this version writes.
+        vault.save_password(&PasswordEntry { password: "new".into(), ..login }).expect("save");
+        assert_eq!(vault.list_passwords().expect("passwords").remove(0).password, "new");
     }
 
     #[test]

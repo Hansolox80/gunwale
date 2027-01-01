@@ -62,6 +62,35 @@ const SINGLE_RETRY_BACKOFF_MS: [u64; 2] = [300, 800];
 /// Maximum manual redirect hops followed for probes and transfers.
 const MAX_REDIRECTS: usize = 10;
 
+/// How long a server may say nothing in the middle of a file. After it the connection is given up, and
+/// the rest is asked for on a new one.
+pub const SILENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
+
+/// How often a server fell silent without bringing much in between. The first time can be the network.
+#[derive(Default)]
+struct Silences {
+    times: u8,
+    at: u64,
+}
+
+impl Silences {
+    /// Whether another try is worth it: `false` for a server that sends a little and stops, each time.
+    fn go_on(&mut self, received: u64) -> bool {
+        const WORTH: u64 = 1024 * 1024;
+        self.times = if received >= self.at + WORTH { 1 } else { self.times + 1 };
+        self.at = received;
+        self.times < 2
+    }
+}
+
+fn is_silence(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::TimedOut || e.to_string().starts_with("timeout")
+}
+
+/// How long a part may wait for its first byte before another connection takes it over: a server that
+/// serves one connection at a time lets the others wait without an answer.
+const LATE: Duration = Duration::from_secs(3);
+
 /// Configuration and metadata for a single download job.
 #[derive(Debug, Clone)]
 pub struct DownloadRequest {
@@ -335,6 +364,8 @@ pub const TAKEN: &str = "taken by another program: ";
 pub const BLOCKED: &str = "blocked: ";
 /// Start of the error when the site has no file for us, without a number that says why.
 pub const NOT_GIVEN: &str = "not given: ";
+/// The error of a file whose server keeps the connection and sends nothing.
+pub const SILENT: &str = "silent: no byte came";
 /// Start of the error when no answer came at all.
 const NO_ANSWER: &str = "no answer: ";
 /// The error of a file that turned out to be a web page.
@@ -359,6 +390,7 @@ pub fn reason_text(language: &str, error: &str) -> String {
         _ if error.contains(UNSAFE) => "downloads.reasonUnsafe",
         _ if error.starts_with(NOT_GIVEN) => "downloads.reasonNotGiven",
         _ if error.starts_with(NO_ANSWER) => "downloads.reasonNoAnswer",
+        _ if error.starts_with(SILENT) || error.contains("timeout") => "downloads.reasonSilent",
         _ => "downloads.reasonConnection",
     };
     i18n::t(language, key)
@@ -393,7 +425,7 @@ fn build_agent(from: &str) -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         // For each read: a limit for the whole body would cut every download that takes longer.
-        .timeout_per_read(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(SILENCE))
         .max_redirects(0)
         .http_status_as_error(false)
         .build();
@@ -751,6 +783,18 @@ struct ActiveSlice {
     cursor: u64,
     end: u64,
     active: bool,
+    /// Since when it waits for the first byte.
+    waits: Option<Instant>,
+}
+
+impl ActiveSlice {
+    fn new(cursor: u64, end: u64) -> Self {
+        Self { cursor, end, active: true, waits: Some(Instant::now()) }
+    }
+
+    fn is_late(&self) -> bool {
+        self.active && self.cursor > 0 && self.waits.is_some_and(|since| since.elapsed() >= LATE)
+    }
 }
 
 struct WorkPool {
@@ -759,6 +803,8 @@ struct WorkPool {
     queue: Vec<(u64, u64)>,
     active: Vec<ActiveSlice>,
     total: u64,
+    /// The connections that still work.
+    working: usize,
     fallback_to_single: bool,
     fatal_error: Option<String>,
 }
@@ -780,9 +826,43 @@ impl WorkPool {
             start = end + 1;
         }
         queue.reverse();
-        let active = vec![ActiveSlice { cursor: 0, end: 0, active: false }; num_workers];
+        let active = vec![ActiveSlice { cursor: 0, end: 0, active: false, waits: None }; num_workers];
         let start = queue.pop();
-        Self { start, queue, active, total, fallback_to_single: false, fatal_error: None }
+        Self { start, queue, active, total, working: num_workers, fallback_to_single: false, fatal_error: None }
+    }
+
+    /// The server doesn't want this connection next to the others: leave what is missing to them.
+    /// `false` for the last one, which has nobody to leave it to.
+    fn step_back(&mut self, worker_id: usize, cursor: u64) -> bool {
+        if self.working < 2 {
+            return false;
+        }
+        let slice = &mut self.active[worker_id];
+        if slice.active && cursor <= slice.end {
+            self.queue.push((cursor, slice.end));
+        }
+        slice.active = false;
+        self.working -= 1;
+        true
+    }
+
+    /// The part right after that of `worker_id`, when nobody loads it: an answer that goes on to the end
+    /// of the file brings that one too. Many links work for one request only.
+    fn go_on(&mut self, worker_id: usize) -> Option<u64> {
+        let next = self.active[worker_id].end + 1;
+        let end = if let Some(at) = self.queue.iter().position(|&(start, _)| start == next) {
+            self.queue.swap_remove(at).1
+        } else {
+            // Also one that isn't late yet: a server that refuses it may say so only after this one is done,
+            // and a link for one request can't be asked again.
+            let waiting = self.active.iter_mut().find(|slice| {
+                slice.active && slice.cursor == next && slice.waits.is_some() && slice.end >= next
+            })?;
+            // It finds nothing left to do once its answer comes.
+            std::mem::replace(&mut waiting.end, next - 1)
+        };
+        self.active[worker_id].end = end;
+        Some(end)
     }
 
     /// Pop the next slice or dynamically steal the upper half of the largest
@@ -794,7 +874,16 @@ impl WorkPool {
         }
         let own = if worker_id == 0 { self.start.take() } else { None };
         if let Some((start, end)) = own.or_else(|| self.queue.pop()) {
-            self.active[worker_id] = ActiveSlice { cursor: start, end, active: true };
+            self.active[worker_id] = ActiveSlice::new(start, end);
+            return Some((start, end));
+        }
+        // All of a part that still waits for its first byte.
+        if let Some(late) = self.active.iter_mut().enumerate().find_map(|(id, slice)| {
+            (id != worker_id && slice.is_late() && slice.cursor <= slice.end).then_some(slice)
+        }) {
+            let (start, end) = (late.cursor, late.end);
+            late.end = start - 1;
+            self.active[worker_id] = ActiveSlice::new(start, end);
             return Some((start, end));
         }
 
@@ -819,7 +908,7 @@ impl WorkPool {
                 let stolen_start = mid + 1;
                 let stolen_end = victim.end;
                 victim.end = mid;
-                self.active[worker_id] = ActiveSlice { cursor: stolen_start, end: stolen_end, active: true };
+                self.active[worker_id] = ActiveSlice::new(stolen_start, stolen_end);
                 return Some((stolen_start, stolen_end));
             }
         }
@@ -1025,6 +1114,11 @@ fn run_multipart(
             break;
         }
         let bytes = received.load(Ordering::Relaxed);
+        if bytes == total {
+            // What still waits for an answer has nothing left to write.
+            handles.clear();
+            break;
+        }
         let (speed_bps, eta_secs) = tracker.sample(bytes, Some(total), control.is_paused());
         on_event(DownloaderEvent::Progress {
             id: request.id,
@@ -1096,13 +1190,20 @@ fn multipart_worker(
     };
     let agent = build_agent(&request.url);
     let mut buf = vec![0u8; WORKER_BUF_BYTES];
+    let (mut mine, mut silences) = (0u64, Silences::default());
 
     loop {
         if !control.wait_if_paused() {
             return;
         }
         let next_slice = match pool.lock() {
-            Ok(mut p) => p.acquire(worker_id),
+            Ok(mut p) => {
+                let next = p.acquire(worker_id);
+                if next.is_none() {
+                    p.working = p.working.saturating_sub(1);
+                }
+                next
+            }
             Err(_) => return,
         };
         let Some((mut cursor, initial_end)) = next_slice else {
@@ -1127,14 +1228,25 @@ fn multipart_worker(
             }
 
             let range_hdr = format!("bytes={cursor}-{current_end}");
-            let call_res = match opened.take().filter(|_| cursor == 0) {
+            let first = opened.take().filter(|_| cursor == 0);
+            // The first request asked for all of the file.
+            let to_the_end = first.is_some();
+            if !to_the_end && let Ok(mut p) = pool.lock() {
+                p.active[worker_id].waits = Some(Instant::now());
+            }
+            let call_res = match first {
                 Some(answer) => Ok(answer),
                 None => call_following_redirects(&agent, target_url, request, Some(&range_hdr)).map(|(_, r)| r),
             };
+            let step_back = |cursor| pool.lock().is_ok_and(|mut p| p.step_back(worker_id, cursor));
 
             let mut res = match call_res {
                 Ok(r) => r,
                 Err(e) => {
+                    // A connection can break by chance once.
+                    if (attempt > 0 || e.starts_with("timeout")) && step_back(cursor) {
+                        return;
+                    }
                     if attempt < RETRY_BACKOFF_MS.len() {
                         let delay = Duration::from_millis(RETRY_BACKOFF_MS[attempt]);
                         attempt += 1;
@@ -1151,8 +1263,11 @@ fn multipart_worker(
             };
 
             let status = res.status().as_u16();
-            if matches!(status, 403 | 429 | 200 | 416 | 405 | 501) {
-                // Server rate-limited, rejected parallel range requests, or mismatched probe: fall back cleanly.
+            // Too many connections for the server, or it gives the file only once.
+            if status != 206 && step_back(cursor) {
+                return;
+            }
+            if matches!(status, 200 | 416 | 405 | 501) || (attempt == RETRY_BACKOFF_MS.len() && status != 206) {
                 if let Ok(mut p) = pool.lock() {
                     p.fallback_to_single = true;
                 }
@@ -1165,24 +1280,22 @@ fn multipart_worker(
                     if !control.sleep_interruptible(delay) {
                         return;
                     }
-                    continue;
                 }
-                if let Ok(mut p) = pool.lock() {
-                    p.fatal_error.get_or_insert_with(|| format!("unexpected range HTTP status {status}"));
-                }
-                return;
+                continue;
             }
 
             if let Ok(mut p) = pool.lock()
                 && !continues_at(&res, cursor, Some(p.total))
             {
-                p.fallback_to_single = true;
+                if !p.step_back(worker_id, cursor) {
+                    p.fallback_to_single = true;
+                }
                 return;
             }
 
             let mut reader = res.body_mut().as_reader();
             let mut paused_mid_stream = false;
-            let mut io_failed = false;
+            let (mut io_failed, mut silent) = (false, false);
 
             loop {
                 if control.is_cancelled() {
@@ -1201,7 +1314,9 @@ fn multipart_worker(
                     current_end = p.active[worker_id].end;
                 }
                 if cursor > current_end {
-                    break;
+                    let more = pool.lock().ok().filter(|_| to_the_end).and_then(|mut p| p.go_on(worker_id));
+                    let Some(end) = more else { break };
+                    current_end = end;
                 }
                 let remaining = (current_end - cursor + 1) as usize;
                 let max_read = buf.len().min(remaining);
@@ -1221,6 +1336,7 @@ fn multipart_worker(
                                 let rem_now = (current_end - cursor + 1) as usize;
                                 let take = n.min(rem_now);
                                 p.active[worker_id].cursor = cursor + take as u64;
+                                p.active[worker_id].waits = None;
                                 take
                             }
                         } else {
@@ -1236,15 +1352,17 @@ fn multipart_worker(
                             return;
                         }
                         cursor += write_len as u64;
+                        mine += write_len as u64;
                         received.fetch_add(write_len as u64, Ordering::Relaxed);
                         attempt = 0; // progress made: reset transient retry counter
-                        if write_len < n || cursor > current_end {
+                        if write_len < n {
                             break;
                         }
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => {
+                    Err(e) => {
                         io_failed = true;
+                        silent = is_silence(&e) && !silences.go_on(mine);
                         break;
                     }
                 }
@@ -1257,6 +1375,15 @@ fn multipart_worker(
                 break;
             }
             if io_failed || cursor <= current_end {
+                if (attempt > 0 || silent) && step_back(cursor) {
+                    return;
+                }
+                if silent {
+                    if let Ok(mut p) = pool.lock() {
+                        p.fatal_error.get_or_insert_with(|| SILENT.to_string());
+                    }
+                    return;
+                }
                 if attempt < RETRY_BACKOFF_MS.len() {
                     let delay = Duration::from_millis(RETRY_BACKOFF_MS[attempt]);
                     attempt += 1;
@@ -1294,6 +1421,8 @@ fn run_single_stream(
     let mut attempt = if silent { SINGLE_RETRY_BACKOFF_MS.len() } else { 0 };
     // Paused with the connection open, because the server can't go on from the middle. It may close it.
     let mut pauses = control.pauses.load(Ordering::SeqCst);
+    let mut started_over = false;
+    let mut silences = Silences::default();
 
     loop {
         if !control.wait_if_paused() {
@@ -1431,6 +1560,9 @@ fn run_single_stream(
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => {
+                    if is_silence(&e) && !silences.go_on(received) {
+                        return Err(SILENT.to_string());
+                    }
                     stream_err = Some(e.to_string());
                     break;
                 }
@@ -1448,6 +1580,16 @@ fn run_single_stream(
             tracing::debug!("download {}: the server did not wait, from the start again", request.id);
             received = 0;
             file.set_len(0).map_err(|e| format!("truncate part file: {e}"))?;
+            continue;
+        }
+        // Without parts a lost connection means the whole file again: once, not for ever.
+        let cut = stream_err.is_some() || total.is_some_and(|t| received < t);
+        if cut && !supports_range && !std::mem::replace(&mut started_over, true) {
+            received = 0;
+            file.set_len(0).map_err(|e| format!("truncate part file: {e}"))?;
+            if !control.sleep_interruptible(Duration::from_millis(SINGLE_RETRY_BACKOFF_MS[0])) {
+                return cancelled();
+            }
             continue;
         }
         if let Some(err) = stream_err {
@@ -1936,7 +2078,7 @@ mod tests {
         let unsafe_address = say(&format!("other: {UNSAFE}in the local network"));
         assert!(unsafe_address != lost && !unsafe_address.contains(UNSAFE), "{unsafe_address}");
         let error = format!("{NO_FOLDER}D:\\Fotos: 2026");
-        for lang in ["en", "pt-BR", "fr", "ru"] {
+        for (lang, _) in crate::i18n::available_languages() {
             let text = reason_text(lang, &error);
             assert!(text.contains("D:\\Fotos: 2026") && !text.contains(NO_FOLDER), "{text}");
         }
@@ -2411,5 +2553,194 @@ mod tests {
         assert_eq!(received_cookie_on_target.lock().unwrap().as_deref(), Some("sid=ok"));
         let bytes = fs::read(&dest).unwrap();
         assert_eq!(hash_bytes(&bytes), expected_hash);
+    }
+
+    /// Servers as they are, and what the person gets from each: the file, whole.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Odd {
+        /// More than one connection at a time gets this status.
+        OnlyOne(u16),
+        /// The others wait, without an answer.
+        OnlyOneAnswers,
+        /// A link for one request.
+        Once,
+        /// The same, and the others hear about it only when the first one is done with its part.
+        OnceSaidLate,
+        /// Never more than so many bytes for a range.
+        Short(usize),
+        /// No size.
+        NoLength,
+        /// Hangs up in the middle of each answer.
+        Cuts,
+        /// Can't send parts, and hangs up in the middle of the first answer.
+        CutsOnce,
+        /// Sends one hundredth of the first answer, and nothing after that.
+        StopsOnce,
+        /// The same each time.
+        Stops,
+        /// Refuses any range.
+        NoRange,
+        Redirects,
+    }
+
+    fn odd_server(payload: Arc<Vec<u8>>, odd: Odd) -> TestServer {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let addr = listener.local_addr().unwrap();
+        let (stop, requests) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+        let (stop_bg, log, busy) = (Arc::clone(&stop), Arc::clone(&requests), Arc::new(AtomicUsize::new(0)));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(stream) = stream else { continue };
+                let (data, log, busy) = (Arc::clone(&payload), Arc::clone(&log), Arc::clone(&busy));
+                std::thread::spawn(move || {
+                    let others = busy.fetch_add(1, Ordering::SeqCst);
+                    let _ = answer_oddly(stream, &data, odd, others, &log);
+                    busy.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        TestServer { addr, stop, requests }
+    }
+
+    fn answer_oddly(mut stream: TcpStream, data: &[u8], odd: Odd, others: usize, log: &Mutex<Vec<String>>) -> io::Result<()> {
+        let lines: Vec<String> =
+            BufReader::new(stream.try_clone()?).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+        let Some(asked) = lines.first().cloned() else { return Ok(()) };
+        let turn = {
+            let mut log = log.lock().unwrap();
+            log.push(asked.clone());
+            log.len()
+        };
+        let wait = |mut stream: TcpStream| {
+            // Until the other side has enough of it.
+            let _ = io::Read::read(&mut stream, &mut [0]);
+            Ok(())
+        };
+        let mut say = |status: &str, more: &str| write!(stream, "HTTP/1.1 {status}\r\n{more}Connection: close\r\n\r\n");
+        let empty = "Content-Length: 0\r\n";
+        match odd {
+            Odd::OnlyOne(status) if others > 0 => return say(&format!("{status} No"), empty),
+            Odd::OnlyOneAnswers if others > 0 => return wait(stream),
+            Odd::Once if turn > 1 => return say("403 Forbidden", empty),
+            Odd::OnceSaidLate if turn > 1 => {
+                std::thread::sleep(Duration::from_millis(600));
+                return say("403 Forbidden", empty);
+            }
+            Odd::Redirects if !asked.contains("there") => return say("302 Found", &format!("Location: /there\r\n{empty}")),
+            _ => {}
+        }
+        let range = lines.iter().find_map(|l| {
+            let (start, end) = l.to_ascii_lowercase().strip_prefix("range: bytes=")?.split_once('-').map(|(s, e)| (s.parse(), e.parse()))?;
+            Some((start.unwrap_or(0), end.unwrap_or(usize::MAX).min(data.len() - 1)))
+        });
+        let mut sent = match (range, odd) {
+            (Some(_), Odd::NoRange) => return say("416 Range Not Satisfiable", empty),
+            (Some((start, end)), odd) if !matches!(odd, Odd::NoLength | Odd::CutsOnce) => {
+                let end = if let Odd::Short(most) = odd { end.min(start + most - 1) } else { end };
+                let size = format!("Content-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\n", data.len(), end + 1 - start);
+                say("206 Partial Content", &size)?;
+                &data[start..=end]
+            }
+            _ => {
+                say("200 OK", &if odd == Odd::NoLength { String::new() } else { format!("Content-Length: {}\r\n", data.len()) })?;
+                data
+            }
+        };
+        let stops = odd == Odd::Stops || (odd == Odd::StopsOnce && turn == 1);
+        if stops {
+            sent = &sent[..sent.len() / 100];
+        } else if odd == Odd::Cuts || (odd == Odd::CutsOnce && turn == 1) {
+            sent = &sent[..(sent.len() / 2).max(4096).min(sent.len())];
+        }
+        // Slow enough that the other connections come meanwhile.
+        for piece in sent.chunks(32 * 1024) {
+            stream.write_all(piece)?;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        if stops { wait(stream) } else { Ok(()) }
+    }
+
+    /// Smaller than one part, and big enough for several.
+    const SMALL_AND_BIG: [usize; 2] = [40_000, 3 * 1024 * 1024];
+
+    fn get_oddly(odd: Odd, len: usize) -> (Option<u64>, Option<String>, Vec<String>, Duration) {
+        let payload = Arc::new(deterministic_payload(len));
+        let server = odd_server(Arc::clone(&payload), odd);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("linux.iso.torrent");
+        // Nothing in the address says what it is.
+        let req = DownloadRequest::new(1, format!("http://{}/get", server.addr), dest.clone(), true, DownloadAccelConnections::Four);
+        let (events, start) = (Arc::new(Mutex::new(None)), Instant::now());
+        let told = Arc::clone(&events);
+        run_blocking(req, DownloadControl::new(), move |event| {
+            if let DownloaderEvent::Finished { error, .. } = event {
+                *told.lock().unwrap() = error;
+            }
+        });
+        let error = events.lock().unwrap().take();
+        (fs::read(&dest).ok().map(|b| hash_bytes(&b)), error, server.requests.lock().unwrap().clone(), start.elapsed())
+    }
+
+    #[test]
+    fn a_file_comes_whole_from_any_server() {
+        use Odd::*;
+        let servers = [
+            OnlyOne(503), OnlyOne(429), OnlyOne(403), OnlyOneAnswers, Once, OnceSaidLate, Short(100_000), NoLength, Cuts, CutsOnce,
+            StopsOnce, NoRange, Redirects,
+        ];
+        let tries: Vec<_> = servers
+            .into_iter()
+            .flat_map(|odd| SMALL_AND_BIG.map(|len| (odd, len, std::thread::spawn(move || get_oddly(odd, len)))))
+            .collect();
+        for (odd, len, got) in tries {
+            let (hash, error, requests, took) = got.join().unwrap();
+            assert_eq!(hash, Some(hash_bytes(&deterministic_payload(len))), "{odd:?} {len}: {error:?} {requests:?}");
+            assert!(took < SILENCE + Duration::from_secs(20), "{odd:?} {len} took {took:?}");
+        }
+    }
+
+    #[test]
+    fn a_pause_in_the_middle_keeps_the_file_whole() {
+        let len = SMALL_AND_BIG[1];
+        let payload = Arc::new(deterministic_payload(len));
+        for odd in [Odd::OnlyOne(503), Odd::OnlyOneAnswers, Odd::Short(100_000), Odd::NoRange, Odd::NoLength, Odd::Cuts] {
+            let server = odd_server(Arc::clone(&payload), odd);
+            let dir = tempfile::tempdir().unwrap();
+            let dest = dir.path().join("a.iso");
+            let req = DownloadRequest::new(1, format!("http://{}/get", server.addr), dest.clone(), true, DownloadAccelConnections::Four);
+            let (control, first) = (DownloadControl::new(), AtomicBool::new(true));
+            let (by_person, paused) = (control.clone(), Arc::new(AtomicU64::new(0)));
+            let at = Arc::clone(&paused);
+            run_blocking(req, control, move |event| {
+                if let DownloaderEvent::Progress { received, .. } = event
+                    && received > 0
+                    && first.swap(false, Ordering::SeqCst)
+                {
+                    at.store(received, Ordering::SeqCst);
+                    by_person.pause();
+                    let by_person = by_person.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(400));
+                        by_person.resume();
+                    });
+                }
+            });
+            assert!((1..len as u64).contains(&paused.load(Ordering::SeqCst)), "{odd:?} was not paused in the middle");
+            let same = fs::read(&dest).is_ok_and(|file| hash_bytes(&file) == hash_bytes(&payload));
+            assert!(same, "{odd:?}: {:?}", server.requests.lock().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_server_that_falls_silent_is_given_up_with_a_reason() {
+        let silent = i18n::t("en", "downloads.reasonSilent");
+        for got in SMALL_AND_BIG.map(|len| std::thread::spawn(move || get_oddly(Odd::Stops, len))) {
+            let (hash, error, requests, took) = got.join().unwrap();
+            assert_eq!(hash, None, "a part of the file never gets its name");
+            assert_eq!(error.map(|e| reason_text("en", &e)).as_deref(), Some(silent.as_str()), "{requests:?} {took:?}");
+        }
     }
 }

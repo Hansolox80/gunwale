@@ -28,6 +28,29 @@ pub fn detach(command: &mut Command) -> &mut Command {
     quiet(command)
 }
 
+/// Starts a program that is no child of this one: it stays when we end, and nothing of it stays with us
+/// when it does (Unix keeps the entry of a child until its parent asks for it).
+pub fn start_apart(command: &mut Command) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `fork` and `_exit` are all that runs between the two programs, and both may be used there.
+        unsafe {
+            command.pre_exec(|| match libc::fork() {
+                -1 => Err(io::Error::last_os_error()),
+                0 => Ok(()),
+                _ => libc::_exit(0),
+            });
+        }
+    }
+    let mut started = detach(command).spawn()?;
+    #[cfg(unix)]
+    let _ = started.wait();
+    #[cfg(not(unix))]
+    let _ = &mut started;
+    Ok(())
+}
+
 pub fn make_executable(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -39,13 +62,15 @@ pub fn make_executable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Give a program the environment this process was started with, without what the browser set for
+/// Give a program the environment and the limits this process was started with, without what the browser set for
 /// its own engine and what belonged to that one launch. The browser changes nothing elsewhere.
 pub fn as_launched(command: &mut Command) -> &mut Command {
     #[cfg(target_os = "linux")]
     if let Ok(raw) = std::fs::read("/proc/self/environ") {
         command.env_clear().envs(launch_environment(&raw));
     }
+    #[cfg(target_os = "linux")]
+    super::linux::with_files_at_start(command);
     command
 }
 
@@ -195,6 +220,23 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("PATH="), "{text}");
         assert!(!text.contains("__EGL_VENDOR_LIBRARY_FILENAMES") && !text.contains("GDK_GL=disable"), "{text}");
+    }
+
+    #[test]
+    fn the_engine_may_open_more_files_and_other_programs_as_many_as_before() {
+        let allowed = |give: fn(&mut Command) -> &mut Command| {
+            let out = give(Command::new("/bin/sh").args(["-c", "ulimit -Sn; ulimit -Hn"])).output().unwrap();
+            let text = String::from_utf8(out.stdout).unwrap();
+            // "unlimited" is no number.
+            text.lines().map(|line| line.parse().unwrap_or(u64::MAX)).collect::<Vec<_>>()
+        };
+        let most = allowed(|command| command)[1];
+        // SAFETY: a valid struct. Fewer files than usual are still enough for the other tests.
+        let set = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &libc::rlimit { rlim_cur: 1000, rlim_max: most }) };
+        assert_eq!(set, 0);
+        super::super::linux::allow_more_files();
+        assert_eq!(allowed(|command| command), [most.min(65_536), most]);
+        assert_eq!(allowed(as_launched), [1000, most]);
     }
 }
 

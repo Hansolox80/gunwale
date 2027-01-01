@@ -9,10 +9,10 @@
 //!   `WKContentRuleListStore::defaultStore()`, and attached/detached on each
 //!   tab's `WKUserContentController` (respecting per-site pauses).
 //! * **Private windows**: `with_incognito(true)` uses a non-persistent
-//!   `WKWebsiteDataStore`.
+//!   `WKWebsiteDataStore`, which all views of the window share ([`share_engine`]).
 //! * **Page menu**: WebKit's own, plus "Copy image address", which only its GTK port has.
-//! * Popups open as tabs and downloads use wry's portable handlers; mute and
-//!   audio state need private WebKit API and are not available.
+//! * **Windows of sites**: one with a size is a window of the system (`macos_popups.rs`), the others open as tabs.
+//! * Downloads use wry's portable handlers; mute and audio state need private WebKit API and are not available.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -27,29 +27,32 @@ use dispatch2::DispatchQueue;
 use objc2::ffi::class_addMethod;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::{AnyThread, ClassType, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{
+    NSAlert, NSApplication, NSApplicationActivationPolicy,
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType,
-    NSBitmapImageRep, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSMenu,
-    NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString,
-    NSSavePanel, NSUserInterfaceItemIdentification, NSView, NSWindow,
+    NSBitmapImageRep, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu,
+    NSLineBreakMode, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString,
+    NSSavePanel, NSTextField, NSUserInterfaceItemIdentification, NSView, NSWindow,
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSDictionary, NSError, NSNumber, NSPoint, NSPropertyListMutabilityOptions,
-    NSPropertyListSerialization, NSSet, NSString, NSURL, NSUserDefaults,
+    NSPropertyListSerialization, NSRect, NSSet, NSSize, NSString, NSURL, NSUserDefaults,
 };
 use objc2_quartz_core::{CAGradientLayer, CATransaction};
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKSnapshotConfiguration, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebsiteDataStore,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
+use tao::dpi::{LogicalSize, PhysicalPosition};
+use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
-use tao::window::{Window, WindowBuilder};
-use wry::{WebView, WebViewBuilder, WebViewExtMacOS, WryWebView};
+use tao::window::{Icon, Window, WindowBuilder};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewBuilderExtMacos, WebViewExtDarwin, WebViewExtMacOS, WryWebView};
 
 use super::{
-    ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, MemoryDone, NativeFilterFn, PageText, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
+    ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, MemoryDone, NativeFilterFn, PLATE, PageText, PictureDone, PrivacyRequestPolicy, TabHooks, TabSignal,
     TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
@@ -58,9 +61,14 @@ use crate::drawer;
 use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
 use crate::memory::{PageMemory, Pressure};
+use crate::ship_icon::{ShipIcon, Shortcuts};
 use crate::timemachine::files::PageFiles;
+use crate::webview::Owner;
 
 pub const NATIVE_POPUPS: bool = false;
+/// Goes with the entitlement `com.apple.developer.web-browser.public-key-credential`, which Apple gives to
+/// the account of an organization on request. Without it no passkey and no security key works here.
+pub const HIDE_PASSKEYS: &str = crate::page_scripts::HIDE_PASSKEYS;
 pub const NATIVE_DOWNLOADS: bool = false;
 
 /// Whether the downloads of the engine go on when their window closed, and still tell their end.
@@ -78,6 +86,10 @@ pub const DRAWS_WHEN_MINIMIZED: bool = false;
 /// Child NSViews cannot be re-ordered through wry; the overlay is recreated
 /// instead when a newer tab view covers it.
 pub const CAN_RAISE: bool = false;
+/// Whether [`set_background`] can stop a page.
+pub const STOPS_PAGES: bool = false;
+/// Whether [`trim_page`] makes a page give memory back. WebKit does it here by itself.
+pub const TRIMS_PAGES: bool = false;
 /// Whether a view shows an empty area until its page, hidden and maybe suspended, draws again.
 pub const SHOWS_BEFORE_DRAWING: bool = false;
 /// Whether [`page_files`] gives everything the page has, whatever it is asked for.
@@ -104,7 +116,14 @@ impl WebViewHost {
     pub fn build<'a>(&'a self, window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
         builder.build_as_child(window)
     }
+
+    /// The view of another window comes to this one, with the page in it.
+    pub fn take_in(&self, window: &Window, view: &WebView) -> wry::Result<()> {
+        view.reparent(window.ns_window().cast())
+    }
 }
+
+pub fn left_window(_view: &WebView, _window: &Window) {}
 
 thread_local! {
     /// What the open sidebar takes from a view, at its left and right side, in points.
@@ -242,6 +261,70 @@ pub fn activation_token() -> Option<String> {
     None
 }
 
+/// The system brings the window to the desktop of the person, or takes them to it, as it is set to.
+pub fn is_on_this_desktop(_window: &Window) -> bool {
+    true
+}
+
+pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
+    window.set_inner_size(size);
+}
+
+/// The first of our windows that is under the pointer, if nothing of another program lies over it.
+pub fn under_pointer<'a>(mut ours: impl Iterator<Item = &'a Window>) -> Option<&'a Window> {
+    let mtm = MainThreadMarker::new()?;
+    let top = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(NSEvent::mouseLocation(), 0, mtm);
+    ours.find(|window| {
+        // SAFETY: the window lives as long as `tao`'s.
+        let ns_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
+        ns_window.windowNumber() == top
+    })
+}
+
+/// What goes with the pointer that holds a tab outside of its window.
+pub struct Plate(Window);
+
+impl Plate {
+    pub fn new<T>(target: &EventLoopWindowTarget<T>, _: &Window, title: &str, colors: WindowThemeColors) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let (r, g, b) = colors.raised();
+        let window = WindowBuilder::new()
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_focused(false)
+            .with_focusable(false)
+            .with_visible(false)
+            .with_background_color((r, g, b, 255))
+            .with_inner_size(LogicalSize::new(PLATE.0, PLATE.1))
+            .build(target)
+            .inspect_err(|e| tracing::warn!("no plate for a dragged tab: {e}"))
+            .ok()?;
+        // SAFETY: the window lives as long as `tao`'s.
+        let ns_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
+        // The question what is under the pointer goes through it.
+        ns_window.setIgnoresMouseEvents(true);
+        let part = |value: u8| f64::from(value) / 255.0;
+        let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
+        let (r, g, b) = colors.text;
+        label.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(part(r), part(g), part(b), 1.0)));
+        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        label.setFrame(NSRect::new(NSPoint::new(10.0, 8.0), NSSize::new(PLATE.0 - 20.0, 16.0)));
+        ns_window.contentView()?.addSubview(&label);
+        Some(Self(window))
+    }
+
+    pub fn show_at(&self, at: PhysicalPosition<f64>) {
+        self.0.set_outer_position(at);
+        // SAFETY: as above.
+        let ns_window = unsafe { &*self.0.ns_window().cast::<NSWindow>() };
+        if !ns_window.isVisible() {
+            // Not `set_visible`: that one gives it the keyboard.
+            ns_window.orderFrontRegardless();
+        }
+    }
+}
+
 pub fn raise_window(window: &Window, _activation: Option<&str>) {
     window.set_minimized(false);
     window.set_focus();
@@ -303,11 +386,23 @@ fn keys_pressed(event: &NSEvent) -> Option<keys::Pressed> {
     ))
 }
 
-/// A window and who gets to know about its keys.
-type Listener = (Weak<NSWindow>, Rc<dyn Fn(WindowEventSignal)>);
+/// A window, who gets to know about its keys, and where it is dragged from.
+struct Listener {
+    window: Weak<NSWindow>,
+    tell: Rc<dyn Fn(WindowEventSignal)>,
+    titlebar: TitlebarMetrics,
+}
+
+impl Listener {
+    fn is_of(&self, window: &NSWindow) -> bool {
+        self.window.load().is_some_and(|ours| std::ptr::eq(&*ours, window))
+    }
+}
 
 thread_local! {
     static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
+    /// The last press of the left button: see [`start_drag_window`].
+    static PRESSED: RefCell<Option<Retained<NSEvent>>> = const { RefCell::new(None) };
 }
 
 /// Watches the keys of the window for the shortcuts, before the page sees them, and when it is used.
@@ -322,8 +417,8 @@ pub fn install_window_hooks(window: &Window, proxy_cb: Rc<dyn Fn(WindowEventSign
     // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
     let ours = Weak::new(unsafe { &*ptr });
     LISTENERS.with_borrow_mut(|all| {
-        all.retain(|(window, _)| window.load().is_some());
-        all.push((ours, proxy_cb));
+        all.retain(|one| one.window.load().is_some());
+        all.push(Listener { window: ours, tell: proxy_cb, titlebar: TitlebarMetrics::default() });
     });
     WATCHING.call_once(|| watch_input(mtm));
 }
@@ -334,8 +429,7 @@ fn watch_input(mtm: MainThreadMarker) {
         // SAFETY: AppKit passes a live event for the duration of the block.
         let key = unsafe { event.as_ref() };
         let Some(window) = key.window(mtm) else { return event.as_ptr() };
-        let is_its = |of: &Weak<NSWindow>| of.load().is_some_and(|of| std::ptr::eq(&*of, &*window));
-        let tell = LISTENERS.with_borrow(|all| all.iter().find(|(of, _)| is_its(of)).map(|(_, tell)| Rc::clone(tell)));
+        let tell = LISTENERS.with_borrow(|all| all.iter().find(|one| one.is_of(&window)).map(|one| Rc::clone(&one.tell)));
         let Some(tell) = tell else { return event.as_ptr() };
         super::note_input();
         match keys_pressed(key) {
@@ -346,8 +440,19 @@ fn watch_input(mtm: MainThreadMarker) {
             None => event.as_ptr(),
         }
     });
-    let on_mouse = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+    let on_mouse = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         super::note_input();
+        // SAFETY: AppKit passes a live event for the duration of the block.
+        let click = unsafe { event.as_ref() };
+        if click.r#type() == NSEventType::LeftMouseDown {
+            // The second press of a double click makes the window large: the page answers it.
+            let from = click.window(mtm).filter(|window| click.clickCount() == 1 && drags_from(window, click));
+            // The page asks for this one too, some moves later.
+            PRESSED.set(from.is_none().then(|| click.retain()));
+            if let Some(window) = from {
+                window.performWindowDragWithEvent(click);
+            }
+        }
         event.as_ptr()
     });
     let clicks = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
@@ -359,8 +464,28 @@ fn watch_input(mtm: MainThreadMarker) {
     }
 }
 
-/// No-op on macOS (titlebar dragging uses native AppKit hit-testing / drag).
-pub fn set_titlebar_metrics(_window: &Window, _metrics: TitlebarMetrics) {}
+/// The page says beforehand where the empty part of the row of tabs is: a drag from there begins with the
+/// press itself and doesn't wait for the page.
+pub fn set_titlebar_metrics(window: &Window, metrics: TitlebarMetrics) {
+    let ptr = window.ns_window() as *const NSWindow;
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
+    let ours = unsafe { &*ptr };
+    LISTENERS.with_borrow_mut(|all| {
+        if let Some(one) = all.iter_mut().find(|one| one.is_of(ours)) {
+            one.titlebar = metrics;
+        }
+    });
+}
+
+fn drags_from(window: &NSWindow, press: &NSEvent) -> bool {
+    let (at, size) = (press.locationInWindow(), window.frame().size);
+    LISTENERS.with_borrow(|all| {
+        all.iter().any(|one| one.is_of(window) && one.titlebar.drags_at(at.x, size.height - at.y, size.width))
+    })
+}
 
 pub fn minimize_window(window: &Window) {
     window.set_minimized(true);
@@ -381,28 +506,21 @@ pub fn close_window(window: &Window) {
     }
 }
 
+/// From the empty places that [`set_titlebar_metrics`] doesn't know, beside the address bar. AppKit wants
+/// the press that the drag began with: `tao` hands over the event of this moment.
 pub fn start_drag_window(window: &Window) {
-    let _ = window.drag_window();
+    let ptr = window.ns_window() as *const NSWindow;
+    if let Some(press) = PRESSED.take()
+        && !ptr.is_null()
+    {
+        // SAFETY: `ns_window()` is the live `NSWindow` owned by tao on the main thread.
+        unsafe { &*ptr }.performWindowDragWithEvent(&press);
+    }
 }
 
 pub fn is_window_maximized(window: &Window) -> bool {
     window.is_maximized()
 }
-
-/// Open the system's settings where the default web browser is chosen: Desktop & Dock since macOS 13,
-/// General before (<https://support.apple.com/102362>). A name that the system doesn't know opens
-/// its settings at their first page.
-pub fn open_default_apps_settings() -> bool {
-    let pane = if objc2::available!(macos = 13.0) {
-        "x-apple.systempreferences:com.apple.Desktop-Settings.extension"
-    } else {
-        "x-apple.systempreferences:com.apple.preference.general"
-    };
-    std::process::Command::new("/usr/bin/open").arg(pane).spawn().is_ok()
-}
-
-/// No-op on macOS (wry's WKWebView backend does not expose a canvas colour setter).
-pub fn set_default_background(_view: &WebView, _rgba: (u8, u8, u8, u8)) {}
 
 /// From now on `script` runs at the start of every document and frame of the view, after those that
 /// it has.
@@ -417,6 +535,22 @@ pub fn run_at_start(view: &WebView, script: &str) {
             false,
         );
         view.manager().addUserScript(&script);
+    }
+}
+
+/// WebKit has the style that [`crate::dark_sites`] uses, and lets no page use it unless it is asked to.
+pub const DARKENS_BY_ITSELF: bool = false;
+
+pub fn darken(view: &WebView, on: bool) {
+    let set = objc2::sel!(_setColorFilterEnabled:);
+    // SAFETY: a live view, on the main thread. The method takes a `BOOL`, and is asked for first
+    // because Apple doesn't promise it.
+    unsafe {
+        let preferences = view.webview().configuration().preferences();
+        let known: bool = objc2::msg_send![&*preferences, respondsToSelector: set];
+        if known {
+            let _: () = objc2::msg_send![&*preferences, _setColorFilterEnabled: on];
+        }
     }
 }
 
@@ -435,6 +569,22 @@ fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
 
 /// Switch the native `NSWindow` appearance between Dark Aqua and Aqua so the
 /// title bar and system surfaces match the active browser theme.
+/// The Finder reads the icon out of the signed app, and a change there breaks the signature.
+pub const ICON_SHORTCUTS: bool = false;
+
+pub fn set_shortcut_icons(_data: &Path, _ship: ShipIcon) -> std::io::Result<Shortcuts> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// The icon in the Dock, for as long as the program runs. The Finder shows the one of the signed app.
+pub fn set_window_icon(_window: &Window, ship: ShipIcon, _picture: impl Fn(u32) -> Option<Icon>) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let png = Some(ship).filter(|&ship| ship != ShipIcon::Classic).and_then(|ship| ship.png(256));
+    let image = png.and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png)));
+    // SAFETY: none gives back the icon of the app.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
+}
+
 pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {
     let ptr = window.ns_window() as *const NSWindow;
     if ptr.is_null() {
@@ -446,15 +596,51 @@ pub fn apply_window_theme(window: &Window, colors: WindowThemeColors) {
 }
 
 pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) -> WebViewBuilder<'_> {
-    builder.with_incognito(options.is_private)
+    let builder = builder.with_incognito(options.is_private);
+    match crate::profiles::here().filter(|_| !options.is_private).and_then(store_of) {
+        Some(store) => builder.with_data_store_identifier(store),
+        None => builder,
+    }
+}
+
+/// WebKit keeps what sites store under the name of the program and not in a folder of ours, so another
+/// profile needs a store with a name. macOS has those since version 14.
+pub fn has_profiles() -> bool {
+    objc2::available!(macos = 14.0)
+}
+
+fn store_of(profile: &str) -> Option<[u8; 16]> {
+    profile.as_bytes().try_into().ok()
+}
+
+/// What sites stored in a profile that was deleted. No view of it is open.
+pub fn forget_engine_store(profile: &str) {
+    let Some(store) = store_of(profile).filter(|_| has_profiles()) else { return };
+    WebView::remove_data_store(&store, |done| {
+        if let Err(e) = done {
+            tracing::warn!("the engine keeps the data of a deleted profile: {e}");
+        }
+    });
 }
 
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
     builder
 }
 
-pub fn share_engine<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
-    builder
+/// A private window is one session, in memory: `wry` would give each of its views a store of its own, and
+/// a site would not know the person in the next tab. The other windows have the one store of the program.
+pub fn share_engine<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
+    let Some(main_thread) = MainThreadMarker::new() else { return builder };
+    // SAFETY: plain properties of a live view and of a new object, on the main thread.
+    unsafe {
+        let store = chrome.webview().configuration().websiteDataStore();
+        if store.isPersistent() {
+            return builder;
+        }
+        let configuration = WKWebViewConfiguration::new(main_thread);
+        configuration.setWebsiteDataStore(&store);
+        builder.with_webview_configuration(configuration)
+    }
 }
 
 /// The engine drops the tooltip together with the `title` it came from.
@@ -559,6 +745,23 @@ fn files_of_archive(archive: &NSData) -> Vec<(String, Vec<u8>)> {
 /// The tab closed or went to sleep.
 pub fn let_go(view: WebView) {
     drop(view);
+}
+
+/// What a view shows until its first website is there. `wry` lets the window through, which has the same colour.
+pub fn before_website(theme: wry::RGBA) -> wry::RGBA {
+    theme
+}
+
+/// Websites expect a white canvas: many name no colour of their own. `wry` only gives the colour beyond the end
+/// of a page and leaves the page itself see-through.
+pub fn website_canvas(view: &WebView) -> wry::Result<()> {
+    view.set_background_color((255, 255, 255, 255))?;
+    let page = view.webview();
+    // SAFETY: a live view on the main thread, and the name that `wry` itself uses.
+    unsafe {
+        let _: () = objc2::msg_send![&*page, setValue: &*NSNumber::new_bool(true), forKey: &*NSString::from_str("drawsBackground")];
+    }
+    Ok(())
 }
 
 /// Ask for the first page of a view again.
@@ -686,6 +889,9 @@ unsafe extern "C-unwind" fn copy_image_address(view: &WryWebView, _: Sel, _sende
     unsafe { view.evaluateJavaScript_completionHandler(&script, Some(&done)) };
 }
 
+/// Not needed: see [`TRIMS_PAGES`].
+pub fn trim_page(_view: &WebView) {}
+
 pub fn set_background(_view: &WebView, _background: bool, _can_suspend: bool) {
     // WKWebView throttles hidden views automatically.
 }
@@ -710,6 +916,13 @@ pub fn raise(_view: &WebView) {}
 
 pub fn place_under(_view: &WebView, _above: &WebView) {}
 
+/// How many pixels of the screen a pixel of our pages takes in `window`.
+pub fn scale_of(window: &Window) -> f64 {
+    window.scale_factor()
+}
+
+pub fn read_scale(_window: &Window, _chrome: &WebView) {}
+
 pub fn open_path(path: &Path) -> bool {
     std::process::Command::new("/usr/bin/open").arg(path).spawn().is_ok()
 }
@@ -724,6 +937,19 @@ pub fn pointer_in_window(window: &Window) -> Option<(f64, f64)> {
 /// Give a view the keyboard focus.
 pub fn focus_view(view: &WebView) {
     let _ = view.focus();
+}
+
+/// Whether what is typed goes to `view`, or does once its window is active again.
+pub fn has_keyboard(window: &Window, view: &WebView) -> bool {
+    // SAFETY: `ns_window` is the live NSWindow of our tao window, on the main thread.
+    let ns_window = unsafe { &*window.ns_window().cast::<NSWindow>() };
+    let first = ns_window.firstResponder().and_then(|first| first.downcast::<NSView>().ok());
+    first.is_some_and(|first| first.isDescendantOf(&view.webview()))
+}
+
+/// An address that is for another program, from [`crate::prompts::outside_address`].
+pub fn open_in_program(address: &str) -> bool {
+    std::process::Command::new("/usr/bin/open").arg(address).spawn().is_ok()
 }
 
 /// AppKit doesn't activate a window because a view in it asks for the keyboard.
@@ -955,7 +1181,7 @@ pub fn tab_memory(view: &WebView, _ours: bool, done: MemoryDone) {
     done(footprint_mb(process).map(|mb| PageMemory { mb, shared: false }));
 }
 
-fn footprint_mb(process: libc::pid_t) -> Option<f32> {
+pub(super) fn footprint_mb(process: libc::pid_t) -> Option<f32> {
     if process <= 0 {
         return None;
     }
@@ -993,6 +1219,19 @@ struct MacFilterState {
 impl MacFilterState {
     fn prune(&mut self) {
         self.tabs.retain(|t| t.view.load().is_some() && t.manager.load().is_some());
+    }
+
+    /// From now on the lists follow `filter_active` in this view, which is about to show `url`.
+    fn watch(&mut self, view: &WebView, filter_active: Rc<dyn Fn(&str) -> bool>, url: &str) {
+        self.prune();
+        let entry = MacTabEntry {
+            view: Weak::new(&view.webview()),
+            manager: Weak::from_retained(&view.manager()),
+            filter_active,
+            attached: Cell::new(false),
+        };
+        self.apply(&entry, url);
+        self.tabs.push(entry);
     }
 
     fn current_url(view: &WKWebView) -> String {
@@ -1048,6 +1287,24 @@ impl MacFilterState {
 }
 
 type SharedState = Rc<RefCell<MacFilterState>>;
+
+thread_local! {
+    /// The blocker of each window, for the windows that its sites open.
+    static FILTERS: RefCell<Vec<std::rc::Weak<RefCell<MacFilterState>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A window that a site opened has the blocker of the tab that it came from.
+pub(super) fn block_as_in(opener: &WKWebView, view: &WebView, url: &str) {
+    let filters: Vec<_> = FILTERS.with_borrow(|all| all.iter().filter_map(std::rc::Weak::upgrade).collect());
+    let is_opener = |entry: &&MacTabEntry| entry.view.load().is_some_and(|view| std::ptr::eq(&*view, opener));
+    for filter in filters {
+        let mut state = filter.borrow_mut();
+        let its = state.tabs.iter().find(is_opener).map(|entry| Rc::clone(&entry.filter_active));
+        if let Some(filter_active) = its {
+            return state.watch(view, filter_active, url);
+        }
+    }
+}
 
 /// One load, from the lookup in WebKit's store to the compiled lists.
 struct RuleLoad {
@@ -1229,10 +1486,31 @@ pub struct Engine {
     rules: NativeFilterFn,
 }
 
+/// The keys come from the window: see [`install_window_hooks`].
+pub fn watch_keys(_view: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+pub fn watch_scale(_chrome: &WebView, _tell: Rc<dyn Fn(WindowEventSignal)>) {}
+
 impl Engine {
-    pub fn new(chrome: &WebView, _paths: &Paths, _downloads: DownloadHooks, rules: NativeFilterFn) -> Self {
+    /// The windows of a profile share the lists, so that a page can go from one to the other.
+    pub fn new(
+        chrome: &WebView,
+        _paths: &Paths,
+        _downloads: DownloadHooks,
+        rules: NativeFilterFn,
+        beside: Option<&Self>,
+    ) -> Self {
         super::macos_loads::extend_delegate(chrome);
-        Self { filter: Rc::default(), rules }
+        super::macos_popups::extend_delegate(chrome);
+        super::macos_questions::extend_delegates(chrome);
+        if let Some(other) = beside {
+            return Self { filter: Rc::clone(&other.filter), rules };
+        }
+        let filter = SharedState::default();
+        FILTERS.with_borrow_mut(|all| {
+            all.retain(|filter| filter.strong_count() > 0);
+            all.push(Rc::downgrade(&filter));
+        });
+        Self { filter, rules }
     }
 
     /// Load the list for the current settings, unless it is the one in use.
@@ -1253,14 +1531,10 @@ impl Engine {
         super::macos_loads::cancel_download(id);
     }
 
-    /// The keys come from the window: see [`install_window_hooks`].
-    pub fn set_window_signal_handler(&self, _handler: Rc<dyn Fn(WindowEventSignal)>) {}
-    pub fn watch_keys(&self, _view: &WebView) {}
-
     /// WebKit's menu is the system's own on macOS.
     pub fn attach_menu(&self, _view: &WebView, _signal: Rc<dyn Fn(TabSignal)>) {}
 
-    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks) {
+    pub fn attach_tab(&self, view: &WebView, hooks: TabHooks, _owner: Owner) {
         extend_page_menu(Rc::clone(&hooks.text));
         let wv = view.webview();
         let wk_ref: &WKWebView = &wv;
@@ -1268,22 +1542,9 @@ impl Engine {
         // SAFETY: called on the main thread on a live WKWebView, whose preferences these are.
         unsafe { wk_ref.configuration().preferences().setJavaScriptCanOpenWindowsAutomatically(false) };
         super::macos_loads::watch(wk_ref, &hooks);
-        let manager = view.manager();
+        super::macos_questions::attach(wk_ref, &hooks);
         let initial_url = MacFilterState::current_url(wk_ref);
-        let entry = MacTabEntry {
-            view: Weak::new(wk_ref),
-            manager: Weak::from_retained(&manager),
-            filter_active: Rc::clone(&hooks.filter_active),
-            attached: Cell::new(false),
-        };
-        {
-            let mut state = self.filter.borrow_mut();
-            state.prune();
-            state.tabs.push(entry);
-            if let Some(entry) = state.tabs.last() {
-                state.apply(entry, &initial_url);
-            }
-        }
+        self.filter.borrow_mut().watch(view, Rc::clone(&hooks.filter_active), &initial_url);
         if (hooks.filter_active)("") || (hooks.filter_active)(&initial_url) {
             self.ensure_filter_loaded();
         }
@@ -1406,6 +1667,20 @@ pub fn memory_pressure() -> Pressure {
         4 if answer == 0 => Pressure::VeryLow,
         _ => Pressure::Fine,
     }
+}
+
+/// A box with one text, for a start that ends without a window.
+pub fn say(text: &str) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    #[allow(deprecated)] // the new one asks the other copy to give way, and it doesn't know
+    app.activateIgnoringOtherApps(true);
+    let alert = NSAlert::new(mtm);
+    let (title, rest) = text.split_once('\n').unwrap_or((text, ""));
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(rest.trim_start()));
+    alert.runModal();
 }
 
 #[cfg(test)]

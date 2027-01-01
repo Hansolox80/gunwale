@@ -102,6 +102,17 @@ section > .facts + div,
   align-items: start;
 }
 
+/* ---------- Memory now ---------- */
+#memory-total {
+  margin: 0 0 12px;
+  font-size: var(--text-xl);
+}
+
+.memory-text {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+}
+
 /* ---------- Daily activity ---------- */
 #daily-chart {
   border-radius: var(--radius-sm);

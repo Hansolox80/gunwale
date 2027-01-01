@@ -127,12 +127,15 @@ def try_mode(setup, work, everyone):
 
     check(run(f'"{setup}" /S /{mode} /D={folder}') == 0, "installs again")
     (shell_folder(0x19 if everyone else 0x10) / f"{NAME}.lnk").unlink()
+    # As an older version left it when the person had not wanted it as the default browser.
+    with winreg.OpenKey(root, r"Software\RegisteredApplications", 0, winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as k:
+        winreg.DeleteValue(k, NAME)
     # As in a real update: the program that waits for the end of the browser runs from the old file.
     old = folder / "gunwale.exe.old"
     waiting = subprocess.Popen([folder / "gunwale.exe", "--apply-update", "nothing", folder / "gunwale.exe"], stdin=subprocess.PIPE, cwd=work)
     check(run(f'"{setup}" /S /UPDATE /{mode}') == 0, "updates itself")
     check([name for name, is_there in there().items() if not is_there] == ["desktop"],
-          "in the same folder, without the shortcut that the person had removed")
+          "in the same folder, without the shortcut that the person had removed, and Windows can choose it as the browser")
     check(old.exists(), "the program from before is there to go back to")
     check(run(f'"{setup}" /S /ROLLBACK=0.0.0 /{mode}') == 0 and not old.exists() and (folder / "gunwale.exe").exists()
           and entry().get("DisplayVersion") == "0.0.0", "and it goes back")

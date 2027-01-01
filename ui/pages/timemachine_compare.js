@@ -393,11 +393,13 @@
         pick("after", b, function (id) { page.pick(a, id); })
       );
     }
-    var now = L.button("btn", t("compareNow"), function () { page.now(b, now); });
-    bar.appendChild(now);
+    if (page.now) {
+      var now = L.button("btn", t("compareNow"), function () { page.now(b, now); });
+      bar.appendChild(now);
+    }
     box.appendChild(bar);
     if (!a) {
-      box.appendChild(el("p", "list-empty", t("noOther")));
+      box.appendChild(el("p", "list-empty", t(page.now ? "noOther" : "single")));
       return;
     }
 

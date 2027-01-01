@@ -37,10 +37,11 @@ Partner Center asks why the package needs `runFullTrust`. An answer that fits:
 
 > Gunwale is a classic Win32 desktop web browser written in Rust. It needs runFullTrust to run as a desktop program: it hosts the Microsoft Edge WebView2 Runtime in its own window and saves downloads in the folder that the person chooses.
 
-The package of `1.0-b7.1` (`1.0.371.0`) was submitted to the Store. To send `1.0-b8` (`1.0.380.0`) after it:
+`1.0-b7.1` (`1.0.371.0`) is public in the Store since 2026-12-31, at <https://apps.microsoft.com/detail/9ncj4p9cd14q>. To send `1.0-b9` (`1.0.390.0`) after it:
 
-1. Wait until that submission is published, or cancel it: Partner Center takes one at a time.
-2. Build the package from the tag of the version and check the list above again.
-3. Start an update of the app in Partner Center, replace the package under **Packages** and write what is new. The other pages keep their answers.
+1. Build the package from the commit of the version and check the list above again.
+2. In Partner Center, open the app and start an update (a new submission). Replace the package under **Packages** and remove the old one from the submission.
+3. Write what is new under **Store listings**, for each language that has a listing. The other pages keep their answers.
+4. Submit for certification.
 
 The Store refuses a package whose version is not higher than the published one. `make_msix.ps1` makes the four numbers from `Cargo.toml`.

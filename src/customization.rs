@@ -102,6 +102,7 @@ mod tests {
     use super::*;
     use crate::config::{Density, KeywordEngine, LayoutMode, QuickLink, StartupBehavior, TabDoubleClick, Theme};
     use crate::navigation::SearchEngine;
+    use crate::ship_icon::ShipIcon;
 
     /// Something chosen in every section.
     fn chosen() -> Config {
@@ -109,6 +110,7 @@ mod tests {
         c.appearance.theme = Theme::NordDark;
         c.appearance.layout = LayoutMode::SidebarLeft;
         c.appearance.density = Density::Compact;
+        c.appearance.icon = ShipIcon::Forest;
         c.appearance.toolbar_buttons.stats = !c.appearance.toolbar_buttons.stats;
         c.default_zoom = 120;
         c.new_tab.show_clock = true;
@@ -125,6 +127,20 @@ mod tests {
         c
     }
 
+    #[test]
+    fn an_icon_that_nobody_knows_here_is_the_classic_one() {
+        let file = write(&chosen(), None).unwrap();
+        assert!(file.contains(r#""icon": "forest""#));
+        for icon in [r#""icon": "of a newer version""#, r#""icon": 7"#] {
+            let found = read(&file.replace(r#""icon": "forest""#, icon), &Config::default()).unwrap();
+            assert_eq!(found.config.appearance.icon, ShipIcon::Classic, "{icon}");
+            assert_eq!(found.config.appearance.density, Density::Compact, "the rest comes in");
+        }
+        let mut config = chosen();
+        config.reset_appearance();
+        assert_eq!(config.appearance.icon, ShipIcon::Classic);
+    }
+
     fn parts(config: &Config) -> Vec<Value> {
         let all = serde_json::to_value(config).unwrap();
         PARTS.iter().map(|part| all[part].clone()).collect()
@@ -135,6 +151,7 @@ mod tests {
         let stay = [
             "version", "language", "homePage", "onboardingCompleted", "startupBehavior", "startupPages", "startWithOs",
             "performance", "privacy", "adblock", "autofill", "downloads", "updates", "timeMachine", "siteDatabases",
+            "darkSites",
         ];
         let all = serde_json::to_value(Config::default()).unwrap();
         let known: BTreeSet<&str> = PARTS.into_iter().chain(stay).collect();

@@ -11,8 +11,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
-use aes_gcm::aead::OsRng;
-use aes_gcm::aead::rand_core::RngCore;
+use aes_gcm::aead::Generate;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
@@ -349,7 +348,7 @@ pub fn scripts(rules: &[UserScriptRule], url: &str) -> Vec<String> {
     rules_for(rules, url)
         .filter(|rule| !rule.js.trim().is_empty())
         .map(|rule| {
-            let end = format!("e{:016x}", OsRng.next_u64());
+            let end = format!("e{:016x}", u64::generate());
             format!(
                 "(function(){{\"use strict\";if({elsewhere})return;function r(){{{end}:{{try{{\n{}\n}}catch(e){{console.error({},e);}}break {end};}}}}\
                  if(document.readyState===\"loading\")document.addEventListener(\"DOMContentLoaded\",r,{{once:true}});\

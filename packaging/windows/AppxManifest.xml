@@ -27,6 +27,8 @@
     <Resource Language="pt-BR" />
     <Resource Language="fr-FR" />
     <Resource Language="ru-RU" />
+    <Resource Language="tr-TR" />
+    <Resource Language="hi-IN" />
   </Resources>
 
   <Dependencies>

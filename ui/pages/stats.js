@@ -14,6 +14,7 @@
 
   var range = "7d";
   var stats = null;
+  var memory = null;
   var isPrivate = false;
   var bars = []; // points on screen: { from, to, visits, blocked, searches }
   var tip = null;
@@ -310,7 +311,6 @@
   }
 
   function render() {
-    renderResetButton();
     if (!stats && !isPrivate) return;
     var s = stats || {};
     document.querySelectorAll('input[name="stats-range"]').forEach(function (input) {
@@ -362,7 +362,6 @@
       awake: fmt(s.liveAwakeTabs),
       sleeping: fmt(s.liveSleepingTabs),
     }));
-    set("perf-rust-ram", num(s.liveRustRamBytes) ? fmtBytes(s.liveRustRamBytes) : "–");
 
     set("dl-files", fmt(s.downloadsCompleted));
     set("dl-volume", fmtBytes(s.downloadsBytes));
@@ -378,73 +377,87 @@
     MB.send({ cmd: "getStats", range: range });
   }
 
+  // ---------- Memory now: read when the page shows or on the button, never by itself ----------
+
+  var measuring = false, reading = MB.steady(), SETTLED = 3000;
+
+  function measure(after) {
+    if (measuring) return;
+    measuring = true;
+    // While a page opens the engine has a process more than usual, and what it needs only then.
+    setTimeout(function () { MB.send({ cmd: "getMemory" }); }, after);
+    reading.wait(function () { set("memory-total", MB.t("stats.memoryWait")); });
+  }
+
+  function renderMemory() {
+    var os = MB.meta.platform;
+    set("memory-engine", MB.t("stats.memoryEngine" + (os === "windows" ? "Windows" : "Other")));
+    set("memory-method", MB.t("stats.memoryMethod" + ({ windows: "Windows", macos: "Mac" }[os] || "Linux")));
+    if (!memory) return;
+    var size = function (mb) { return fmtBytes(mb * MB_SIZE); };
+    set("memory-total", memory.processes
+      ? MB.t("stats.memoryTotal", { ram: size(memory.ram), count: fmt(memory.processes) })
+      : MB.t("stats.memoryUnknown"));
+    // What the system has moved out of memory is worth a sentence once it is a tenth.
+    $("memory-reserved").hidden = !(num(memory.reserved) > memory.ram * 1.1);
+    set("memory-reserved", MB.t("stats.memoryReserved", { size: size(num(memory.reserved)) }));
+    $("memory-parts").replaceChildren.apply($("memory-parts"), memory.parts.map(function (part) {
+      var row = document.createElement("div");
+      var kind = MB.t("stats.memory" + part.kind.charAt(0).toUpperCase() + part.kind.slice(1));
+      row.appendChild(document.createElement("dt")).textContent = part.count > 1
+        ? MB.t("stats.memoryKindCount", { kind: kind, count: fmt(part.count) })
+        : kind;
+      row.appendChild(document.createElement("dd")).textContent = size(part.ram);
+      return row;
+    }));
+  }
+
+  $("memory-again").addEventListener("click", function () { measure(0); });
+
   $("stats-range-group").addEventListener("change", function (e) {
     range = e.target.value;
     request();
   });
 
-  // ---------- Reset, confirmed twice ----------
-
-  var modal = $("stats-reset-modal");
-  var confirmBtn = $("stats-reset-confirm");
-  var armed = false;
-
-  function renderResetButton() {
-    confirmBtn.textContent = MB.t(armed ? "stats.resetConfirmSecond" : "stats.resetConfirmAction");
-    confirmBtn.className = armed ? "btn confirm" : "btn danger";
-  }
-
-  function toggleModal(open) {
-    armed = false;
-    renderResetButton();
-    modal.hidden = !open;
-    $(open ? "stats-reset-cancel" : "stats-reset-btn").focus();
-  }
-
-  $("stats-reset-btn").addEventListener("click", function () { toggleModal(true); });
-  $("stats-reset-cancel").addEventListener("click", function () { toggleModal(false); });
-  // Not with the second click of a double click, which opened the dialog.
-  modal.addEventListener("click", MB.single(function (e) {
-    if (e.target === modal) toggleModal(false);
-  }));
-  confirmBtn.addEventListener("click", function () {
-    if (!armed) {
-      armed = true;
-      renderResetButton();
-      return;
-    }
-    toggleModal(false);
-    MB.send({ cmd: "resetStats", confirm: true });
-  });
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || modal.hidden) return;
-    e.preventDefault();
-    e.stopPropagation();
-    toggleModal(false);
+  $("stats-reset-btn").addEventListener("click", function () {
+    MB.confirm({
+      title: MB.t("stats.resetConfirmTitle"),
+      desc: MB.t("stats.resetConfirmBody"),
+      ack: MB.t("modal.clearAcknowledge"),
+      confirmLabel: MB.t("stats.resetConfirmAction"),
+      onConfirm: function () { MB.send({ cmd: "resetStats", confirm: true }); },
+    });
   });
 
   // ---------- Messages ----------
 
-  L.initPage("stats", render, function (msg) {
+  L.initPage("stats", function () { render(); renderMemory(); }, function (msg) {
     if (msg.type === "state") {
       isPrivate = !!msg.isPrivate;
       $("stats-none").dataset.i18n = isPrivate ? "stats.private" : "stats.emptyPeriod";
       $("stats-none").textContent = MB.t($("stats-none").dataset.i18n);
       $("stats-range-group").hidden = $("stats-reset-btn").hidden = isPrivate;
       render();
+      renderMemory();
     } else if (msg.type === "statsData") {
       stats = msg.stats || {};
       range = stats.range || range;
       render();
+    } else if (msg.type === "memoryNow") {
+      memory = msg.now;
+      measuring = false;
+      reading.done(renderMemory);
     } else if (msg.type === "statsReset") {
       request();
     }
   });
 
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) request();
+    if (document.hidden) return;
+    request();
+    measure(SETTLED);
   });
 
-  renderResetButton();
   MB.send({ cmd: "ready" });
+  measure(SETTLED);
 })();

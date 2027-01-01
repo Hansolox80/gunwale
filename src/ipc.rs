@@ -113,6 +113,7 @@ impl Capability {
 #[serde(rename_all = "kebab-case")]
 pub enum Shortcut {
     NewTab,
+    NewWindow,
     NewPrivateWindow,
     CloseTab,
     ReopenClosedTab,
@@ -140,6 +141,8 @@ pub enum Shortcut {
     Back,
     Forward,
     OpenSettings,
+    /// The menu of the button with three lines.
+    OpenMenu,
     ToggleFullscreen,
     Find,
     ZoomIn,
@@ -164,6 +167,7 @@ pub enum Shortcut {
     OpenPasswords,
     OpenTimeMachine,
     OpenWorkspaces,
+    OpenProfiles,
     SaveSnapshot,
     SearchSettings,
     CloseWindow,
@@ -195,6 +199,17 @@ impl Shortcut {
             _ => return None,
         })
     }
+}
+
+/// How far a dragged tab is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DragStep {
+    Move,
+    /// The button was let go.
+    Drop,
+    /// Escape, or the tab is gone.
+    Cancel,
 }
 
 /// Actions from the tab context menu.
@@ -259,6 +274,18 @@ pub enum IpcMessage {
         /// The address of the bookmark that was clicked on the bar.
         #[serde(default)]
         bookmark: Option<String>,
+        /// The buttons that have no room: their menu was asked for.
+        #[serde(default)]
+        more: Vec<NoRoom>,
+        x: f64,
+        y: f64,
+    },
+    /// What is in a folder of the bookmarks bar, or on the bar itself from the entry `from` on.
+    BookmarksMenu {
+        #[serde(default)]
+        folder: Option<i64>,
+        #[serde(default)]
+        from: usize,
         x: f64,
         y: f64,
     },
@@ -294,6 +321,26 @@ pub enum IpcMessage {
         #[serde(default)]
         entry_id: Option<i64>,
     },
+    /// What the person answered to the question of a page (Overlay only).
+    PromptAnswer {
+        id: u64,
+        yes: bool,
+        #[serde(default)]
+        remember: bool,
+        /// No more messages from this page.
+        #[serde(default)]
+        stop: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        password: String,
+    },
+    /// What was decided for each site (Settings only), and one of them taken back.
+    GetSiteAnswers,
+    ForgetSiteAnswer {
+        origin: String,
+        name: String,
+    },
     /// Launch the native uninstaller (Settings only).
     UninstallApp {
         delete_data: bool,
@@ -302,6 +349,8 @@ pub enum IpcMessage {
     GetStats {
         range: String,
     },
+    /// What all processes of the browser take now (the page of the statistics only).
+    GetMemory,
     /// Reset all locally stored statistics (requires `confirm: true`).
     ResetStats {
         confirm: bool,
@@ -316,13 +365,46 @@ pub enum IpcMessage {
     Stop,
     Home,
     OpenSettings,
+    /// The switch of the toolbar: darken websites, on or off.
+    ToggleDarkSites,
+    /// The menu under the button with three lines, whose right and lower edges are `x` and `y`.
+    MainMenu {
+        x: f64,
+        y: f64,
+        /// Asked for with a key: the first row is marked.
+        #[serde(default)]
+        keyboard: bool,
+        /// With the keyboard on the button, which gets it back with Esc.
+        #[serde(default)]
+        button: bool,
+    },
     SleepInactiveTabs,
     /// Escape in the address bar: give focus back to the page.
     FocusPage,
+    /// A tab is dragged: Escape has to reach the strip.
+    FocusStrip,
     /// Drag-and-drop reorder in the tab strip (index in the final order).
     MoveTab {
         id: TabId,
         index: usize,
+    },
+    /// The pointer holds a tab: at each of its moves, and at the end. `outside`: it is clear of the strip.
+    /// `x`, `y`: where it would be in a window that has only this tab, in CSS pixels.
+    TabDrag {
+        id: TabId,
+        step: DragStep,
+        #[serde(default)]
+        outside: bool,
+        #[serde(default)]
+        x: f64,
+        #[serde(default)]
+        y: f64,
+    },
+    /// A tab of another window was let go over this strip: its place here, and its group.
+    TabDropHere {
+        index: usize,
+        #[serde(default)]
+        group_id: Option<TabGroupId>,
     },
     /// Typing in the address bar: ask for suggestions. The rectangle is the
     /// address bar's, in top bar CSS pixels, so the list can sit under it.
@@ -408,13 +490,20 @@ pub enum IpcMessage {
         left_reserved: u32,
         right_reserved: u32,
     },
+    /// The keyboard is in the bar, whose text cursor should not blink, or has left it.
+    CaretRests {
+        on: bool,
+    },
     /// Save New Tab preferences directly from the live New Tab drawer.
     SaveNewTabPrefs {
         prefs: NewTabPrefs,
     },
-    /// Save local New Tab quick notes (plain text, capped).
+    /// Save the note of the New Tab page, written over the text `known`: another
+    /// window may have saved since. `edit` numbers what this window saved.
     SaveNotes {
         text: String,
+        known: String,
+        edit: u32,
     },
     /// Set or clear custom New Tab wallpaper (base64 data URL from local file).
     SetNewTabWallpaper {
@@ -588,6 +677,14 @@ pub enum IpcMessage {
         act: WorkspaceAct,
         name: String,
     },
+    /// The panel of the profiles. An `id` of null is the main one, `name` is for a new one or another name.
+    Profile {
+        act: ProfileAct,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        name: String,
+    },
     /// The panel of the installed sites. To install, `site` is the address that the panel showed; else
     /// it is the id of one.
     WebApp {
@@ -596,9 +693,21 @@ pub enum IpcMessage {
         #[serde(default)]
         name: String,
     },
+    /// The extensions. `mark` is the version that the person saw when they answer for it.
+    Extension {
+        act: ExtensionAct,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        mark: String,
+    },
     /// Blocker popover: pause or resume the blocker on the active site.
     SetSitePaused {
         paused: bool,
+    },
+    /// Shield popover: the blocker on or off for every site. The pauses of single sites stay as they are.
+    SetBlocker {
+        enabled: bool,
     },
     /// Shield popover: per-site privacy exceptions for the active tab's host.
     SetSiteException {
@@ -631,6 +740,20 @@ pub enum IpcMessage {
     },
     /// The person clicked, typed or scrolled in the page of a tab (any tab, with its token).
     PageUsed {
+        token: String,
+    },
+    /// The site wants to open the links of this kind (`navigator.registerProtocolHandler`; any tab, with
+    /// its token).
+    AskHandler {
+        scheme: String,
+        url: String,
+        token: String,
+    },
+    /// The page of a store of extensions used what Chrome and Edge give it (`extensions/store.js`).
+    StoreAsks {
+        act: StoreAct,
+        #[serde(default)]
+        id: String,
         token: String,
     },
     /// The person wrote in a field of the page, for the first time since it opened (any tab, with its
@@ -709,6 +832,8 @@ pub enum IpcMessage {
         #[serde(default)]
         search_engines: bool,
         #[serde(default)]
+        tabs: bool,
+        #[serde(default)]
         duplicate_policy: DuplicatePolicy,
     },
     GetLatestImportBatch,
@@ -716,7 +841,11 @@ pub enum IpcMessage {
         batch_id: String,
     },
     UpdateAdblockLists,
-    OpenDefaultApps,
+    /// Whether links of other programs open here, as the system says now.
+    GetDefaultBrowser,
+    MakeDefaultBrowser,
+    /// The shortcuts of the system get the icon that the settings name.
+    SetShortcutIcons,
     CompleteOnboarding,
     /// Export bookmarks as standard Netscape HTML (saved into downloads folder).
     ExportBookmarksHtml,
@@ -781,8 +910,6 @@ pub enum IpcMessage {
         name: String,
         #[serde(default)]
         parent_id: Option<i64>,
-        #[serde(default)]
-        is_toolbar: bool,
     },
     RenameBookmarkFolder {
         id: i64,
@@ -795,6 +922,12 @@ pub enum IpcMessage {
         url: String,
         #[serde(default)]
         folder_id: Option<i64>,
+    },
+    /// A bookmark was dragged next to the one of `next_to`.
+    PlaceBookmark {
+        url: String,
+        next_to: String,
+        after: bool,
     },
     RenameBookmark {
         url: String,
@@ -896,6 +1029,77 @@ pub enum Panel {
     HoverCard,
     PasswordAutofill,
     TimeMachine,
+    Extensions,
+}
+
+/// A button of the toolbar that has no room: one of ours, or that of a pinned extension.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum NoRoom {
+    Extension { extension: String },
+    Button {
+        button: String,
+        /// It can't be used now.
+        #[serde(default)]
+        off: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtensionAct {
+    /// Its button in the toolbar.
+    Use,
+    /// The one of the store on the screen, a file, or a folder.
+    Get,
+    GetFile,
+    GetFolder,
+    /// The person read what it may do, and says yes or no.
+    Accept,
+    Decline,
+    /// Show what a newer version may do.
+    Review,
+    Enable,
+    Disable,
+    /// `mark` is `on` for a button in the toolbar.
+    Pin,
+    /// `mark` is `on` for its page as that of new tabs.
+    NewTab,
+    /// `mark` is `on` for its side panel.
+    Side,
+    /// The person closed the side panel.
+    CloseSide,
+    Remove,
+    /// What the person allowed it later. `mark` is the right.
+    TakeBack,
+    Options,
+    /// Ask the stores for newer versions.
+    Update,
+    Measure,
+    Restart,
+}
+
+/// What the button of a store asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StoreAct {
+    /// How the extension on the screen stands.
+    List,
+    Add,
+    Remove,
+    Enable,
+}
+
+impl ExtensionAct {
+    /// Only the panel can say yes: it shows what an extension may do.
+    fn is_allowed(self, cap: Capability) -> bool {
+        match cap {
+            Capability::Chrome => matches!(self, Self::Use | Self::Get | Self::CloseSide),
+            Capability::Overlay => !matches!(self, Self::Measure | Self::Update | Self::TakeBack),
+            Capability::Settings => !matches!(self, Self::Use | Self::Get | Self::Accept | Self::Decline),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -905,6 +1109,29 @@ pub enum WorkspaceAct {
     Save,
     Open,
     Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProfileAct {
+    /// Show the panel, from the name in the top bar or from Settings.
+    Show,
+    /// A window of that profile. This one stays.
+    Open,
+    New,
+    Rename,
+    /// Everything of it is erased.
+    Remove,
+}
+
+impl ProfileAct {
+    fn is_allowed(self, cap: Capability) -> bool {
+        match cap {
+            Capability::Overlay => true,
+            Capability::Chrome | Capability::Settings => self == Self::Show,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -958,6 +1185,9 @@ impl IpcMessage {
                 // Counts once its token is checked.
                 | Self::PageUsed { .. }
                 | Self::PageTyped { .. }
+                | Self::AskHandler { .. }
+                | Self::StoreAsks { .. }
+                | Self::GetSiteAnswers
                 | Self::NewTabShown { .. }
                 | Self::TabHover { .. }
                 | Self::TabHoverEnd
@@ -965,13 +1195,16 @@ impl IpcMessage {
                 | Self::DetectBrowsers
                 | Self::VaultList
                 | Self::SetTitlebarMetrics { .. }
+                | Self::CaretRests { .. }
                 | Self::PrepareOverlay
                 | Self::OverlayReady
                 | Self::OverlaySize { .. }
                 | Self::OpenPanel { panel: Panel::HoverCard, .. }
                 | Self::GetState
                 | Self::GetStats { .. }
+                | Self::GetMemory
                 | Self::GetPowerStatus
+                | Self::GetDefaultBrowser
                 | Self::GetUserscripts
                 | Self::GetHistory { .. }
                 | Self::GetBookmarks { .. }
@@ -981,6 +1214,7 @@ impl IpcMessage {
                 | Self::GetNewTabSummary
                 | Self::RestartForUpdate
                 | Self::UpdateLater
+                | Self::Extension { act: ExtensionAct::Measure, .. }
         )
     }
 }
@@ -1001,12 +1235,17 @@ impl IpcMessage {
             | Self::SaveBookmark { .. }
             | Self::RemoveBookmark { .. }
             | Self::Workspace { .. }
+            | Self::Profile { .. }
             | Self::WebApp { .. }
+            // A private tab keeps to its window, and no other tab comes in.
+            | Self::TabDrag { .. }
+            | Self::TabDropHere { .. }
             | Self::RenameBookmark { .. }
             | Self::CreateBookmarkFolder { .. }
             | Self::RenameBookmarkFolder { .. }
             | Self::DeleteBookmarkFolder { .. }
             | Self::MoveBookmarkToFolder { .. }
+            | Self::PlaceBookmark { .. }
             | Self::ExportBookmarksHtml
             | Self::ImportBookmarksHtml { .. }
             | Self::ExportPortableConfig
@@ -1023,6 +1262,7 @@ impl IpcMessage {
             | Self::ClearNewTabWallpaper
             | Self::UseOpenPagesForStartup
             | Self::SetAutostart { .. }
+            | Self::SetShortcutIcons
             | Self::RecordShortcut { .. }
             | Self::UpdateAdblockLists
             | Self::InstallUpdate
@@ -1041,8 +1281,12 @@ impl IpcMessage {
             | Self::VaultDeleteDocument { .. }
             | Self::VaultWipeAll { .. }
             | Self::PasswordPromptAction { .. }
+            | Self::GetSiteAnswers
+            | Self::ForgetSiteAnswer { .. }
             // Neither saves nor shows anything there.
             | Self::TimeMachine { .. } => false,
+            // Its page asks by itself, and gets nothing.
+            Self::Extension { act, .. } => *act == ExtensionAct::Measure,
 
             // The window, its tabs and its panels.
             Self::Ready
@@ -1077,6 +1321,7 @@ impl IpcMessage {
             | Self::TabGroupContextMenu { .. }
             | Self::NewTabContextMenu { .. }
             | Self::ToolbarContextMenu { .. }
+            | Self::BookmarksMenu { .. }
             | Self::ContextMenuAction { .. }
             | Self::NewPrivateWindow
             | Self::WindowMinimize
@@ -1085,6 +1330,7 @@ impl IpcMessage {
             | Self::CloseWindowNow { .. }
             | Self::WindowDrag
             | Self::SetTitlebarMetrics { .. }
+            | Self::CaretRests { .. }
             | Self::OpenPanel { .. }
             | Self::PrepareOverlay
             | Self::OverlayReady
@@ -1094,7 +1340,12 @@ impl IpcMessage {
             | Self::PageDrawn { .. }
             | Self::PageUsed { .. }
             | Self::PageTyped { .. }
+            | Self::PromptAnswer { .. }
+            | Self::AskHandler { .. }
+            // It has an answer there, too: no.
+            | Self::StoreAsks { .. }
             | Self::NewTabShown { .. }
+            | Self::FocusStrip
             | Self::FocusPage => true,
 
             // Going to a page, and what is on it.
@@ -1109,6 +1360,8 @@ impl IpcMessage {
             | Self::SaveDraft { .. }
             | Self::OpenPage { .. }
             | Self::OpenSettings
+            | Self::MainMenu { .. }
+            | Self::ToggleDarkSites
             | Self::Find { .. }
             | Self::FindClose
             | Self::ZoomReset
@@ -1124,6 +1377,7 @@ impl IpcMessage {
             | Self::SetSearchEngine { .. }
             | Self::SetMemorySaver { .. }
             | Self::SetSitePaused { .. }
+            | Self::SetBlocker { .. }
             | Self::SetSiteException { .. }
             | Self::ToggleSidebar
             | Self::OpenSidebar { .. }
@@ -1138,6 +1392,7 @@ impl IpcMessage {
             // Only reads, or opens something of the system. Each answers for a private window.
             Self::GetState
             | Self::GetStats { .. }
+            | Self::GetMemory
             | Self::GetNewTabSummary
             | Self::GetPowerStatus
             | Self::GetHistory { .. }
@@ -1151,7 +1406,8 @@ impl IpcMessage {
             | Self::VaultList
             | Self::VaultSecret { .. }
             | Self::ExportTheme { .. }
-            | Self::OpenDefaultApps
+            | Self::GetDefaultBrowser
+            | Self::MakeDefaultBrowser
             | Self::CheckForUpdates
             | Self::ShowUpdate
             | Self::OpenUpdateRelease => true,
@@ -1206,6 +1462,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
         Capability::TimeMachine => 1024 * 1024,
         // The New Tab page takes pictures of up to 8 MB, a third more as text.
         Capability::Chrome if body.contains("\"setNewTabWallpaper\"") => 12 * 1024 * 1024,
+        // The note twice. Two windows that wrote at once can make it longer than its field allows.
+        Capability::Chrome if body.contains("\"saveNotes\"") => 1024 * 1024,
         _ => 64 * 1024,
     };
     if body.len() > limit {
@@ -1222,6 +1480,8 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             | IpcMessage::PageDrawn { token }
             | IpcMessage::PageUsed { token }
             | IpcMessage::PageTyped { token }
+            | IpcMessage::AskHandler { token, .. }
+            | IpcMessage::StoreAsks { token, .. }
             | IpcMessage::LinkClicked { token, .. } => Some(token.as_str()),
             _ => return Err(Denied::NotAllowed),
         };
@@ -1238,6 +1498,11 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
     Ok(msg)
 }
 
+/// The name of the function that tells a store how its question ended. It opens nothing.
+pub fn store_name(tab_token: &str) -> String {
+    Sha256::digest(format!("store {tab_token}")).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The secret of the login detector of a tab, made from the tab's own. It can't be turned back.
 pub fn login_token(tab_token: &str) -> String {
     Sha256::digest(format!("login {tab_token}")).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -1248,6 +1513,15 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     use IpcMessage as M;
     if let M::TimeMachine { ask, .. } = msg {
         return ask.is_allowed(cap);
+    }
+    if let M::Extension { act, .. } = msg {
+        return act.is_allowed(cap);
+    }
+    if let M::Profile { act, .. } = msg {
+        return act.is_allowed(cap);
+    }
+    if matches!(msg, M::AskHandler { .. } | M::StoreAsks { .. }) {
+        return cap == Capability::Web;
     }
     if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
@@ -1274,6 +1548,11 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::TabGroupContextMenu { .. }
                 | M::NewTabContextMenu { .. }
                 | M::ToolbarContextMenu { .. }
+                | M::BookmarksMenu { .. }
+                | M::MainMenu { .. }
+                | M::ToggleDarkSites
+                | M::MoveBookmarkToFolder { .. }
+                | M::PlaceBookmark { .. }
                 | M::TabAction { .. }
                 | M::Back
                 | M::Forward
@@ -1283,7 +1562,10 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenSettings
                 | M::SleepInactiveTabs
                 | M::FocusPage
+                | M::FocusStrip
                 | M::MoveTab { .. }
+                | M::TabDrag { .. }
+                | M::TabDropHere { .. }
                 | M::Suggest { .. }
                 | M::SaveDraft { .. }
                 | M::NewTabShown { .. }
@@ -1304,6 +1586,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::CapturePage
                 | M::SetSidebarWidth { .. }
                 | M::SetTitlebarMetrics { .. }
+                | M::CaretRests { .. }
                 | M::SaveNewTabPrefs { .. }
                 | M::GetNewTabSummary
                 | M::SetSearchEngine { .. }
@@ -1340,6 +1623,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::Workspace { .. }
                 | M::WebApp { .. }
                 | M::SetSitePaused { .. }
+                | M::SetBlocker { .. }
                 | M::SetSiteException { .. }
                 | M::ReloadWithoutProtections
                 | M::OpenRefusedWindow
@@ -1362,11 +1646,14 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::ReopenClosedAt { .. }
                 | M::ContextMenuAction { .. }
                 | M::PasswordPromptAction { .. }
+                | M::PromptAnswer { .. }
                 | M::CloseWindowNow { .. }
         ),
         Capability::Settings => matches!(
             msg,
             M::GetState
+                | M::GetSiteAnswers
+                | M::ForgetSiteAnswer { .. }
                 | M::NewTab { .. }
                 | M::SaveConfig { .. }
                 | M::ResetConfig
@@ -1392,7 +1679,9 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::GetUserscripts
                 | M::SaveUserscripts { .. }
                 | M::UpdateAdblockLists
-                | M::OpenDefaultApps
+                | M::GetDefaultBrowser
+                | M::MakeDefaultBrowser
+                | M::SetShortcutIcons
                 | M::CheckForUpdates
                 | M::CheckUpdatesChannel { .. }
                 | M::SkipUpdateVersion { .. }
@@ -1436,6 +1725,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::RenameBookmarkFolder { .. }
                 | M::DeleteBookmarkFolder { .. }
                 | M::MoveBookmarkToFolder { .. }
+                | M::PlaceBookmark { .. }
                 | M::RenameBookmark { .. }
                 | M::RemoveBookmark { .. }
                 | M::OpenPage { .. }
@@ -1478,7 +1768,8 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::GetLatestImportBatch
                 | M::UndoImportBatch { .. }
                 | M::CompleteOnboarding
-                | M::OpenDefaultApps
+                | M::GetDefaultBrowser
+                | M::MakeDefaultBrowser
                 | M::OpenPage { .. }
                 | M::GetPowerStatus
         ),
@@ -1500,7 +1791,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
         Capability::Stats => {
             matches!(
                 msg,
-                M::Ready | M::GetState | M::GetStats { .. } | M::ResetStats { .. } | M::OpenPage { .. }
+                M::Ready | M::GetState | M::GetStats { .. } | M::GetMemory | M::ResetStats { .. } | M::OpenPage { .. }
             )
         }
         Capability::TimeMachine => matches!(msg, M::GetState | M::OpenPage { .. }),
@@ -1631,7 +1922,10 @@ mod tests {
             r#"{"cmd":"removeBookmark","url":"https://a.com/"}"#,
             r#"{"cmd":"saveBookmark","url":"https://a.test/","title":"x","address":"https://b.test/"}"#,
             r#"{"cmd":"workspace","act":"open","name":"x"}"#,
+            r#"{"cmd":"profile","act":"show"}"#,
+            r#"{"cmd":"profile","act":"remove","id":"00000000000000ab"}"#,
             r#"{"cmd":"webApp","act":"open","site":"x"}"#,
+            r#"{"cmd":"extension","act":"use","id":"x"}"#,
             r#"{"cmd":"getDownloads"}"#,
             r#"{"cmd":"openDownload","id":"s1"}"#,
             r#"{"cmd":"showDownload","id":"d1"}"#,
@@ -1643,6 +1937,8 @@ mod tests {
             r#"{"cmd":"findClose"}"#,
             r#"{"cmd":"zoomReset"}"#,
             r#"{"cmd":"moveTab","id":1,"index":0}"#,
+            r#"{"cmd":"tabDrag","id":1,"step":"drop","outside":true}"#,
+            r#"{"cmd":"tabDropHere","index":0}"#,
             r#"{"cmd":"suggest","text":"a","x":0,"y":0,"width":10}"#,
             r#"{"cmd":"openPanel","panel":"downloads","x":0,"y":0}"#,
             r#"{"cmd":"prepareOverlay"}"#,
@@ -1679,6 +1975,8 @@ mod tests {
         }
         for body in [
             r#"{"cmd":"workspace","act":"save","name":"x"}"#,
+            r#"{"cmd":"profile","act":"new","name":"x"}"#,
+            r#"{"cmd":"profile","act":"remove","id":"00000000000000ab"}"#,
             r#"{"cmd":"webApp","act":"install","site":"https://a.test/","name":"x"}"#,
         ] {
             assert!(!authorize(Capability::Overlay, body, None).unwrap().allowed_in_private());
@@ -1686,11 +1984,20 @@ mod tests {
         }
         // Pages cannot pause the blocker or reorder tabs.
         let pause = r#"{"cmd":"setSitePaused","paused":true}"#;
-        assert_eq!(authorize(Capability::Settings, pause, None), Err(Denied::NotAllowed));
-        assert!(authorize(Capability::Overlay, pause, None).is_ok());
+        let off = r#"{"cmd":"setBlocker","enabled":false}"#;
+        for command in [pause, off] {
+            // Settings has its own switch and saves it with everything else.
+            assert_eq!(authorize(Capability::Settings, command, None), Err(Denied::NotAllowed), "{command}");
+            assert_eq!(authorize(Capability::Web, command, None), Err(Denied::NotAllowed), "{command}");
+            assert!(authorize(Capability::Overlay, command, None).is_ok(), "{command}");
+        }
         let mv = r#"{"cmd":"moveTab","id":2,"index":0}"#;
-        assert!(authorize(Capability::Chrome, mv, None).is_ok());
-        assert_eq!(authorize(Capability::Bookmarks, mv, None), Err(Denied::NotAllowed));
+        let drag = r#"{"cmd":"tabDrag","id":2,"step":"move","outside":true,"x":40.5,"y":20}"#;
+        for mv in [mv, drag, r#"{"cmd":"tabDropHere","index":1,"groupId":3}"#] {
+            assert!(authorize(Capability::Chrome, mv, None).is_ok(), "{mv}");
+            assert_eq!(authorize(Capability::Bookmarks, mv, None), Err(Denied::NotAllowed));
+            assert_eq!(authorize(Capability::Overlay, mv, None), Err(Denied::NotAllowed));
+        }
     }
 
     /// B71-2: "Reset…" and "Clear data…" of a private window reached for the normal profile.
@@ -1742,6 +2049,44 @@ mod tests {
         );
     }
 
+    /// Only the panel shows what an extension may do, so only there the person can say yes.
+    #[test]
+    fn an_extension_is_accepted_in_its_panel_and_nowhere_else() {
+        use Capability::*;
+        for act in [
+            "use", "get", "getFile", "getFolder", "accept", "decline", "review", "enable", "disable", "pin", "remove",
+            "takeBack", "options", "update", "measure", "restart", "newTab", "side", "closeSide",
+        ] {
+            let body = format!(r#"{{"cmd":"extension","act":"{act}","id":"x","mark":"y"}}"#);
+            let may = |cap| authorize(cap, &body, Some("t"));
+            // The × of the side panel is in the head that the top bar draws.
+            assert_eq!(may(Chrome).is_ok(), matches!(act, "use" | "get" | "closeSide"), "{act}");
+            assert_eq!(may(Overlay).is_ok(), !matches!(act, "update" | "measure" | "takeBack"), "{act}");
+            assert_eq!(may(Settings).is_ok(), !matches!(act, "use" | "get" | "accept" | "decline"), "{act}");
+            for cap in [History, Bookmarks, Downloads, About, HttpsWarning, Welcome, Passwords, ErrorPage, Stats, TimeMachine, Web] {
+                assert!(may(cap).is_err(), "{act} from {cap:?}");
+            }
+            let msg = may(Settings).or(may(Overlay)).unwrap();
+            assert_eq!(msg.allowed_in_private(), act == "measure", "{act}");
+            assert_eq!(msg.is_action(), act != "measure", "{act}");
+        }
+    }
+
+    #[test]
+    fn a_store_asks_with_the_token_of_its_tab_and_only_as_a_website() {
+        let asks = |act: &str, token: &str| format!(r#"{{"cmd":"storeAsks","act":"{act}","id":"x","token":"{token}"}}"#);
+        for act in ["list", "add", "remove", "enable"] {
+            let msg = authorize(Capability::Web, &asks(act, "t"), Some("t")).unwrap();
+            assert!(!msg.is_action(), "a page can send it by itself");
+            assert_eq!(authorize(Capability::Web, &asks(act, "u"), Some("t")), Err(Denied::BadToken));
+            for cap in [Capability::Chrome, Capability::Overlay, Capability::Settings, Capability::About] {
+                assert!(authorize(cap, &asks(act, "t"), Some("t")).is_err(), "{act} from {cap:?}");
+            }
+        }
+        assert!(authorize(Capability::Web, &asks("accept", "t"), Some("t")).is_err(), "the person says yes in our box");
+        assert_ne!(store_name("t"), login_token("t"));
+    }
+
     #[test]
     fn a_click_on_the_open_tab_is_only_for_the_top_bar() {
         let again = r#"{"cmd":"activateTab","id":1,"again":true}"#;
@@ -1767,7 +2112,7 @@ mod tests {
             r#"{"cmd":"deleteAllBookmarks","confirm":"DELETE"}"#,
             r#"{"cmd":"factoryReset","confirm":"RESET"}"#,
             r#"{"cmd":"detectBrowsers"}"#,
-            r#"{"cmd":"importFromBrowser","browserId":"chrome:Default","bookmarks":true,"history":true}"#,
+            r#"{"cmd":"importFromBrowser","browserId":"chrome:Default","bookmarks":true,"history":true,"tabs":true}"#,
             r#"{"cmd":"exportBookmarksHtml"}"#,
             r#"{"cmd":"importBookmarksHtml","html":"<a href='https://a.com'>a</a>"}"#,
             r#"{"cmd":"exportPortableConfig"}"#,
@@ -1825,8 +2170,9 @@ mod tests {
             r#"{"cmd":"setSearchEngine","engine":"brave"}"#,
             r#"{"cmd":"setSidebarWidth","width":240}"#,
             r#"{"cmd":"setTitlebarMetrics","dragHeight":40,"leftReserved":200,"rightReserved":140}"#,
+            r#"{"cmd":"caretRests","on":true}"#,
             r#"{"cmd":"saveNewTabPrefs","prefs":{}}"#,
-            r#"{"cmd":"saveNotes","text":"secret"}"#,
+            r#"{"cmd":"saveNotes","text":"secret","known":"","edit":1}"#,
             r#"{"cmd":"saveDraft","id":1,"field":"omnibox","text":"x"}"#,
             r#"{"cmd":"newTabShown","id":1}"#,
             r#"{"cmd":"setNewTabWallpaper","dataUrl":"data:image/png;base64,AA=="}"#,
@@ -1836,13 +2182,16 @@ mod tests {
             r#"{"cmd":"getLatestImportBatch"}"#,
             r#"{"cmd":"undoImportBatch","batchId":"b1"}"#,
             r#"{"cmd":"updateAdblockLists"}"#,
-            r#"{"cmd":"openDefaultApps"}"#,
+            r#"{"cmd":"getDefaultBrowser"}"#,
+            r#"{"cmd":"makeDefaultBrowser"}"#,
+            r#"{"cmd":"setShortcutIcons"}"#,
             r#"{"cmd":"completeOnboarding"}"#,
             r#"{"cmd":"getBookmarkFolders"}"#,
             r#"{"cmd":"createBookmarkFolder","name":"Work"}"#,
             r#"{"cmd":"renameBookmarkFolder","id":1,"name":"Home"}"#,
             r#"{"cmd":"deleteBookmarkFolder","id":1}"#,
             r#"{"cmd":"moveBookmarkToFolder","url":"https://a.com/","folderId":1}"#,
+            r#"{"cmd":"placeBookmark","url":"https://a.com/","nextTo":"https://b.com/","after":true}"#,
         ] {
             assert_eq!(authorize(Capability::Web, body, Some("t")), Err(Denied::NotAllowed), "{body}");
             let with_token = body.replacen('}', r#","token":"t"}"#, 1);
@@ -1891,6 +2240,25 @@ mod tests {
             assert!(authorize(Capability::Settings, msg, None).is_ok());
             assert_eq!(authorize(Capability::Chrome, msg, None), Err(Denied::NotAllowed));
             assert_eq!(authorize(Capability::Overlay, msg, None), Err(Denied::NotAllowed));
+        }
+    }
+
+    /// Only a website asks to open the links of a kind, and only Settings sees and takes back what was decided.
+    #[test]
+    fn questions_and_answers_of_sites_go_one_way() {
+        let asks = r#"{"cmd":"askHandler","scheme":"mailto","url":"https://a.com/?to=%s","token":"t"}"#;
+        assert!(authorize(Capability::Web, asks, Some("t")).is_ok_and(|msg| !msg.is_action()));
+        assert_eq!(authorize(Capability::Web, asks, Some("other")), Err(Denied::BadToken));
+        let mine = [r#"{"cmd":"getSiteAnswers"}"#, r#"{"cmd":"forgetSiteAnswer","origin":"https://a.com","name":"camera"}"#];
+        for cap in [Capability::Chrome, Capability::Overlay, Capability::About, Capability::Stats] {
+            assert_eq!(authorize(cap, asks, Some("t")), Err(Denied::NotAllowed), "{cap:?}");
+            for msg in mine {
+                assert_eq!(authorize(cap, msg, None), Err(Denied::NotAllowed), "{cap:?}: {msg}");
+            }
+        }
+        for msg in mine {
+            assert_eq!(authorize(Capability::Web, msg, Some("t")), Err(Denied::NotAllowed), "{msg}");
+            assert!(authorize(Capability::Settings, msg, None).is_ok_and(|msg| !msg.allowed_in_private()), "{msg}");
         }
     }
 
@@ -2169,9 +2537,11 @@ mod tests {
             assert_eq!(authorize(denied_cap, uninstall, Some("t")), Err(Denied::NotAllowed), "{denied_cap:?}");
         }
 
-        // GetStats & ResetStats are Stats ONLY; Stats cannot touch settings or vault.
+        // GetStats, GetMemory & ResetStats are Stats ONLY; Stats cannot touch settings or vault.
         assert!(authorize(Capability::Stats, r#"{"cmd":"ready"}"#, None).is_ok());
-        for stats_cmd in [r#"{"cmd":"getStats","range":"today"}"#, r#"{"cmd":"resetStats","confirm":true}"#] {
+        for stats_cmd in
+            [r#"{"cmd":"getStats","range":"today"}"#, r#"{"cmd":"getMemory"}"#, r#"{"cmd":"resetStats","confirm":true}"#]
+        {
             assert!(authorize(Capability::Stats, stats_cmd, None).is_ok(), "{stats_cmd}");
             for denied_cap in [
                 Capability::Web,
@@ -2199,6 +2569,7 @@ mod tests {
             r#"{"cmd":"contextMenuAction","action":"reload"}"#,
             r#"{"cmd":"closeWindowNow","askAgain":false}"#,
             r#"{"cmd":"passwordPromptAction","action":"notNow","origin":"https://a.com"}"#,
+            r#"{"cmd":"promptAnswer","id":1,"yes":true,"remember":true}"#,
         ] {
             assert!(authorize(Capability::Overlay, ov_cmd, None).is_ok(), "{ov_cmd}");
             for denied_cap in [Capability::Web, Capability::Chrome, Capability::Settings, Capability::Stats] {
@@ -2214,6 +2585,9 @@ mod tests {
             r#"{"cmd":"toolbarContextMenu","button":null,"x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","x":5,"y":5}"#,
             r#"{"cmd":"toolbarContextMenu","bookmark":"https://a.test/","x":5,"y":5}"#,
+            r#"{"cmd":"bookmarksMenu","folder":1,"x":5,"y":5}"#,
+            r#"{"cmd":"mainMenu","x":5,"y":5}"#,
+            r#"{"cmd":"toggleDarkSites"}"#,
         ] {
             assert!(authorize(Capability::Chrome, ch_cmd, None).is_ok(), "{ch_cmd}");
             assert_eq!(authorize(Capability::Overlay, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");
@@ -2225,11 +2599,24 @@ mod tests {
         }
         assert_eq!(
             authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","button":"stats","x":12,"y":34}"#, None),
-            Ok(IpcMessage::ToolbarContextMenu { button: Some("stats".to_string()), bookmark: None, x: 12.0, y: 34.0 })
+            Ok(IpcMessage::ToolbarContextMenu {
+                button: Some("stats".to_string()),
+                bookmark: None,
+                more: Vec::new(),
+                x: 12.0,
+                y: 34.0
+            })
         );
         assert_eq!(
             authorize(Capability::Chrome, r#"{"cmd":"toolbarContextMenu","x":12,"y":34}"#, None),
-            Ok(IpcMessage::ToolbarContextMenu { button: None, bookmark: None, x: 12.0, y: 34.0 })
+            Ok(IpcMessage::ToolbarContextMenu { button: None, bookmark: None, more: Vec::new(), x: 12.0, y: 34.0 })
         );
+        // The buttons without room, in the order of the bar.
+        let more = r#"{"cmd":"toolbarContextMenu","more":[{"extension":"abc"},{"button":"forward","off":true}],"x":1,"y":2}"#;
+        let Ok(IpcMessage::ToolbarContextMenu { more, .. }) = authorize(Capability::Chrome, more, None) else {
+            panic!("the menu of the buttons without room");
+        };
+        let forward = NoRoom::Button { button: "forward".to_string(), off: true };
+        assert_eq!(more, [NoRoom::Extension { extension: "abc".to_string() }, forward]);
     }
 }

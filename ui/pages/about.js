@@ -8,6 +8,7 @@
 
   var stats = null;
   var update = { stage: "idle" }; // the last "updateStatus" from Rust
+  var updateWait = MB.steady();
 
   var saver = $("stat-saver-toggle");
   var updateBtn = $("about-check-updates");
@@ -23,9 +24,9 @@
 
   // The button names the next action, the text beside it the last result.
   function renderUpdate() {
-    updateBtn.hidden = !!meta.fromStore;
-    if (meta.fromStore) {
-      $("about-update-status").textContent = MB.t("about.updatesFromStore");
+    updateBtn.hidden = !!meta.fromStore || !!meta.otherProfile;
+    if (updateBtn.hidden) {
+      $("about-update-status").textContent = MB.t(meta.fromStore ? "about.updatesFromStore" : "about.updatesFromMain");
       return;
     }
     var found = update.available;
@@ -40,7 +41,7 @@
 
   function render() {
     document.title = MB.t("about.title");
-    $("version").textContent = (meta.displayVersion || meta.version || "") + (meta.codename ? " (" + meta.codename + ")" : "");
+    $("version").textContent = (meta.displayVersion || meta.version || "") + (meta.codename ? " (" + meta.codename + ")" : "") + (meta.build ? " · " + meta.build : "");
     $("version").title = meta.version || "";
     $("stat-engine").textContent = MB.t("about.engines." + (meta.platform || "linux"));
     renderStats();
@@ -63,8 +64,10 @@
     if (msg.type === "locale" && msg.strings) {
       MB.setLocale(msg.strings, msg.meta || {});
     } else if (msg.type === "updateStatus") {
-      update = msg;
-      renderUpdate();
+      updateWait[msg.stage === "checking" ? "wait" : "done"](function () {
+        update = msg;
+        renderUpdate();
+      }, 0);
     } else if (msg.type === "state") {
       MB.applyAppearance(msg.appearance);
       if (msg.update) {

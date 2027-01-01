@@ -142,6 +142,9 @@ pub fn resolve_input(input: &str, search: &Search) -> Option<OmniboxTarget> {
     if let Some(url) = normalize_url(text) {
         return Some(OmniboxTarget::Url(url));
     }
+    if shows_source_of(text).is_some() {
+        return Some(OmniboxTarget::Url(text.to_string()));
+    }
     if is_refused(text) {
         return Some(OmniboxTarget::Refused(text.to_string()));
     }
@@ -203,6 +206,16 @@ fn is_refused(text: &str) -> bool {
     }
 }
 
+/// In front of the address of a website: the text of its page.
+pub const SOURCE_OF: &str = "view-source:";
+
+/// The website whose source `url` shows, where the engine has a page for that.
+pub fn shows_source_of(url: &str) -> Option<&str> {
+    let (scheme, site) = url.split_at_checked(SOURCE_OF.len())?;
+    let web = Url::parse(site).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host());
+    (crate::platform::VIEW_SOURCE && web && scheme.eq_ignore_ascii_case(SOURCE_OF) && !crate::protocol::is_internal(site)).then_some(site)
+}
+
 /// Whether a tab can load the address. The others get the error page.
 pub fn can_open(url: &str) -> bool {
     let is = |scheme: &str| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme));
@@ -211,6 +224,7 @@ pub fn can_open(url: &str) -> bool {
         || is("http:")
         || is("https:")
         || is("file:")
+        || shows_source_of(url).is_some()
         || (is(PROTOCOL_SCHEME) && url[PROTOCOL_SCHEME.len()..].starts_with(':'))
 }
 
@@ -224,6 +238,18 @@ pub fn may_open_window(url: &str) -> bool {
             "about" => u.path() == "blank",
             _ => false,
         })
+}
+
+/// Whether the page that opens this address waits for an answer from it, so that it has to be a window
+/// and not a tab, also when the page named no size: a sign-in at another site (what OAuth 2.0 asks for in
+/// its section 4.1.1), or an empty page that gets its address later.
+pub fn answers_its_opener(url: &str) -> bool {
+    if !may_open_window(url) {
+        return false;
+    }
+    let Ok(url) = Url::parse(url) else { return true };
+    let has = |name: &str| url.query_pairs().any(|(key, value)| key == name && !value.is_empty());
+    url.scheme() == "about" || (has("client_id") && (has("redirect_uri") || has("response_type")))
 }
 
 /// Title of a window that a site opened: the site first, then what the page calls itself. A page that
@@ -564,6 +590,30 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_keeps_the_page_that_waits_for_it() {
+        for url in [
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=https%3A%2F%2Fa.com&response_type=code",
+            "https://github.com/login/oauth/authorize?scope=user&client_id=1&redirect_uri=https://a.com/back",
+            "https://login.example/authorize?response_type=code&client_id=a",
+            "about:blank",
+            "",
+        ] {
+            assert!(answers_its_opener(url), "{url}");
+        }
+        for url in [
+            "https://exemplo.com/",
+            "https://exemplo.com/?client_id=1",
+            "https://exemplo.com/?client_id=&redirect_uri=x",
+            "https://exemplo.com/?redirect_uri=x&response_type=code",
+            "https://exemplo.com/#client_id=1&redirect_uri=x",
+            &format!("{PROTOCOL_SCHEME}://settings?client_id=1&redirect_uri=x"),
+            "file:///a?client_id=1&redirect_uri=x",
+        ] {
+            assert!(!answers_its_opener(url), "{url}");
+        }
+    }
+
+    #[test]
     fn the_site_comes_first_in_the_title_of_its_window() {
         for (url, title, shown) in [
             ("https://exemplo.com/a?b", "T\u{ed}tulo da p\u{e1}gina", "exemplo.com \u{2014} T\u{ed}tulo da p\u{e1}gina"),
@@ -631,6 +681,7 @@ mod tests {
 
     #[test]
     fn addresses_of_other_kinds_never_become_searches() {
+        let internal = crate::branding::internal_url("settings");
         for text in [
             "javascript:alert(1)",
             "JavaScript: alert(1)",
@@ -638,7 +689,9 @@ mod tests {
             "about:config",
             "chrome://settings",
             "foo+bar://x y",
-            "view-source:https://a.test/",
+            "view-source:javascript:alert(1)",
+            "view-source:file:///etc/passwd",
+            &format!("view-source:{internal}"),
         ] {
             assert_eq!(target(text), OmniboxTarget::Refused(text.to_string()));
             assert!(!can_open(text), "{text}");
@@ -646,10 +699,22 @@ mod tests {
         for text in ["define:word", "about: the book", "data: what is it", "éé:/", "a b://c", "site:a.test x"] {
             assert!(matches!(target(text), OmniboxTarget::Search(_)), "{text}");
         }
-        let internal = crate::branding::internal_url("settings");
         for url in ["", "about:blank", "https://a.test/", "HTTP://a.test", "file:///tmp/x", &internal] {
             assert!(can_open(url), "{url}");
         }
+    }
+
+    /// #54: the browser refused the address that its own menu opened.
+    #[test]
+    fn the_source_of_a_website_opens_where_the_engine_can_show_it() {
+        let shows = crate::platform::VIEW_SOURCE;
+        for site in ["https://a.test/b?c", "http://localhost:8080/"] {
+            let url = format!("{SOURCE_OF}{site}");
+            assert_eq!(shows_source_of(&url), shows.then_some(site));
+            assert_eq!(can_open(&url), shows, "{url}");
+            assert!(!may_open_window(&url), "a site opens none");
+        }
+        assert_eq!(shows_source_of("https://a.test/view-source:https://b.test/"), None);
     }
 
     #[test]

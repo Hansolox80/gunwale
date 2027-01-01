@@ -37,6 +37,19 @@
   padding: 0 20px;
 }
 
+.tm-off {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
 /* ---------- Bar ---------- */
 .tm-bar {
   flex: none;
@@ -858,7 +871,7 @@
   max-height: 62vh;
 }
 
-.modal-desc {
+.modal .note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -886,18 +899,6 @@
   height: auto;
   padding: 7px 12px;
   resize: vertical;
-}
-
-button.list-row {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-}
-
-button.list-row:hover {
-  background: var(--bg-hover);
 }
 
 .tm-past.chosen {

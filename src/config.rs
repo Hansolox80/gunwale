@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use crate::dark_sites::DarkSites;
 use crate::adblock::AdBlockConfig;
 use crate::autofill::AutofillPrefs;
 use crate::branding;
@@ -25,6 +26,7 @@ use crate::navigation::{self, SearchEngine};
 use crate::platform::{EngineSwitches, LinkClick};
 use crate::preload::PreloadConfig;
 use crate::privacy::PrivacySettings;
+use crate::ship_icon::ShipIcon;
 use crate::tabs::{SplitOrientation, TabGroupColor};
 use crate::timemachine::TimeMachinePrefs;
 use crate::updater::UpdatePrefs;
@@ -512,6 +514,8 @@ pub struct ToolbarButtons {
     /// The zoom level in the address bar, while it isn't the usual one.
     pub zoom: bool,
     pub time_machine: bool,
+    /// Turns darkening websites on and off. Only for who asks for it.
+    pub dark_sites: bool,
     pub order: Vec<String>,
 }
 
@@ -536,6 +540,7 @@ impl Default for ToolbarButtons {
             tab_count: false,
             zoom: true,
             time_machine: true,
+            dark_sites: false,
             order: default_toolbar_order(),
         }
     }
@@ -553,6 +558,7 @@ pub fn default_toolbar_order() -> Vec<String> {
         "splitView",
         "capture",
         "timeMachine",
+        "darkSites",
         "downloads",
         "privateWindow",
         "stats",
@@ -576,6 +582,8 @@ pub struct Appearance {
     pub accent_color: String,
     /// Each theme brings its own accent; `accent_color` waits for its turn.
     pub accent_from_theme: bool,
+    /// The ship in our pages, of the window, and of the shortcuts when the person asks for it.
+    pub icon: ShipIcon,
     pub private_tint: PrivateTint,
     pub corner_style: CornerStyle,
     pub border_intensity: BorderIntensity,
@@ -628,6 +636,7 @@ impl Default for Appearance {
             saved_themes: Vec::new(),
             accent_color: DEFAULT_ACCENT.to_string(),
             accent_from_theme: true,
+            icon: ShipIcon::default(),
             private_tint: PrivateTint::default(),
             corner_style: CornerStyle::default(),
             border_intensity: BorderIntensity::default(),
@@ -766,9 +775,14 @@ impl Appearance {
         }
     }
 
-    /// The look of a window with one site: a single row, whatever the other windows have.
-    pub fn of_app(&self) -> Self {
-        Self { layout: LayoutMode::Compact, bookmarks_bar_mode: BookmarksBarMode::Never, ..self.clone() }
+    /// The look of one window. A window with one site has a single row, whatever the other windows have,
+    /// and neither it nor a private one shows the bookmarks: no room is left for them there.
+    pub fn of_window(&self, one_site: bool, private: bool) -> Cow<'_, Self> {
+        if !one_site && !private {
+            return Cow::Borrowed(self);
+        }
+        let layout = if one_site { LayoutMode::Compact } else { self.layout };
+        Cow::Owned(Self { layout, bookmarks_bar_mode: BookmarksBarMode::Never, ..self.clone() })
     }
 
     /// What `Ctrl+B` does: show the tabs in a sidebar and go back to the layout
@@ -1290,6 +1304,7 @@ pub struct Config {
     /// Linux: sites may keep IndexedDB databases, as they can on the other systems. On, because a
     /// site that needs them fails without saying why.
     pub site_databases: bool,
+    pub dark_sites: DarkSites,
     pub appearance: Appearance,
     pub new_tab: NewTabPrefs,
     pub performance: Performance,
@@ -1318,6 +1333,7 @@ impl Default for Config {
             start_with_os: false,
             default_zoom: 100,
             site_databases: true,
+            dark_sites: DarkSites::default(),
             appearance: Appearance::default(),
             new_tab: NewTabPrefs::default(),
             performance: Performance::default(),
@@ -1353,6 +1369,11 @@ pub fn is_hex_color(s: &str) -> bool {
 }
 
 impl Config {
+    /// The button of the Time Machine is on the bar while it is on and the person hasn't hidden it.
+    pub fn shows_time_machine_button(&self) -> bool {
+        self.time_machine.enabled && self.appearance.toolbar_buttons.time_machine
+    }
+
     /// What a new tab opens.
     pub fn new_tab_url(&self) -> String {
         self.new_tab.address().map_or_else(|| branding::internal_url("newtab"), str::to_string)
@@ -1366,6 +1387,8 @@ impl Config {
             smart_screen: self.privacy.smart_screen,
             capture_videos: self.performance.capture_videos,
             share_sites: self.performance.share_sites,
+            // Not a setting: the list of them says it.
+            extensions: false,
         }
     }
 
@@ -1393,6 +1416,7 @@ impl Config {
         self.appearance.sanitize();
         self.new_tab.sanitize();
         self.time_machine.sanitize();
+        self.dark_sites.sanitize();
         self.search.sanitize();
         // Keep legacy privacy.ad_blocker and adblock.enabled synchronized.
         self.privacy.ad_blocker = self.adblock.enabled;
@@ -1649,6 +1673,16 @@ impl Paths {
     /// The pictures of their shortcuts.
     pub fn app_icons_dir(&self) -> PathBuf {
         self.data_dir.join("app-icons")
+    }
+
+    /// The extensions of the person.
+    pub fn extensions_file(&self) -> PathBuf {
+        self.config_dir.join("extensions.json")
+    }
+
+    /// Their files, a folder for each version.
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.data_dir.join("extensions")
     }
 
     pub fn notes_file(&self) -> PathBuf {
@@ -1911,6 +1945,37 @@ fn keep_what_is_known(base: &Config, json: &Value) -> Config {
 
 #[cfg(test)]
 mod tests {
+    /// The switch costs nothing to who didn't ask for it, and nothing while it is off: no page gets a
+    /// script, whether its button is on the bar or not.
+    #[test]
+    fn the_switch_of_dark_sites_is_off_the_bar_and_adds_nothing_to_pages_while_off() {
+        let mut config = Config::default();
+        assert!(!config.appearance.toolbar_buttons.dark_sites, "only for who asks for it");
+        assert!(config.dark_sites.script().is_empty());
+        config.appearance.toolbar_buttons.dark_sites = true;
+        config.sanitize();
+        assert!(config.appearance.toolbar_buttons.dark_sites && config.dark_sites.script().is_empty());
+        let kept = read_config(serde_json::to_value(&config).unwrap());
+        assert!(kept.appearance.toolbar_buttons.dark_sites, "the choice stays for the next start");
+    }
+
+    #[test]
+    fn the_time_machine_button_is_there_only_while_it_is_on_and_wanted() {
+        let mut config = super::Config::default();
+        assert!(!config.shows_time_machine_button(), "off, as a new profile has it");
+        config.time_machine.enabled = true;
+        assert!(config.shows_time_machine_button(), "there as soon as it is on");
+        config.appearance.toolbar_buttons.time_machine = false;
+        assert!(!config.shows_time_machine_button(), "the person hid it");
+        config.time_machine.enabled = false;
+        config.time_machine.enabled = true;
+        assert!(!config.shows_time_machine_button(), "and it stays hidden through off and on");
+        config.time_machine.enabled = false;
+        config.appearance.toolbar_buttons.time_machine = true;
+        assert!(!config.shows_time_machine_button());
+        assert!(config.appearance.toolbar_buttons.time_machine, "turning it off changes no choice of the person");
+    }
+
     #[test]
     fn settings_that_were_reset_keep_the_language_and_need_no_wizard() {
         let mut config =
@@ -2349,6 +2414,28 @@ mod tests {
         a.bookmarks_bar_mode = BookmarksBarMode::Always;
         a.show_bookmarks_bar = true;
         assert_eq!(a.chrome_height(), without + a.bookmarks_bar_height());
+    }
+
+    /// #57: a private window left an empty row for a bar that it doesn't show.
+    #[test]
+    fn a_window_without_the_bookmarks_bar_leaves_no_room_for_it() {
+        for layout in [LayoutMode::Standard, LayoutMode::Compact, LayoutMode::SidebarLeft, LayoutMode::SidebarRight] {
+            for density in [Density::Comfortable, Density::Compact, Density::Spacious] {
+                let look = |bookmarks_bar_mode| Appearance { layout, density, bookmarks_bar_mode, ..Default::default() };
+                let (never, new_tab, always) =
+                    (look(BookmarksBarMode::Never), look(BookmarksBarMode::NewTab), look(BookmarksBarMode::Always));
+                let bare = never.chrome_height();
+                for a in [&never, &new_tab, &always] {
+                    for on_new_tab in [false, true] {
+                        assert_eq!(a.of_window(false, true).chrome_height_for(on_new_tab), bare, "private: {layout:?}");
+                        let bar = if a.bookmarks_bar_visible(on_new_tab) { a.bookmarks_bar_height() } else { 0 };
+                        assert_eq!(a.of_window(false, false).chrome_height_for(on_new_tab), bare + bar, "{layout:?}");
+                    }
+                }
+                assert_eq!(always.of_window(false, true).layout, layout, "only the bar is different");
+                assert_eq!(always.of_window(true, false).layout, LayoutMode::Compact);
+            }
+        }
     }
 
     #[test]

@@ -30,15 +30,19 @@ impl Browser {
 
     /// The look of this window. The settings stay as they are for the others.
     pub(super) fn look(&self) -> std::borrow::Cow<'_, Appearance> {
-        use std::borrow::Cow;
-        if self.app.is_some() { Cow::Owned(self.config.appearance.of_app()) } else { Cow::Borrowed(&self.config.appearance) }
+        self.config.appearance.of_window(self.app.is_some(), self.is_private())
     }
 
     /// What the bar of the window says.
     pub(super) fn app_state(&self) -> Option<serde_json::Value> {
         let app = self.app.as_ref()?;
         let page = self.tabs.active().filter(|t| !self.tab_errors.contains_key(&t.id));
-        Some(json!({ "name": app.name, "address": page.and_then(|t| app.stranger(&t.url)) }))
+        // Its bar has no room for more than one name.
+        let name = match &self.profile {
+            Some(profile) => format!("{} — {profile}", app.name),
+            None => app.name.clone(),
+        };
+        Some(json!({ "name": name, "address": page.and_then(|t| app.stranger(&t.url)) }))
     }
 
     /// The window has one page. Everything else goes to a normal window.
@@ -190,7 +194,8 @@ impl Browser {
 
 /// `app` as the system knows it.
 fn with_look<T>(app: &WebApp, icon: Option<&Path>, show: impl FnOnce(SiteLook) -> T) -> T {
-    let (id, argument) = (system_id(&app.id), format!("{ARGUMENT}{}", app.id));
+    let profile = crate::profiles::argument().map(|argument| format!("{argument} ")).unwrap_or_default();
+    let (id, argument) = (system_id(&app.id), format!("{profile}{ARGUMENT}{}", app.id));
     show(SiteLook { id: &id, name: &app.name, argument: &argument, icon })
 }
 
