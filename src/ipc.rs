@@ -282,6 +282,9 @@ pub enum IpcMessage {
     },
     /// What is in a folder of the bookmarks bar, or on the bar itself from the entry `from` on.
     BookmarksMenu {
+        /// A pointer crossed into another folder while a folder menu was open.
+        #[serde(default)]
+        switch: bool,
         #[serde(default)]
         folder: Option<i64>,
         #[serde(default)]
@@ -2624,6 +2627,7 @@ mod tests {
             r#"{"cmd":"bookmarksMenu","folder":1,"x":5,"y":5}"#,
             r#"{"cmd":"mainMenu","x":5,"y":5}"#,
             r#"{"cmd":"toggleDarkSites"}"#,
+            r#"{"cmd":"bookmarksMenu","folder":2,"switch":true,"x":5,"y":5}"#,
         ] {
             assert!(authorize(Capability::Chrome, ch_cmd, None).is_ok(), "{ch_cmd}");
             assert_eq!(authorize(Capability::Overlay, ch_cmd, None), Err(Denied::NotAllowed), "{ch_cmd}");

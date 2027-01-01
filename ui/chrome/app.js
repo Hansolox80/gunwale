@@ -1187,6 +1187,13 @@
     var b = e.target.closest(".bm");
     if (b && b.dataset.url && e.button === 1) MB.openLink(e, b.dataset.url);
   });
+  var folderMenuOpen = false;
+  els.bookmarksBar.addEventListener("pointerover", function (e) {
+    if (!folderMenuOpen || e.pointerType !== "mouse" || e.buttons) return;
+    var b = e.target.closest(".bm");
+    if (b && b.dataset.folder && !b.contains(e.relatedTarget)) showFolderMenu(b, true);
+  });
+
   function openBookmarkMenu(e) {
     var b = e.target.closest(".bm");
     if (!b) {
@@ -1197,13 +1204,17 @@
       return;
     }
     e.preventDefault();
-    var r = b.getBoundingClientRect();
     if (b.dataset.url) {
+      var r = b.getBoundingClientRect();
       MB.send({ cmd: "toolbarContextMenu", bookmark: b.dataset.url, x: r.left, y: r.bottom });
       return;
     }
+    showFolderMenu(b, false);
+  }
+  function showFolderMenu(b, switching) {
+    var r = b.getBoundingClientRect();
     var folder = b.dataset.folder ? Number(b.dataset.folder) : null;
-    MB.send({ cmd: "bookmarksMenu", folder: folder, from: Number(b.dataset.from || 0), x: r.left, y: r.bottom });
+    MB.send({ cmd: "bookmarksMenu", folder: folder, from: Number(b.dataset.from || 0), x: r.left, y: r.bottom, switch: switching });
   }
   MB.dragRows(els.bookmarksBar, ".bm:not(.bm-more)", true, function (row, target, after) {
     if (target.dataset.folder) {
@@ -2631,6 +2642,7 @@
 
   window.mb = {
     update: update,
+    folderMenu: function (open) { folderMenuOpen = open; },
     openNtpCustomize: function () { window.mbNtp.openCustomize(); },
     openMenu: function () { openMenu(true, false); },
     focusMenuButton: function () { els.mainMenu.focus(); },

@@ -4456,7 +4456,9 @@ impl Browser {
             IpcMessage::TabGroupContextMenu { group_id, x, y } => self.show_tab_group_menu(group_id, x, y),
             IpcMessage::NewTabContextMenu { x, y } => self.show_new_tab_menu(x, y),
             IpcMessage::ToolbarContextMenu { bookmark: Some(url), x, y, .. } => self.show_bookmark_menu(url, x, y),
-            IpcMessage::BookmarksMenu { folder, from, x, y } => self.show_bookmarks_menu(folder, from, x, y),
+            IpcMessage::BookmarksMenu { folder, from, x, y, switch } => {
+                self.show_bookmarks_menu(folder, from, x, y, switch);
+            }
             IpcMessage::ToolbarContextMenu { more, x, y, .. } if !more.is_empty() => self.show_more_menu(&more, x, y),
             IpcMessage::ToolbarContextMenu { button, x, y, .. } => self.show_toolbar_menu(button.as_deref(), x, y),
             IpcMessage::ContextMenuAction { action, tab_id, group_id, value, url } => {

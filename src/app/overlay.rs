@@ -119,6 +119,8 @@ pub(super) struct OverlayState {
     pub(super) menu_keyboard: bool,
     /// And with the keyboard on its button, which gets it back with Esc.
     pub(super) return_to_button: bool,
+    /// A folder menu, as opposed to the overflow or another context menu.
+    folder_open: bool,
     /// Where the suggestion list goes (under the address bar).
     anchor_hint: Option<LogicalRect>,
     /// The tab that the hover card is about.
@@ -233,6 +235,7 @@ impl Browser {
         if std::mem::take(&mut self.overlay.in_main_menu) {
             self.chrome_dirty = true;
         }
+        self.set_folder_open(kind == PanelKind::ContextMenu && content["folderMenu"] == true);
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
         self.overlay.from_right = self.views.window_size().0 - anchor.x - anchor.width;
@@ -489,6 +492,7 @@ impl Browser {
         }
         self.overlay.question = None;
         let Some(kind) = self.overlay.panel.take() else { return };
+        self.set_folder_open(false);
         self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.opened_at = None;
         self.overlay.anchor = None;
@@ -1023,7 +1027,10 @@ impl Browser {
     }
 
     /// The menu of a folder on the bookmarks bar, or of the bar from the entry `from` on.
-    pub(super) fn show_bookmarks_menu(&mut self, folder: Option<i64>, from: usize, x: f64, y: f64) {
+    pub(super) fn show_bookmarks_menu(&mut self, folder: Option<i64>, from: usize, x: f64, y: f64, switch: bool) {
+        if switch && (!self.overlay.folder_open || folder.is_none() || folder == self.overlay.bar_menu.0) {
+            return;
+        }
         self.overlay.in_main_menu = false;
         if !self.menu_closed_now((folder, from)) {
             self.fill_bookmarks_menu(folder, x, y);
@@ -1087,9 +1094,16 @@ impl Browser {
                                "shortcut": keys::label(Shortcut::ToggleBookmarksBar, &self.config.language) }));
         }
         items.push(json!({ "label": text("contextMenu.manageBookmarks"), "icon": "star", "action": "manageBookmarks" }));
-        self.show_context_menu(x, y, json!(items));
+        self.show_menu(x, y, json!({ "items": items, "folderMenu": start.is_some() }));
         self.overlay.in_main_menu = in_main;
         self.chrome_dirty |= in_main;
+    }
+
+    fn set_folder_open(&mut self, open: bool) {
+        if self.overlay.folder_open != open {
+            self.overlay.folder_open = open;
+            self.views.eval_chrome(&format!("window.mb && window.mb.folderMenu({open});"));
+        }
     }
 
     /// The popover of the star, for the bookmark whose menu was open.

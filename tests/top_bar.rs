@@ -817,6 +817,20 @@ fn the_bookmarks_bar_has_folders_and_a_menu_with_what_does_not_fit() {
         fire(bar, "click", { target: bar.children[1], button: 0 });
         same(messages("navigate").map(function (m) { return m.input; }), ["https://a.test/"], "a bookmark opens its page");
 
+        function enter(i, buttons, previous) {
+            fire(bar, "pointerover", { target: bar.children[i], pointerType: "mouse", buttons: buttons, relatedTarget: previous });
+        }
+        enter(0, 0, null);
+        window.mb.folderMenu(true);
+        enter(1, 0, null);
+        enter(0, 1, null);
+        enter(0, 0, bar.children[0]);
+        enter(0, 0, null);
+        window.mb.folderMenu(false);
+        enter(0, 0, null);
+        same(messages("bookmarksMenu").slice(2).map(function (m) { return [m.folder, m.switch]; }),
+            [[7, true]], "only entering a folder with a menu open asks to switch");
+
         function drag(from, to, x) {
             fire(bar, "dragstart", { target: bar.children[from] });
             fire(bar, "dragover", { target: bar.children[to], clientX: x });
