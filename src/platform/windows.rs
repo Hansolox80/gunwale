@@ -1798,6 +1798,20 @@ fn restack(view: &WebView, after: HWND) {
     }
 }
 
+/// The opaque WebView2 window has to follow the menu's border, including for hit testing.
+pub fn round_overlay(view: &WebView, width: i32, height: i32, radius: i32) {
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject};
+
+    // SAFETY: the live view is on this thread. Windows takes ownership only on success.
+    unsafe {
+        // The last pixel of the region is excluded. Keep the hairline on the right and bottom.
+        let region = (radius > 0).then(|| CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2));
+        if SetWindowRgn(view.hwnd(), region, true) == 0 && let Some(region) = region {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
 /// Leave out a part of a view. Its window gets a region: the engine draws the page as before, and the
 /// system neither shows that part nor sends the pointer to it.
 pub fn cut(view: &WebView, cut: Cut) {

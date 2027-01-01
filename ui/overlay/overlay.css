@@ -1,7 +1,7 @@
 /* The overlay view: suggestions, find bar, tab search, hover card, menus,
    login popups and popovers. The view is an opaque rectangle placed over the
-   page, so each panel fills it edge to edge: one surface, one hairline, square
-   corners, no margins or shadows inside. The surface never changes between
+   page, so each panel fills it edge to edge: one surface, one hairline,
+   no margins or shadows inside. The surface never changes between
    panels, so the view cannot flash another colour. */
 
 html,
@@ -20,6 +20,13 @@ body::after {
   z-index: 1;
   border: 1px solid var(--border-strong);
   pointer-events: none;
+}
+
+/* Match the buttons, including the sharp and rounded appearance settings. */
+body:has(#panel[data-panel="contextMenu"])::after {
+  border-radius: var(--radius-sm);
+  /* The WebView can round its height up by one physical pixel at fractional scales. */
+  border-bottom-width: 1.5px;
 }
 
 /* "No borders" still needs an edge: a white panel can sit on a white page. */

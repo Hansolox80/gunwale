@@ -14,7 +14,7 @@ use serde_json::json;
 use super::{Browser, QueryTarget, UserEvent, is_new_tab, is_web};
 use crate::adblock::AdBlocker;
 use crate::bookmarks_bar::{Entry, entries, is_bar, tree};
-use crate::config::{BookmarksBarMode, StartupBehavior, sanitize_hosts};
+use crate::config::{BookmarksBarMode, CornerStyle, StartupBehavior, sanitize_hosts};
 use crate::ipc::{Capability, Panel, Shortcut};
 use crate::keys;
 use crate::navigation::{self, OmniboxTarget};
@@ -301,7 +301,17 @@ impl Browser {
         if !was_visible {
             self.overlay.opened_at = Some(Instant::now());
         }
-        self.views.show_overlay(rect, focus && !was_visible);
+        let radius = if kind == PanelKind::ContextMenu {
+            match self.config.appearance.corner_style {
+                CornerStyle::Sharp => 0,
+                CornerStyle::Subtle => 3,
+                CornerStyle::Balanced => 6,
+                CornerStyle::Rounded => 9,
+            }
+        } else {
+            0
+        };
+        self.views.show_overlay(rect, focus && !was_visible, radius);
     }
 
     pub(super) fn show_context_menu(&mut self, x: f64, y: f64, items: serde_json::Value) {
@@ -438,7 +448,7 @@ impl Browser {
         self.overlay.anchor = Some(anchor);
         if self.views.overlay_visible() {
             let height = self.overlay.last_height.min(h - anchor.y - MARGIN).max(1.0);
-            self.views.show_overlay(LogicalRect { height, ..anchor }, false);
+            self.views.show_overlay(LogicalRect { height, ..anchor }, false, 0);
         }
         true
     }
@@ -461,7 +471,7 @@ impl Browser {
                 self.overlay.anchor = Some(anchor);
                 if self.views.overlay_visible() {
                     let rect = LogicalRect { height: self.overlay.last_height.max(1.0), ..anchor };
-                    self.views.show_overlay(rect, false);
+                    self.views.show_overlay(rect, false, 0);
                 }
             }
             Some(_) => self.hide_overlay(),
