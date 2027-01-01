@@ -2243,7 +2243,7 @@
       "connection": "Mağaza yanıt vermedi. Bağlantınızı kontrol edip yeniden deneyin.",
       "notInStore": "Mağaza bu uzantıyı bu tarayıcı için sunmuyor.",
       "notGenuine": "Dosya mağazanın imzaladığı dosya değil, bu yüzden hiçbir şey eklenmedi.",
-      "tooLarge": "Uzantı çok büyük.",
+      "tooLarge": "Uzantı çok büyük. {app} en fazla 384 MB’lık, açıldığında en fazla 1 GB’lık paketleri kabul eder.",
       "noExtension": "Bu, {app} tarafından çalıştırılabilecek bir uzantı değil.",
       "disk": "Uzantı kaydedilemedi. Diskteki boş alanı kontrol edip yeniden deneyin."
     },

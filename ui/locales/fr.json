@@ -2243,7 +2243,7 @@
       "connection": "La boutique n’a pas répondu. Vérifiez la connexion et réessayez.",
       "notInStore": "La boutique ne propose pas cette extension pour ce navigateur.",
       "notGenuine": "Le fichier n’est pas celui que la boutique a signé, donc rien n’a été ajouté.",
-      "tooLarge": "L’extension est trop volumineuse.",
+      "tooLarge": "L’extension est trop volumineuse. {app} accepte des paquets de 384 Mo au plus, ou 1 Go une fois décompressés.",
       "noExtension": "Ce n’est pas une extension que {app} peut exécuter.",
       "disk": "Impossible d’enregistrer l’extension. Vérifiez l’espace libre sur le disque et réessayez."
     },

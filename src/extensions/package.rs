@@ -4,7 +4,8 @@
 //! Nothing of a package is trusted: every size is checked before memory is taken for it, and a name that
 //! leads out of the folder, or that Windows reads as something else, refuses the whole package.
 
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -12,11 +13,18 @@ use sha2::{Digest, Sha256};
 use crate::owner_only;
 
 pub const MANIFEST: &str = "manifest.json";
-/// Of the package as it comes. The largest known ones have some 40 MB.
-pub const MAX_PACKAGE: u64 = 128 << 20;
-const MAX_UNPACKED: u64 = 512 << 20;
+/// Of the package as it comes. The largest known ones of the stores have some 140 MB (Keeper,
+/// Read&Write), and unpacked some 360 MB (AdBlock). A package stays on the disk while it is read:
+/// only one of its files is in memory at a time.
+pub const MAX_PACKAGE: u64 = 384 << 20;
+const MAX_UNPACKED: u64 = 1 << 30;
 const MAX_FILE: u64 = 128 << 20;
 const MAX_FILES: usize = 20_000;
+/// A packed file is a little larger than its content when that doesn't shrink.
+const MAX_PACKED: u64 = MAX_FILE + MAX_FILE / 100;
+/// The list of files at the end of an archive, and the header of a package of a store.
+const MAX_LIST: u64 = 16 << 20;
+const MAX_HEADER: u64 = 1 << 20;
 /// Files of the stores about the package itself. The engine refuses a folder that has them.
 const ABOUT_THE_PACKAGE: &str = "_metadata";
 
@@ -34,14 +42,86 @@ impl From<io::Error> for PackageError {
     }
 }
 
+/// A package that is read a piece at a time: a file, or bytes that are in memory already.
+pub trait ReadAt {
+    fn size(&self) -> io::Result<u64>;
+
+    /// Only after the length was compared with the size: it can come from the package.
+    fn fill(&self, at: u64, into: &mut [u8]) -> io::Result<()>;
+
+    /// `length` bytes from `at` on. A package that says more than it has is broken.
+    fn piece(&self, at: u64, length: u64) -> Result<Vec<u8>, PackageError> {
+        if at.checked_add(length).is_none_or(|end| self.size().map_or(true, |size| end > size)) {
+            return Err(PackageError::Broken);
+        }
+        let mut piece = vec![0; usize::try_from(length).map_err(|_| PackageError::TooLarge)?];
+        self.fill(at, &mut piece)?;
+        Ok(piece)
+    }
+
+    /// Gives the SHA-256 everything from `at` on.
+    fn digest_from(&self, mut at: u64, mut sha: Sha256) -> io::Result<[u8; 32]> {
+        let end = self.size()?;
+        let mut buffer = vec![0; 64 << 10];
+        while at < end {
+            let length = buffer.len().min(usize::try_from(end - at).unwrap_or(usize::MAX));
+            self.fill(at, &mut buffer[..length])?;
+            sha.update(&buffer[..length]);
+            at += length as u64;
+        }
+        Ok(sha.finalize().into())
+    }
+}
+
+impl ReadAt for [u8] {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.len() as u64)
+    }
+
+    fn fill(&self, at: u64, into: &mut [u8]) -> io::Result<()> {
+        let from = usize::try_from(at).ok().and_then(|at| self.get(at..)?.get(..into.len()));
+        into.copy_from_slice(from.ok_or(io::ErrorKind::UnexpectedEof)?);
+        Ok(())
+    }
+}
+
+impl ReadAt for File {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.metadata()?.len())
+    }
+
+    fn fill(&self, at: u64, into: &mut [u8]) -> io::Result<()> {
+        let mut file = self;
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(into)
+    }
+}
+
+/// What comes after the header of a signed package: its ZIP archive.
+pub struct Archive<'a, P: ReadAt + ?Sized> {
+    package: &'a P,
+    start: u64,
+}
+
+impl<P: ReadAt + ?Sized> ReadAt for Archive<'_, P> {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.package.size()?.saturating_sub(self.start))
+    }
+
+    fn fill(&self, at: u64, into: &mut [u8]) -> io::Result<()> {
+        self.package.fill(self.start.saturating_add(at), into)
+    }
+}
+
 /// A signed package. The id of an extension is made from the key that signs it, so with the signature
 /// checked nobody else can use that id.
-pub struct Crx<'a> {
+pub struct Crx {
     pub id: String,
-    pub key: &'a [u8],
-    pub signature: &'a [u8],
-    signed: &'a [u8],
-    pub archive: &'a [u8],
+    pub key: Vec<u8>,
+    pub signature: Vec<u8>,
+    signed: Vec<u8>,
+    /// Where the archive begins.
+    start: u64,
 }
 
 /// The id that the engine makes from a key.
@@ -88,15 +168,19 @@ fn fields(mut rest: &[u8]) -> Option<Vec<(u64, &[u8])>> {
     Some(found)
 }
 
-impl<'a> Crx<'a> {
+impl Crx {
     /// `None` for anything but a package of version 3 with the signature of its own key.
-    pub fn read(file: &'a [u8]) -> Option<Self> {
+    pub fn read(file: &(impl ReadAt + ?Sized)) -> Option<Self> {
         const RSA: u64 = 2;
         const SIGNED_DATA: u64 = 10_000;
-        let rest = file.strip_prefix(b"Cr24")?.strip_prefix(&3u32.to_le_bytes())?;
-        let (length, rest) = rest.split_at_checked(4)?;
-        let (header, archive) = rest.split_at_checked(u32::from_le_bytes(length.try_into().ok()?) as usize)?;
-        let header = fields(header)?;
+        let head = file.piece(0, 12).ok()?;
+        let length = head.strip_prefix(b"Cr24")?.strip_prefix(&3u32.to_le_bytes())?;
+        let length = u64::from(u32::from_le_bytes(length.try_into().ok()?));
+        if length > MAX_HEADER {
+            return None;
+        }
+        let header = file.piece(12, length).ok()?;
+        let header = fields(&header)?;
         let signed = header.iter().find(|(n, _)| *n == SIGNED_DATA)?.1;
         let id = id_of(fields(signed)?.iter().find(|(n, id)| *n == 1 && id.len() == 16)?.1);
         // Stores sign it with keys of their own too.
@@ -104,19 +188,27 @@ impl<'a> Crx<'a> {
             let proof = fields(proof)?;
             let part = |n| proof.iter().find(|(m, _)| *m == n).map(|(_, bytes)| *bytes);
             let (key, signature) = (part(1)?, part(2)?);
-            (id_of_key(key) == id).then(|| Self { id: id.clone(), key, signature, signed, archive })
+            (id_of_key(key) == id).then(|| Self {
+                id: id.clone(),
+                key: key.to_vec(),
+                signature: signature.to_vec(),
+                signed: signed.to_vec(),
+                start: 12 + length,
+            })
         })
     }
 
+    pub fn archive<'a, P: ReadAt + ?Sized>(&self, file: &'a P) -> Archive<'a, P> {
+        Archive { package: file, start: self.start }
+    }
+
     /// What was signed.
-    pub fn digest(&self) -> [u8; 32] {
-        Sha256::new()
+    pub fn digest(&self, file: &(impl ReadAt + ?Sized)) -> io::Result<[u8; 32]> {
+        let sha = Sha256::new()
             .chain_update(b"CRX3 SignedData\0")
             .chain_update((self.signed.len() as u32).to_le_bytes())
-            .chain_update(self.signed)
-            .chain_update(self.archive)
-            .finalize()
-            .into()
+            .chain_update(&self.signed);
+        file.digest_from(self.start, sha)
     }
 }
 
@@ -167,27 +259,41 @@ impl Folder<'_> {
 struct Entry<'a> {
     name: &'a str,
     deflated: bool,
-    packed: usize,
+    packed: u64,
     size: u64,
-    at: usize,
+    at: u64,
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_le_bytes(bytes.get(at..)?.get(..2)?.try_into().ok()?).into())
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
-    Some(u32::from_le_bytes(bytes.get(at..)?.get(..4)?.try_into().ok()?) as usize)
+fn u32_at(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u32::from_le_bytes(bytes.get(at..)?.get(..4)?.try_into().ok()?).into())
 }
 
-fn entries(zip: &[u8]) -> Option<Vec<Entry<'_>>> {
+/// The list of the files of an archive, as it is at its end.
+fn list(zip: &(impl ReadAt + ?Sized)) -> Result<(Vec<u8>, usize), PackageError> {
     const END: usize = 22;
-    let last = zip.len().checked_sub(END)?;
-    let end = (last.saturating_sub(0xffff)..=last).rev().find(|&at| zip[at..].starts_with(b"PK\x05\x06"))?;
-    let (count, mut at) = (u16_at(zip, end + 10)?, u32_at(zip, end + 16)?);
-    let mut found = Vec::new();
+    let size = zip.size()?;
+    let from = size.saturating_sub((END + 0xffff) as u64);
+    let tail = zip.piece(from, size - from)?;
+    let found = || {
+        let last = tail.len().checked_sub(END)?;
+        let end = (0..=last).rev().find(|&at| tail[at..].starts_with(b"PK\x05\x06"))?;
+        Some((u16_at(&tail, end + 10)?, u32_at(&tail, end + 12)?, u32_at(&tail, end + 16)?))
+    };
+    let (count, length, at) = found().ok_or(PackageError::Broken)?;
+    if length > MAX_LIST {
+        return Err(PackageError::TooLarge);
+    }
+    Ok((zip.piece(at, length)?, count))
+}
+
+fn entries(list: &[u8], count: usize) -> Option<Vec<Entry<'_>>> {
+    let (mut found, mut at) = (Vec::new(), 0);
     for _ in 0..count {
-        let head = zip.get(at..)?.strip_prefix(b"PK\x01\x02")?;
+        let head = list.get(at..)?.strip_prefix(b"PK\x01\x02")?;
         let (name, extra, comment) = (u16_at(head, 24)?, u16_at(head, 26)?, u16_at(head, 28)?);
         // Encrypted, or packed in a way that no extension uses.
         let method = u16_at(head, 6)?;
@@ -198,7 +304,7 @@ fn entries(zip: &[u8]) -> Option<Vec<Entry<'_>>> {
             name: std::str::from_utf8(head.get(42..)?.get(..name)?).ok()?,
             deflated: method == 8,
             packed: u32_at(head, 16)?,
-            size: u32_at(head, 20)? as u64,
+            size: u32_at(head, 20)?,
             at: u32_at(head, 38)?,
         });
         at += 46 + name + extra + comment;
@@ -207,21 +313,28 @@ fn entries(zip: &[u8]) -> Option<Vec<Entry<'_>>> {
 }
 
 impl Entry<'_> {
-    fn content(&self, zip: &[u8]) -> Option<Vec<u8>> {
-        let head = zip.get(self.at..)?.strip_prefix(b"PK\x03\x04")?;
-        let packed = head.get(26 + u16_at(head, 22)? + u16_at(head, 24)?..)?.get(..self.packed)?;
+    fn content(&self, zip: &(impl ReadAt + ?Sized)) -> Result<Vec<u8>, PackageError> {
+        if self.packed > MAX_PACKED {
+            return Err(PackageError::TooLarge);
+        }
+        let head = zip.piece(self.at, 30)?;
+        let lengths = head.strip_prefix(b"PK\x03\x04").and_then(|_| Some(u16_at(&head, 26)? + u16_at(&head, 28)?));
+        let start = self.at + 30 + lengths.ok_or(PackageError::Broken)? as u64;
+        let packed = zip.piece(start, self.packed)?;
         let content = if self.deflated {
-            miniz_oxide::inflate::decompress_to_vec_with_limit(packed, self.size as usize).ok()?
+            miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, self.size as usize)
+                .map_err(|_| PackageError::Broken)?
         } else {
-            packed.to_vec()
+            packed
         };
-        (content.len() as u64 == self.size).then_some(content)
+        if content.len() as u64 == self.size { Ok(content) } else { Err(PackageError::Broken) }
     }
 }
 
 /// Unpack an archive into `into`, which is empty. Returns the size of the files.
-pub fn unzip(zip: &[u8], into: &Path) -> Result<u64, PackageError> {
-    let entries = entries(zip).ok_or(PackageError::Broken)?;
+pub fn unzip(zip: &(impl ReadAt + ?Sized), into: &Path) -> Result<u64, PackageError> {
+    let (list, count) = list(zip)?;
+    let entries = entries(&list, count).ok_or(PackageError::Broken)?;
     // Some projects publish the folder and not what is in it.
     let root = entries
         .iter()
@@ -239,7 +352,7 @@ pub fn unzip(zip: &[u8], into: &Path) -> Result<u64, PackageError> {
             continue;
         }
         folder.announce(entry.size)?;
-        folder.write(&name, &entry.content(zip).ok_or(PackageError::Broken)?)?;
+        folder.write(&name, &entry.content(zip)?)?;
     }
     Ok(folder.bytes)
 }
@@ -318,7 +431,7 @@ mod tests {
 
     fn unpacked(files: &[(&str, &[u8])]) -> Result<Vec<String>, PackageError> {
         let dir = tempfile::tempdir().unwrap();
-        unzip(&zip(files), dir.path())?;
+        unzip(zip(files).as_slice(), dir.path())?;
         let mut names = Vec::new();
         let mut left = vec![dir.path().to_path_buf()];
         while let Some(folder) = left.pop() {
@@ -338,7 +451,8 @@ mod tests {
     fn an_archive_is_unpacked_with_its_folders() {
         let dir = tempfile::tempdir().unwrap();
         let long = b"let a = 1;\n".repeat(500);
-        let bytes = unzip(&zip(&[(MANIFEST, b"{}"), ("js/", b""), ("js/a.js", &long), ("_metadata/x", b"1")]), dir.path());
+        let files = zip(&[(MANIFEST, b"{}"), ("js/", b""), ("js/a.js", &long), ("_metadata/x", b"1")]);
+        let bytes = unzip(files.as_slice(), dir.path());
         assert_eq!(bytes.unwrap(), 2 + long.len() as u64);
         assert_eq!(std::fs::read(dir.path().join("js/a.js")).unwrap(), long);
         assert!(!dir.path().join("_metadata").exists());
@@ -372,16 +486,16 @@ mod tests {
         let place = package.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap() + 24;
         for (size, error) in [(u32::MAX, true), (MAX_FILE as u32 + 1, true), (2, false)] {
             package[place..place + 4].copy_from_slice(&size.to_le_bytes());
-            let got = unzip(&package, tempfile::tempdir().unwrap().path()).unwrap_err();
+            let got = unzip(package.as_slice(), tempfile::tempdir().unwrap().path()).unwrap_err();
             assert_eq!(matches!(got, PackageError::TooLarge), error, "{size}: {got:?}");
         }
         // A small file that becomes a large one than it says stops there.
         let bomb = miniz_oxide::deflate::compress_to_vec(&vec![0; 1 << 20], 6);
-        let entry = Entry { name: "a", deflated: true, packed: bomb.len(), size: 10, at: 0 };
+        let entry = Entry { name: "a", deflated: true, packed: bomb.len() as u64, size: 10, at: 0 };
         let mut file = b"PK\x03\x04".to_vec();
         file.extend([0; 26]);
         file.extend(&bomb);
-        assert_eq!(entry.content(&file), None);
+        assert!(entry.content(file.as_slice()).is_err());
     }
 
     /// Cut or changed anywhere, it gives an error or files, and never ends the browser.
@@ -393,7 +507,7 @@ mod tests {
             for byte in [0, 0xff] {
                 let mut changed = whole.clone();
                 changed[i] = byte;
-                let _ = unzip(&changed, tempfile::tempdir().unwrap().path());
+                let _ = unzip(changed.as_slice(), tempfile::tempdir().unwrap().path());
             }
         }
         let crx = crx(b"key", b"signature", "", &whole);
@@ -401,7 +515,7 @@ mod tests {
             let _ = Crx::read(&crx[..i]);
             let mut changed = crx.clone();
             changed[i] ^= 0xff;
-            let _ = Crx::read(&changed);
+            let _ = Crx::read(changed.as_slice());
         }
     }
 
@@ -429,15 +543,20 @@ mod tests {
     #[test]
     fn a_signed_package_has_the_id_of_its_key() {
         let file = crx(b"key", b"signature", "", b"zip");
-        let read = Crx::read(&file).unwrap();
-        assert_eq!((read.key, read.signature, read.archive), (&b"key"[..], &b"signature"[..], &b"zip"[..]));
+        let read = Crx::read(file.as_slice()).unwrap();
+        let archive = read.archive(file.as_slice()).piece(0, 3).unwrap();
+        assert_eq!((&read.key[..], &read.signature[..], &archive[..]), (&b"key"[..], &b"signature"[..], &b"zip"[..]));
         assert_eq!(read.id, id_of_key(b"key"));
         assert!(is_id(&read.id));
         // What was signed is the id and all of the archive.
-        assert_ne!(read.digest(), Crx::read(&crx(b"key", b"signature", "", b"zap")).unwrap().digest());
+        let other = crx(b"key", b"signature", "", b"zap");
+        let read_other = Crx::read(other.as_slice()).unwrap();
+        assert_ne!(read.digest(file.as_slice()).unwrap(), read_other.digest(other.as_slice()).unwrap());
         // It says that it is another extension.
-        assert!(Crx::read(&crx(b"key", b"signature", &"a".repeat(32), b"zip")).is_none());
-        assert!(Crx::read(b"Cr24\x02\0\0\0").is_none(), "an old one, signed in a way that is no longer safe");
+        assert!(Crx::read(crx(b"key", b"signature", &"a".repeat(32), b"zip").as_slice()).is_none());
+        assert!(Crx::read(&b"Cr24\x02\0\0\0\0\0\0\0"[..]).is_none(), "an old one, signed in a way that is no longer safe");
+        // A header that says it is larger than any real one takes no memory.
+        assert!(Crx::read(&b"Cr24\x03\0\0\0\xff\xff\xff\xff"[..]).is_none());
         assert!(!is_id("abc") && !is_id(&"q".repeat(32)));
     }
 
