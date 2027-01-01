@@ -7,7 +7,6 @@
 //! profile that is closed is only files. The main one stays where it always was and can't be deleted;
 //! links of other programs, updates and the start with the system belong to it.
 
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -248,11 +247,7 @@ pub fn open(id: Option<&str>, urls: &[String]) -> io::Result<()> {
     let mut command = Command::new(startup::program()?);
     // Before the arguments: it takes the environment of this program back to what it was at its start.
     platform::update::as_launched(&mut command);
-    if let Some(dir) = Paths::user_data_dir() {
-        let mut arg = OsString::from(launch::USER_DATA_DIR_ARGUMENT);
-        arg.push(dir.as_os_str());
-        command.arg(arg);
-    }
+    command.args(launch::user_data_dir_arg());
     command.args(id.map(|id| format!("{ARGUMENT}{id}")));
     if !urls.is_empty() {
         command.arg("--").args(urls);

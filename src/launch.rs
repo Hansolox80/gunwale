@@ -6,10 +6,10 @@
 //! ([`platform::InstanceListener`]). Later copies send their request there and
 //! exit, so two processes never write the same session and database.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -76,13 +76,44 @@ pub enum Command {
     Open(LaunchRequest),
 }
 
-fn resolve_dir(raw: &str, base: &Path) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+fn strip_os_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
+    let rest = arg.as_encoded_bytes().strip_prefix(prefix.as_bytes())?;
+    // SAFETY: `prefix` is ASCII, so splitting after it preserves the UTF-8/WTF-8 encoding of `arg`.
+    Some(unsafe { OsStr::from_encoded_bytes_unchecked(rest) })
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push(comp);
+                }
+            }
+            _ => out.push(comp),
+        }
+    }
+    if out.as_os_str().is_empty() { PathBuf::from(".") } else { out }
+}
+
+fn resolve_dir(raw: &OsStr, base: &Path) -> Option<PathBuf> {
+    if raw.to_string_lossy().trim().is_empty() {
         return None;
     }
-    let path = Path::new(trimmed);
-    Some(if path.is_absolute() { path.to_path_buf() } else { base.join(path) })
+    let path = Path::new(raw);
+    Some(normalize_path(&if path.is_absolute() { path.to_path_buf() } else { base.join(path) }))
+}
+
+/// The `--user-data-dir=<DIR>` argument for relaunches when a custom root was chosen.
+pub fn user_data_dir_arg() -> Option<OsString> {
+    let dir = config::Paths::user_data_dir()?;
+    let mut arg = OsString::from(USER_DATA_DIR_ARGUMENT);
+    arg.push(dir.as_os_str());
+    Some(arg)
 }
 
 /// Reads the command line. The second value lists arguments that mean nothing to us.
@@ -106,11 +137,8 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>, dir: &Path) -> (Comm
                 named if named.strip_prefix(profiles::ARGUMENT).is_some_and(|name| !name.trim().is_empty()) => {
                     request.profile = named.strip_prefix(profiles::ARGUMENT).map(Into::into);
                 }
-                data if data == USER_DATA_DIR_FLAG || data.starts_with(USER_DATA_DIR_ARGUMENT) => {
-                    let raw = data
-                        .strip_prefix(USER_DATA_DIR_ARGUMENT)
-                        .map(str::to_owned)
-                        .or_else(|| args.next().map(|next| next.to_string_lossy().into_owned()));
+                data if data == USER_DATA_DIR_FLAG || strip_os_prefix(&arg, USER_DATA_DIR_ARGUMENT).is_some() => {
+                    let raw = strip_os_prefix(&arg, USER_DATA_DIR_ARGUMENT).map(OsStr::to_os_string).or_else(|| args.next());
                     match raw.as_deref().and_then(|s| resolve_dir(s, dir)) {
                         Some(path) => request.user_data_dir = Some(path),
                         None => unknown.push(text.into_owned()),
@@ -434,6 +462,19 @@ mod tests {
 
         let (Command::Open(rel), unknown) = parse(&["--user-data-dir", "portable"], dir.path()) else { panic!() };
         assert_eq!((rel.user_data_dir, unknown.len()), (Some(dir.path().join("portable")), 0));
+
+        let nested = dir.path().join("sub");
+        let (Command::Open(dotdot), unknown) = parse(&["--user-data-dir=../portable "], &nested) else { panic!() };
+        assert_eq!((dotdot.user_data_dir, unknown.len()), (Some(dir.path().join("portable ")), 0));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let mut raw = OsString::from("--user-data-dir=");
+            raw.push(OsStr::from_bytes(b"dir-\xff"));
+            let (Command::Open(req), unknown) = parse_args([raw], dir.path()) else { panic!() };
+            assert_eq!((req.user_data_dir, unknown.len()), (Some(dir.path().join(OsStr::from_bytes(b"dir-\xff"))), 0));
+        }
 
         for empty in ["--user-data-dir=", "--user-data-dir=  ", "--user-data-dir"] {
             let (Command::Open(req), unknown) = parse(&[empty], dir.path()) else { panic!() };
