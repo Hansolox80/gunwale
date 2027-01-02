@@ -4,6 +4,7 @@
 """
 
 import base64
+import ctypes
 import hashlib
 import json
 import os
@@ -15,10 +16,10 @@ import time
 import uuid
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from ctypes import wintypes
 from pathlib import Path
 
 from devtools import Page, open_pages, target
-from extensions_stores import PORT, close, until
 
 KEY = b"probe of user scripts"
 ID = "".join(chr(ord("a") + int(c, 16)) for c in hashlib.sha256(KEY).hexdigest()[:32])
@@ -36,6 +37,40 @@ async function go() {
 }
 go();
 """
+
+
+user32 = ctypes.WinDLL("user32")
+PORT = 9333
+
+
+def until(right, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            value = right()
+        except (OSError, TypeError, KeyError, ValueError):
+            value = None
+        if value:
+            return value
+        time.sleep(1)
+    return None
+
+
+def close(browser):
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(window, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == browser.pid and user32.IsWindowVisible(window):
+            user32.PostMessageW(window, 0x0010, 0, 0)
+        return True
+
+    user32.EnumWindows(look, 0)
+    try:
+        browser.wait(40)
+    except subprocess.TimeoutExpired:
+        browser.kill()
+    time.sleep(4)
 
 
 def say(text):
