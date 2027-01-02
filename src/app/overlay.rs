@@ -233,6 +233,7 @@ impl Browser {
         if std::mem::take(&mut self.overlay.in_main_menu) {
             self.chrome_dirty = true;
         }
+        tracing::info!("probe: show {kind:?}, ready {}", self.overlay.ready);
         self.overlay.panel = Some(kind);
         self.overlay.anchor = Some(anchor);
         self.overlay.from_right = self.views.window_size().0 - anchor.x - anchor.width;
@@ -297,6 +298,7 @@ impl Browser {
         // A page can ask while the person writes an address.
         let is_busy = kind == PanelKind::Prompt && self.views.chrome_has_keyboard();
         let focus = !matches!(kind, PanelKind::Suggestions | PanelKind::HoverCard) && !only_tells && !is_busy;
+        tracing::info!("probe: size {height} for {kind:?}, visible {}", self.views.overlay_visible());
         let was_visible = self.views.overlay_visible();
         if !was_visible {
             self.overlay.opened_at = Some(Instant::now());
@@ -499,6 +501,7 @@ impl Browser {
         }
         self.overlay.question = None;
         let Some(kind) = self.overlay.panel.take() else { return };
+        tracing::info!("probe: hide {kind:?} after {:?}", self.overlay.opened_at.map(|t| t.elapsed()));
         self.overlay.closed = Some((kind, Instant::now()));
         self.overlay.opened_at = None;
         self.overlay.anchor = None;

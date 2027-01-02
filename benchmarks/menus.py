@@ -472,6 +472,13 @@ def lost(name, at, area, away):
         if number == 2:
             picture(f"{name.replace(' ', '-')}")
         if left >= 0.15:
+            front = user32.GetForegroundWindow()
+            title, owner = ctypes.create_unicode_buffer(200), wintypes.DWORD()
+            user32.GetWindowTextW(front, title, 200)
+            user32.GetWindowThreadProcessId(front, ctypes.byref(owner))
+            names = subprocess.run(["tasklist", "/FI", f"PID eq {owner.value}", "/NH"], capture_output=True, text=True).stdout
+            print(f"menus: {name}, round {number}: in front '{title.value}' {names.split()[:2]}", flush=True)
+            picture(f"FAILED-{name.replace(' ', '-')}-{number}")
             key(ESCAPE)
             time.sleep(1.0)
             print(f"menus: {name}, round {number}: Esc afterwards leaves {area.changed(before):.2f}", flush=True)
