@@ -89,7 +89,8 @@ def check(what, right, found=""):
 
 
 def key(name):
-    subprocess.run(["xdotool", "key", name])
+    # By its name, xdotool presses Alt with F11 on Ubuntu 26.04. 95 is the key itself.
+    subprocess.run(["xdotool", "key", {"F11": "95"}.get(name, name)])
 
 
 def main(program, manager, look):
