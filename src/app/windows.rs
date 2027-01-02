@@ -13,7 +13,7 @@ use super::{Browser, UserEvent, session_of};
 use crate::adblock::AdBlockConfig;
 use crate::config::{Config, Session};
 use crate::memory::Cleanup;
-use crate::storage::{Job, StorageEvent};
+use crate::storage::{Answer, Job, StorageEvent};
 use crate::userscripts::UserScriptRule;
 
 /// The windows that are open, in the order they were opened, and what each of them shows.
@@ -281,9 +281,11 @@ impl Browser {
         self.update_shown();
     }
 
-    /// Answers of the database go to every normal window: its own, and those that are for all.
+    /// Answers of the database go to every window: its own, and those that are for all. Of the last ones a
+    /// private window only hears that the bookmarks changed.
     pub fn is_for_me(&self, event: &StorageEvent) -> bool {
-        event.tag == 0 || self.queries.contains_key(&event.tag)
+        let for_all = event.tag == 0 && (!self.is_private() || event.answer == Answer::BookmarksChanged);
+        for_all || self.queries.contains_key(&event.tag)
     }
 }
 

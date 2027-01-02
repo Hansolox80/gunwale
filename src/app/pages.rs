@@ -397,6 +397,8 @@ impl Browser {
                 }
             },
             Answer::BookmarkFolders(folders) => {
+                // The bar has their names, and the answer with the bookmarks can come before this one.
+                self.chrome_dirty |= self.bookmark_folders != folders;
                 self.bookmark_folders = folders.clone();
                 if let Some(QueryTarget::Page(tab, cap)) = target {
                     self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));
@@ -526,12 +528,10 @@ impl Browser {
                 }
             }
             Answer::BookmarksChanged => {
-                if !self.is_private() {
-                    self.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
-                    self.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
-                    for tab in self.tabs_showing(InternalPage::Bookmarks) {
-                        self.send_to_page(tab, Capability::Bookmarks, &json!({ "type": "bookmarksChanged" }));
-                    }
+                self.query(QueryTarget::BookmarkCache, Query::Bookmarks { text: String::new() });
+                self.query(QueryTarget::BookmarkCache, Query::BookmarkFolders);
+                for tab in self.tabs_showing(InternalPage::Bookmarks) {
+                    self.send_to_page(tab, Capability::Bookmarks, &json!({ "type": "bookmarksChanged" }));
                 }
             }
             Answer::Cleared(ok) => match target {
@@ -1742,37 +1742,24 @@ impl Browser {
     }
 
     pub(super) fn get_bookmark_folders(&mut self, tab: TabId, cap: Capability) {
-        if self.is_private() {
-            self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": [] }));
-            return;
-        }
         self.query(QueryTarget::Page(tab, cap), Query::BookmarkFolders);
     }
 
     pub(super) fn create_bookmark_folder(&mut self, name: &str, parent_id: Option<i64>) {
-        if self.is_private() {
-            return;
-        }
         let tag = self.new_tag(QueryTarget::BookmarkCache);
         self.storage.send(Job::CreateBookmarkFolder { tag, name: name.trim().to_string(), parent_id });
     }
 
     pub(super) fn rename_bookmark_folder(&mut self, id: i64, name: &str) {
-        if !self.is_private() {
-            self.storage.send(Job::RenameBookmarkFolder { id, name: name.trim().to_string() });
-        }
+        self.storage.send(Job::RenameBookmarkFolder { id, name: name.trim().to_string() });
     }
 
     pub(super) fn delete_bookmark_folder(&mut self, id: i64) {
-        if !self.is_private() {
-            self.storage.send(Job::DeleteBookmarkFolder { id });
-        }
+        self.storage.send(Job::DeleteBookmarkFolder { id });
     }
 
     pub(super) fn move_bookmark_to_folder(&mut self, url: &str, folder_id: Option<i64>) {
-        if !self.is_private() {
-            self.storage.send(Job::MoveBookmarkUrlToFolder { url: url.to_string(), folder_id });
-        }
+        self.storage.send(Job::MoveBookmarkUrlToFolder { url: url.to_string(), folder_id });
     }
 
     /// Hand the picture of the New Tab page to the views, with the blur that was chosen. The softened

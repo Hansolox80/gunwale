@@ -101,14 +101,28 @@ impl Profile {
         beside: Option<&Browser>,
         app: Option<WebApp>,
     ) -> Result<Browser, ViewError> {
-        let storage = self
-            .storage
-            .get_or_insert_with(|| spawn_storage(&self.paths, self.favicons.clone(), self.proxy.clone()))
-            .handle
-            .clone();
+        let storage = self.storage();
         let (proxy, paths) = (self.proxy.clone(), self.paths.clone());
         let (favicons, machine) = (self.favicons.clone(), self.time_machine.clone());
         Browser::new(target, proxy, paths, config, session, urls, storage, favicons, machine, beside, app)
+    }
+
+    fn storage(&mut self) -> StorageHandle {
+        self.storage
+            .get_or_insert_with(|| spawn_storage(&self.paths, self.favicons.clone(), self.proxy.clone()))
+            .handle
+            .clone()
+    }
+
+    /// Of the normal profile it has the bookmarks.
+    fn private_window(
+        &mut self,
+        target: &EventLoopWindowTarget<UserEvent>,
+        config: &Config,
+        urls: &[String],
+    ) -> Result<Browser, ViewError> {
+        let storage = self.storage().bookmarks_only();
+        Browser::new_private(target, self.proxy.clone(), self.paths.clone(), config, urls, storage)
     }
 
     /// The window of the installed site `id`. `None`: there is none with this id.
@@ -244,7 +258,7 @@ fn open_request(
     let opened = if private {
         let front = windows.get(&normal.unwrap_or(*focused));
         let config = front.map_or_else(|| saved_config(&profile.paths), |b| b.config().clone());
-        Browser::new_private(target, profile.proxy.clone(), profile.paths.clone(), &config, &urls)
+        profile.private_window(target, &config, &urls)
     } else if let Some(beside) = normal.and_then(|id| windows.get(&id)) {
         profile.window(target, beside.config().clone(), Session::default(), &urls, Some(beside), None)
     } else {
@@ -517,7 +531,7 @@ fn main() {
     let mut profile = Profile::new(paths.clone(), event_loop.create_proxy());
     let site = request.app.as_deref().filter(|_| !request.private);
     let first_window = if request.private {
-        Browser::new_private(&event_loop, event_loop.create_proxy(), paths.clone(), &config, &request.urls)
+        profile.private_window(&event_loop, &config, &request.urls)
     } else if let Some(app) = site.and_then(|id| profile.open_app(&event_loop, config.clone(), id, None)) {
         app
     } else {
@@ -652,7 +666,7 @@ fn main() {
                 }
                 UserEvent::Quit | UserEvent::UninstallStarted { result: Ok(()), .. } => quit = true,
                 UserEvent::Storage(ev) => {
-                    for b in windows.values_mut().filter(|b| !b.is_private() && b.is_for_me(&ev)) {
+                    for b in windows.values_mut().filter(|b| b.is_for_me(&ev)) {
                         b.handle_user_event(UserEvent::Storage(ev.clone()));
                     }
                 }

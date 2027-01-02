@@ -6,6 +6,8 @@
 //! a disposable temporary profile directory ([`PrivateProfile`]) created under
 //! the OS temp directory and deleted when the private window closes.
 //!
+//! A bookmark that the person saves there stays.
+//!
 //! If the process crashes before cleanup finishes, [`cleanup_orphaned_profiles`]
 //! removes leftover directories from dead instances on the next launch without
 //! touching active sibling instances or unrelated files.
