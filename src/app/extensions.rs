@@ -978,6 +978,12 @@ impl Browser {
             ExtensionAct::Update => self.check_extensions(true),
             ExtensionAct::Measure => self.measure_extensions(),
             ExtensionAct::Restart => self.restart_again(),
+            ExtensionAct::ChromeStore => {
+                self.open_tab(install::CHROME_STORE, Placement::AfterActive);
+            }
+            ExtensionAct::EdgeStore => {
+                self.open_tab(install::EDGE_STORE, Placement::AfterActive);
+            }
         }
     }
 

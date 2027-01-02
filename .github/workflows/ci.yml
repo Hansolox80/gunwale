@@ -147,6 +147,14 @@ jobs:
         shell: bash
         run: python benchmarks/settings_language.py target/debug/gunwale.exe
 
+      # Each button of a store in Settings is clicked, and a tab has to be at that store.
+      - name: The buttons of the stores of extensions
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        run: python benchmarks/store_buttons.py target/debug/gunwale.exe
+
       # What the engine itself gives an extension: badges, commands, side panel, New Tab.
       - name: What the engine gives an extension
         if: runner.os == 'Windows'
