@@ -29,7 +29,7 @@ use gtk::{gdk, gio, glib};
 use tao::dpi::PhysicalPosition;
 use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::unix::WindowExtUnix;
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{CursorIcon, Icon, Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
@@ -43,7 +43,7 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::{linux_gtk_gl, linux_lists};
+use super::{linux_edges, linux_gtk_gl, linux_lists};
 use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
@@ -129,7 +129,20 @@ impl WebViewHost {
             None => tracing::error!("window has no default GTK box; web views cannot be shown"),
         }
         scrolled.show_all();
+        linux_edges::take_the_mouse(window.gtk_window());
         Self { fixed }
+    }
+
+    /// The pointer over the bar between two pages. `tao` gives the window another one with each movement, so it
+    /// is that of the part of the window that holds the pages.
+    pub fn set_split_cursor(&self, _window: &Window, icon: CursorIcon) {
+        let Some(pages) = self.fixed.window() else { return };
+        let name = match icon {
+            CursorIcon::ColResize => "col-resize",
+            CursorIcon::RowResize => "row-resize",
+            _ => return pages.set_cursor(None),
+        };
+        pages.set_cursor(gdk::Cursor::from_name(&pages.display(), name).as_ref());
     }
 
     pub fn build<'a>(&'a self, _window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
@@ -677,6 +690,11 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
     // Capture options on the GTK UI thread so `attach_tab` can apply native
     // WebKitGTK settings right after `host.build(...)` returns the WebView.
     LAST_OPTIONS.with(|o| o.set(Some(options)));
+    builder
+}
+
+/// The top bar gets its address from [`Engine::new`], once its settings are there.
+pub fn with_first_page<'a>(builder: WebViewBuilder<'a>, _url: &str) -> WebViewBuilder<'a> {
     builder
 }
 
@@ -1809,6 +1827,7 @@ impl Engine {
     ) -> Self {
         let chrome_wv = chrome.webview();
         draw_with_the_processor(&chrome_wv);
+        chrome_wv.load_uri(&crate::protocol::InternalPage::Chrome.load_url());
         draw_when_ready(&chrome_wv);
         draw_whole_columns(&chrome_wv);
         let context = chrome_wv.context();
@@ -2181,13 +2200,14 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     }
 }
 
-/// Our own pages are flat, and the top bar is always there. Up to WebKitGTK 2.52 "on demand" meant that
-/// it takes nothing of the graphics card while nothing moves. 2.54 takes that for "always", which costs
-/// some 25 MB at rest. Panels and pages of ours share these settings with the top bar; websites don't.
+/// Where the card can only be used with our help, it is for websites: the top bar is always there and our
+/// pages are flat, so they stay as they were, which costs nothing at rest (the card takes some 25 MB there
+/// with an empty window). Panels and pages of ours share these settings with the top bar; websites don't.
+///
+/// To be called before the first address of the view. The engine decides once, when it makes the page, how
+/// it will be drawn: a page that hears of it later stays empty.
 fn draw_with_the_processor(wv: &webkit2gtk::WebView) {
-    // SAFETY: they only read numbers.
-    let always = unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) } >= (2, 54);
-    if !(always || linux_gtk_gl::helped()) || std::env::var_os("MB_TRY_OWN_GPU").is_some() {
+    if !linux_gtk_gl::helped() {
         apply_hw_accel_policy(wv);
     } else if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
@@ -2313,7 +2333,10 @@ pub fn missing_codecs() -> Option<Missing> {
 /// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
 /// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
 fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
-    apply_hw_accel_policy(wv);
+    // Ours has the settings of the top bar.
+    if !options.is_some_and(|opts| opts.is_ours) {
+        apply_hw_accel_policy(wv);
+    }
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
         // IndexedDB: the old Web SQL that this was for is gone from WebKit.

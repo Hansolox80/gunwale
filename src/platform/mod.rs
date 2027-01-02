@@ -37,6 +37,7 @@
 //! * [`tab_memory_mb`] — optional on-demand per-tab renderer memory hook.
 //! * [`before_website`], [`website_canvas`] — what a tab shows before its first website, and then.
 //! * [`configure_builder`] — per-engine builder options.
+//! * [`with_first_page`] — the address that the top bar begins with.
 //! * [`relate_to_chrome`] — internal pages share the top bar's web process.
 //! * [`share_engine`] — a new view uses the engine object of the top bar instead of its own.
 //! * [`set_menu_bar`] and [`on_menu`] — the menu bar (macOS).
@@ -96,6 +97,8 @@ mod linux_copy;
 mod linux_default;
 #[cfg(target_os = "linux")]
 pub use linux_default::{default_browser, make_default_browser};
+#[cfg(target_os = "linux")]
+mod linux_edges;
 #[cfg(target_os = "linux")]
 mod linux_egl;
 #[cfg(target_os = "linux")]

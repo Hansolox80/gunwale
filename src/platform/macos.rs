@@ -49,7 +49,7 @@ use objc2_web_kit::{
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::macos::{WindowBuilderExtMacOS, WindowExtMacOS};
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{CursorIcon, Icon, Window, WindowBuilder};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewBuilderExtMacos, WebViewExtDarwin, WebViewExtMacOS, WryWebView};
 
 use super::{
@@ -112,6 +112,11 @@ pub struct WebViewHost;
 impl WebViewHost {
     pub fn new(_window: &Window) -> Self {
         Self
+    }
+
+    /// The pointer over the bar between two pages.
+    pub fn set_split_cursor(&self, window: &Window, icon: CursorIcon) {
+        window.set_cursor_icon(icon);
     }
 
     pub fn build<'a>(&'a self, window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {
@@ -627,6 +632,11 @@ pub fn forget_engine_store(profile: &str) {
             tracing::warn!("the engine keeps the data of a deleted profile: {e}");
         }
     });
+}
+
+/// The address that the top bar begins with.
+pub fn with_first_page<'a>(builder: WebViewBuilder<'a>, url: &str) -> WebViewBuilder<'a> {
+    builder.with_url(url)
 }
 
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {

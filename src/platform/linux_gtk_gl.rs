@@ -136,7 +136,7 @@ unsafe extern "C" fn choose(display: Display, asked: *const c_int, configs: *mut
 /// The same as for the function of EGL: `configs` is null or has room for `size`.
 unsafe fn opaque_ones(driver: Choose, display: Display, whole: &[c_int], configs: *mut Config, size: c_int, count: *mut c_int) -> bool {
     let mut question = whole.to_vec();
-    for pair in question.chunks_exact_mut(2).filter(|pair| pair[0] == EGL_ALPHA_SIZE) {
+    for pair in question.as_chunks_mut::<2>().0.iter_mut().filter(|pair| pair[0] == EGL_ALPHA_SIZE) {
         pair[1] = 0;
     }
     let mut all = [std::ptr::null_mut(); 256];
