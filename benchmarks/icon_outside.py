@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -128,13 +129,42 @@ def bring_forward():
     print("icon outside: no window of the browser was found", flush=True)
 
 
+def tell(what):
+    """What is in front, and which pages the engine has."""
+    import ctypes, urllib.request
+    window = user32.GetForegroundWindow()
+    title = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(window, title, 200)
+    pid = ctypes.c_ulong()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    who = subprocess.run(["tasklist", "/FI", f"PID eq {pid.value}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.strip()
+    ours = subprocess.run(["tasklist", "/FI", "IMAGENAME eq gunwale.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.strip()
+    try:
+        pages = [(p.get("type"), p.get("url")) for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json", timeout=5))]
+    except Exception as why:
+        pages = repr(why)
+    print(f"icon outside: {what}: in front {title.value!r} {who}; ours {ours!r}; pages {pages}", flush=True)
+    screen(re.sub("[^a-z]+", "-", f"tell-{what}-{time.time():.0f}".translate(str.maketrans("0123456789", "abcdefghij"))), 1)
+
+
 def settings_page():
     """Opens Settings > Appearance and answers with its page."""
     bring_forward()
     press_ctrl("l")
     write("gunwale://settings/#appearance")
-    found = until(lambda: (devtools.target(PORT, lambda p: "settings" in p.get("url", "")) or {}).get("webSocketDebuggerUrl"))
+    found = until(lambda: (devtools.target(PORT, lambda p: "settings" in p.get("url", "")) or {}).get("webSocketDebuggerUrl"), 20)
     if not found:
+        tell("no settings")
+        for turn in range(2):
+            bring_forward()
+            press_ctrl("l")
+            time.sleep(1)
+            tell(f"again {turn}: after ctrl+l")
+            write("gunwale://settings/#appearance")
+            time.sleep(5)
+            tell(f"again {turn}: after the address")
+            found = until(lambda: (devtools.target(PORT, lambda p: "settings" in p.get("url", "")) or {}).get("webSocketDebuggerUrl"), 5)
+            print(f"icon outside: again {turn}: settings {'there' if found else 'not there'}", flush=True)
         return None
     page = devtools.Page(found)
     return page if until(lambda: page.run("!!document.querySelector('.icon-card')")) else None

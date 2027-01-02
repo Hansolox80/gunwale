@@ -359,7 +359,7 @@ fn main() {
         );
         failed
     };
-    let deadline = Instant::now() + Duration::from_secs(700);
+    let deadline = Instant::now() + Duration::from_secs(150);
     let mut over = false;
     event_loop.run(move |event, target, flow| {
         let _alive = &profile;
@@ -2347,20 +2347,6 @@ fn popup(
     wait_for(Duration::from_secs(10), || ask(&page, "document.title") == "\"Pushy\"");
     wait_for(Duration::from_secs(1), || !titles().is_empty());
     check("a page that nobody clicked on opens none", &titles(), "");
-    for turn in 1..=8 {
-        for shared in [false, true] {
-            let mut builder = WebViewBuilder::new().with_url("https://web.whatsapp.com/");
-            if shared {
-                builder = platform::share_engine(builder, chrome);
-            } else {
-                builder = builder.with_incognito(true);
-            }
-            let site = host.build(window, platform::configure_builder(builder, options)).expect("a page");
-            wait_for(Duration::from_secs(9), || false);
-            println!("probe: {turn} with our part {shared}: {}", ask(&site, "[document.title, location.href.slice(0,60), (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 160)].join(' | ')"));
-            drop(site);
-        }
-    }
     page.evaluate_script(&format!("window.empty = {OPEN_WINDOW}")).expect("the page runs scripts");
     wait_for(Duration::from_secs(5), || !titles().is_empty());
     check("an empty one says so", &titles(), "about:blank");
