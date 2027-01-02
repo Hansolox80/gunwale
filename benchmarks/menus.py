@@ -204,7 +204,15 @@ class Browser:
         time.sleep(2)
 
 
-def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0, again=None):
+def past_first_run():
+    """A runner of Windows 11 starts under the questions of a first sign-in, which cover the desktop."""
+    for name in ("WWAHost.exe", "UserOOBEBroker.exe", "CloudExperienceHostBroker.exe"):
+        subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True)
+    key(ESCAPE)
+    time.sleep(3)
+
+
+def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0, again=None, away=AWAY):
     """Open the menu at `at` and close it, `count` times. `wait` is the time between two rounds."""
     seen = []
     for number in range(1, count + 1):
@@ -222,7 +230,7 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
         opened = area.changed(before)
         loaded = loads[0]
         if how == "click":
-            click(AWAY)
+            click(away)
         elif how == "esc":
             key(ESCAPE)
         else:
@@ -265,6 +273,45 @@ def all_menus(program, address):
     key(CONTROL, ord("T"))
     time.sleep(2)
     rounds("New Tab page menu", (300, 300), Area(320, 315, 440, 400))
+    browser.end()
+
+
+def bar_menus(program, address):
+    """The menus of the bookmarks bar, from their second opening on. The debugging port says where they are."""
+    browser = Browser(program, address, debug=True, bookmarksBarMode="always")
+    # The page has the keyboard: it becomes a bookmark.
+    key(CONTROL, ord("D"))
+    time.sleep(2)
+    key(ESCAPE)
+    time.sleep(1)
+    found = target(PORT, lambda p: "chrome" in p.get("url", "") and "overlay" not in p.get("url", ""))
+    if not found:
+        check("the top bar answers the debugging port", False, "no page")
+        browser.end()
+        return
+    top = Page(found["webSocketDebuggerUrl"])
+    rects = json.loads(top.run("JSON.stringify(['#bookmarks-bar', '#bookmarks-bar .bm[data-url]'].map(s => { "
+                               "const e = document.querySelector(s); if (!e) return null; "
+                               "const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, devicePixelRatio]; }))"))
+    print(f"menus: the bar and its bookmark are at {rects}", flush=True)
+    if not all(rects):
+        check("there is a bookmark on the bar", False, rects)
+        browser.end()
+        return
+    (x, y, width, height, scale), (bx, by, bw, bh, _) = rects
+    mark = (int(browser.left + (bx + bw / 2) * scale), int(browser.top + (by + bh / 2) * scale))
+    empty = (int(browser.left + (x + width - 120) * scale), int(browser.top + (y + height / 2) * scale))
+    below = int(browser.top + (y + height) * scale)
+    under_mark = Area(mark[0] - 20, below + 20, mark[0] + 150, below + 150)
+    under_empty = Area(empty[0] - 250, below + 10, empty[0] - 20, below + 90)
+    rounds("bookmark menu of the bar", mark, under_mark)
+    rounds("bookmark menu of the bar, without a pause", mark, under_mark, wait=0.1)
+    rounds("bookmark menu of the bar", mark, under_mark, how="esc")
+    rounds("bookmark menu of the bar, click on the bar", mark, under_mark, away=(empty[0] - 300, empty[1]))
+    rounds("menu of the bar itself", empty, under_empty)
+    # Longer than the panel is kept.
+    rounds("bookmark menu of the bar, a minute apart", mark, under_mark, count=3, wait=65.0)
+    rounds("page menu, a minute apart", (300, 300), Area(320, 315, 440, 450), count=3, wait=65.0)
     browser.end()
 
 
@@ -336,7 +383,9 @@ def main(program):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_address[1]}/"
+    past_first_run()
     all_menus(program, address)
+    bar_menus(program, address)
     why(program, address)
     why_twice(program, address)
     print(f"menus: {len(failures)} failed")
