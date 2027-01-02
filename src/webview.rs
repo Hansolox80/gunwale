@@ -840,6 +840,7 @@ impl Views {
                     &storage,
                     &time_machine,
                 )
+                    .with_url(InternalPage::Chrome.load_url())
                     .with_bounds(chrome_rect(&window, layout))
                     .with_background_color(bg_rgba)
                     .with_devtools(cfg!(debug_assertions))
@@ -863,7 +864,6 @@ impl Views {
                         protocol::page_of(&url) == Some(InternalPage::Chrome)
                     })
                     .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
-                let builder = platform::with_first_page(builder, &InternalPage::Chrome.load_url());
                 let mut builder = platform::configure_builder(builder, options);
                 if let Some(other) = beside {
                     builder = platform::share_engine(builder, &other.chrome);

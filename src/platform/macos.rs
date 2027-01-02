@@ -634,11 +634,6 @@ pub fn forget_engine_store(profile: &str) {
     });
 }
 
-/// The address that the top bar begins with.
-pub fn with_first_page<'a>(builder: WebViewBuilder<'a>, url: &str) -> WebViewBuilder<'a> {
-    builder.with_url(url)
-}
-
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
     builder
 }

@@ -690,11 +690,7 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
     // Capture options on the GTK UI thread so `attach_tab` can apply native
     // WebKitGTK settings right after `host.build(...)` returns the WebView.
     LAST_OPTIONS.with(|o| o.set(Some(options)));
-    builder
-}
-
-/// The top bar gets its address from [`Engine::new`], once its settings are there.
-pub fn with_first_page<'a>(builder: WebViewBuilder<'a>, _url: &str) -> WebViewBuilder<'a> {
+    linux_gtk_gl::next_view(options.is_ours);
     builder
 }
 
@@ -1826,8 +1822,7 @@ impl Engine {
         beside: Option<&Self>,
     ) -> Self {
         let chrome_wv = chrome.webview();
-        draw_with_the_processor(&chrome_wv);
-        chrome_wv.load_uri(&crate::protocol::InternalPage::Chrome.load_url());
+        apply_hw_accel_policy(&chrome_wv);
         draw_when_ready(&chrome_wv);
         draw_whole_columns(&chrome_wv);
         let context = chrome_wv.context();
@@ -2195,22 +2190,10 @@ impl Engine {
 fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
         && let Some(settings) = WebViewExt::settings(wv)
+        // It says "never" where there is nothing to draw with, and in the views of [`linux_gtk_gl::next_view`].
+        && settings.hardware_acceleration_policy() != HardwareAccelerationPolicy::Never
     {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
-    }
-}
-
-/// Where the card can only be used with our help, it is for websites: the top bar is always there and our
-/// pages are flat, so they stay as they were, which costs nothing at rest (the card takes some 25 MB there
-/// with an empty window). Panels and pages of ours share these settings with the top bar; websites don't.
-///
-/// To be called before the first address of the view. The engine decides once, when it makes the page, how
-/// it will be drawn: a page that hears of it later stays empty.
-fn draw_with_the_processor(wv: &webkit2gtk::WebView) {
-    if !linux_gtk_gl::helped() {
-        apply_hw_accel_policy(wv);
-    } else if let Some(settings) = WebViewExt::settings(wv) {
-        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
 }
 
@@ -2333,10 +2316,7 @@ pub fn missing_codecs() -> Option<Missing> {
 /// Lean per-tab settings: no legacy storage APIs, no hyperlink auditing pings,
 /// on-demand hardware compositing, and native WebGL/WebRTC privacy toggles.
 fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
-    // Ours has the settings of the top bar.
-    if !options.is_some_and(|opts| opts.is_ours) {
-        apply_hw_accel_policy(wv);
-    }
+    apply_hw_accel_policy(wv);
     if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_enable_hyperlink_auditing(false);
         // IndexedDB: the old Web SQL that this was for is gone from WebKit.

@@ -1200,11 +1200,6 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
         .with_default_context_menus(!options.is_chrome)
 }
 
-/// The address that the top bar begins with.
-pub fn with_first_page<'a>(builder: WebViewBuilder<'a>, url: &str) -> WebViewBuilder<'a> {
-    builder.with_url(url)
-}
-
 /// WebView2 shares one browser process per profile already.
 pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> WebViewBuilder<'a> {
     builder

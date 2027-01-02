@@ -6,10 +6,15 @@
 //! configurations for the given pixel format", and WebKit, which asks GTK first, draws every page
 //! with the processor. So where the answer is "none", the question is asked again with what GTK left out.
 
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gtk::glib::gobject_ffi::{GObject, GObjectClass, g_type_class_ref};
+use gtk::glib::translate::{Borrowed, IntoGlib, from_glib_borrow};
 use gtk::prelude::*;
+use webkit2gtk::{HardwareAccelerationPolicy, Settings, SettingsExt, WebView, WebViewExt};
 
 type Display = *mut c_void;
 type Config = *mut c_void;
@@ -34,6 +39,11 @@ const RTLD_LAZY: c_int = 1;
 static HELPED: AtomicBool = AtomicBool::new(false);
 /// The formats that are asked for now are those of a window without a transparent part.
 static OPAQUE: AtomicBool = AtomicBool::new(false);
+/// [`choose`] is asked.
+static ASKED: AtomicBool = AtomicBool::new(false);
+/// What the engine does at the end of making a view.
+static ENDS_VIEW: OnceLock<Option<unsafe extern "C" fn(*mut GObject)>> = OnceLock::new();
+thread_local!(static OURS: Cell<bool> = const { Cell::new(false) });
 
 unsafe extern "C" {
     fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
@@ -49,7 +59,47 @@ pub fn ask_with_what_gtk_leaves_out() {
         let place = dlsym(std::ptr::null_mut(), c"epoxy_eglChooseConfig".as_ptr()).cast::<Choose>();
         if !place.is_null() {
             place.write(choose);
+            ASKED.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+/// Where the card can only be used with our help, it is for websites: the top bar is always there and our
+/// pages are flat, so they stay as they were, which costs nothing at rest (the card takes some 25 MB there
+/// with an empty window). To be called before each view, with whether it is one of ours.
+///
+/// The engine decides while it makes a view how its page will be drawn, and a page that hears of it
+/// later stays empty. `wry` has no place to say it, so it is said where the engine itself would
+/// take its usual settings: at the end of making a view that was given none.
+pub fn next_view(ours: bool) {
+    OURS.set(ours && ASKED.load(Ordering::Relaxed));
+    if !OURS.get() {
+        return;
+    }
+    ENDS_VIEW.get_or_init(|| {
+        // SAFETY: GTK is there by now, and the class stays, because its reference is never given back. It is
+        // the class of views alone, and views are made on this thread.
+        unsafe {
+            let class = g_type_class_ref(WebView::static_type().into_glib()).cast::<GObjectClass>();
+            (*class).constructed.replace(end_view)
+        }
+    });
+}
+
+unsafe extern "C" fn end_view(view: *mut GObject) {
+    if OURS.take() {
+        // With the first settings of all the engine looks whether it can use the card.
+        let settings = Settings::new();
+        if helped() {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            // SAFETY: only views have this function. Borrowed: nobody holds this one yet, and it would end with us.
+            let view: Borrowed<WebView> = unsafe { from_glib_borrow(view.cast::<webkit2gtk::ffi::WebKitWebView>()) };
+            view.set_settings(&settings);
+        }
+    }
+    if let Some(Some(end)) = ENDS_VIEW.get() {
+        // SAFETY: the function that was in this place, with what it was called with.
+        unsafe { end(view) };
     }
 }
 

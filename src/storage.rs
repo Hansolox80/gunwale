@@ -850,7 +850,9 @@ impl Store {
         .collect()
     }
 
-    /// Find an existing sibling folder matching `(name, parent_id)` or create it.
+    /// Find the folder that is already there for `(name, parent_id)`, or create it. Our bar shows what is at the
+    /// top of the list and in the bar of every browser that was imported, so all of that is one place: there
+    /// a name is one folder, and a second bar, whatever its browser calls it, is the first one.
     /// Returns `(folder_id, created_now)`. Reusing an existing folder never
     /// overwrites its `import_batch_id`.
     pub fn ensure_bookmark_folder(
@@ -864,16 +866,23 @@ impl Store {
         if trimmed.is_empty() {
             return None;
         }
-        let existing: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT id FROM bookmark_folders WHERE name = ?1 AND parent_id IS ?2 ORDER BY id ASC LIMIT 1",
-                params![trimmed, parent_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
+        let find = |question: &str, values: &[&dyn rusqlite::ToSql]| {
+            self.conn.query_row(question, values, |r| r.get::<_, i64>(0)).optional().ok().flatten()
+        };
+        let bar = (is_toolbar && parent_id.is_none())
+            .then(|| find(&format!("SELECT MIN(id) FROM ({BARS}) HAVING COUNT(*) > 0"), &[]))
             .flatten();
+        let existing = bar.or_else(|| {
+            find(
+                &format!(
+                    "SELECT id FROM bookmark_folders
+                     WHERE name = ?1 AND (parent_id IS ?2 OR (
+                         (?2 IS NULL OR ?2 IN ({BARS})) AND (parent_id IS NULL OR parent_id IN ({BARS})) AND id NOT IN ({BARS})))
+                     ORDER BY parent_id IS ?2 DESC, id ASC LIMIT 1"
+                ),
+                &[&trimmed, &parent_id],
+            )
+        });
         if let Some(id) = existing {
             return Some((id, false));
         }
@@ -2511,6 +2520,9 @@ fn handle(
     Ok(())
 }
 
+/// The bars of other browsers, as [`Store::list_bookmark_folders`] and `bookmarks_bar::is_bar` tell them.
+const BARS: &str = "SELECT id FROM bookmark_folders WHERE parent_id IS NULL AND is_toolbar AND import_batch_id IS NOT NULL";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3208,6 +3220,53 @@ mod tests {
         let bms = s.bookmarks("").unwrap();
         assert_eq!(bms.len(), 1);
         assert_eq!(bms[0].folder_id, None);
+    }
+
+    /// Chrome, then Edge: each one calls its bar something else, and both bars are on ours.
+    #[test]
+    fn a_folder_that_two_browsers_have_is_on_the_bar_once() {
+        let s = store();
+        s.create_bookmark_folder("Home", None).unwrap();
+        let of = |bar: &str, page: &str| {
+            let folder = |parent_index, name: &str, is_toolbar| ImportFolder { parent_index, name: name.into(), is_toolbar };
+            let folders = [
+                folder(None, bar, true),
+                folder(Some(0), "Work", false),
+                folder(Some(1), "Rust", false),
+                folder(Some(0), "Home", false),
+                folder(None, "Other", false),
+                folder(Some(4), "Work", false),
+            ];
+            let page = |name: &str, folder_index| ImportBookmark {
+                url: format!("https://{name}.{page}.test/"),
+                title: format!("{name} {page}"),
+                added_at: 1,
+                folder_index,
+            };
+            (folders, [page("bar", Some(0)), page("work", Some(1)), page("rust", Some(2)), page("home", Some(3)), page("deep", Some(5))])
+        };
+        let on_the_bar = |folder| {
+            let (folders, pages) = (s.list_bookmark_folders(), s.bookmarks("").unwrap());
+            let entries = crate::bookmarks_bar::entries(&folders, &pages, folder).map(|entry| match entry {
+                crate::bookmarks_bar::Entry::Folder(f) => (f.name.clone(), Some(f.id)),
+                crate::bookmarks_bar::Entry::Page(b) => (b.title.clone(), None),
+            });
+            entries.collect::<Vec<_>>()
+        };
+        let names = |folder| on_the_bar(folder).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let (folders, pages) = of("Bookmarks bar", "chrome");
+        assert_eq!(s.import_bookmarks_with_folders(&folders, &pages, "1", DuplicatePolicy::Skip).unwrap(), (5, 5, 0));
+        assert_eq!(names(None), ["Home", "Other", "Work", "bar chrome"]);
+        let (folders, pages) = of("Favorites bar", "edge");
+        assert_eq!(s.import_bookmarks_with_folders(&folders, &pages, "2", DuplicatePolicy::Skip).unwrap(), (5, 0, 0));
+        assert_eq!(names(None), ["Home", "Other", "Work", "bar chrome", "bar edge"]);
+        let work = on_the_bar(None).into_iter().find(|(name, _)| name == "Work").unwrap().1;
+        assert_eq!(names(work), ["Rust", "work chrome", "work edge"]);
+
+        // What goes with the second import is only what it brought.
+        assert_eq!(s.undo_import_batch("2").bookmarks_deleted, 5);
+        assert_eq!(names(None), ["Home", "Other", "Work", "bar chrome"]);
+        assert_eq!(names(work), ["Rust", "work chrome"]);
     }
 
     #[test]
