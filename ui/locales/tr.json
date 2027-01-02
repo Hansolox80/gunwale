@@ -441,7 +441,8 @@
       "iconRefused": "Olduğu gibi bırakılanlar: {count}. Bunlar bu bilgisayarın tüm kullanıcılarına ait veya sizin seçtiğiniz bir resmi kullanıyor.",
       "iconReopen": "{app} görev çubuğuna sabitlenmemişse, açık pencerenin düğmesi ancak tarayıcı yeniden açıldığında değişebilir.",
       "iconNone": "Hiçbir {app} kısayolu bulunamadı.",
-      "iconFailed": "Kısayollar değiştirilemedi.",
+      "iconApplying": "Simge uygulanıyor…",
+      "iconFailed": "Kısayollar değiştirilemedi. Önceki simge onlarda kalır.",
       "icons": {
         "classic": "Klasik",
         "midnight": "Gece Yarısı",

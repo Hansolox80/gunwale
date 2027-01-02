@@ -441,7 +441,8 @@
       "iconRefused": "Ficaram como estavam: {count}. São de todos os usuários deste computador ou têm uma imagem escolhida por você.",
       "iconReopen": "Se o {app} não estiver fixado na barra de tarefas, o botão da janela aberta pode só mudar quando o navegador for aberto de novo.",
       "iconNone": "Nenhum atalho do {app} foi encontrado.",
-      "iconFailed": "Não foi possível trocar os atalhos.",
+      "iconApplying": "Aplicando o ícone…",
+      "iconFailed": "Não foi possível trocar os atalhos. Eles continuam com o ícone de antes.",
       "icons": {
         "classic": "Clássico",
         "midnight": "Meia-noite",

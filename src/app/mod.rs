@@ -121,6 +121,14 @@ use updates::Updates;
 
 /// How often to look at the battery where the system may not report changes.
 const POWER_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// Writing shortcuts and drawing a pinned one again take the system's time, not the window's.
+static SHORTCUT_ICONS: crate::latest::Latest = crate::latest::Latest::new();
+
+/// Before the program ends: a pinned shortcut is taken away and written back.
+pub fn finish_shortcut_icons() {
+    SHORTCUT_ICONS.finish();
+}
+
 /// The window is up and the first page is drawn by then.
 const SHORTCUTS_AFTER_START: Duration = Duration::from_secs(4);
 /// Minimum time between two session writes.
@@ -344,6 +352,11 @@ pub struct MigrationPayload {
 /// thread, updater, migration worker, and menus.
 #[derive(Debug, Clone)]
 pub enum UserEvent {
+    /// The shortcuts have the chosen icon, or couldn't get it (`None`).
+    ShortcutIcons {
+        window: WindowId,
+        done: Option<crate::ship_icon::Shortcuts>,
+    },
     Ipc {
         window: WindowId,
         source: Source,
@@ -3211,6 +3224,9 @@ impl Browser {
                 self.on_migration_preview(tab, cap, preview);
             }
             UserEvent::AdblockLoaded { .. } => self.on_adblock_loaded(),
+            UserEvent::ShortcutIcons { done, .. } => {
+                self.tell_about_shortcuts(&serde_json::json!({ "type": "shortcutIcons", "done": done }));
+            }
             UserEvent::ListsChecked { tier, checked, .. } => self.on_lists_checked(tier, checked),
             UserEvent::FileDropped { url, .. } => {
                 // Over a page of its own, the engine opens the file there. An empty tab takes it as well.
@@ -4779,11 +4795,8 @@ impl Browser {
                 }
             }
             IpcMessage::SetShortcutIcons => {
-                if let Some(id) = source_tab
-                    && self.gives_shortcut_icons()
-                {
-                    let done = self.give_shortcut_icons();
-                    self.send_to_page(id, cap, &done);
+                if self.gives_shortcut_icons() {
+                    self.give_shortcut_icons();
                 }
             }
             IpcMessage::CompleteOnboarding => {
@@ -6270,10 +6283,7 @@ impl Browser {
             self.views.change_dark_sites(&self.config.dark_sites);
         }
         if icon_changed && own && self.gives_shortcut_icons() {
-            let done = self.give_shortcut_icons();
-            for tab in self.tabs_showing(InternalPage::Settings) {
-                self.send_to_page(tab, Capability::Settings, &done);
-            }
+            self.give_shortcut_icons();
         }
         if keys_changed {
             keys::use_changes(&self.config.shortcuts);
@@ -6307,11 +6317,23 @@ impl Browser {
         platform::ICON_SHORTCUTS && !self.is_private() && crate::profiles::here().is_none()
     }
 
-    /// The shortcuts get the chosen icon, which is the one the taskbar shows. Says what Settings has to tell.
-    fn give_shortcut_icons(&self) -> serde_json::Value {
-        let done = platform::set_shortcut_icons(&self.paths.data_dir, self.config.appearance.icon)
-            .inspect_err(|e| tracing::warn!("the shortcuts keep their icon: {e}"));
-        serde_json::json!({ "type": "shortcutIcons", "done": done.ok() })
+    /// The shortcuts get the chosen icon, which is the one the taskbar shows. Away from the window:
+    /// the system can take seconds with it. Only the newest choice is done, and Settings is told.
+    fn give_shortcut_icons(&self) {
+        let (data, ship) = (self.paths.data_dir.clone(), self.config.appearance.icon);
+        let (proxy, window) = (self.proxy.clone(), self.window_id());
+        self.tell_about_shortcuts(&serde_json::json!({ "type": "shortcutIcons", "working": true }));
+        SHORTCUT_ICONS.give(Box::new(move || {
+            let done = platform::set_shortcut_icons(&data, ship)
+                .inspect_err(|e| tracing::warn!("the shortcuts keep their icon: {e}"));
+            let _ = proxy.send_event(UserEvent::ShortcutIcons { window, done: done.ok() });
+        }));
+    }
+
+    fn tell_about_shortcuts(&self, message: &serde_json::Value) {
+        for tab in self.tabs_showing(InternalPage::Settings) {
+            self.send_to_page(tab, Capability::Settings, message);
+        }
     }
 
     /// Serialise and write a file on the storage thread (atomic write).

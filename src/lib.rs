@@ -30,6 +30,7 @@ pub mod i18n;
 pub mod import_preview;
 pub mod ipc;
 pub mod keys;
+pub mod latest;
 pub mod launch;
 pub mod link_preview;
 pub mod loads;
