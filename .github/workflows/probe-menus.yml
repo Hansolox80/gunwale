@@ -8,16 +8,31 @@ permissions:
   contents: read
 
 jobs:
-  userscripts:
-    runs-on: windows-latest
-    timeout-minutes: 40
+  menus:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: |
+          git checkout -q 1d34ef0
+          cargo build
+          cp target/debug/gunwale.exe old.exe
+          git checkout -q "$GITHUB_SHA"
           cargo build
           cp target/debug/gunwale.exe new.exe
         shell: bash
-      - run: python benchmarks/userscripts.py new.exe
+      - run: python benchmarks/menus.py old.exe --lost
+        shell: bash
+        continue-on-error: true
+      - run: python benchmarks/menus.py new.exe --lost
+        shell: bash
+      - run: python benchmarks/menus.py new.exe
         shell: bash

@@ -416,11 +416,104 @@ def why(program, address):
     browser.end()
 
 
+class Gui(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
+                ("capture", wintypes.HWND), ("menu", wintypes.HWND), ("move", wintypes.HWND), ("caret", wintypes.HWND),
+                ("box", wintypes.RECT)]
+
+
+user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(Gui)]
+user32.SetFocus.argtypes = [wintypes.HWND]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+
+def focused():
+    info = Gui(size=ctypes.sizeof(Gui))
+    user32.GetGUIThreadInfo(0, ctypes.byref(info))
+    return info.focus
+
+
+def give_focus(window):
+    """The keyboard goes to `window` of the browser, as when something takes it from a menu that just opened."""
+    mine = ctypes.windll.kernel32.GetCurrentThreadId()
+    theirs = user32.GetWindowThreadProcessId(window, None)
+    user32.AttachThreadInput(mine, theirs, True)
+    user32.SetFocus(window)
+    user32.AttachThreadInput(mine, theirs, False)
+
+
+def lost(name, at, area, away):
+    """A menu that loses the keyboard in its first moments, then a press outside."""
+    seen = []
+    for number in range(1, 4):
+        subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
+        click(AWAY)
+        move(*AWAY)
+        time.sleep(3.0)
+        page = focused()
+        before = area.read()
+        start = time.monotonic()
+        click(at, right=True)
+        while area.changed(before) < 0.3 and time.monotonic() - start < 3:
+            time.sleep(0.01)
+        give_focus(page)
+        took = time.monotonic() - start
+        time.sleep(1.5)
+        opened, state, now = area.changed(before), panel_state(), focused()
+        click(away)
+        time.sleep(1.5)
+        move(*AWAY)
+        time.sleep(0.5)
+        left = area.changed(before)
+        seen.append((round(opened, 2), round(left, 2)))
+        print(f"menus: {name}, round {number}: keyboard back to {page} after {took:.2f} s (now {now}), "
+              f"open {opened:.2f} {state}, after the press {left:.2f}", flush=True)
+        if number == 2:
+            picture(f"{name.replace(' ', '-')}")
+        if left >= 0.15:
+            key(ESCAPE)
+            time.sleep(1.0)
+            print(f"menus: {name}, round {number}: Esc afterwards leaves {area.changed(before):.2f}", flush=True)
+    check(f"{name}: a press outside closes it 3 times", all(o > 0.3 and l < 0.15 for o, l in seen), f"(open, left) {seen}")
+
+
+def lost_focus(program, address):
+    PANEL[0] = None
+    browser = Browser(program, address, debug=True, bookmarksBarMode="always")
+    lost("page menu without the keyboard, press on the page", (300, 300), Area(320, 315, 440, 450), AWAY)
+    lost("tab menu without the keyboard, press on the page", (100, 22), Area(120, 110, 240, 230), AWAY)
+    click((300, 300))
+    key(CONTROL, ord("D"))
+    time.sleep(2)
+    key(ESCAPE)
+    time.sleep(1)
+    found = target(PORT, lambda p: "chrome" in p.get("url", "") and "overlay" not in p.get("url", ""))
+    top = Page(found["webSocketDebuggerUrl"])
+    x, y, width, height, scale = json.loads(top.run(
+        "(() => { const r = document.querySelector('#bookmarks-bar').getBoundingClientRect(); "
+        "return JSON.stringify([r.left, r.top, r.width, r.height, devicePixelRatio]); })()"))
+    bx, by, bw, bh = json.loads(top.run(
+        "(() => { const r = document.querySelector('#bookmarks-bar .bm[data-url]').getBoundingClientRect(); "
+        "return JSON.stringify([r.left, r.top, r.width, r.height]); })()"))
+    mark = (int(browser.left + (bx + bw / 2) * scale), int(browser.top + (by + bh / 2) * scale))
+    empty = (int(browser.left + (x + width - 120) * scale), int(browser.top + (y + height / 2) * scale))
+    below = int(browser.top + (y + height) * scale)
+    under = Area(mark[0] - 20, below + 20, mark[0] + 150, below + 150)
+    lost("bookmark menu without the keyboard, press on the page", mark, under, AWAY)
+    lost("bookmark menu without the keyboard, press on the bar", mark, under, empty)
+    browser.end()
+
+
 def main(program):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     past_first_run()
+    if "--lost" in sys.argv:
+        lost_focus(program, address)
+        print(f"menus: {len(failures)} failed")
+        sys.exit(1 if failures else 0)
     all_menus(program, address)
     bar_menus(program, address)
     why(program, address)
