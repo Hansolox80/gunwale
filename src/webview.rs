@@ -732,6 +732,16 @@ fn page_script(token: &str, clicks: &str, drawn: &str, handlers: &str, used: &st
 }
 
 /// Nothing for an engine that reads AVIF. Its version doesn't change while we run.
+/// What goes into the pages of a website, and whether only into the page itself. Empty ones stay out.
+///
+/// The protections of the person and the script against the ads of videos go into every frame, those
+/// of other sites too. WebView2 does that by itself, WebKit only when it is asked to.
+fn website_scripts<'a>(privacy: &'a str, video: &'a str, others: [&'a str; 3]) -> impl Iterator<Item = (&'a str, bool)> {
+    let frames = [privacy, video].map(|script| (script, false));
+    let page = others.map(|script| (script, true));
+    frames.into_iter().chain(page).filter(|(script, _)| !script.is_empty())
+}
+
 fn pictures_script() -> &'static str {
     static SCRIPT: OnceLock<&str> = OnceLock::new();
     SCRIPT.get_or_init(|| {
@@ -1248,9 +1258,9 @@ impl Views {
             ViewKind::Web => {
                 let mut builder =
                     builder.with_devtools(true).with_initialization_script_for_main_only(shortcuts, true);
-                // Performance rule: inject zero bytes when a script is empty. In frames too.
-                for script in [privacy_script, video_script, platform::HIDE_PASSKEYS, platform::OWN_QUESTIONS, pictures_script()].into_iter().filter(|script| !script.is_empty()) {
-                    builder = builder.with_initialization_script(script);
+                let others = [platform::HIDE_PASSKEYS, platform::OWN_QUESTIONS, pictures_script()];
+                for (script, main_only) in website_scripts(privacy_script, video_script, others) {
+                    builder = builder.with_initialization_script_for_main_only(script, main_only);
                 }
                 if !dark_script.is_empty() {
                     // Each frame is dark by itself.
@@ -2628,6 +2638,13 @@ mod tests {
 
     /// An editor can add thousands of elements for one paste. What we put in a page must not look at
     /// each of them, or the page waits for us.
+    #[test]
+    fn protections_go_into_frames_of_other_sites() {
+        let scripts: Vec<_> = website_scripts("privacy", "video", ["passkeys", "", "pictures"]).collect();
+        assert_eq!(scripts, [("privacy", false), ("video", false), ("passkeys", true), ("pictures", true)]);
+        assert_eq!(website_scripts("", "", ["", "", ""]).count(), 0);
+    }
+
     #[test]
     fn page_scripts_do_not_follow_what_is_written() {
         use crate::preload::{PreloadMode, build_hover_preload_script};
