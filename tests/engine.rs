@@ -2347,17 +2347,17 @@ fn popup(
     wait_for(Duration::from_secs(10), || ask(&page, "document.title") == "\"Pushy\"");
     wait_for(Duration::from_secs(1), || !titles().is_empty());
     check("a page that nobody clicked on opens none", &titles(), "");
-    for address in ["https://web.whatsapp.com/", "https://accounts.google.com/", "https://www.youtube.com/", "https://www.netflix.com/login", "https://open.spotify.com/", "https://discord.com/login", "https://teams.microsoft.com/", "https://www.apple.com/"] {
+    for turn in 1..=8 {
         for shared in [false, true] {
-            let mut builder = WebViewBuilder::new().with_url(address);
+            let mut builder = WebViewBuilder::new().with_url("https://web.whatsapp.com/");
             if shared {
                 builder = platform::share_engine(builder, chrome);
+            } else {
+                builder = builder.with_incognito(true);
             }
             let site = host.build(window, platform::configure_builder(builder, options)).expect("a page");
-            for seconds in [8, if address.contains("whatsapp") { 25 } else { 4 }] {
-                wait_for(Duration::from_secs(seconds), || false);
-                println!("probe: {address} with our part {shared}: {}", ask(&site, "[document.title, location.href.slice(0,80), 'canvas ' + document.querySelectorAll('canvas').length, 'worker ' + ('serviceWorker' in navigator), (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 260)].join(' | ')"));
-            }
+            wait_for(Duration::from_secs(9), || false);
+            println!("probe: {turn} with our part {shared}: {}", ask(&site, "[document.title, location.href.slice(0,60), (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 160)].join(' | ')"));
             drop(site);
         }
     }
