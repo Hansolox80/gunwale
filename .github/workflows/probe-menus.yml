@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  keeper:
+  userscripts:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -19,5 +19,5 @@ jobs:
           cargo build
           cp target/debug/gunwale.exe new.exe
         shell: bash
-      - run: python benchmarks/extensions_stores.py new.exe new.exe
+      - run: python benchmarks/userscripts.py new.exe
         shell: bash
