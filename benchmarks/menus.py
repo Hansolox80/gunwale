@@ -2,7 +2,8 @@
 
     python benchmarks/menus.py target/debug/gunwale.exe
 
-Opens each menu several times in a row and closes it with a click outside, with Esc and by choosing a row. The
+Opens each menu several times in a row and closes it with a click outside, with Esc and by choosing a row, and
+once more after the keyboard went back to the page (a menu that never had it closed only with Esc in 1.0-b9). The
 screen says whether a menu is there. Between two rounds the panel that holds the menus has time to rest, as it
 does for a person. It moves the pointer: leave the computer alone while it runs.
 """
@@ -244,7 +245,6 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
     """Open the menu at `at` and close it, `count` times. `wait` is the time between two rounds."""
     seen = []
     for number in range(1, count + 1):
-        subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
         move(*AWAY)
         time.sleep(wait)
         was_front = in_front()
@@ -255,8 +255,6 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
             time.sleep(1.0)
             click(again, right=True)
         time.sleep(1.5)
-        if number == 2:
-            picture(f"{name.replace(' ', '-')}-{how}")
         opened = area.changed(before)
         loaded = loads[0]
         state = panel_state()
@@ -276,6 +274,7 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
             right = opened > 0.3 and loads[0] == loaded + 1 and left_open < 0.15
         seen.append((round(opened, 2), round(left_open, 2), right))
         if not right:
+            picture(f"{name.replace(' ', '-')}-{how}-{number}")
             print(f"menus: {name}, round {number}: in front before {was_front!r}, open {front!r} {state}; "
                   f"after {in_front()!r} {panel_state()}", flush=True)
         if not right and left_open >= 0.15:
@@ -308,7 +307,8 @@ def all_menus(program, address):
     rounds("main menu", (right - 18, 60), Area(right - 220, 110, right - 40, 260), button="left")
     key(CONTROL, ord("T"))
     time.sleep(2)
-    rounds("New Tab page menu", (300, 400), Area(320, 415, 440, 500))
+    # Left of the links of the page: on one of them a tooltip would show instead of our menu.
+    rounds("New Tab page menu", (100, 450), Area(120, 465, 240, 550))
     browser.end()
 
 
@@ -352,70 +352,6 @@ def bar_menus(program, address):
     browser.end()
 
 
-def why_twice(program, address):
-    """The right button twice, with what the page of the panel knows."""
-    browser = Browser(program, address, debug=True)
-    area = Area(720, 215, 840, 350)
-    panel = None
-    for number in range(1, 4):
-        move(*AWAY)
-        time.sleep(3.0)
-        before = area.read()
-        click((300, 300), right=True)
-        time.sleep(1.0)
-        if panel is None:
-            found = target(PORT, lambda p: "overlay" in p.get("url", ""))
-            if not found:
-                print("menus: no debugging port for the panel")
-                break
-            panel = Page(found["webSocketDebuggerUrl"])
-            panel.run("window.__log = []; for (const kind of ['focus', 'blur']) "
-                      "addEventListener(kind, e => e.target === window && __log.push(kind + ' ' + Date.now() % 100000)); 1")
-        click((700, 200), right=True)
-        time.sleep(1.5)
-        state = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
-        opened = area.changed(before)
-        click(AWAY)
-        time.sleep(1.0)
-        after = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
-        print(f"menus: why twice, round {number}: open {opened:.2f} {state}; after the click {area.changed(before):.2f} {after}",
-              flush=True)
-        key(ESCAPE)
-        time.sleep(0.5)
-    browser.end()
-
-
-def why(program, address):
-    """The same page menu with the debugging port: what the page of the panel knows about the keyboard."""
-    browser = Browser(program, address, debug=True)
-    area = Area(320, 315, 440, 450)
-    panel = None
-    for number in range(1, 5):
-        move(*AWAY)
-        time.sleep(3.0)
-        before = area.read()
-        click((300, 300), right=True)
-        time.sleep(1.5)
-        if panel is None:
-            found = target(PORT, lambda p: "overlay" in p.get("url", ""))
-            if not found:
-                print("menus: no debugging port for the panel")
-                break
-            panel = Page(found["webSocketDebuggerUrl"])
-            panel.run("window.__log = []; for (const kind of ['focus', 'blur']) "
-                      "addEventListener(kind, e => e.target === window && __log.push(kind + ' ' + Date.now() % 100000)); 1")
-        state = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
-        opened = area.changed(before)
-        click(AWAY)
-        time.sleep(1.0)
-        after = panel.run("JSON.stringify([document.hasFocus(), document.visibilityState, window.__log.splice(0)])")
-        print(f"menus: why, round {number}: open {opened:.2f} {state}; after the click {area.changed(before):.2f} {after}",
-              flush=True)
-        key(ESCAPE)
-        time.sleep(0.5)
-    browser.end()
-
-
 class Gui(ctypes.Structure):
     _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND),
                 ("capture", wintypes.HWND), ("menu", wintypes.HWND), ("move", wintypes.HWND), ("caret", wintypes.HWND),
@@ -447,7 +383,6 @@ def lost(name, at, area, away):
     """A menu that loses the keyboard in its first moments, then a press outside."""
     seen = []
     for number in range(1, 4):
-        subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
         click(AWAY)
         move(*AWAY)
         time.sleep(3.0)
@@ -469,16 +404,7 @@ def lost(name, at, area, away):
         seen.append((round(opened, 2), round(left, 2)))
         print(f"menus: {name}, round {number}: keyboard back to {page} after {took:.2f} s (now {now}), "
               f"open {opened:.2f} {state}, after the press {left:.2f}", flush=True)
-        if number == 2:
-            picture(f"{name.replace(' ', '-')}")
         if left >= 0.15:
-            front = user32.GetForegroundWindow()
-            title, owner = ctypes.create_unicode_buffer(200), wintypes.DWORD()
-            user32.GetWindowTextW(front, title, 200)
-            user32.GetWindowThreadProcessId(front, ctypes.byref(owner))
-            names = subprocess.run(["tasklist", "/FI", f"PID eq {owner.value}", "/NH"], capture_output=True, text=True).stdout
-            print(f"menus: {name}, round {number}: in front '{title.value}' {names.split()[:2]}", flush=True)
-            picture(f"FAILED-{name.replace(' ', '-')}-{number}")
             key(ESCAPE)
             time.sleep(1.0)
             print(f"menus: {name}, round {number}: Esc afterwards leaves {area.changed(before):.2f}", flush=True)
@@ -517,14 +443,9 @@ def main(program):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     past_first_run()
-    if "--lost" in sys.argv:
-        lost_focus(program, address)
-        print(f"menus: {len(failures)} failed")
-        sys.exit(1 if failures else 0)
     all_menus(program, address)
     bar_menus(program, address)
-    why(program, address)
-    why_twice(program, address)
+    lost_focus(program, address)
     print(f"menus: {len(failures)} failed")
     sys.exit(1 if failures else 0)
 
