@@ -4598,11 +4598,15 @@ impl Browser {
                 }
             }
             IpcMessage::PagePressed { token } => {
+                tracing::info!("probe: a page was pressed, tab {source_tab:?}");
                 if source_tab.is_some_and(|id| self.views.verify_tab_token(id, &token)) {
                     self.close_menu_on_press();
                 }
             }
-            IpcMessage::Pressed => self.close_menu_on_press(),
+            IpcMessage::Pressed => {
+                tracing::info!("probe: the top bar was pressed");
+                self.close_menu_on_press()
+            }
             IpcMessage::PageTyped { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     if let Some(tab) = self.tabs.get_mut(id) {

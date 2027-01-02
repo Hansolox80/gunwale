@@ -246,4 +246,5 @@ def main(old, new):
     say(f"{len(failures)} failed")
 
 
-main(str(Path(sys.argv[1]).resolve()), str(Path(sys.argv[2]).resolve()))
+if __name__ == "__main__":
+    main(str(Path(sys.argv[1]).resolve()), str(Path(sys.argv[2]).resolve()))

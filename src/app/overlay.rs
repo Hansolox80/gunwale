@@ -430,6 +430,7 @@ impl Browser {
     /// that never got it (or lost it in its first moments, when that is not believed) stayed on the
     /// screen: only Esc, which the page then heard, took it away.
     pub(super) fn close_menu_on_press(&mut self) {
+        tracing::info!("probe: press with the panel {:?}", self.overlay.panel);
         if self.overlay.panel == Some(PanelKind::ContextMenu) {
             self.hide_overlay();
         }
