@@ -426,6 +426,15 @@ impl Browser {
         }
     }
 
+    /// A press of the main button outside of a menu. A menu closes when it loses the keyboard, and one
+    /// that never got it (or lost it in its first moments, when that is not believed) stayed on the
+    /// screen: only Esc, which the page then heard, took it away.
+    pub(super) fn close_menu_on_press(&mut self) {
+        if self.overlay.panel == Some(PanelKind::ContextMenu) {
+            self.hide_overlay();
+        }
+    }
+
     /// The window has another width: a panel under a button of the toolbar stays as far from the right
     /// edge. Returns whether one is open that does.
     pub(super) fn overlay_goes_along(&mut self) -> bool {
@@ -909,6 +918,7 @@ impl Browser {
             "url": tab.url,
             "security": crate::navigation::security_of(&tab.url),
             "state": tab.state,
+            "keepAwake": tab.keep_awake,
             "memory": memory,
             "audio": tab.playing_audio,
             "muted": tab.muted,

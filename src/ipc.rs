@@ -162,6 +162,7 @@ pub enum Shortcut {
     PinTab,
     MuteTab,
     SleepTab,
+    KeepTabAwake,
     CapturePage,
     OpenStats,
     OpenPasswords,
@@ -220,6 +221,7 @@ pub enum TabAction {
     TogglePin,
     ToggleMute,
     Sleep,
+    ToggleKeepAwake,
     Close,
     CloseOthers,
     AddToNewGroup,
@@ -650,6 +652,9 @@ pub enum IpcMessage {
         #[serde(default)]
         focus: bool,
     },
+    /// The top bar got a press of the main button while a panel was open. A menu normally closes
+    /// because it loses the keyboard: one that never got it has only this.
+    Pressed,
     // --- overlay ------------------------------------------------------------
     /// The overlay page is ready to receive content.
     OverlayReady,
@@ -740,6 +745,11 @@ pub enum IpcMessage {
     },
     /// The person clicked, typed or scrolled in the page of a tab (any tab, with its token).
     PageUsed {
+        token: String,
+    },
+    /// The main button went down in the page of a tab (any tab, with its token): as [`Self::Pressed`],
+    /// where the engine doesn't say it itself.
+    PagePressed {
         token: String,
     },
     /// The site wants to open the links of this kind (`navigator.registerProtocolHandler`; any tab, with
@@ -1192,6 +1202,7 @@ impl IpcMessage {
                 | Self::PageDrawn { .. }
                 // Counts once its token is checked.
                 | Self::PageUsed { .. }
+                | Self::PagePressed { .. }
                 | Self::PageTyped { .. }
                 | Self::AskHandler { .. }
                 | Self::StoreAsks { .. }
@@ -1349,6 +1360,8 @@ impl IpcMessage {
             | Self::Shortcut { .. }
             | Self::PageDrawn { .. }
             | Self::PageUsed { .. }
+            | Self::PagePressed { .. }
+            | Self::Pressed
             | Self::PageTyped { .. }
             | Self::PromptAnswer { .. }
             | Self::AskHandler { .. }
@@ -1492,6 +1505,7 @@ pub fn authorize(cap: Capability, body: &str, tab_token: Option<&str>) -> Result
             IpcMessage::LoginEvent { token, .. }
             | IpcMessage::PageDrawn { token }
             | IpcMessage::PageUsed { token }
+            | IpcMessage::PagePressed { token }
             | IpcMessage::PageTyped { token }
             | IpcMessage::VideoFailed { token }
             | IpcMessage::AskHandler { token, .. }
@@ -1537,7 +1551,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
     if matches!(msg, M::AskHandler { .. } | M::StoreAsks { .. } | M::VideoFailed { .. }) {
         return cap == Capability::Web;
     }
-    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
+    if matches!(msg, M::PageDrawn { .. } | M::PageUsed { .. } | M::PagePressed { .. } | M::PageTyped { .. } | M::LinkClicked { .. }) {
         return !matches!(cap, Capability::Chrome | Capability::Overlay);
     }
     // The program sees the keys before a page does (`crate::keys`). Only Escape comes from there.
@@ -1591,6 +1605,7 @@ pub fn is_allowed(cap: Capability, msg: &IpcMessage) -> bool {
                 | M::OpenPage { .. }
                 | M::Navigate { .. }
                 | M::CloseOverlay { .. }
+                | M::Pressed
                 | M::WindowMinimize
                 | M::WindowToggleMaximize
                 | M::WindowClose
@@ -2251,7 +2266,7 @@ mod tests {
     #[test]
     fn a_page_of_a_tab_tells_about_itself_with_its_token() {
         // That it was drawn, that the person used it, and how they clicked on a link.
-        for (cmd, is_action) in [("pageDrawn", false), ("pageUsed", false), ("linkClicked", true)] {
+        for (cmd, is_action) in [("pageDrawn", false), ("pageUsed", false), ("pagePressed", false), ("linkClicked", true)] {
             let msg = &format!(r#"{{"cmd":"{cmd}","token":"secret"}}"#);
             assert!(authorize(Capability::Web, msg, Some("secret")).is_ok_and(|msg| msg.is_action() == is_action));
             assert_eq!(authorize(Capability::Web, msg, Some("other")), Err(Denied::BadToken));

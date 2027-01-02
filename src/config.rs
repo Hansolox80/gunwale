@@ -1502,6 +1502,9 @@ pub struct SessionTab {
     pub title: String,
     #[serde(deserialize_with = "known")]
     pub pinned: bool,
+    /// See [`crate::tabs::Tab::keep_awake`]. Not written without it.
+    #[serde(deserialize_with = "known", skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
     /// Scroll position of a sleeping tab, restored when it wakes up.
     #[serde(deserialize_with = "known", skip_serializing_if = "Option::is_none")]
     pub scroll: Option<[f64; 2]>,
@@ -2620,6 +2623,7 @@ mod tests {
                     url: "https://a.com/".into(),
                     title: "A".into(),
                     pinned: true,
+                    keep_awake: true,
                     scroll: Some([0.0, 840.5]),
                     group: Some(0),
                     omnibox_draft: Some("half typed".into()),
@@ -2637,6 +2641,10 @@ mod tests {
         };
         save_json(&path, &s).unwrap();
         assert_eq!(load_json_or_default::<Session>(&path), s);
+        // Only the marked tab says so in the file, and one saved by an older version has no mark.
+        assert_eq!(std::fs::read_to_string(&path).unwrap().matches("keep_awake").count(), 1);
+        let older: Session = serde_json::from_str(r#"{ "tabs": [{ "url": "https://a.com/" }] }"#).unwrap();
+        assert!(!older.tabs[0].keep_awake);
     }
 
     #[test]

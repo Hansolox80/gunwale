@@ -126,6 +126,11 @@
     el.removeAttribute("title");
   }
 
+  // A menu closes when it loses the keyboard. One that never got it has only this press.
+  document.addEventListener("pointerdown", function (e) {
+    if (tipWatch && e.button === 0) MB.send({ cmd: "pressed" });
+  }, true);
+
   function quietTips(quiet) {
     if (quiet === !!tipWatch) return;
     if (quiet) {
@@ -415,6 +420,7 @@
       el.classList.toggle("active", active);
       el.classList.toggle("pinned", !!tab.pinned);
       el.classList.toggle("sleeping", tab.state === "sleeping");
+      el.classList.toggle("keep-awake", !!tab.keepAwake);
       el.classList.toggle("in-group", !!group);
       el.classList.toggle("group-first", isGroupFirst);
       el.classList.toggle("group-last", isGroupLast);
@@ -428,6 +434,7 @@
       // The preview card says the same and more.
       var tooltip = hasCard ? "" : title;
       if (tooltip && tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
+      else if (tooltip && tab.keepAwake) tooltip += "\n" + MB.t("chrome.keptAwakeTab");
       setTip(el, tooltip);
       setText(el._title, title);
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");
