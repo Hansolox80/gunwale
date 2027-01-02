@@ -1198,6 +1198,24 @@ impl DownloadAccelConnections {
     }
 }
 
+/// The kind of file that "Save a picture of this page" writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PictureFormat {
+    #[default]
+    Png,
+    Jpg,
+}
+
+impl PictureFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpg => "jpg",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Downloads {
@@ -1211,6 +1229,8 @@ pub struct Downloads {
     pub accelerated: bool,
     /// Parallel segment count policy for accelerated downloads.
     pub accel_connections: DownloadAccelConnections,
+    /// What a saved picture of a page is written as.
+    pub picture_format: PictureFormat,
 }
 
 impl Default for Downloads {
@@ -1221,6 +1241,7 @@ impl Default for Downloads {
             show_panel_on_complete: true,
             accelerated: true,
             accel_connections: DownloadAccelConnections::Auto,
+            picture_format: PictureFormat::Png,
         }
     }
 }

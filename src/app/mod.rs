@@ -2123,7 +2123,8 @@ impl Browser {
     fn capture_page(&mut self) {
         let Some(tab) = self.tabs.active() else { return };
         let Some(view) = self.views.view(tab.id) else { return };
-        let name = pictures::file_name(&tab.title, &tab.url, crate::stats::local_now_secs());
+        let format = self.config.downloads.picture_format;
+        let name = pictures::file_name(&tab.title, &tab.url, crate::stats::local_now_secs(), format);
         let folder = downloads::download_dir(&self.config.downloads.folder);
         let (proxy, window, url) = (self.proxy.clone(), self.views.window_id(), tab.url.clone());
         platform::take_picture(
@@ -2131,7 +2132,7 @@ impl Browser {
             true,
             Box::new(move |file| {
                 std::thread::spawn(move || {
-                    let saved = match file {
+                    let saved = match file.and_then(|file| pictures::for_file(file, format)) {
                         Some(file) => downloads::save_new(&folder, &name, &file, false)
                             .map(|path| (path, file.len() as u64))
                             .map_err(|e| {
