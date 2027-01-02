@@ -155,6 +155,14 @@ jobs:
         shell: bash
         run: python benchmarks/store_buttons.py target/debug/gunwale.exe
 
+      # Each menu is opened and closed several times in a row, with the real mouse and keyboard.
+      - name: Menus close
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: python benchmarks/menus.py target/debug/gunwale.exe
+
       # What the engine itself gives an extension: badges, commands, side panel, New Tab.
       - name: What the engine gives an extension
         if: runner.os == 'Windows'
