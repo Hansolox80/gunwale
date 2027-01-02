@@ -308,7 +308,8 @@ def all_menus(program, address):
     key(CONTROL, ord("T"))
     time.sleep(2)
     # Left of the links of the page: on one of them a tooltip would show instead of our menu.
-    rounds("New Tab page menu", (100, 450), Area(120, 465, 240, 550))
+    # Higher than the menu of a page would need: this one is long, and near the bottom it hangs upwards.
+    rounds("New Tab page menu", (100, 300), Area(120, 315, 240, 450))
     browser.end()
 
 
