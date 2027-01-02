@@ -530,18 +530,17 @@ fn start_with_ours(
 ) -> io::Result<()> {
     let ours = format!("{mark}.js");
     if let Some(worker) = background.get("service_worker").and_then(file_of) {
-        // In the same folder: the paths in it count from there.
-        let (dir, _) = worker.rsplit_once('/').map_or(("", worker), |(dir, name)| (dir, name));
-        let name = if dir.is_empty() { format!("{mark}-worker.js") } else { format!("{dir}/{mark}-worker.js") };
-        let address = |file: &str| json!(format!("/{}", file.replace('%', "%25").replace('#', "%23"))).to_string();
-        let (first, then) = (address(&ours), address(worker));
-        let text = if background.get("type").is_some_and(|kind| kind == "module") {
-            format!("import {first};\nimport {then};\n")
+        // Its name stays: extensions look at the one that they run under, and end under another (Keeper).
+        let file = folder.join(worker);
+        let script = fs::read(&file)?;
+        let head = if background.get("type").is_some_and(|kind| kind == "module") {
+            format!("import \"/{ours}\";\n")
         } else {
-            format!("importScripts({first}, {then});\n")
+            // A page can load the same file, and has no `importScripts`.
+            let strict = if is_strict(&script) { "\"use strict\";\n" } else { "" };
+            format!("{strict}if (self.importScripts) importScripts(\"/{ours}\");\n")
         };
-        write(&name, &text)?;
-        background.insert("service_worker".into(), name.into());
+        io::Write::write_all(&mut owner_only::create_file(&file)?, &[head.as_bytes(), &script].concat())?;
     } else if let Some(page) = background.get("page").and_then(file_of) {
         let page = page.to_string();
         let html = fs::read_to_string(folder.join(&page))?;
@@ -550,6 +549,22 @@ fn start_with_ours(
         scripts.insert(0, ours.into());
     }
     Ok(())
+}
+
+/// Whether the script asks for the strict rules: only its first statement can, after comments.
+fn is_strict(script: &[u8]) -> bool {
+    let mut rest = script.strip_prefix("\u{feff}".as_bytes()).unwrap_or(script);
+    loop {
+        rest = rest.trim_ascii_start();
+        if let Some(line) = rest.strip_prefix(b"//") {
+            rest = line.iter().position(|b| matches!(b, b'\n' | b'\r')).map_or(&[], |at| &line[at..]);
+        } else if let Some(comment) = rest.strip_prefix(b"/*") {
+            let Some(end) = comment.windows(2).position(|pair| pair == b"*/") else { return false };
+            rest = &comment[end + 2..];
+        } else {
+            return rest.starts_with(b"\"use strict\"") || rest.starts_with(b"'use strict'");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -671,7 +686,7 @@ mod tests {
             "key": "of somebody else", "update_url": "https://evil.test/", "permissions": ["activeTab"],
             "background": { "service_worker": "bg/w#1.js", "type": "module" },
             "action": { "default_popup": "/ui/popup.html?x=1" }, "options_ui": { "page": "o.html" } }"#;
-        let dir = folder(&[(MANIFEST, &format!("\u{feff}{manifest}")), ("_locales/pt/messages.json", messages), ("bg/w#1.js", "")]);
+        let dir = folder(&[(MANIFEST, &format!("\u{feff}{manifest}")), ("_locales/pt/messages.json", messages), ("bg/w#1.js", "import x from \"./x.js\";\n")]);
         let details = prepare(dir.path(), b"key", MARK, "pt-BR").unwrap();
         assert_eq!((details.name.as_str(), details.version.as_str()), ("Leitor", "1.2.10"));
         assert_eq!((details.popup.as_str(), details.options.as_str(), details.asks_site), ("ui/popup.html?x=1", "o.html", true));
@@ -679,10 +694,10 @@ mod tests {
         let written = read_json(&dir.path().join(MANIFEST), MAX_MANIFEST).unwrap();
         assert_eq!(written["key"], BASE64.encode(b"key"));
         assert!(written["update_url"].is_null());
-        assert_eq!(written["background"], json!({ "service_worker": format!("bg/{MARK}-worker.js"), "type": "module" }));
+        assert_eq!(written["background"], json!({ "service_worker": "bg/w#1.js", "type": "module" }));
         assert_eq!(written["optional_host_permissions"], json!(["*://*/*"]));
-        let worker = fs::read_to_string(dir.path().join(format!("bg/{MARK}-worker.js"))).unwrap();
-        assert_eq!(worker, format!("import \"/{MARK}.js\";\nimport \"/bg/w%231.js\";\n"));
+        let worker = fs::read_to_string(dir.path().join("bg/w#1.js")).unwrap();
+        assert_eq!(worker, format!("import \"/{MARK}.js\";\nimport x from \"./x.js\";\n"));
         assert!(fs::read_to_string(dir.path().join(format!("{MARK}.js"))).unwrap().contains(MARK));
         assert!(fs::read_to_string(dir.path().join(format!("{MARK}.html"))).unwrap().contains(MARK));
     }
@@ -786,9 +801,28 @@ mod tests {
         assert_eq!(background["page"], "bg.html");
         let page = fs::read_to_string(dir.path().join("bg.html")).unwrap();
         assert!(page.find(MARK).unwrap() < page.find("x.js").unwrap());
-        let (background, dir) = with(json!({ "service_worker": "/w.js" }));
-        let worker = fs::read_to_string(dir.path().join(background["service_worker"].as_str().unwrap())).unwrap();
-        assert_eq!(worker, format!("importScripts(\"/{MARK}.js\", \"/w.js\");\n"));
+    }
+
+    // Keeper looks at the name of the file that it runs in, and ends when it is another one: its panel was
+    // empty. So the worker keeps its name, and our part is the first line of it.
+    #[test]
+    fn a_background_worker_keeps_its_name_and_starts_with_our_part() {
+        let ours = format!("if (self.importScripts) importScripts(\"/{MARK}.js\");\n");
+        for (original, expected) in [
+            ("go();\n", format!("{ours}go();\n")),
+            // Without its words in front the rest would no longer be strict.
+            ("\u{feff} // Licence\n/* of\n it */\n'use strict';\ngo();", format!("\"use strict\";\n{ours}\u{feff} // Licence\n/* of\n it */\n'use strict';\ngo();")),
+            ("go(\"use strict\");", format!("{ours}go(\"use strict\");")),
+            ("/* never closed", format!("{ours}/* never closed")),
+        ] {
+            let manifest = json!({ "manifest_version": 3, "name": "x", "version": "1",
+                "background": { "service_worker": "/javascript/BG.js" } });
+            let dir = folder(&[(MANIFEST, &manifest.to_string()), ("javascript/BG.js", original)]);
+            prepare(dir.path(), b"key", MARK, "en").unwrap();
+            let written = read_json(&dir.path().join(MANIFEST), MAX_MANIFEST).unwrap();
+            assert_eq!(written["background"]["service_worker"], "/javascript/BG.js");
+            assert_eq!(fs::read_to_string(dir.path().join("javascript/BG.js")).unwrap(), expected);
+        }
     }
 
     #[test]
