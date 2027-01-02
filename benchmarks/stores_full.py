@@ -91,7 +91,7 @@ def whole(program, name, button, store, detail, ident):
         time.sleep(10)
         menus.picture(f"{button}-opened")
         # The page of the extension, asked for as the address bar asks.
-        page("gunwale.chrome").run(f"window.MB.send({{cmd: 'navigate', url: '{detail}'}})")
+        page("gunwale.chrome").run(f"window.MB.send({{cmd: 'navigate', input: '{detail}'}})")
         shown = until(lambda: page("gunwale.chrome").run("!document.getElementById('add-extension').hidden"), 60)
         time.sleep(8)
         menus.picture(f"{button}-extension-page")
