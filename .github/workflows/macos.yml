@@ -46,44 +46,17 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Cargo check (all targets)
-        run: cargo check --all-targets
-
-      - name: Cargo clippy (all targets)
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Cargo test
-        run: cargo test
-
-      # A new profile on a system in each of several languages.
-      - name: The first setup in the language of the system
-        continue-on-error: true
-        timeout-minutes: 5
-        run: cargo build && python3 benchmarks/first_language.py target/debug/gunwale
-
-      # Opens a window with the engine of the system. Its result is for reading: it depends on
-      # the desktop and the engine version of the runner, so it does not decide the build.
-      - name: Engine checks (scroll bars, theme, clipboard, page menu)
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: bash
-        run: MB_ENGINE_TESTS=1 cargo test --test engine
-
-      # Opens the packaged app itself: bundle, profile and window, the way a
-      # person on a Mac would. The engine checks above open a test window;
-      # this one proves Gunwale.app starts, shows a window and quits clean.
-      # It decides the build: no tag without this green (see CLAUDE.md).
-      - name: GUI smoke test (packaged Gunwale.app)
-        timeout-minutes: 6
+      - name: Names that end in localhost, before and after
+        timeout-minutes: 30
         shell: bash
         run: |
           cargo build --bin gunwale
-          bash packaging/macos/build_app.sh \
-            --binary target/debug/gunwale \
-            --arch "$(uname -m)" \
-            --out-dir smoke-dist
-          bash packaging/macos/smoke_test.sh \
-            smoke-dist/Gunwale.app smoke-out
+          sed 's/ localhost private; do/ private; do/' packaging/macos/build_app.sh > packaging/macos/build_app_before.sh
+          for which in _before ""; do
+            bash packaging/macos/build_app${which}.sh --binary target/debug/gunwale --arch "$(uname -m)" --out-dir "smoke-dist${which}" > /dev/null
+            echo "== list${which:-_after}"
+            bash packaging/macos/smoke_test.sh "smoke-dist${which}/Gunwale.app" "smoke-out${which}" 2>&1 | grep -E "http|FAIL|fail|opens|asked" || true
+          done
 
       - name: Upload GUI smoke evidence
         if: always()

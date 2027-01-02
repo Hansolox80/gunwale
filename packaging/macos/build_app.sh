@@ -97,7 +97,7 @@ fi
 # opened are the names that only exist in a network of one's own: those without a dot and .local (the
 # first key), and the endings that nobody can register (not in https://data.iana.org/TLD).
 LOCAL_NAMES=""
-for name in corp home home.arpa internal intranet lan localdomain private; do
+for name in corp home home.arpa internal intranet lan localdomain localhost private; do
   LOCAL_NAMES+="<key>${name}</key><dict><key>NSIncludesSubdomains</key><true/>"
   LOCAL_NAMES+="<key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>"
 done
