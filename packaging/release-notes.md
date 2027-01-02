@@ -19,7 +19,7 @@ One by one:
 - **Icon style on Windows:** the shortcuts and the taskbar follow the style you choose, and choosing one no longer freezes Gunwale.
 - **First setup:** it opens in the language of your system when that is one of the six of Gunwale, and in English otherwise. Settings that exist keep their language.
 - **Bookmarks bar:** folders sometimes didn’t show until the bar was drawn again. Importing from two browsers that both have a folder with the same name made it twice; now it is one. A folder that an older version imported twice stays as it is: delete the one you don’t want.
-- **Blocker lists:** a server has several addresses. When the system or a firewall refused the first one, the download ended with “permission denied”. Now the next one is tried, also for updates.
+- **Blocker lists:** a server has several addresses. When the system or a firewall refused the first one, the download ended with “permission denied”. On a network where IPv6 gives no answer, the time was often over before IPv4 had its turn. Now the next address is tried, also for updates, site icons and downloads.
 - **Protections in frames (Linux and macOS):** your protections and the blocker of video ads didn’t reach frames of other sites.
 - **Local sites on macOS:** `http://name.localhost` opens.
 - **Sites that refused Gunwale on macOS:** the engine doesn’t tell sites its version there, so Microsoft Teams said “unsupported browser” and WhatsApp often did too. Now they hear it.
