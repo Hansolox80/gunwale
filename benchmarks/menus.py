@@ -37,7 +37,7 @@ PAGE = (b"<!doctype html><title>page</title><body style='margin:0;height:100vh;b
         b"<a href='/link' style='position:fixed;left:40px;top:60px;width:160px;height:40px;background:#fff'>a link</a>"
         b"<textarea style='position:fixed;left:40px;top:160px;width:160px;height:60px'>words</textarea>")
 # Where a click closes a menu: on the page, far from every menu.
-AWAY = (820, 620)
+AWAY = (560, 620)
 PORT = 9333
 
 loads, failures = [0], []
@@ -212,12 +212,42 @@ def past_first_run():
     time.sleep(3)
 
 
+PANEL = [None]
+STATE = ("JSON.stringify([document.hasFocus(), document.visibilityState, (window.__log || []).splice(0), "
+         "document.querySelector('#panel') && !document.querySelector('#panel').hidden])")
+WATCH = ("window.__log || (window.__log = [], ['focus', 'blur'].forEach(kind => addEventListener(kind, "
+         "e => e.target === window && __log.push(kind + ' ' + Date.now() % 100000)))); 1")
+
+
+def in_front():
+    window = user32.GetForegroundWindow()
+    title = ctypes.create_unicode_buffer(200)
+    user32.GetWindowTextW(window, title, 200)
+    return title.value
+
+
+def panel_state():
+    try:
+        if PANEL[0] is None:
+            found = target(PORT, lambda p: "overlay" in p.get("url", ""))
+            if not found:
+                return "no panel page"
+            PANEL[0] = Page(found["webSocketDebuggerUrl"])
+        PANEL[0].run(WATCH)
+        return PANEL[0].run(STATE)
+    except Exception as e:
+        PANEL[0] = None
+        return f"no answer: {e}"
+
+
 def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=3.0, again=None, away=AWAY):
     """Open the menu at `at` and close it, `count` times. `wait` is the time between two rounds."""
     seen = []
     for number in range(1, count + 1):
+        subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
         move(*AWAY)
         time.sleep(wait)
+        was_front = in_front()
         before = area.read()
         click(at, right=button == "right")
         if again:
@@ -229,6 +259,8 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
             picture(f"{name.replace(' ', '-')}-{how}")
         opened = area.changed(before)
         loaded = loads[0]
+        state = panel_state()
+        front = in_front()
         if how == "click":
             click(away)
         elif how == "esc":
@@ -243,6 +275,9 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
         if how == "row":
             right = opened > 0.3 and loads[0] == loaded + 1 and left_open < 0.15
         seen.append((round(opened, 2), round(left_open, 2), right))
+        if not right:
+            print(f"menus: {name}, round {number}: in front before {was_front!r}, open {front!r} {state}; "
+                  f"after {in_front()!r} {panel_state()}", flush=True)
         if not right and left_open >= 0.15:
             # Leave nothing open for the next round, and say whether Esc still does it.
             key(ESCAPE)
@@ -254,7 +289,8 @@ def rounds(name, at, area, how="click", button="right", row=None, count=4, wait=
 
 def all_menus(program, address):
     page = Area(320, 315, 440, 450)
-    browser = Browser(program, address)
+    PANEL[0] = None
+    browser = Browser(program, address, debug=True)
     rounds("page menu", (300, 300), page)
     rounds("page menu without a pause", (300, 300), page, wait=0.1)
     rounds("page menu", (300, 300), page, how="esc")
@@ -272,12 +308,13 @@ def all_menus(program, address):
     rounds("main menu", (right - 18, 60), Area(right - 220, 110, right - 40, 260), button="left")
     key(CONTROL, ord("T"))
     time.sleep(2)
-    rounds("New Tab page menu", (300, 300), Area(320, 315, 440, 400))
+    rounds("New Tab page menu", (300, 400), Area(320, 415, 440, 500))
     browser.end()
 
 
 def bar_menus(program, address):
     """The menus of the bookmarks bar, from their second opening on. The debugging port says where they are."""
+    PANEL[0] = None
     browser = Browser(program, address, debug=True, bookmarksBarMode="always")
     # The page has the keyboard: it becomes a bookmark.
     key(CONTROL, ord("D"))

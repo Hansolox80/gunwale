@@ -8,49 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  freeze:
+  menus:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: |
-          cargo build
-          cp target/debug/gunwale.exe now.exe
-          git checkout -q 4efd3b7
-          cargo build
-          cp target/debug/gunwale.exe before.exe
-          git checkout -q 1ed38cc
-          cargo build
-          cp target/debug/gunwale.exe b9.exe
-          git checkout -q ${{ github.sha }}
-        shell: bash
-      - run: |
-          mkdir one two three
-          mv b9.exe one/gunwale.exe
-          mv before.exe two/gunwale.exe
-          mv now.exe three/gunwale.exe
-          python benchmarks/icon_freeze.py one/gunwale.exe b9
-          python benchmarks/icon_freeze.py two/gunwale.exe before-fix
-          python benchmarks/icon_freeze.py three/gunwale.exe fixed
-        shell: bash
-  keeper:
-    runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: |
-          cargo build
-          cp target/debug/gunwale.exe new.exe
-        shell: bash
-      - run: python benchmarks/extensions_stores.py new.exe new.exe
+      - run: cargo build
+      - run: python benchmarks/menus.py target/debug/gunwale.exe
         shell: bash
