@@ -5,12 +5,13 @@
 //! addresses that a name stands for are looked at, at the moment of the connection ([`Guard`]). A site
 //! of the local network may go on using it, whatever its name is.
 
+use std::io::ErrorKind;
 use std::sync::{Arc, Mutex};
 
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport};
 use url::Url;
 
 use crate::navigation::{is_local_host, is_local_ip};
@@ -28,6 +29,59 @@ pub fn redirect(from: &Url, location: &str) -> Option<Url> {
 
 pub fn is_local(url: &Url) -> bool {
     url.host_str().is_some_and(is_local_host)
+}
+
+/// A client for an address that this browser brings itself, as those of the public lists and of GitHub.
+pub fn agent(config: Config) -> ureq::Agent {
+    ureq::Agent::with_parts(config, EachAddress::default(), DefaultResolver::default())
+}
+
+/// A name often stands for several addresses. `ureq` goes on to the next one when an address is refused or
+/// out of reach, but on Unix not when the system itself says no (a firewall or a route that lets only IPv4
+/// out answers "permission denied"): the lists of the blocker never came on such a computer.
+#[derive(Debug, Default)]
+struct EachAddress(DefaultConnector);
+
+impl Connector<()> for EachAddress {
+    type Out = Box<dyn Transport>;
+
+    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
+        past_refusals(&details.addrs, |addrs| {
+            let details = ConnectionDetails {
+                uri: details.uri,
+                addrs,
+                config: details.config,
+                request_level: details.request_level,
+                resolver: details.resolver,
+                now: details.now,
+                timeout: details.timeout,
+                current_time: Arc::clone(&details.current_time),
+                run_connector: Arc::clone(&details.run_connector),
+                register_shutdown: Arc::clone(&details.register_shutdown),
+            };
+            self.0.connect(&details, chained)
+        })
+    }
+}
+
+/// Connect to one of `addrs`, in their order. After each "permission denied" the first one is left out and
+/// the rest is tried again.
+fn past_refusals<T>(
+    addrs: &ResolvedSocketAddrs,
+    mut connect: impl FnMut(ResolvedSocketAddrs) -> Result<T, ureq::Error>,
+) -> Result<T, ureq::Error> {
+    let mut first = 0;
+    loop {
+        let mut left = DefaultResolver::default().empty();
+        addrs.iter().skip(first).for_each(|address| left.push(*address));
+        first += 1;
+        match connect(left) {
+            Err(ureq::Error::Io(e)) if e.kind() == ErrorKind::PermissionDenied && first < addrs.len() => {
+                tracing::debug!("the system refused an address: {e}");
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Refuses connections into the local network, unless the site that asks for them is there itself.
@@ -54,7 +108,7 @@ impl Guard {
 
     /// A client that uses this guard. It has to follow redirects through [`redirect`] or none at all.
     pub fn agent(&self, config: Config) -> ureq::Agent {
-        ureq::Agent::with_parts(config, DefaultConnector::default(), self.clone())
+        ureq::Agent::with_parts(config, EachAddress::default(), self.clone())
     }
 
     fn is_inside(&self, config: &Config, timeout: NextTimeout) -> bool {
@@ -97,6 +151,30 @@ mod tests {
             assert_eq!(next(site, to), None, "{to}");
         }
         assert_eq!(next("http://example.com/", "http://10.0.0.1/"), None);
+    }
+
+    #[test]
+    fn an_address_that_the_system_refuses_is_not_the_last_one() {
+        let mut addrs = DefaultResolver::default().empty();
+        for address in ["[2001:db8::1]:443", "[2001:db8::2]:443", "192.0.2.1:443"] {
+            addrs.push(address.parse().unwrap());
+        }
+        let io = |kind: ErrorKind| ureq::Error::Io(kind.into());
+        // As `ureq` does: the first address that the system refuses ends the try.
+        let works = past_refusals(&addrs, |left| match left[0].ip() {
+            ip if ip.is_ipv6() => Err(io(ErrorKind::PermissionDenied)),
+            ip => Ok(ip.to_string()),
+        });
+        assert_eq!(works.unwrap(), "192.0.2.1");
+        for (kind, times) in [(ErrorKind::PermissionDenied, 3), (ErrorKind::ConnectionRefused, 1)] {
+            let mut asked = 0;
+            let failed: Result<(), _> = past_refusals(&addrs, |_| {
+                asked += 1;
+                Err(io(kind))
+            });
+            assert!(matches!(failed, Err(ureq::Error::Io(e)) if e.kind() == kind));
+            assert_eq!(asked, times, "{kind:?}");
+        }
     }
 
     /// `localhost` stands for any name that leads to this computer: only the resolver sees it.

@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::adblock::{self, AdBlockConfig, AdBlockTier};
-use crate::branding;
+use crate::{branding, outside};
 
 /// How often all lists of a tier are asked for, in seconds.
 const EVERY: i64 = 7 * 24 * 3600;
@@ -276,7 +276,7 @@ fn read_copies(file: &Path) -> HashMap<String, List> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
@@ -293,8 +293,8 @@ fn agent() -> ureq::Agent {
         .max_redirects(3)
         .http_status_as_error(false)
         .user_agent(format!("{}-AdBlock/1.0", branding::APP_NAME))
-        .build()
-        .into()
+        .build();
+    outside::agent(config)
 }
 
 /// The list at `url`, or nothing when `copy` is still the same.

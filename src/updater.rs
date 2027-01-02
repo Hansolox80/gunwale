@@ -570,21 +570,21 @@ fn agent_config(current_version: &str) -> AgentConfig {
 }
 
 fn build_agent(current_version: &str) -> ureq::Agent {
-    agent_config(current_version)
+    let config = agent_config(current_version)
         .timeout_global(Some(Duration::from_secs(10)))
         .timeout_connect(Some(Duration::from_secs(5)))
-        .build()
-        .into()
+        .build();
+    crate::outside::agent(config)
 }
 
 /// For the files of a release: they take minutes on a slow line.
 pub(crate) fn download_agent() -> ureq::Agent {
-    agent_config(crate::branding::APP_VERSION)
+    let config = agent_config(crate::branding::APP_VERSION)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
-        .build()
-        .into()
+        .build();
+    crate::outside::agent(config)
 }
 
 /// `MB_UPDATE_SERVER=http://127.0.0.1:…` replaces GitHub in debug builds, to try a whole update.
