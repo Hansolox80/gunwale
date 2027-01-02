@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         ref: [93b08557742ac1069eaad50ce773e7f6cf987a7a, a016e6f]
-        turn: [1, 2, 3, 4, 5]
+        turn: [1, 2, 3, 4]
     runs-on: windows-11-arm
     timeout-minutes: 40
     steps:
@@ -29,8 +29,21 @@ jobs:
           copy benchmarks/icon_outside.py $env:RUNNER_TEMP/icon_outside.py
           git checkout --force ${{ matrix.ref }}
           copy $env:RUNNER_TEMP/icon_outside.py benchmarks/icon_outside.py
-          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
-          if (-not (Test-Path -LiteralPath $makensis)) { choco install nsis --version=3.13.0 -y --no-progress }
           cargo build
-          python benchmarks/icon_outside.py target/debug/gunwale.exe $makensis
-          exit $LASTEXITCODE
+          $env:MB_PROFILE_DIR = "$env:RUNNER_TEMP\\p"
+          $seen = @{}
+          function Look($what) {
+            $all = Get-CimInstance Win32_Process
+            foreach ($p in $all) {
+              if (-not $seen.ContainsKey($p.ProcessId)) {
+                $seen[$p.ProcessId] = $p.Name
+                $mum = $seen[[uint32]$p.ParentProcessId]
+                if ($what) { Write-Output "born: $what $(Get-Date -Format HH:mm:ss) $($p.ProcessId) $($p.Name) from $($p.ParentProcessId) $mum : $($p.CommandLine)" }
+              }
+            }
+          }
+          Look ""
+          $b = Start-Process target/debug/gunwale.exe -PassThru
+          $end = (Get-Date).AddSeconds(75)
+          while ((Get-Date) -lt $end) { Look "after"; Start-Sleep -Milliseconds 150 }
+          Stop-Process -Id $b.Id
