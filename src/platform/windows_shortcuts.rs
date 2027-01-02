@@ -59,10 +59,17 @@ pub const ICON_SHORTCUTS: bool = !branding::FROM_STORE;
 /// is seen only inside the browser.
 pub fn set_shortcut_icons(data: &Path, ship: ShipIcon) -> io::Result<Shortcuts> {
     // A file that is away for its button must be back before the shortcuts are looked for.
+    let began = std::time::Instant::now();
     finish_redraws();
+    eprintln!("icon-time: waiting for the redraw before took {:?}", began.elapsed());
     let program = std::env::current_exe()?;
+    let began = std::time::Instant::now();
     let links = own_shortcuts(&program);
-    give(&links, &program, &data.join("icons"), ship)
+    eprintln!("icon-time: looking for the shortcuts took {:?}, found {}", began.elapsed(), links.len());
+    let began = std::time::Instant::now();
+    let done = give(&links, &program, &data.join("icons"), ship);
+    eprintln!("icon-time: giving the icon took {:?}", began.elapsed());
+    done
 }
 
 /// `folder` keeps the files of the styles.
@@ -83,6 +90,8 @@ fn give(links: &[PathBuf], program: &Path, folder: &Path, ship: ShipIcon) -> io:
         file
     };
     for link in links {
+        let began = std::time::Instant::now();
+        eprintln!("icon-time: shortcut {} begins", link.display());
         match icon_of(link) {
             Ok(old) if same_path(&old, &icon) => done.changed += 1,
             Ok(old) if !is_ours(&old, program, folder) => done.refused += 1,
@@ -103,6 +112,7 @@ fn give(links: &[PathBuf], program: &Path, folder: &Path, ship: ShipIcon) -> io:
                 done.refused += 1;
             }
         }
+        eprintln!("icon-time: that shortcut took {:?}", began.elapsed());
     }
     // Nothing names the files of the styles before any more, unless a shortcut was left as it was.
     if done.refused == 0 {
