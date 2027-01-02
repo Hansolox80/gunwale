@@ -24,16 +24,20 @@ jobs:
       - run: |
           cargo build
           cp target/debug/gunwale.exe now.exe
-          git stash list
+          git checkout -q 4efd3b7
+          cargo build
+          cp target/debug/gunwale.exe before.exe
           git checkout -q 1ed38cc
           cargo build
           cp target/debug/gunwale.exe b9.exe
           git checkout -q ${{ github.sha }}
         shell: bash
       - run: |
-          mkdir one two
+          mkdir one two three
           mv b9.exe one/gunwale.exe
-          mv now.exe two/gunwale.exe
+          mv before.exe two/gunwale.exe
+          mv now.exe three/gunwale.exe
           python benchmarks/icon_freeze.py one/gunwale.exe b9
-          python benchmarks/icon_freeze.py two/gunwale.exe b9.1
+          python benchmarks/icon_freeze.py two/gunwale.exe before-fix
+          python benchmarks/icon_freeze.py three/gunwale.exe fixed
         shell: bash

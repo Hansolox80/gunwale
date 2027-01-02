@@ -767,14 +767,14 @@ fn main() {
             });
             if last_event {
                 ending.finish(platform::engine_ended);
-                platform::finish_redraws();
+                gunwale::app::finish_shortcut_icons();
             }
             let next = ending.step(platform::engine_ended);
             platform::wake_at(next);
             *control_flow = match next {
                 Some(when) => ControlFlow::WaitUntil(when),
                 None => {
-                    platform::finish_redraws();
+                    gunwale::app::finish_shortcut_icons();
                     if let Some(helper) = restart.take() {
                         helper.go();
                     }
@@ -821,6 +821,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::DefaultBrowser { window, .. }
         | UserEvent::MemoryNow { window, .. }
         | UserEvent::AdblockLoaded { window }
+        | UserEvent::ShortcutIcons { window, .. }
         | UserEvent::ListsChecked { window, .. }
         | UserEvent::DiagnosticsReady { window, .. }
         | UserEvent::DeferredNavigationAbort { window, .. }

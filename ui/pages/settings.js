@@ -746,8 +746,16 @@
     // Rust gives the shortcuts the style as soon as it is chosen, and says here what became of them.
     var shortcutsSaid = "";
     var shortcutsAsked = false;
+    var shortcutsWait = MB.steady();
     if (shortcutsRow) {
+      var tell = function (text) {
+        shortcutsSaid = text;
+        if (config) renderIcon();
+      };
       handlers.shortcutIcons = function (msg) {
+        if (msg.working) {
+          return shortcutsWait.wait(function () { tell(MB.t("settings.appearance.iconApplying")); });
+        }
         var done = msg.done;
         var parts = [];
         if (done && done.changed) parts.push(MB.t("settings.appearance.iconChanged", { count: done.changed }));
@@ -755,8 +763,7 @@
         if (!parts.length) parts.push(MB.t(done ? "settings.appearance.iconNone" : "settings.appearance.iconFailed"));
         // Windows keeps the picture of the button of a window that isn't pinned until the program starts again.
         if (done && done.changed && MB.meta.platform === "windows") parts.push(MB.t("settings.appearance.iconReopen"));
-        shortcutsSaid = parts.join(" ");
-        if (config) renderIcon();
+        shortcutsWait.done(function () { tell(parts.join(" ")); });
       };
     }
 

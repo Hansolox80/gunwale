@@ -166,6 +166,13 @@ def main(program, label):
         time.sleep(0.15)
     time.sleep(10)
     say(f"{label}: six clicks in a row: {watch.take()}")
+    appdata = Path(os.environ["APPDATA"])
+    ours = [appdata / r"Microsoft\Windows\Start Menu\Programs\Gunwale\Gunwale.lnk",
+            Path(powershell("[Environment]::GetFolderPath('Desktop')")) / "Gunwale.lnk",
+            appdata / r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Gunwale.lnk"]
+    script = "$s = New-Object -ComObject WScript.Shell\n"
+    script += "".join(f"if (Test-Path '{link}') {{ $s.CreateShortcut('{link}').IconLocation }} else {{ 'MISSING' }}\n" for link in ours)
+    say(f"{label}: after the six, icons: {powershell(script).split()}")
     subprocess.run(["taskkill", "/T", "/F", "/PID", str(browser.pid)], capture_output=True)
     for line in log.read_text(errors="replace").splitlines():
         if "icon-time" in line:

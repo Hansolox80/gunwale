@@ -398,6 +398,8 @@ impl Browser {
             },
             Answer::BookmarkFolders(folders) => {
                 self.bookmark_folders = folders.clone();
+                // They come after the bookmarks, and the bar may have been drawn in between.
+                self.chrome_dirty = true;
                 if let Some(QueryTarget::Page(tab, cap)) = target {
                     self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));
                 }
@@ -2650,6 +2652,17 @@ mod tests {
         assert!(!sent.to_string().contains("s3cret"));
         assert_eq!((&sent["username"], &sent["hasSecret"]), (&json!("ana"), &json!(true)));
         assert_eq!(without_secret(&entry(""), "password")["hasSecret"], false);
+    }
+
+    /// The folders are asked for after the bookmarks, and come in an answer of their own. Without a new
+    /// drawing the bar stayed without them, and without what is in them. The answer needs a browser to
+    /// run: its text is checked instead.
+    #[test]
+    fn folders_that_arrive_draw_the_bookmarks_bar_again() {
+        let code = include_str!("pages.rs");
+        let answer = code.split("Answer::BookmarkFolders(folders) => {").nth(1).unwrap();
+        let answer = answer.split("Answer::Totals").next().unwrap();
+        assert!(answer.contains("self.chrome_dirty = true;"));
     }
 
     #[test]

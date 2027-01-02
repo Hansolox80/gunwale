@@ -441,7 +441,8 @@
       "iconRefused": "Left as they were: {count}. They belong to all users of this computer, or have a picture that you chose.",
       "iconReopen": "An open window of {app} that isn't pinned to the taskbar may keep the old icon there until the browser is opened again.",
       "iconNone": "No shortcut of {app} was found.",
-      "iconFailed": "The shortcuts could not be changed.",
+      "iconApplying": "Applying the icon…",
+      "iconFailed": "The shortcuts could not be changed. They keep the icon from before.",
       "icons": {
         "classic": "Classic",
         "midnight": "Midnight",

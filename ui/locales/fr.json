@@ -441,7 +441,8 @@
       "iconRefused": "Laissés tels quels : {count}. Ils appartiennent à tous les utilisateurs de cet ordinateur ou ont une image que vous avez choisie.",
       "iconReopen": "Si {app} n'est pas épinglé à la barre des tâches, le bouton d'une fenêtre ouverte ne change parfois qu'à la prochaine ouverture du navigateur.",
       "iconNone": "Aucun raccourci de {app} n’a été trouvé.",
-      "iconFailed": "Impossible de modifier les raccourcis.",
+      "iconApplying": "Application de l’icône…",
+      "iconFailed": "Impossible de modifier les raccourcis. Ils gardent l’icône précédente.",
       "icons": {
         "classic": "Classique",
         "midnight": "Minuit",

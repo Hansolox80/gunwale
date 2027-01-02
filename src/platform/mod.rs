@@ -150,7 +150,7 @@ pub use windows_extensions::*;
 #[cfg(target_os = "windows")]
 mod windows_shortcuts;
 #[cfg(target_os = "windows")]
-pub use windows_shortcuts::{ICON_SHORTCUTS, SITE_SHORTCUTS, create_site_shortcuts, finish_redraws, set_shortcut_icons};
+pub use windows_shortcuts::{ICON_SHORTCUTS, SITE_SHORTCUTS, create_site_shortcuts, set_shortcut_icons};
 #[cfg(target_os = "linux")]
 mod linux_icons;
 #[cfg(target_os = "linux")]
@@ -164,15 +164,12 @@ mod no_shortcuts {
 
     pub const SITE_SHORTCUTS: bool = false;
 
-    /// Only a taskbar of Windows has buttons to draw again.
-    pub fn finish_redraws() {}
-
     pub fn create_site_shortcuts(_name: &str, _argument: &str, _icon: Option<&Path>) -> io::Result<Vec<PathBuf>> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }
 #[cfg(not(target_os = "windows"))]
-pub use no_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts, finish_redraws};
+pub use no_shortcuts::{SITE_SHORTCUTS, create_site_shortcuts};
 
 /// No extension of Chrome runs in WebKit.
 #[cfg(not(target_os = "windows"))]

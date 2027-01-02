@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM, STGM_READ, STGM_READWRITE};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    IPersistFile, STGM, STGM_READ, STGM_READWRITE,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_RoamingAppData,
     IShellLinkW, KF_FLAG_DEFAULT, SHCNE_CREATE, SHCNE_DELETE, SHCNE_ID, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_PATHW,
@@ -58,18 +59,33 @@ pub const ICON_SHORTCUTS: bool = !branding::FROM_STORE;
 /// The taskbar shows the icon of such a shortcut, not that of the window, so without this a chosen style
 /// is seen only inside the browser.
 pub fn set_shortcut_icons(data: &Path, ship: ShipIcon) -> io::Result<Shortcuts> {
-    // A file that is away for its button must be back before the shortcuts are looked for.
-    let began = std::time::Instant::now();
-    finish_redraws();
-    eprintln!("icon-time: waiting for the redraw before took {:?}", began.elapsed());
+    // It runs on a thread of its own, which has no COM yet.
+    let _com = Com::new();
+    let folder = data.join("icons");
+    if let Ok(roaming) = folder_path(&FOLDERID_RoamingAppData) {
+        put_pins_back(&folder.join(PINS), &roaming.join(TASKBAR));
+    }
     let program = std::env::current_exe()?;
-    let began = std::time::Instant::now();
     let links = own_shortcuts(&program);
-    eprintln!("icon-time: looking for the shortcuts took {:?}, found {}", began.elapsed(), links.len());
-    let began = std::time::Instant::now();
-    let done = give(&links, &program, &data.join("icons"), ship);
-    eprintln!("icon-time: giving the icon took {:?}", began.elapsed());
-    done
+    give(&links, &program, &folder, ship)
+}
+
+struct Com(bool);
+
+impl Com {
+    fn new() -> Self {
+        // SAFETY: undone by `drop` when it did something.
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: this thread initialised it.
+            unsafe { CoUninitialize() }
+        }
+    }
 }
 
 /// `folder` keeps the files of the styles.
@@ -90,16 +106,16 @@ fn give(links: &[PathBuf], program: &Path, folder: &Path, ship: ShipIcon) -> io:
         file
     };
     for link in links {
-        let began = std::time::Instant::now();
-        eprintln!("icon-time: shortcut {} begins", link.display());
         match icon_of(link) {
             Ok(old) if same_path(&old, &icon) => done.changed += 1,
             Ok(old) if !is_ours(&old, program, folder) => done.refused += 1,
             Ok(_) => match set_icon(link, &icon) {
                 Ok(()) => {
                     done.changed += 1;
-                    if is_pin(link) {
-                        draw_again(link.clone());
+                    if is_pin(link)
+                        && let Err(e) = made_again(link, &folder.join(PINS))
+                    {
+                        tracing::warn!("the taskbar may show the icon from before until the next sign-in: {e}");
                     }
                 }
                 Err(e) => {
@@ -112,7 +128,6 @@ fn give(links: &[PathBuf], program: &Path, folder: &Path, ship: ShipIcon) -> io:
                 done.refused += 1;
             }
         }
-        eprintln!("icon-time: that shortcut took {:?}", began.elapsed());
     }
     // Nothing names the files of the styles before any more, unless a shortcut was left as it was.
     if done.refused == 0 {
@@ -137,38 +152,38 @@ fn is_pin(link: &Path) -> bool {
 /// a file that is back by then changes nothing.
 const AWAY: Duration = Duration::from_millis(1000);
 
-/// The button whose file is away right now.
-static REDRAW: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// Where a copy of the file of a button is kept while that file is away.
+const PINS: &str = "pins";
+const TASKBAR: &str = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";
 
-/// Takes the file of a button away and puts the same bytes back, on a thread of its own. A button on the
-/// taskbar keeps the picture that it had when it was made, whatever Windows is told about the file, until
-/// the file is there anew.
-fn draw_again(file: PathBuf) {
-    finish_redraws();
-    let thread = std::thread::spawn(move || {
-        if let Err(e) = made_again(&file) {
-            tracing::warn!("the taskbar may show the icon from before until the next sign-in: {e}");
-        }
-    });
-    *REDRAW.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
-}
-
-/// Waits until no file is away. The program doesn't end before this: the button is the person's.
-pub fn finish_redraws() {
-    let thread = REDRAW.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(thread) = thread {
-        let _ = thread.join();
-    }
-}
-
-fn made_again(file: &Path) -> io::Result<()> {
+/// Takes the file of a button away and puts the same bytes back. A button on the taskbar keeps the
+/// picture that it had when it was made, whatever Windows is told about the file, until the file is there
+/// anew. A copy stays in `keep` until then: the button is the person's.
+fn made_again(file: &Path, keep: &Path) -> io::Result<()> {
     let bytes = std::fs::read(file)?;
+    let copy = keep.join(file.file_name().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?);
+    owner_only::create_dir(keep)?;
+    std::fs::write(&copy, &bytes)?;
     std::fs::remove_file(file)?;
     told(SHCNE_DELETE, file);
     std::thread::sleep(AWAY);
     let back = std::fs::write(file, &bytes).or_else(|_| std::fs::write(file, &bytes));
     told(SHCNE_CREATE, file);
+    if back.is_ok() {
+        let _ = std::fs::remove_file(copy);
+    }
     back
+}
+
+/// A copy that is still there means that the program ended, or couldn't write, while a button was away.
+fn put_pins_back(keep: &Path, taskbar: &Path) {
+    for copy in std::fs::read_dir(keep).into_iter().flatten().flatten().map(|file| file.path()) {
+        let Some(file) = copy.file_name().map(|name| taskbar.join(name)) else { continue };
+        if file.exists() || std::fs::copy(&copy, &file).is_ok() {
+            told(SHCNE_CREATE, &file);
+            let _ = std::fs::remove_file(copy);
+        }
+    }
 }
 
 /// Tells Windows what happened to a file, and waits until it was handed on.
@@ -220,7 +235,7 @@ fn own_shortcuts(program: &Path) -> Vec<PathBuf> {
         folders.extend([menu.join(branding::APP_NAME), menu]);
     }
     if let Ok(roaming) = folder_path(&FOLDERID_RoamingAppData) {
-        folders.push(roaming.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
+        folders.push(roaming.join(TASKBAR));
     }
     let files = folders.iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten());
     let links = files.map(|file| file.path()).filter(|file| file.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")));
@@ -285,8 +300,6 @@ fn write_shortcut(dir: &Path, name: &str, program: &Path, argument: &str, icon: 
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-
     use super::*;
 
     #[test]
@@ -388,8 +401,14 @@ mod tests {
         let pin = [write_shortcut(&pins, "Pinned", &program, "", Some(&installers)).unwrap()];
         assert!(is_pin(&pin[0]) && !is_pin(&links[0]));
         assert_eq!(give(&pin, &program, &folder, ShipIcon::Forest).unwrap(), Shortcuts { changed: 1, refused: 0 });
-        finish_redraws();
         assert!(same_path(&icon(&pin[0]), &folder.join("forest.ico")));
+        assert_eq!(std::fs::read_dir(folder.join(PINS)).unwrap().count(), 0, "no copy is left");
+
+        // The program ended while the file was away.
+        std::fs::rename(&pin[0], folder.join(PINS).join("Pinned.lnk")).unwrap();
+        put_pins_back(&folder.join(PINS), &pins);
+        assert!(same_path(&icon(&pin[0]), &folder.join("forest.ico")));
+        assert_eq!(std::fs::read_dir(folder.join(PINS)).unwrap().count(), 0);
 
         // A folder that can't be written is an error, never silence.
         let blocked = dir.path().join("mine.ico");
