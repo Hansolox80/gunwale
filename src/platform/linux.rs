@@ -2205,8 +2205,8 @@ fn comes_with_the_card(wv: &webkit2gtk::WebView, window: &impl IsA<gtk::Widget>)
 }
 
 /// Whether the engine has nothing to composite a page with: no graphics card or acceleration off (see
-/// [`prepare_environment`]), or a card that GTK couldn't use for OpenGL, as on a Raspberry Pi 4. Only the
-/// engine knows the last one: it says that its policy is "never".
+/// [`prepare_environment`]), or a card that GTK can't use for OpenGL even with [`linux_gtk_gl`]. Only
+/// the engine knows the last one: it says that its policy is "never".
 fn draws_without_compositing(settings: &webkit2gtk::Settings) -> bool {
     let set = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
     set.iter().any(|name| std::env::var_os(name).is_some()) || settings.hardware_acceleration_policy() == HardwareAccelerationPolicy::Never

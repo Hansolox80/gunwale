@@ -42,14 +42,20 @@ def windows_speaks(language):
                 winreg.DeleteValue(key, "PreferredUILanguages")
 
 
-def windows_has(language):
-    """Whether Windows gives the language to programs, asked as the browser asks it."""
+def windows_language():
+    """The language that Windows gives to this program, asked as the browser asks it."""
     ask = ctypes.windll.kernel32.GetUserPreferredUILanguages
     names, count, length = 8, ctypes.c_ulong(), ctypes.c_ulong()
     ask(names, ctypes.byref(count), None, ctypes.byref(length))
     text = ctypes.create_unicode_buffer(length.value)
     ask(names, ctypes.byref(count), text, ctypes.byref(length))
-    return text[:].split("\0")[0] == language
+    return text[:].split("\0")[0]
+
+
+def windows_has(language):
+    """A program of its own asks: one that runs keeps the answer that it got first."""
+    command = [sys.executable, __file__, "--windows-language"]
+    return subprocess.run(command, capture_output=True, timeout=60, check=True, text=True).stdout.strip() == language
 
 
 def first_help(program, system):
@@ -85,4 +91,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    print(windows_language()) if sys.argv[1] == "--windows-language" else main()
