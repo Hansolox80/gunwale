@@ -1808,6 +1808,9 @@ pub fn place_under(view: &WebView, above: &WebView) {
     restack(view, above.hwnd());
 }
 
+/// A view that is shown again keeps its place among the others here.
+pub fn top_bar_is_back(_chrome: &WebView) {}
+
 fn restack(view: &WebView, after: HWND) {
     // SAFETY: wry's container windows for live web views, or a constant.
     if let Err(e) =

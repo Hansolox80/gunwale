@@ -1793,6 +1793,9 @@ impl Views {
         let show_chrome = layout.expanded || !layout.fullscreen;
         if self.chrome_shown != show_chrome && self.chrome.set_visible(show_chrome).is_ok() {
             self.chrome_shown = show_chrome;
+            if show_chrome {
+                platform::top_bar_is_back(&self.chrome);
+            }
         }
         let rect = content_rect(&self.window, layout);
         let active_split = if !layout.expanded && !layout.alone {

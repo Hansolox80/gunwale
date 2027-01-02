@@ -225,14 +225,17 @@ jobs:
       - name: Engine checks on Linux (also links, addresses and the windows of sites)
         if: runner.os == 'Linux'
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 10
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 xclip xdotool
+          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 xclip xdotool openbox wmctrl x11-utils
           cargo build
           python3 benchmarks/first_language.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1300x900x24" python3 benchmarks/leftovers.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/profiles.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/time_machine.py target/debug/gunwale || true
+          for look in '{}' '{"layout":"sidebarLeft"}'; do
+            GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" python3 benchmarks/full_screen.py target/debug/gunwale openbox "$look" || true
+          done
           MB_ENGINE_TESTS=1 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" cargo test --test engine
 
       - name: Verify every locale against en.json

@@ -922,6 +922,9 @@ pub fn raise(_view: &WebView) {}
 
 pub fn place_under(_view: &WebView, _above: &WebView) {}
 
+/// A view that is shown again keeps its place among the others here.
+pub fn top_bar_is_back(_chrome: &WebView) {}
+
 /// How many pixels of the screen a pixel of our pages takes in `window`.
 pub fn scale_of(window: &Window) -> f64 {
     window.scale_factor()

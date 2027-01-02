@@ -898,6 +898,15 @@ pub fn place_under(_view: &WebView, _above: &WebView) {
     // See CAN_RAISE.
 }
 
+/// The top bar was hidden and is back. It is drawn first, under the pages, but GTK puts the window that
+/// takes its clicks above theirs each time it shows one: with the tabs in a sidebar the top bar reaches
+/// under the page, and took all of its clicks after a full screen.
+pub fn top_bar_is_back(chrome: &WebView) {
+    if let Some(window) = chrome.webview().window() {
+        window.lower();
+    }
+}
+
 /// How many pixels of the screen a pixel of our pages takes in `window`.
 pub fn scale_of(window: &Window) -> f64 {
     window.scale_factor() * text_size()
