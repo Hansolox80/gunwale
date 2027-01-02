@@ -71,6 +71,8 @@ pub fn take_the_mouse(window: &gtk::ApplicationWindow) {
         for strip in all.take() {
             window.unregister_window(&strip);
             strip.destroy();
+            // That gave the only reference back, which `gtk` doesn't know: with a second time the program ends.
+            std::mem::forget(strip);
         }
     });
 }

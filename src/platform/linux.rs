@@ -151,7 +151,7 @@ impl WebViewHost {
 
     /// The view of another window comes to this one, with the page in it.
     pub fn take_in(&self, window: &Window, view: &WebView) -> wry::Result<()> {
-        linux_gtk_gl::draw_with_the_card(window.gtk_window(), true);
+        comes_with_the_card(&view.webview(), window.gtk_window());
         view.reparent(&self.fixed)
     }
 }
@@ -1904,7 +1904,7 @@ impl Engine {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
         if let Some(window) = wv.toplevel() {
-            linux_gtk_gl::draw_with_the_card(&window, true);
+            comes_with_the_card(&wv, &window);
         }
         tune_settings(&wv, options);
         leave_room(&wv);
@@ -2194,6 +2194,13 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
         && settings.hardware_acceleration_policy() != HardwareAccelerationPolicy::Never
     {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
+    }
+}
+
+/// `wv` is about to be shown in `window`. See [`linux_gtk_gl::draw_with_the_card`].
+fn comes_with_the_card(wv: &webkit2gtk::WebView, window: &impl IsA<gtk::Widget>) {
+    if WebViewExt::settings(wv).is_some_and(|settings| !draws_without_compositing(&settings)) {
+        linux_gtk_gl::draw_with_the_card(window, true);
     }
 }
 
