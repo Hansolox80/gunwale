@@ -513,6 +513,19 @@ pub fn may_lack_avif(system: &str, version: &str) -> bool {
     }
 }
 
+/// The end of a Mac's user agent, as Safari has it. WebKit leaves it out for other programs, and a site that
+/// looks there for the version finds none: WhatsApp answers with "works with Safari 15+". The number is that
+/// of the Safari that came with this macOS, because a program gets the WebKit of the system and not that of a
+/// newer Safari. Never a higher one: the site would use what isn't there.
+pub fn safari_of_macos(major: isize, minor: isize) -> String {
+    let (version, last) = match major {
+        ..=11 => (14, 1),
+        12..=15 => (major + 3, 6),
+        _ => (major, isize::MAX),
+    };
+    format!("Version/{version}.{} Safari/605.1.15", minor.clamp(0, last))
+}
+
 /// How far down the page is.
 pub const SCROLL_TOP: &str = "window.scrollY||0";
 
@@ -580,6 +593,15 @@ mod tests {
         assert_eq!(may("windows", &["120.0.2210.144", "121.0.2277.83", "159.0.4100.4", ""]), [true, false, false, false]);
         assert_eq!(may("linux", &["2.44.0", "2.54.1", ""]), [true; 3], "it depends on the build");
         assert_eq!(may("macos", &["", "x"]), [true; 2], "nobody knows: the script asks the engine itself");
+    }
+
+    #[test]
+    fn a_mac_says_the_safari_that_came_with_it() {
+        let says = |versions: &[(isize, isize)]| versions.iter().map(|v| safari_of_macos(v.0, v.1)).collect::<Vec<_>>();
+        // The last macOS 12 to 15 only got corrections: no Safari has these minor numbers.
+        let known = [(11, 7), (12, 0), (12, 7), (13, 3), (14, 8), (15, 5), (26, 2), (27, 0)];
+        let right = ["14.1", "15.0", "15.6", "16.3", "17.6", "18.5", "26.2", "27.0"];
+        assert_eq!(says(&known), right.map(|v| format!("Version/{v} Safari/605.1.15")));
     }
 
     #[test]

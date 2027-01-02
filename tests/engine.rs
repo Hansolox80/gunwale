@@ -441,7 +441,7 @@ fn main() {
                     #[cfg(not(windows))]
                     keyboard(&window, &mut check);
                     #[cfg(target_os = "macos")]
-                    popup(&engine, &host, &window, options, &mut check);
+                    popup(&engine, &host, (&window, &view), options, &mut check);
                     #[cfg(target_os = "macos")]
                     private_session(&host, &window, options, &mut check);
                     #[cfg(not(target_os = "macos"))]
@@ -2299,7 +2299,7 @@ fn open_window(url: String, features: wry::NewWindowFeatures) -> NewWindowRespon
 fn popup(
     engine: &Engine,
     host: &WebViewHost,
-    window: &Window,
+    (window, chrome): (&Window, &WebView),
     options: EngineOptions,
     check: &mut dyn FnMut(&str, &str, &str) -> i32,
 ) {
@@ -2322,7 +2322,8 @@ fn popup(
             let _ = tell.send(());
         })
         .with_new_window_req_handler(open_window);
-    let page = host.build(window, platform::configure_builder(builder, options)).expect("the page of a tab");
+    let builder = platform::configure_builder(platform::share_engine(builder, chrome), options);
+    let page = host.build(window, builder).expect("the page of a tab");
     engine.attach_tab(&page, failure_hooks(Told::default(), |_| {}), home(window));
     wait_for(Duration::from_secs(10), || told.try_iter().count() > 1);
     let open = format!("window.signIn = open('{signs_in}/sign-in', 'popup', 'width=300,height=200')");
@@ -2346,9 +2347,13 @@ fn popup(
     wait_for(Duration::from_secs(10), || ask(&page, "document.title") == "\"Pushy\"");
     wait_for(Duration::from_secs(1), || !titles().is_empty());
     check("a page that nobody clicked on opens none", &titles(), "");
-    page.evaluate_script(OPEN_WINDOW).expect("the page runs scripts");
+    page.evaluate_script(&format!("window.empty = {OPEN_WINDOW}")).expect("the page runs scripts");
     wait_for(Duration::from_secs(5), || !titles().is_empty());
     check("an empty one says so", &titles(), "about:blank");
+    // WhatsApp refused a browser without it (#144).
+    println!("engine: note - sites hear {}, and {} without our part", ask(&page, "navigator.userAgent"), ask(chrome, "navigator.userAgent"));
+    let hear = "[window, empty].map((w) => /\\) Version\\/\\d+\\.\\d+ Safari\\/605\\.1\\.15$/.test(w.navigator.userAgent)).join()";
+    check("sites hear which Safari has this engine, also in a window of theirs", &ask(&page, hear), "\"true,true\"");
     // The one that its page closed may still be on the list for a moment.
     let closed = platform::close_popups(&page) > 0;
     wait_for(Duration::from_secs(5), || titles().is_empty());

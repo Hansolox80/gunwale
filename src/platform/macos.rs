@@ -37,7 +37,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
-    NSArray, NSData, NSDate, NSDictionary, NSError, NSLocale, NSNumber, NSPoint,
+    NSArray, NSData, NSDate, NSDictionary, NSError, NSLocale, NSNumber, NSPoint, NSProcessInfo,
     NSPropertyListMutabilityOptions,
     NSPropertyListSerialization, NSRect, NSSet, NSSize, NSString, NSURL, NSUserDefaults,
 };
@@ -638,18 +638,19 @@ pub fn relate_to_chrome<'a>(builder: WebViewBuilder<'a>, _chrome: &WebView) -> W
     builder
 }
 
-/// A private window is one session, in memory: `wry` would give each of its views a store of its own, and
-/// a site would not know the person in the next tab. The other windows have the one store of the program.
+/// Every view of a window has the store of its top bar. That makes a private window one session, in memory:
+/// `wry` would give each view a store of its own, and a site would not know the person in the next tab.
+/// Sites also hear which Safari has this engine ([`crate::page_scripts::safari_of_macos`]), and so does the
+/// window that one opens, because it gets this configuration too.
 pub fn share_engine<'a>(builder: WebViewBuilder<'a>, chrome: &WebView) -> WebViewBuilder<'a> {
     let Some(main_thread) = MainThreadMarker::new() else { return builder };
+    let system = NSProcessInfo::processInfo().operatingSystemVersion();
+    let safari = crate::page_scripts::safari_of_macos(system.majorVersion, system.minorVersion);
     // SAFETY: plain properties of a live view and of a new object, on the main thread.
     unsafe {
-        let store = chrome.webview().configuration().websiteDataStore();
-        if store.isPersistent() {
-            return builder;
-        }
         let configuration = WKWebViewConfiguration::new(main_thread);
-        configuration.setWebsiteDataStore(&store);
+        configuration.setWebsiteDataStore(&chrome.webview().configuration().websiteDataStore());
+        configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&safari)));
         builder.with_webview_configuration(configuration)
     }
 }
