@@ -26,7 +26,7 @@ A lightweight, open-source (MIT) desktop web browser written in Rust named **Gun
 ```
 src/
   main.rs          entry point: logging, config, orphan cleanup, multi-window tao event loop -> Browser
-  keys.rs          keyboard shortcuts: 50 commands, their usual keys on each system, the person's changes, what is refused
+  keys.rs          keyboard shortcuts: 51 commands, their usual keys on each system, the person's changes, what is refused
   latest.rs        work of which only the newest request matters, on a thread that ends when nothing waits
   launch.rs        command line (addresses, `--private`, `--help`, `--version`) and single instance per profile: lock file + hand-over to the running copy
   lib.rs           module list (everything is testable as a library)
@@ -144,6 +144,12 @@ ui/
 - Clicking a sleeping tab recreates the view and reloads the saved URL.
 - The timer is the event loop itself (`ControlFlow::WaitUntil`), every 30 s. No threads.
 - Restored sessions start with every tab sleeping except the active one.
+- A tab can be marked to stay awake (`Tab::keep_awake`, "Don't let this tab sleep" in its menu, or a
+  shortcut that the person sets). It is a field that only `memory::may_sleep` and `rest` read: no
+  timer, no check of its own. No rule of the Memory Saver puts it to sleep, also not "Sleep inactive
+  tabs now"; "Suspend tab" by hand still does, and the mark stays. It is kept on close and reopen and
+  in the session (`keep_awake`, not in private windows, which write none); a duplicate and a tab
+  opened from it don't have it. A restored marked tab loads when it is first visited, as every tab.
 
 ### Security model (critical)
 

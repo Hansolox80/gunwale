@@ -239,6 +239,7 @@ const COMMANDS: &[(Shortcut, &str, Option<&str>)] = &[
     (Shortcut::PinTab, "", None),
     (Shortcut::MuteTab, "", None),
     (Shortcut::SleepTab, "", None),
+    (Shortcut::KeepTabAwake, "", None),
     (Shortcut::NextTab, "Ctrl+Tab Ctrl+PageDown", None),
     (Shortcut::PreviousTab, "Ctrl+Shift+Tab Ctrl+PageUp", None),
     (Shortcut::Tab1, "Mod+1", None),

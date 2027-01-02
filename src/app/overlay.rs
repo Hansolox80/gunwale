@@ -909,6 +909,7 @@ impl Browser {
             "url": tab.url,
             "security": crate::navigation::security_of(&tab.url),
             "state": tab.state,
+            "keepAwake": tab.keep_awake,
             "memory": memory,
             "audio": tab.playing_audio,
             "muted": tab.muted,

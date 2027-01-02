@@ -142,11 +142,14 @@ impl SleepPolicy {
         self.after.is_some() || self.sooner_when_low
     }
 
-    /// A tab may sleep only if it is in the background, is not a pinned tab
-    /// the user wants kept awake, and is not playing sound (music or video
-    /// would stop).
+    /// A tab may sleep only if it is in the background, is not marked to stay
+    /// awake, is not a pinned tab the user wants kept awake, and is not playing
+    /// sound (music or video would stop).
     fn may_sleep(&self, tab: &Tab) -> bool {
-        tab.state == TabState::Background && !(tab.pinned && self.keep_pinned_awake) && !tab.playing_audio
+        tab.state == TabState::Background
+            && !tab.keep_awake
+            && !(tab.pinned && self.keep_pinned_awake)
+            && !tab.playing_audio
     }
 
     /// As [`Self::may_sleep`], for tabs that nobody asked to sleep: a page that said no is left alone
@@ -337,6 +340,22 @@ mod tests {
         m.activate(b, t0 + 4 * MIN);
         m.activate(a, t0 + 4 * MIN);
         assert_eq!(due(&m, &policy(SleepAfter::Minutes5), t0 + 6 * MIN), vec![c]);
+    }
+
+    #[test]
+    fn a_tab_marked_to_stay_awake_never_sleeps_by_itself() {
+        let t0 = Instant::now();
+        let (mut m, _a, b, c) = setup(t0);
+        assert_eq!(m.toggle_keep_awake(b), Some(true));
+        let p = policy(SleepAfter::Minutes5);
+        assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![c], "not by time");
+        assert_eq!(tabs_to_sleep_now(m.tabs(), &p), vec![c], "not with all the others");
+        let limit = SleepPolicy { awake_limit: 1, ..p };
+        assert_eq!(tabs_over_limit(m.tabs(), &limit, |_| true, |_| false, t0 + MIN).0, [c], "not over the limit");
+        let low = SleepPolicy { sooner_when_low: true, ..policy(SleepAfter::Never) };
+        assert!(!tabs_due_for_sleep(m.tabs(), &low, Pressure::VeryLow, t0 + 600 * MIN).contains(&b), "not when short");
+        assert_eq!(m.toggle_keep_awake(b), Some(false));
+        assert_eq!(due(&m, &p, t0 + 600 * MIN), vec![b, c], "and as before once the mark is gone");
     }
 
     #[test]

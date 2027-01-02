@@ -415,6 +415,7 @@
       el.classList.toggle("active", active);
       el.classList.toggle("pinned", !!tab.pinned);
       el.classList.toggle("sleeping", tab.state === "sleeping");
+      el.classList.toggle("keep-awake", !!tab.keepAwake);
       el.classList.toggle("in-group", !!group);
       el.classList.toggle("group-first", isGroupFirst);
       el.classList.toggle("group-last", isGroupLast);
@@ -428,6 +429,7 @@
       // The preview card says the same and more.
       var tooltip = hasCard ? "" : title;
       if (tooltip && tab.state === "sleeping") tooltip += "\n" + MB.t("chrome.sleepingTab");
+      else if (tooltip && tab.keepAwake) tooltip += "\n" + MB.t("chrome.keptAwakeTab");
       setTip(el, tooltip);
       setText(el._title, title);
       renderIcon(el._icon, tab, tab.loading && tab.state !== "sleeping");

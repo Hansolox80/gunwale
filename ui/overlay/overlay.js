@@ -58,6 +58,7 @@
     play: "M5.2 3.6 12.2 8l-7 4.4Z",
     check: "M3.2 8.4 6.5 11.7 12.8 4.6",
     moon: "M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z",
+    sun: "M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4",
     audio: "M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3ZM10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.3 4a5.6 5.6 0 0 1 0 8",
     muted: "M3 6.2h2.2L8.5 3.5v9L5.2 9.8H3ZM10.5 6.3l3.2 3.4M13.7 6.3l-3.2 3.4",
     eye: "M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z" + circle(8, 8, 1.8),
@@ -1107,6 +1108,10 @@
           : memory.is === "none" ? MB.t("overlay.hoverMemoryNone")
           : memory.is === "unknown" ? MB.t("overlay.hoverMemoryUnknown") : "…"));
     }
+    if (content.keepAwake && !sleeping) {
+      var kept = el("span", "hc-memory is-text", MB.t("chrome.keptAwakeTab"));
+      refs.meta.appendChild(kept);
+    }
     if (content.groupName || content.groupColor) refs.meta.appendChild(groupLabel(content));
     report();
   }
@@ -1131,6 +1136,7 @@
     reload: "reload",
     toggleMute: "muted",
     togglePin: "pin",
+    toggleKeepAwake: "sun",
     sleepTab: "moon",
     duplicateTab: "copy",
     bookmarkTab: "star",

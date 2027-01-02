@@ -193,6 +193,9 @@ pub struct Tab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// The person asked that this tab never sleeps by itself. Of this tab only: a copy of it and the
+    /// tabs that it opens don't have it.
+    pub keep_awake: bool,
     pub last_active_at: Instant,
     pub state: TabState,
     pub loading: bool,
@@ -322,6 +325,7 @@ pub struct ClosedTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    pub keep_awake: bool,
     pub index: usize,
     /// The group it was in, which ends with its last tab.
     pub group: Option<TabGroup>,
@@ -516,6 +520,7 @@ impl TabManager {
             typed: false,
             long_lines: None,
             stays_awake_until: None,
+            keep_awake: false,
         };
         let raw_index = match placement {
             Placement::End => self.tabs.len(),
@@ -610,6 +615,7 @@ impl TabManager {
             url: tab.url,
             title: tab.title,
             pinned: tab.pinned,
+            keep_awake: tab.keep_awake,
             index,
             group: tab.group_id.and_then(|g| self.group(g)).cloned(),
             omnibox_draft: tab.omnibox_draft,
@@ -709,6 +715,7 @@ impl TabManager {
         if let Some(tab) = self.get_mut(id) {
             tab.omnibox_draft = closed.omnibox_draft;
             tab.search_draft = closed.search_draft;
+            tab.keep_awake = closed.keep_awake;
         }
         if let Some(group) = closed.group {
             let gid = group.id;
@@ -743,6 +750,13 @@ impl TabManager {
         let omnibox = tab.omnibox_draft.take();
         let search = tab.search_draft.take();
         omnibox.is_some() || search.is_some()
+    }
+
+    /// Mark a tab to stay awake, or take the mark away. Returns what it is now.
+    pub fn toggle_keep_awake(&mut self, id: TabId) -> Option<bool> {
+        let tab = self.get_mut(id)?;
+        tab.keep_awake = !tab.keep_awake;
+        Some(tab.keep_awake)
     }
 
     /// Pin or unpin a tab, moving it to the boundary of the pinned group.
@@ -1592,6 +1606,22 @@ mod tests {
         assert_eq!((m.active_id(), m.get(b).unwrap().state), (Some(b), TabState::Sleeping));
         let act = m.activate(b, now).unwrap();
         assert!(act.needs_wake && act.previous.is_none());
+    }
+
+    #[test]
+    fn the_mark_to_stay_awake_is_of_one_tab() {
+        let now = Instant::now();
+        let mut tabs = TabManager::new();
+        let a = tabs.open("https://example.com/", "a", Placement::End, false, false, now);
+        let b = tabs.open("https://example.com/", "b", Placement::End, false, false, now);
+        assert_eq!(tabs.toggle_keep_awake(a), Some(true));
+        assert!(!tabs.get(b).unwrap().keep_awake, "the same site in another tab is on its own");
+        // "Duplicate tab" and a link from this one open a tab in the same way.
+        let copy = tabs.open("https://example.com/", "a", Placement::After(a), false, false, now);
+        assert!(!tabs.get(copy).unwrap().keep_awake);
+        tabs.close(a, now);
+        let back = tabs.reopen_closed(now).expect("a closed tab");
+        assert!(tabs.get(back).unwrap().keep_awake, "a tab that was closed comes back as it was, like a pinned one");
     }
 
     #[test]

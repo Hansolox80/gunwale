@@ -32,6 +32,8 @@ struct TabInfo<'a> {
     favicon: Option<String>,
     audio: bool,
     muted: bool,
+    /// See [`crate::tabs::Tab::keep_awake`].
+    keep_awake: bool,
     group_id: Option<TabGroupId>,
     /// Belongs to a Split View, also while another tab has the window.
     paired: bool,
@@ -322,6 +324,7 @@ impl Browser {
                     favicon: t.favicon.as_deref().map(protocol::favicon_url),
                     audio: t.playing_audio,
                     muted: t.muted,
+                    keep_awake: t.keep_awake,
                     group_id: t.group_id,
                     paired: pair.is_some_and(|sv| sv.has(t.id)),
                 })

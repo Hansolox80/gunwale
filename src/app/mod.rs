@@ -2224,6 +2224,9 @@ impl Browser {
             self.views.rest_tab(id, Rest::Light);
         } else if tab.playing_audio {
             self.views.rest_tab(id, Rest::Not);
+        } else if tab.keep_awake {
+            // It goes on working, as before it was hidden, with little memory.
+            self.views.rest_tab(id, Rest::Light);
         } else if let Some(until) = tab.stays_awake_until.filter(|&until| now < until) {
             self.leaving.look_again(id, until.min(now + SOUND_MAY_COME_BACK));
         } else if self.views.kind(id) == Some(ViewKind::Internal)
@@ -2506,6 +2509,10 @@ impl Browser {
         }
         let Some(tab) = self.tabs.get_mut(id) else { return };
         // A page that is busy gives no answer in time: what was typed in it may still be there.
+        if tab.keep_awake && !pending.force {
+            // Marked while the page was asked.
+            return;
+        }
         let has_something = probe.map_or(tab.typed, |p| p.playing_media || p.unsaved);
         if has_something && !pending.force {
             tab.stays_awake_until = Some(Instant::now() + ASK_AGAIN_AFTER);
@@ -2548,6 +2555,16 @@ impl Browser {
                 let pinned = !tab.pinned;
                 self.tabs.set_pinned(id, pinned);
                 self.mark_changed();
+            }
+            TabAction::ToggleKeepAwake => {
+                if self.tabs.toggle_keep_awake(id).is_some() {
+                    // A page that was stopped while it was hidden goes on at once.
+                    if self.views.is_put_away(id) {
+                        self.views.rest_tab(id, Rest::Not);
+                        self.rest(id);
+                    }
+                    self.mark_changed();
+                }
             }
             TabAction::ToggleMute => {
                 let muted = !tab.muted;
@@ -2972,6 +2989,7 @@ impl Browser {
             Shortcut::PinTab => self.active_tab_action(TabAction::TogglePin),
             Shortcut::MuteTab => self.active_tab_action(TabAction::ToggleMute),
             Shortcut::SleepTab => self.active_tab_action(TabAction::Sleep),
+            Shortcut::KeepTabAwake => self.active_tab_action(TabAction::ToggleKeepAwake),
             Shortcut::CapturePage => self.capture_page(),
             Shortcut::CloseWindow => self.views.close_window(),
             Shortcut::Escape => {
@@ -3849,7 +3867,7 @@ impl Browser {
             }
             ScriptKind::Plays => {
                 // It may be back, or do something else by now: then this is asked again when that is over.
-                let quiet = self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !t.loading);
+                let quiet = self.tabs.get(tab).is_some_and(|t| !t.playing_audio && !t.loading && !t.keep_awake);
                 if quiet && self.views.is_put_away(tab) {
                     let plays = page_scripts::plays(result);
                     self.views.rest_tab(tab, if plays { Rest::Not } else { Rest::Stopped });
@@ -5083,6 +5101,7 @@ impl Browser {
         let tab_url = tab.url.clone();
         let tab_pinned = tab.pinned;
         let tab_muted = tab.muted;
+        let tab_keeps_awake = tab.keep_awake;
 
         let mut items: Vec<serde_json::Value> = Vec::new();
         items.push(serde_json::json!({
@@ -5159,6 +5178,13 @@ impl Browser {
             "label": i18n::t(lang, if tab_pinned { "contextMenu.unpinTab" } else { "contextMenu.pinTab" }),
             "action": "togglePin",
             "tabId": id,
+        }));
+        items.push(serde_json::json!({
+            "label": i18n::t(lang, if tab_keeps_awake { "contextMenu.letTabSleep" } else { "contextMenu.keepTabAwake" }),
+            "action": "toggleKeepAwake",
+            "tabId": id,
+            // A New Tab page has nothing to keep awake, unless the mark came along from another page.
+            "disabled": is_new_tab(&tab_url) && !tab_keeps_awake,
         }));
         items.push(serde_json::json!({
             "label": i18n::t(lang, "contextMenu.sleepTab"),
@@ -5670,6 +5696,11 @@ impl Browser {
             "togglePin" => {
                 if let Some(id) = tab_id {
                     self.tab_action(id, TabAction::TogglePin);
+                }
+            }
+            "toggleKeepAwake" => {
+                if let Some(id) = tab_id {
+                    self.tab_action(id, TabAction::ToggleKeepAwake);
                 }
             }
             "sleepTab" => {
@@ -6873,6 +6904,7 @@ fn session_of(tabs: &TabManager, restart: bool, maximized: bool) -> Session {
                 url: session_address(&t.url),
                 title: t.title.clone(),
                 pinned: t.pinned,
+                keep_awake: t.keep_awake,
                 scroll: t.scroll.map(|(x, y)| [x, y]),
                 group: t.group_id.and_then(|id| groups.iter().position(|g| g.id == id)),
                 omnibox_draft: t.omnibox_draft.clone().filter(|_| restart),
@@ -6914,6 +6946,7 @@ fn reopen_tabs(tabs: &mut TabManager, session: &Session, now: Instant) -> Option
         let id = tabs.open(&t.url, &t.title, Placement::End, t.pinned, true, now);
         if let Some(tab) = tabs.get_mut(id) {
             tab.scroll = t.scroll.map(|[x, y]| (x, y));
+            tab.keep_awake = t.keep_awake;
         }
         tabs.set_draft(id, DraftField::Omnibox, t.omnibox_draft.as_deref());
         tabs.set_draft(id, DraftField::Search, t.search_draft.as_deref());

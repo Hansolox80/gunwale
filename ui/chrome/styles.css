@@ -1005,6 +1005,21 @@ button.pill:hover {
   box-shadow: inset 3px -1.5px 0 0 var(--sleep-dot), 0 0 0 1.5px var(--strip-bg);
 }
 
+/* A tab that the person keeps awake: a small sun cut into the lower corner of its icon (the moon of a
+   sleeping tab is in the upper one). It takes no room, so nothing moves, and it goes with the icon. */
+.tab.keep-awake .tab-icon::before {
+  content: "";
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  z-index: 1;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sleep-dot);
+  box-shadow: 0 0 0 1.5px var(--strip-bg), 0 0 0 2.5px var(--sleep-dot), 0 0 0 3.5px var(--strip-bg);
+}
+
 /* Loading spinner: only in the DOM while an awake tab loads. */
 .spinner {
   width: 12px;
