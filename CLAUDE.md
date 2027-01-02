@@ -318,7 +318,8 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
   stayed: a click did nothing and only `Esc` (heard by the page) closed it, which is what was reported
   with 1.0-b9 on Windows. Since b9.1 a press of the main button closes a context menu as well: the top
   bar says `pressed` while a panel is open, and on Windows the page of a tab says `pagePressed`. What
-  takes the keyboard away on that computer was never reproduced.
+  takes the keyboard away on that computer was never reproduced. `benchmarks/menus.py` opens and closes
+  every menu three times in a row in the CI of Windows ("menus:").
 - **Overlay data that arrives early.** Set `refresh_pending`; `take_refresh` keeps it until the overlay page is ready. Clearing it before made the Downloads popover open empty after a restart.
 - **Private folders.** WebKit writes `origin` files while its processes end, so a removed folder can come back: `Ending` waits until it has stayed away. `on_quit_signal` closes the windows on `SIGTERM`, `SIGINT` and `SIGHUP`. A folder without a lock is an orphan unless this process made it, whatever its process number says (containers reuse numbers).
 - **Back and forward on Linux.** `enable-back-forward-navigation-gestures` makes WebKit keep a picture of every page left in the browser process (3.7 MB each, up to 400 MB). `swipe_when_used` turns it on with the first sideways scroll and off again.
@@ -497,7 +498,8 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **The buttons of both stores (`store.js`, F3 of the b9 round).** Edge's store wrote "incompatible with your browser" because `chrome.webstorePrivate` is missing in WebView2, and for no other reason: the user agent and the brands are Edge's. The Chrome Web Store asked in a white window of the engine and then downloaded from `permanently-removed.invalid`. So `store.js` gives both pages, and only these two origins in a normal window (`install::store_of`), the few functions that they call: begin and complete, status, `management` for the one extension on the screen. Each only says `storeAsks` with the token of the tab. Our own question answers, and the page never gets a list of what is installed. Don't touch the user agent for a store. `is_extension_wanted` stays for a page that was open before.
 - **The buttons of the stores in Settings** send `chromeStore` and `edgeStore`, and Rust opens the
   store in a new tab. Never `MB.openLink` on a page in a tab: it sends `navigate`, which only the top
-  bar may send, so the buttons did nothing from their first commit to b9 (`tests/store_buttons.rs`).
+  bar may send, so the buttons did nothing from their first commit to b9 (`tests/store_buttons.rs`;
+  `benchmarks/store_buttons.py` clicks both in the CI of Windows, "store buttons:").
 - **Sizes.** A package has at most 384 MB, unpacked 1 GB, one file 128 MB (`package.rs`). Keeper has 139 MB, Read&Write 135 MB and AdBlock 362 MB unpacked, in both stores or in Chrome's: up to 1.0-b9 the limit of 128 MB refused the first two as "too large". A download goes to the disk, into a folder with a mark that is deleted whatever happens (and swept like an old version when the browser ends meanwhile), and is read a piece at a time: its length never decides how much memory it takes.
 - **Versions of a package are numbers:** Edge announces `5.5.1.0` for a manifest that says `5.5.1`. Compared as text, Tampermonkey was refused as not genuine.
 - **A New Tab page of an extension** is used only when the person turns it on in Settings (`Extension.new_tab`, one at most): the engine never does it by itself. A new tab is then a page like any other, with a process until it sleeps; the address bar stays empty. Never in a private window.

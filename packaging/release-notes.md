@@ -1,6 +1,6 @@
 # Gunwale 1.0-b9.1 — Keel (Open Sea)
 
-**Gunwale 1.0-b9.1** is a small fix for 1.0-b9: the chosen icon style now shows on the Windows taskbar, and the first setup on Linux names the package that videos need. No new features.
+**Gunwale 1.0-b9.1** fixes problems reported with 1.0-b9, and adds one thing: a tab can be kept from sleeping.
 
 > **Channel:** **Open Sea** (`Pre-release`) · **Codename:** **Keel** · **Technical SemVer:** `1.0.0-beta.9.1`. Feedback and bug reports are very welcome in [Issues](https://github.com/Hansolox80/gunwale/issues).
 
@@ -8,11 +8,11 @@
 
 ## Highlights
 
-- **Icon style on Windows:** the shortcuts now follow the style you choose, so the taskbar (pinned too), the Start menu and the desktop show it. 1.0-b9 changed them only with a separate button.
-- **Two limits:** the Microsoft Store copy keeps the Store icon, and on Windows 11 an open window that isn’t pinned changes only after you reopen the browser. Settings says both.
-- **Videos on Linux:** YouTube and MP4 need a codec package that most distributions don’t install. The `.deb` brings it. In the other copies the first setup ends with a step that names it and gives the command for your system; Settings has it too, and a video that can’t play for that reason says so once.
-
----
+- **Keep a tab awake:** right-click a tab and choose *Don’t let this tab sleep*. The Memory Saver leaves it alone, and a small mark shows it. A shortcut can be set in Settings.
+- **Extensions:** the Chrome Web Store and Edge Add-ons buttons in Settings open their store now. Large extensions such as Keeper can be installed. An extension whose panel stayed empty in 1.0-b9 has to be added again.
+- **Videos on Linux:** YouTube and MP4 need a codec package that most distributions don’t install. The `.deb` brings it; the other copies name it and give the command.
+- **Icon style on Windows:** the shortcuts and the taskbar follow the style you choose, and choosing one no longer freezes the computer.
+- **Also fixed:** the folders of the bookmarks bar after an import, a right-click menu that a click outside could not close, and on Linux and macOS the protections that didn’t reach frames of other sites.
 
 ## Downloads
 
@@ -88,10 +88,13 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.9.1-windows-x64-setup.exe
 ---
 
 ## Known Beta Limitations
+- The right-click menu that stayed open was reported on Windows 11. We closed the way we found for it to happen, but could not reproduce how it happened there.
+- Video with ghosting and slow scrolling was reported on Linux with Intel graphics. We could not reproduce it, and it is not fixed.
+- Tampermonkey installs on Windows but can’t run scripts: the web engine gives no way to allow it.
+- On Linux, sites can’t use a private file system (OPFS) or WebGPU.
 - A striped or garbled video picture was reported. We could not reproduce it, we don't know the cause, and we don't claim it is fixed.
-- Nothing in this version was tried by hand on a Mac. macOS remains the least tested system.
 - Installers and binaries have no commercial signature, so Windows SmartScreen, macOS Gatekeeper or an antivirus may show a warning.
-- macOS builds pass compilation, lint and automated tests, but have not yet been tested by hand on physical macOS hardware. That includes updates there.
+- Nothing here was tried by hand on a Mac: macOS builds pass compilation, lint and automated tests, and remain the least tested. That includes updates there.
 - On macOS, WebKit has no way to send the Global Privacy Control and Do Not Track headers, and the vault key is kept in a protected file.
 - On Linux computers with ARM64, *Update and restart* isn't there yet: download the new version from the release page.
 - On Linux, films with copy protection (Netflix, Disney+, Prime Video) don't play: the web engine of the distributions has no Widevine.
@@ -103,44 +106,60 @@ Get-FileHash -Algorithm SHA256 .\gunwale-v1.0.0-beta.9.1-windows-x64-setup.exe
 
 ---
 
+## Thanks
+
+To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#130](https://github.com/Hansolox80/gunwale/issues/130)) and to [@vinescent](https://github.com/vinescent), who found the same cause and proposed a fix ([#133](https://github.com/Hansolox80/gunwale/pull/133)), to [@rlatksk](https://github.com/rlatksk) for the bookmarks bar ([#111](https://github.com/Hansolox80/gunwale/issues/111)), and to Haliguen for the report of the right-click menu.
+
+---
+
 **License:** MIT · **Repository:** https://github.com/Hansolox80/gunwale
 
 <!-- pt-BR
-**Gunwale 1.0-b9.1** é uma correção pequena da 1.0-b9: o estilo de ícone escolhido agora aparece na barra de tarefas do Windows, e a configuração inicial no Linux diz o nome do pacote que falta para tocar vídeos. Sem funções novas.
+**Gunwale 1.0-b9.1** corrige problemas relatados na 1.0-b9 e traz uma coisa nova: dá para impedir uma aba de dormir.
 
-- **Ícone no Windows:** os atalhos agora acompanham o estilo escolhido, então a barra de tarefas (fixado também), o menu Iniciar e a área de trabalho o mostram.
-- **Dois limites:** a versão da Microsoft Store mantém o ícone da loja, e no Windows 11 uma janela aberta sem fixar só troca ao reabrir o navegador.
-- **Vídeos no Linux:** YouTube e MP4 precisam de um pacote de codec que quase nenhuma distribuição instala. O .deb já traz. Nas outras cópias, a configuração inicial agora diz o nome dele e o comando do seu sistema; também está nas Configurações, e um vídeo que não toca por isso avisa uma vez.
+- **Aba sem dormir:** clique com o botão direito na aba e escolha *Não deixar esta aba dormir*. O Memory Saver a deixa em paz, e uma marca pequena mostra isso.
+- **Extensões:** os botões da Chrome Web Store e do Edge Add-ons nas Configurações agora abrem a loja. Extensões grandes, como a Keeper, já instalam. Uma extensão cujo painel ficava vazio na 1.0-b9 precisa ser adicionada de novo.
+- **Vídeos no Linux:** YouTube e MP4 precisam de um pacote de codec que quase nenhuma distribuição instala. O .deb já traz; as outras cópias dizem o nome e o comando.
+- **Ícone no Windows:** os atalhos e a barra de tarefas acompanham o estilo escolhido, e escolher um não trava mais o computador.
+- **Também corrigidos:** as pastas da barra de favoritos depois de importar, um menu do botão direito que não fechava com clique fora e, no Linux e no macOS, proteções que não chegavam a quadros de outros sites.
 -->
 
 <!-- fr
-**Gunwale 1.0-b9.1** est un petit correctif de la 1.0-b9 : le style d’icône choisi apparaît maintenant dans la barre des tâches de Windows, et sous Linux la configuration initiale nomme le paquet qui manque aux vidéos. Aucune nouvelle fonction.
+**Gunwale 1.0-b9.1** corrige des problèmes signalés avec la 1.0-b9 et ajoute une chose : on peut empêcher un onglet de se mettre en veille.
 
-- **Icône sous Windows:** les raccourcis suivent maintenant le style choisi : la barre des tâches (épinglé aussi), le menu Démarrer et le bureau l’affichent.
-- **Deux limites:** la version du Microsoft Store garde l’icône du Store, et sous Windows 11 une fenêtre ouverte non épinglée ne change qu’à la réouverture du navigateur.
-- **Vidéos sous Linux:** YouTube et les MP4 ont besoin d’un paquet de codecs que la plupart des distributions n’installent pas. Le .deb l’apporte. Pour les autres copies, la configuration initiale le nomme et donne la commande de votre système ; elle est aussi dans les Paramètres, et une vidéo bloquée pour cette raison le dit une fois.
+- **Onglet gardé éveillé:** faites un clic droit sur l’onglet et choisissez d’empêcher sa mise en veille. L’économiseur de mémoire le laisse tranquille, et une petite marque le montre.
+- **Extensions:** les boutons du Chrome Web Store et d’Edge Add-ons dans les Paramètres ouvrent maintenant la boutique. Les grandes extensions comme Keeper s’installent. Une extension dont le panneau restait vide dans la 1.0-b9 doit être ajoutée à nouveau.
+- **Vidéos sous Linux:** YouTube et les MP4 ont besoin d’un paquet de codecs que la plupart des distributions n’installent pas. Le .deb l’apporte ; les autres copies le nomment et donnent la commande.
+- **Icône sous Windows:** les raccourcis et la barre des tâches suivent le style choisi, et le choisir ne fige plus l’ordinateur.
+- **Aussi corrigés:** les dossiers de la barre de favoris après une importation, un menu du clic droit qu’un clic à côté ne fermait pas et, sous Linux et macOS, les protections qui n’atteignaient pas les cadres d’autres sites.
 -->
 
 <!-- ru
-**Gunwale 1.0-b9.1** — небольшое исправление 1.0-b9: выбранный стиль значка теперь виден на панели задач Windows, а в Linux первая настройка называет пакет, которого не хватает для видео. Новых функций нет.
+**Gunwale 1.0-b9.1** исправляет ошибки, о которых сообщили в 1.0-b9, и добавляет одно: вкладке можно запретить засыпать.
 
-- **Значок в Windows:** ярлыки теперь следуют выбранному стилю, поэтому его видно на панели задач (и на закреплённой кнопке), в меню «Пуск» и на рабочем столе.
-- **Два ограничения:** копия из Microsoft Store сохраняет значок Store, а в Windows 11 открытое незакреплённое окно меняет значок только после перезапуска браузера.
-- **Видео в Linux:** YouTube и MP4 нужен пакет кодеков, который большинство дистрибутивов не ставит. В .deb он уже есть. В остальных копиях первая настройка называет его и даёт команду для вашей системы; она есть и в настройках, а видео, которому его не хватает, скажет об этом один раз.
+- **Вкладка без сна:** нажмите на вкладку правой кнопкой и запретите ей засыпать. Экономия памяти её не трогает, а маленькая метка это показывает.
+- **Расширения:** кнопки Chrome Web Store и Edge Add-ons в настройках теперь открывают магазин. Большие расширения, такие как Keeper, устанавливаются. Расширение с пустой панелью в 1.0-b9 нужно добавить заново.
+- **Видео в Linux:** YouTube и MP4 нужен пакет кодеков, который большинство дистрибутивов не ставит. В .deb он уже есть; остальные копии называют его и дают команду.
+- **Значок в Windows:** ярлыки и панель задач следуют выбранному стилю, а выбор стиля больше не подвешивает компьютер.
+- **Также исправлено:** папки на панели закладок после импорта, меню правой кнопки, которое не закрывалось щелчком мимо, и в Linux и macOS защита, не доходившая до фреймов других сайтов.
 -->
 
 <!-- tr
-**Gunwale 1.0-b9.1**, 1.0-b9 için küçük bir düzeltmedir: seçilen simge stili artık Windows görev çubuğunda görünüyor ve Linux’ta ilk kurulum videolar için eksik olan paketi söylüyor. Yeni özellik yok.
+**Gunwale 1.0-b9.1**, 1.0-b9 ile bildirilen sorunları düzeltiyor ve bir şey ekliyor: bir sekmenin uyuması engellenebiliyor.
 
-- **Windows’ta simge:** kısayollar artık seçtiğiniz stili izliyor; görev çubuğu (sabitlenmiş düğme de), Başlat menüsü ve masaüstü onu gösteriyor.
-- **İki sınır:** Microsoft Store sürümü Store simgesini korur; Windows 11’de sabitlenmemiş açık pencerenin simgesi ancak tarayıcı yeniden açılınca değişir.
-- **Linux’ta videolar:** YouTube ve MP4, çoğu dağıtımın kurmadığı bir codec paketi ister. .deb onu getirir. Diğer kopyalarda ilk kurulum artık paketin adını ve sisteminize uygun komutu gösterir; Ayarlar’da da vardır ve bu yüzden oynamayan bir video bunu bir kez söyler.
+- **Uyumayan sekme:** sekmeye sağ tıklayıp uyumasını engelleyin. Bellek Tasarrufu ona dokunmaz, küçük bir işaret de bunu gösterir.
+- **Uzantılar:** Ayarlar’daki Chrome Web Store ve Edge Add-ons düğmeleri artık mağazayı açıyor. Keeper gibi büyük uzantılar kurulabiliyor. 1.0-b9’da paneli boş kalan bir uzantıyı yeniden eklemek gerekir.
+- **Linux’ta videolar:** YouTube ve MP4, çoğu dağıtımın kurmadığı bir codec paketi ister. .deb onu getirir; diğer kopyalar adını ve komutunu söyler.
+- **Windows’ta simge:** kısayollar ve görev çubuğu seçtiğiniz stili izliyor, stil seçmek bilgisayarı artık dondurmuyor.
+- **Ayrıca düzeltildi:** içe aktarmadan sonra yer imleri çubuğundaki klasörler, dışarı tıklayınca kapanmayan sağ tık menüsü ve Linux ile macOS’ta başka sitelerin çerçevelerine ulaşmayan korumalar.
 -->
 
 <!-- hi
-**Gunwale 1.0-b9.1** 1.0-b9 का एक छोटा सुधार है: चुनी हुई आइकन शैली अब Windows टास्कबार पर दिखती है, और Linux पर पहला सेटअप वीडियो के लिए ज़रूरी पैकेज का नाम बताता है। कोई नई सुविधा नहीं है।
+**Gunwale 1.0-b9.1** 1.0-b9 में बताई गई समस्याएँ ठीक करता है और एक चीज़ जोड़ता है: किसी टैब को सोने से रोका जा सकता है।
 
-- **Windows पर आइकन:** शॉर्टकट अब आपकी चुनी शैली अपनाते हैं, इसलिए टास्कबार (पिन किया हुआ भी), Start मेन्यू और डेस्कटॉप पर वही दिखती है।
-- **दो सीमाएँ:** Microsoft Store वाली प्रति Store का आइकन रखती है, और Windows 11 पर बिना पिन वाली खुली विंडो का आइकन ब्राउज़र दोबारा खोलने पर ही बदलता है।
-- **Linux पर वीडियो:** YouTube और MP4 को एक कोडेक पैकेज चाहिए जो ज़्यादातर सिस्टम खुद इंस्टॉल नहीं करते। .deb उसे साथ लाता है। बाकी प्रतियों में पहला सेटअप अब उसका नाम और आपके सिस्टम का कमांड दिखाता है; यह सेटिंग्स में भी है, और इस वजह से न चलने वाला वीडियो एक बार बताता है।
+- **जागता टैब:** टैब पर राइट-क्लिक करके उसे सोने से रोकें। Memory Saver उसे नहीं छेड़ता, और एक छोटा निशान यह दिखाता है।
+- **एक्सटेंशन:** सेटिंग्स में Chrome Web Store और Edge Add-ons के बटन अब स्टोर खोलते हैं। Keeper जैसे बड़े एक्सटेंशन इंस्टॉल हो जाते हैं। 1.0-b9 में जिस एक्सटेंशन का पैनल खाली रहता था, उसे दोबारा जोड़ना होगा।
+- **Linux पर वीडियो:** YouTube और MP4 को एक कोडेक पैकेज चाहिए जो ज़्यादातर सिस्टम खुद इंस्टॉल नहीं करते। .deb उसे साथ लाता है; बाकी प्रतियाँ उसका नाम और कमांड बताती हैं।
+- **Windows पर आइकन:** शॉर्टकट और टास्कबार चुनी हुई शैली अपनाते हैं, और शैली चुनने पर कंप्यूटर अब नहीं अटकता।
+- **यह भी ठीक हुआ:** इम्पोर्ट के बाद बुकमार्क बार के फ़ोल्डर, बाहर क्लिक से बंद न होने वाला राइट-क्लिक मेन्यू, और Linux व macOS पर दूसरी साइटों के फ़्रेम तक न पहुँचने वाली सुरक्षा।
 -->
