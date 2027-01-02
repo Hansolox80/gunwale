@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         ref: [93b08557742ac1069eaad50ce773e7f6cf987a7a, a016e6f]
-        turn: [1, 2]
+        turn: [1, 2, 3, 4, 5]
     runs-on: windows-11-arm
     timeout-minutes: 40
     steps:

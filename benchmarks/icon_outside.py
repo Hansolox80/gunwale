@@ -248,6 +248,14 @@ def installed(program, makensis, work):
     time.sleep(8)
     bring_forward()
     looks = {"classic": picture("installed-classic")}
+    for turn in range(3):
+        got = settings_page()
+        print(f"icon outside: turn {turn}: settings {'open' if got else 'DID NOT OPEN'}", flush=True)
+        stop()
+        new_profile()
+        os.startfile(menu)
+        time.sleep(8)
+        bring_forward()
     page = settings_page()
     check("installed: Settings opens", page)
     if page:
