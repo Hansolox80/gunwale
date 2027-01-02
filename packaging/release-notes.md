@@ -12,7 +12,7 @@
 - **Extensions:** the Chrome Web Store and Edge Add-ons buttons in Settings open their store now. Large extensions such as Keeper can be installed. An extension whose panel stayed empty in 1.0-b9 has to be added again.
 - **Videos on Linux:** YouTube and MP4 need a codec package that most distributions don’t install. The `.deb` brings it; the other copies name it and give the command.
 - **Icon style on Windows:** the shortcuts and the taskbar follow the style you choose, and choosing one no longer freezes the computer.
-- **Also fixed:** the folders of the bookmarks bar after an import, a right-click menu that a click outside could not close, and on Linux and macOS the protections that didn’t reach frames of other sites.
+- **Also fixed:** folders that sometimes didn’t show on the bookmarks bar, a right-click menu that a click outside could not close, and on Linux and macOS the protections that didn’t reach frames of other sites.
 
 ## Downloads
 
@@ -121,7 +121,7 @@ To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#1
 - **Extensões:** os botões da Chrome Web Store e do Edge Add-ons nas Configurações agora abrem a loja. Extensões grandes, como a Keeper, já instalam. Uma extensão cujo painel ficava vazio na 1.0-b9 precisa ser adicionada de novo.
 - **Vídeos no Linux:** YouTube e MP4 precisam de um pacote de codec que quase nenhuma distribuição instala. O .deb já traz; as outras cópias dizem o nome e o comando.
 - **Ícone no Windows:** os atalhos e a barra de tarefas acompanham o estilo escolhido, e escolher um não trava mais o computador.
-- **Também corrigidos:** as pastas da barra de favoritos depois de importar, um menu do botão direito que não fechava com clique fora e, no Linux e no macOS, proteções que não chegavam a quadros de outros sites.
+- **Também corrigidos:** pastas que às vezes não apareciam na barra de favoritos, um menu do botão direito que não fechava com clique fora e, no Linux e no macOS, proteções que não chegavam a quadros de outros sites.
 -->
 
 <!-- fr
@@ -131,7 +131,7 @@ To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#1
 - **Extensions:** les boutons du Chrome Web Store et d’Edge Add-ons dans les Paramètres ouvrent maintenant la boutique. Les grandes extensions comme Keeper s’installent. Une extension dont le panneau restait vide dans la 1.0-b9 doit être ajoutée à nouveau.
 - **Vidéos sous Linux:** YouTube et les MP4 ont besoin d’un paquet de codecs que la plupart des distributions n’installent pas. Le .deb l’apporte ; les autres copies le nomment et donnent la commande.
 - **Icône sous Windows:** les raccourcis et la barre des tâches suivent le style choisi, et le choisir ne fige plus l’ordinateur.
-- **Aussi corrigés:** les dossiers de la barre de favoris après une importation, un menu du clic droit qu’un clic à côté ne fermait pas et, sous Linux et macOS, les protections qui n’atteignaient pas les cadres d’autres sites.
+- **Aussi corrigés:** des dossiers qui parfois n’apparaissaient pas dans la barre de favoris, un menu du clic droit qu’un clic à côté ne fermait pas et, sous Linux et macOS, les protections qui n’atteignaient pas les cadres d’autres sites.
 -->
 
 <!-- ru
@@ -141,7 +141,7 @@ To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#1
 - **Расширения:** кнопки Chrome Web Store и Edge Add-ons в настройках теперь открывают магазин. Большие расширения, такие как Keeper, устанавливаются. Расширение с пустой панелью в 1.0-b9 нужно добавить заново.
 - **Видео в Linux:** YouTube и MP4 нужен пакет кодеков, который большинство дистрибутивов не ставит. В .deb он уже есть; остальные копии называют его и дают команду.
 - **Значок в Windows:** ярлыки и панель задач следуют выбранному стилю, а выбор стиля больше не подвешивает компьютер.
-- **Также исправлено:** папки на панели закладок после импорта, меню правой кнопки, которое не закрывалось щелчком мимо, и в Linux и macOS защита, не доходившая до фреймов других сайтов.
+- **Также исправлено:** папки, которые иногда не появлялись на панели закладок, меню правой кнопки, которое не закрывалось щелчком мимо, и в Linux и macOS защита, не доходившая до фреймов других сайтов.
 -->
 
 <!-- tr
@@ -151,7 +151,7 @@ To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#1
 - **Uzantılar:** Ayarlar’daki Chrome Web Store ve Edge Add-ons düğmeleri artık mağazayı açıyor. Keeper gibi büyük uzantılar kurulabiliyor. 1.0-b9’da paneli boş kalan bir uzantıyı yeniden eklemek gerekir.
 - **Linux’ta videolar:** YouTube ve MP4, çoğu dağıtımın kurmadığı bir codec paketi ister. .deb onu getirir; diğer kopyalar adını ve komutunu söyler.
 - **Windows’ta simge:** kısayollar ve görev çubuğu seçtiğiniz stili izliyor, stil seçmek bilgisayarı artık dondurmuyor.
-- **Ayrıca düzeltildi:** içe aktarmadan sonra yer imleri çubuğundaki klasörler, dışarı tıklayınca kapanmayan sağ tık menüsü ve Linux ile macOS’ta başka sitelerin çerçevelerine ulaşmayan korumalar.
+- **Ayrıca düzeltildi:** yer imleri çubuğunda bazen görünmeyen klasörler, dışarı tıklayınca kapanmayan sağ tık menüsü ve Linux ile macOS’ta başka sitelerin çerçevelerine ulaşmayan korumalar.
 -->
 
 <!-- hi
@@ -161,5 +161,5 @@ To [@FireDev0](https://github.com/FireDev0) for reporting the store buttons ([#1
 - **एक्सटेंशन:** सेटिंग्स में Chrome Web Store और Edge Add-ons के बटन अब स्टोर खोलते हैं। Keeper जैसे बड़े एक्सटेंशन इंस्टॉल हो जाते हैं। 1.0-b9 में जिस एक्सटेंशन का पैनल खाली रहता था, उसे दोबारा जोड़ना होगा।
 - **Linux पर वीडियो:** YouTube और MP4 को एक कोडेक पैकेज चाहिए जो ज़्यादातर सिस्टम खुद इंस्टॉल नहीं करते। .deb उसे साथ लाता है; बाकी प्रतियाँ उसका नाम और कमांड बताती हैं।
 - **Windows पर आइकन:** शॉर्टकट और टास्कबार चुनी हुई शैली अपनाते हैं, और शैली चुनने पर कंप्यूटर अब नहीं अटकता।
-- **यह भी ठीक हुआ:** इम्पोर्ट के बाद बुकमार्क बार के फ़ोल्डर, बाहर क्लिक से बंद न होने वाला राइट-क्लिक मेन्यू, और Linux व macOS पर दूसरी साइटों के फ़्रेम तक न पहुँचने वाली सुरक्षा।
+- **यह भी ठीक हुआ:** बुकमार्क बार में कभी-कभी न दिखने वाले फ़ोल्डर, बाहर क्लिक से बंद न होने वाला राइट-क्लिक मेन्यू, और Linux व macOS पर दूसरी साइटों के फ़्रेम तक न पहुँचने वाली सुरक्षा।
 -->
