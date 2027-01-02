@@ -43,7 +43,7 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::linux_lists;
+use super::{linux_gtk_gl, linux_lists};
 use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
@@ -309,10 +309,13 @@ pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
         keep_opengl_out(data_dir, graphics_card);
-    } else if instead.is_some() {
+        return;
+    }
+    if instead.is_some() {
         // SAFETY: as above. NVIDIA's driver, which has just been asked, leaves no thread behind.
         unsafe { std::env::set_var(linux_nvidia::IN_MEMORY, "1") };
     }
+    linux_gtk_gl::ask_with_what_gtk_leaves_out();
 }
 
 /// Without compositing this process only copies finished pictures to the window, yet GTK and
@@ -1804,7 +1807,7 @@ impl Engine {
         beside: Option<&Self>,
     ) -> Self {
         let chrome_wv = chrome.webview();
-        apply_hw_accel_policy(&chrome_wv);
+        draw_with_the_processor(&chrome_wv);
         draw_when_ready(&chrome_wv);
         draw_whole_columns(&chrome_wv);
         let context = chrome_wv.context();
@@ -2171,6 +2174,18 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
         && let Some(settings) = WebViewExt::settings(wv)
     {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
+    }
+}
+
+/// Our own pages are flat, and the top bar is always there. Up to WebKitGTK 2.52 "on demand" meant that
+/// it gets nothing of the graphics card while nothing moves. 2.54 takes that for "always".
+fn draw_with_the_processor(wv: &webkit2gtk::WebView) {
+    // SAFETY: they only read numbers.
+    let always = unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) } >= (2, 54);
+    if !always || std::env::var_os("MB_TRY_OWN_GPU").is_some() {
+        apply_hw_accel_policy(wv);
+    } else if let Some(settings) = WebViewExt::settings(wv) {
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
 }
 
