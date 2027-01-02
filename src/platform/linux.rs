@@ -1876,7 +1876,7 @@ impl Engine {
         draw_when_ready(&wv);
         swipe_when_used(&wv);
         linux_copy::give_pictures(&wv);
-        if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some() {
+        if WebViewExt::settings(&wv).is_some_and(|settings| draws_without_compositing(&settings)) {
             run_at_start(view, crate::page_scripts::FULL_SCREEN_PICTURE);
         }
         if let Some(opts) = options
