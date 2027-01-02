@@ -192,13 +192,15 @@ const fn colorref(r: u8, g: u8, b: u8) -> u32 {
 /// * no component updates: the first check would come after a year of running. Never
 ///   `--disable-component-update`: with it the engine doesn't register the Widevine that Windows
 ///   already has in the engine's folder, and Netflix answers with the error D7701-1003,
-/// * no reload of an error page 1 s later: ours takes its place.
+/// * no reload of an error page 1 s later: ours takes its place,
+/// * no process of its own for the sound: Discord and others record the sound of a shared window from its
+///   process and the ones that it started, and not from those below. The engine is there, its helpers aren't.
 ///
 /// [`browser_args`] adds what depends on the settings.
 const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
 msEdgeTranslate,Translate,SpareRendererForSitePerProcess,msShoppingTrigger,\
 msEdgeCollections,msEdgeSidebarV2,msEdgeDiscover,OptimizationHints,MediaRouter,DialMediaRouteProvider,\
-InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention{smart_screen} \
+InterestFeedContentSuggestions,AutofillServerCommunication,HeavyAdIntervention,AudioServiceOutOfProcess{smart_screen} \
 --disable-background-networking --component-updater=initial-delay=31536000,disable-pings --disable-sync --no-pings \
 --disable-breakpad --disable-crash-reporter --disable-domain-reliability \
 --no-first-run --disable-default-apps{extensions} \
@@ -3536,6 +3538,13 @@ mod tests {
             assert!(!args.contains("--disable-component-update"), "Netflix needs what it switches off: {args}");
             assert!(args.contains(" --component-updater=initial-delay=31536000,disable-pings "), "{args}");
         }
+    }
+
+    #[test]
+    fn a_shared_window_has_its_sound() {
+        let args = browser_args(USUAL);
+        let off = args.split(' ').find_map(|a| a.strip_prefix("--disable-features=")).unwrap();
+        assert!(off.split(',').any(|f| f == "AudioServiceOutOfProcess"), "{args}");
     }
 
     #[test]
