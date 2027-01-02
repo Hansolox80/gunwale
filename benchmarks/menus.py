@@ -28,8 +28,6 @@ from devtools import Page, target
 user32, gdi32 = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
 user32.GetDC.restype = wintypes.HDC
 user32.GetDC.argtypes = [wintypes.HWND]
-gdi32.GetPixel.restype = wintypes.DWORD
-gdi32.GetPixel.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
 user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetProcessDPIAware()
@@ -86,15 +84,49 @@ def click(point, right=False):
     user32.mouse_event(16 if right else 4, 0, 0, 0, 0)
 
 
+class Header(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("width", wintypes.LONG), ("height", wintypes.LONG), ("planes", wintypes.WORD),
+                ("bits", wintypes.WORD), ("compression", wintypes.DWORD), ("image", wintypes.DWORD),
+                ("x", wintypes.LONG), ("y", wintypes.LONG), ("used", wintypes.DWORD), ("important", wintypes.DWORD)]
+
+
+gdi32.CreateCompatibleDC.restype = gdi32.CreateCompatibleBitmap.restype = gdi32.SelectObject.restype = wintypes.HANDLE
+gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.SelectObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+gdi32.DeleteObject.argtypes = gdi32.DeleteDC.argtypes = [wintypes.HANDLE]
+gdi32.BitBlt.argtypes = [wintypes.HANDLE] + [ctypes.c_int] * 4 + [wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HANDLE, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p,
+                            wintypes.UINT]
+
+
+def capture(left, top, width, height):
+    """The screen there, as rows of blue, green, red and one more byte. Point by point takes minutes."""
+    screen = user32.GetDC(None)
+    memory = gdi32.CreateCompatibleDC(screen)
+    bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
+    old = gdi32.SelectObject(memory, bitmap)
+    # With the windows that are drawn in layers.
+    gdi32.BitBlt(memory, 0, 0, width, height, screen, left, top, 0x00CC0020 | 0x40000000)
+    gdi32.SelectObject(memory, old)
+    header = Header(size=40, width=width, height=-height, planes=1, bits=32)
+    pixels = ctypes.create_string_buffer(width * height * 4)
+    gdi32.GetDIBits(screen, bitmap, 0, height, pixels, ctypes.byref(header), 0)
+    gdi32.DeleteObject(bitmap)
+    gdi32.DeleteDC(memory)
+    return pixels.raw
+
+
 class Area:
     """Points of the screen where a menu shows when it is open."""
 
     def __init__(self, left, top, right, bottom):
-        self.points = [(x, y) for x in range(left, right, 13) for y in range(top, bottom, 13)]
-        self.screen = user32.GetDC(None)
+        self.box = (left, top, right - left, bottom - top)
+        self.points = [(x - left, y - top) for x in range(left, right, 13) for y in range(top, bottom, 13)]
 
     def read(self):
-        return [gdi32.GetPixel(self.screen, x, y) for x, y in self.points]
+        pixels, width = capture(*self.box), self.box[2]
+        return [pixels[(y * width + x) * 4:(y * width + x) * 4 + 3] for x, y in self.points]
 
     def changed(self, before):
         return sum(a != b for a, b in zip(before, self.read())) / len(self.points)
@@ -102,16 +134,14 @@ class Area:
 
 def picture(name):
     """The window as it is on the screen, half as large, into the log."""
-    gdi32.BitBlt.argtypes = [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
-    gdi32.CreateCompatibleDC.restype = gdi32.CreateCompatibleBitmap.restype = wintypes.HANDLE
-    screen = user32.GetDC(None)
     width, height = 1000, 700
+    pixels = capture(0, 0, width, height)
     rgb = bytearray()
     for y in range(0, height, 2):
         rgb.append(0)
         for x in range(0, width, 2):
-            colour = gdi32.GetPixel(screen, x, y)
-            rgb += bytes((colour & 255, colour >> 8 & 255, colour >> 16 & 255))
+            at = (y * width + x) * 4
+            rgb += pixels[at:at + 3][::-1]
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))

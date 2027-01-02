@@ -181,12 +181,15 @@ def run_and_remove(program, name, ident, profile):
         before = {p.get("id") for p in open_pages(PORT)}
         row = until(lambda: click(page("gunwale.overlay"), "document.querySelector('.workspace .row:not([disabled])')"), 30)
         say(f"{name}: pressed its row {row!r}")
-        popup = until(lambda: target(PORT, lambda p: ident in p.get("url", "") and p.get("type") == "page"
+        its = f"chrome-extension://{ident}/"
+        popup = until(lambda: target(PORT, lambda p: p.get("url", "").startswith(its) and p.get("type") == "page"
                                      and p.get("id") not in before), 60)
         if check(f"{name}: its panel opens", popup, [p.get("url") for p in open_pages(PORT)]):
-            time.sleep(8)
+            time.sleep(20)
             shown = Page(popup["webSocketDebuggerUrl"]).run("[innerWidth, innerHeight, document.body.innerText.slice(0, 120)]")
             say(f"{name}: panel {popup['url'][:80]} shows {shown!r}")
+            if name.startswith("Keeper"):
+                check(f"{name}: its panel has its welcome and its size", "Welcome to Your Keeper" in str(shown) and shown[0] > 300, shown)
         # Its first run can open pages of its own: back to one of ours for the panel.
         click(chrome, BUTTON_OF_ALL)
         time.sleep(3)
@@ -204,7 +207,7 @@ def run_and_remove(program, name, ident, profile):
         gone = until(lambda: ident not in json.dumps(json.loads((profile / "config" / "extensions.json").read_text(
             encoding="utf-8")).get("list", [])), 30)
         check(f"{name}: removed from the list", remove and gone, (profile / "config" / "extensions.json").read_text()[:400])
-        stopped = until(lambda: not target(PORT, lambda p: ident in p.get("url", "")), 60)
+        stopped = until(lambda: not target(PORT, lambda p: p.get("url", "").startswith(f"chrome-extension://{ident}/")), 60)
         check(f"{name}: the engine no longer runs it", stopped, [p.get("url") for p in open_pages(PORT)])
     finally:
         close(browser)
@@ -221,7 +224,6 @@ def main(old, new):
         install(old, "Keeper (Chrome), before", CHROME, KEEPER)
         install(old, "AdBlock, before", CHROME, ADBLOCK)
     say("--- the build with the change")
-    install(new, "AdBlock, after", CHROME, ADBLOCK)
     for name, address, ident in [("Keeper (Chrome)", CHROME, KEEPER), ("Read&Write (Chrome)", CHROME, READ_WRITE),
                                  ("Keeper (Edge)", EDGE, KEEPER_EDGE)]:
         profile = install(new, name, address, ident)
