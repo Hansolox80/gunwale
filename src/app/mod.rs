@@ -4597,6 +4597,12 @@ impl Browser {
                     self.note_page_use(id);
                 }
             }
+            IpcMessage::PagePressed { token } => {
+                if source_tab.is_some_and(|id| self.views.verify_tab_token(id, &token)) {
+                    self.close_menu_on_press();
+                }
+            }
+            IpcMessage::Pressed => self.close_menu_on_press(),
             IpcMessage::PageTyped { token } => {
                 if let Some(id) = source_tab.filter(|&id| self.views.verify_tab_token(id, &token)) {
                     if let Some(tab) = self.tabs.get_mut(id) {

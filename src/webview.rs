@@ -559,6 +559,9 @@ fn used_script(until: u64) -> String {
     if (inside && e.composedPath()[0] === inside && focusedFrame() === inside) used(e);
   }}
   on("pointerdown", used, how);
+  on("pointerdown", function (e) {{
+    if (e.isTrusted && e.button === 0) send('{{"cmd":"pagePressed","token":"' + TOKEN + '"}}');
+  }}, how);
   on("keydown", used, how);
   on("click", used, how);
   on("blur", function () {{ byScript = true; soon(function () {{ byScript = false; }}); }}, how);
@@ -2474,8 +2477,8 @@ mod tests {
             };
             function rest() { waiting.splice(0).forEach(function (run) { run(); }); }
             // Between two listeners the engine runs what waits, unless a script of the page is at work.
-            function fire(kind, target, byScript) {
-              var e = { type: kind, isTrusted: true, composedPath: function () { return [target]; } };
+            function fire(kind, target, byScript, button) {
+              var e = { type: kind, isTrusted: true, button: button, composedPath: function () { return [target]; } };
               (listeners[kind] || []).forEach(function (run) { run(e); if (!byScript) rest(); });
               rest();
               return sent.splice(0).join(" ");
@@ -2490,6 +2493,8 @@ mod tests {
             said.push(fire("blur", window, false));
             clock += 5000;
             said.push(fire("pointerover", body, false), fire("pointerover", frame, false));
+            clock += 5000;
+            said.push(fire("pointerdown", body, false, 0), fire("pointerdown", body, false, 0), fire("pointerdown", body, false, 2));
             JSON.stringify(said);"#;
         let script = page_script("t", LINK_CLICK_SCRIPT, DRAWN_SCRIPT, HANDLER_SCRIPT, &used_script(0));
         let context = Context::new();
@@ -2500,7 +2505,8 @@ mod tests {
                 panic!("{}", e.report().unwrap_or_default());
             }
         }
-        assert_eq!(answer, r#"["","","","pageUsed","","pageUsed"]"#);
+        // Every press of the main button is told, also between two tellings of use; the other one isn't.
+        assert_eq!(answer, r#"["","","","pageUsed","","pageUsed","pageUsed pagePressed","pagePressed",""]"#);
     }
 
     /// The engine never hears of it, or it would ask in a window of its own.

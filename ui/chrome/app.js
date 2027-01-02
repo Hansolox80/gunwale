@@ -126,6 +126,11 @@
     el.removeAttribute("title");
   }
 
+  // A menu closes when it loses the keyboard. One that never got it has only this press.
+  document.addEventListener("pointerdown", function (e) {
+    if (tipWatch && e.button === 0) MB.send({ cmd: "pressed" });
+  }, true);
+
   function quietTips(quiet) {
     if (quiet === !!tipWatch) return;
     if (quiet) {

@@ -313,6 +313,12 @@ Windows 11). Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev`.
 - **Files of the profile.** Create them through `owner_only` (`create_dir`, `create_file`), never with `fs::create_dir_all` or `File::create`. What the engine writes inside `web-data` keeps its own modes, behind a `0700` folder. No process-wide `umask`: it would change downloads too.
 - **Saving a file from an internal page.** The page sends a command and Rust writes to the downloads folder (`save_export` in `app/pages.rs`). `blob:` links and `<a download>` don't work from the internal scheme in WebKit.
 - **Tooltips.** The system draws them above every view. While a panel other than the find bar is open, `quietTips` in `ui/chrome/app.js` moves every `title` to `data-tip`, and Linux also turns the widget's tooltip off, because GTK shows the last one it was given. Read a label with `tipOf`, not `el.title`.
+- **Closing a menu.** The panel closes when it loses the keyboard (its own `blur`), and a blur in its
+  first 320 ms is not believed. A menu that never got the keyboard, or lost it in that time, therefore
+  stayed: a click did nothing and only `Esc` (heard by the page) closed it, which is what was reported
+  with 1.0-b9 on Windows. Since b9.1 a press of the main button closes a context menu as well: the top
+  bar says `pressed` while a panel is open, and on Windows the page of a tab says `pagePressed`. What
+  takes the keyboard away on that computer was never reproduced.
 - **Overlay data that arrives early.** Set `refresh_pending`; `take_refresh` keeps it until the overlay page is ready. Clearing it before made the Downloads popover open empty after a restart.
 - **Private folders.** WebKit writes `origin` files while its processes end, so a removed folder can come back: `Ending` waits until it has stayed away. `on_quit_signal` closes the windows on `SIGTERM`, `SIGINT` and `SIGHUP`. A folder without a lock is an orphan unless this process made it, whatever its process number says (containers reuse numbers).
 - **Back and forward on Linux.** `enable-back-forward-navigation-gestures` makes WebKit keep a picture of every page left in the browser process (3.7 MB each, up to 400 MB). `swipe_when_used` turns it on with the first sideways scroll and off again.
