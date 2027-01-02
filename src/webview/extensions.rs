@@ -14,7 +14,10 @@ const PANEL_SIZES: (f64, f64, f64) = (25.0, 800.0, 600.0);
 /// do without is what shows. Our word for "close" is Escape, unless the page uses that key itself.
 const PANEL_SCRIPT: &str = r#"(function () {
   if (self !== top) return;
-  var post = window.ipc.postMessage.bind(window.ipc), last = "";
+  // Taken before the page runs: one that puts its own object in `window.chrome` takes the bridge of
+  // the engine with it (Keeper does), and `window.ipc` only reaches for it when it is called.
+  var bridge = window.chrome && window.chrome.webview;
+  var post = bridge ? bridge.postMessage.bind(bridge) : window.ipc.postMessage.bind(window.ipc), last = "";
   function tell() {
     var page = document.documentElement, body = document.body;
     if (!body) return;
@@ -120,10 +123,10 @@ impl Views {
             .with_clipboard(true)
             .with_initialization_script_for_main_only(script, true)
             .with_initialization_script_for_main_only(PANEL_SCRIPT, true)
-            .with_ipc_handler(move |request| { eprintln!("panel-msg: {} {:?}", request.uri(), request.body()); match request.body().as_str() {
+            .with_ipc_handler(move |request| match request.body().as_str() {
                 "close" => size(PanelNews::Over(true)),
                 text => size_of(text).into_iter().for_each(&size),
-            }})
+            })
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, PageLoadEvent::Finished) {
                     loaded(PanelNews::Loaded);
@@ -326,6 +329,12 @@ impl Views {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_keeps_the_way_to_the_browser_from_before_the_page() {
+        let taken = PANEL_SCRIPT.find("window.chrome.webview").expect("the bridge of the engine");
+        assert!(taken < PANEL_SCRIPT.find("addEventListener").expect("the first listener"));
+    }
 
     #[test]
     fn a_page_says_how_large_its_panel_is() {
