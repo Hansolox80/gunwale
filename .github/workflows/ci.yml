@@ -147,6 +147,14 @@ jobs:
         shell: bash
         run: python benchmarks/settings_language.py target/debug/gunwale.exe
 
+      # A new profile on a system in each of several languages. The choice of the person is put back.
+      - name: The first setup in the language of the system
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: python benchmarks/first_language.py target/debug/gunwale.exe
+
       # Each button of a store in Settings is clicked, and a tab has to be at that store.
       - name: The buttons of the stores of extensions
         if: runner.os == 'Windows'
@@ -221,6 +229,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends xvfb dbus-x11 xclip xdotool
           cargo build
+          python3 benchmarks/first_language.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1300x900x24" python3 benchmarks/leftovers.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/profiles.py target/debug/gunwale || true
           GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" python3 benchmarks/time_machine.py target/debug/gunwale || true

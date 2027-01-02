@@ -1392,6 +1392,12 @@ impl Config {
         }
     }
 
+    /// The settings of somebody who has none yet: the setup opens in the language of the system.
+    pub fn of_new_profile() -> Self {
+        let language = crate::i18n::first_known(&crate::platform::system_languages()).to_string();
+        Self { language, ..Self::default() }
+    }
+
     /// Every setting as it came. The language stays, and the welcome wizard, which asks for it, doesn't
     /// come again.
     pub fn as_it_came(&self) -> Self {
@@ -1837,7 +1843,7 @@ pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
 pub fn load_config(path: &Path) -> Config {
     let json: Value = load_json_or_default(path);
     if json.is_null() {
-        let mut config = Config::default();
+        let mut config = Config::of_new_profile();
         config.sanitize();
         return config;
     }
@@ -2532,7 +2538,7 @@ mod tests {
     #[test]
     fn missing_file_gives_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(load_config(&dir.path().join("nope.json")), Config::default());
+        assert_eq!(load_config(&dir.path().join("nope.json")), Config::of_new_profile());
     }
 
     #[test]
@@ -2553,7 +2559,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CONFIG_FILE);
         fs::write(&path, "{ not json").unwrap();
-        assert_eq!(load_config(&path), Config::default());
+        assert_eq!(load_config(&path), Config::of_new_profile());
         assert!(!path.exists());
         assert!(set_aside(&path).exists());
     }
@@ -2565,7 +2571,7 @@ mod tests {
         // Saved by hand as "Unicode" in an old editor.
         let saved: Vec<u8> = "\u{feff}{\"language\":\"fr\"}".encode_utf16().flat_map(u16::to_le_bytes).collect();
         fs::write(&path, &saved).unwrap();
-        assert_eq!(load_config(&path).language, Config::default().language);
+        assert_eq!(load_config(&path).language, Config::of_new_profile().language);
         save_json(&path, &Config::default()).unwrap();
         assert_eq!(fs::read(set_aside(&path)).unwrap(), saved);
     }
@@ -2580,7 +2586,7 @@ mod tests {
         let path = dir.path().join(CONFIG_FILE);
         fs::write(&path, r#"{"language":"fr"}"#).unwrap();
         let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
-        assert_eq!(load_config(&path).language, Config::default().language);
+        assert_eq!(load_config(&path).language, Config::of_new_profile().language);
         assert!(save_json(&path, &Config::default()).is_err(), "still held: nothing is written");
         drop(held);
         save_json(&path, &Config::default()).unwrap();

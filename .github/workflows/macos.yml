@@ -55,6 +55,12 @@ jobs:
       - name: Cargo test
         run: cargo test
 
+      # A new profile on a system in each of several languages.
+      - name: The first setup in the language of the system
+        continue-on-error: true
+        timeout-minutes: 5
+        run: cargo build && python3 benchmarks/first_language.py target/debug/gunwale
+
       # Opens a window with the engine of the system. Its result is for reading: it depends on
       # the desktop and the engine version of the runner, so it does not decide the build.
       - name: Engine checks (scroll bars, theme, clipboard, page menu)

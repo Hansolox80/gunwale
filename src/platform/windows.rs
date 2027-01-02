@@ -42,6 +42,7 @@ use webview2_com::{
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_SUCCESS, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
+use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmFlush};
 use windows::Win32::Graphics::Gdi::{
     CreateRectRgn, GetMonitorInfoW, SetWindowRgn, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ScreenToClient,
@@ -415,6 +416,24 @@ pub fn allow_holes(file: &std::fs::File) {
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
+
+/// The languages in which Windows shows itself to this person, the first one first.
+pub fn system_languages() -> Vec<String> {
+    let (mut count, mut length) = (0, 0);
+    // SAFETY: the first call only says how long the list is, the second one writes into a list that long.
+    let names = unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length).is_err() {
+            return Vec::new();
+        }
+        let mut names = vec![0u16; length as usize];
+        let list = Some(PWSTR(names.as_mut_ptr()));
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, list, &mut length).is_err() {
+            return Vec::new();
+        }
+        names
+    };
+    names.split(|unit| *unit == 0).filter(|name| !name.is_empty()).map(String::from_utf16_lossy).collect()
+}
 
 /// Show text in the terminal that started us (a windowed program has no console).
 pub fn attach_console() {

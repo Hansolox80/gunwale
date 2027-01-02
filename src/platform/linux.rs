@@ -444,6 +444,11 @@ fn ignored_signals(status: &str) -> u64 {
     mask.and_then(|m| u64::from_str_radix(m.trim(), 16).ok()).unwrap_or(0)
 }
 
+/// The languages of the person, the first one first: of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`.
+pub fn system_languages() -> Vec<String> {
+    glib::language_names().iter().map(ToString::to_string).collect()
+}
+
 /// Text printed by the command line already reaches the terminal.
 pub fn attach_console() {}
 

@@ -47,6 +47,14 @@ pub fn normalize_language(lang: &str) -> &'static str {
         .map_or(DEFAULT_LANGUAGE, |(code, ..)| *code)
 }
 
+/// The first of `wanted`, the languages that the system names in the order of the person, that this browser
+/// has. `pt_BR.UTF-8`, `pt-PT` and `pt` are all the Portuguese that there is.
+pub fn first_known(wanted: &[String]) -> &'static str {
+    let main = |code: &str| code.split(['-', '_', '.', '@']).next().unwrap_or_default().to_ascii_lowercase();
+    let known = |wanted: &String| LOCALES.iter().map(|(code, ..)| *code).find(|code| main(code) == main(wanted));
+    wanted.iter().find_map(known).unwrap_or(DEFAULT_LANGUAGE)
+}
+
 fn parse(json: &str) -> Value {
     let text = json.replace("{app}", branding::APP_NAME).replace("{ctrl}", crate::platform::COMMAND_KEY);
     serde_json::from_str(&text).unwrap_or_else(|e| {
@@ -246,6 +254,31 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+
+    #[test]
+    fn a_new_profile_speaks_the_language_of_the_system() {
+        let first = |wanted: &[&str]| first_known(&wanted.iter().map(ToString::to_string).collect::<Vec<_>>());
+        for (system, language) in [
+            // As Linux, Windows and macOS write them.
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("pt-BR", "pt-BR"),
+            ("pt-PT", "pt-BR"),
+            ("en_US.UTF-8", "en"),
+            ("en-GB", "en"),
+            ("fr_CA@euro", "fr"),
+            ("ru-RU", "ru"),
+            ("tr", "tr"),
+            ("hi-Deva-IN", "hi"),
+            ("de-DE", "en"),
+            ("C", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(first(&[system]), language, "{system}");
+        }
+        assert_eq!(first(&["de-DE", "fr-FR", "en-US"]), "fr", "the next one that the person reads");
+        assert_eq!(first(&["en-US", "pt-BR"]), "en");
+        assert_eq!(first(&[]), "en");
+    }
 
     /// Every text of a file, in English order of the keys. Anything but texts is an error.
     fn texts(json: &str) -> Result<BTreeMap<String, String>, String> {

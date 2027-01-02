@@ -1570,7 +1570,7 @@ impl Browser {
             tracing::error!("the vault was not erased: {e}");
         }
         self.stay_out_of_startup();
-        self.apply_config(Config::default());
+        self.apply_config(Config::of_new_profile());
         self.forget_visits();
         self.tell_windows(News::ForgetVisits);
         self.tell_windows(News::Downloads { cleared: true });

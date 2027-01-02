@@ -37,7 +37,8 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, kCFRunLoopCommonModes};
 use objc2_foundation::{
-    NSArray, NSData, NSDate, NSDictionary, NSError, NSNumber, NSPoint, NSPropertyListMutabilityOptions,
+    NSArray, NSData, NSDate, NSDictionary, NSError, NSLocale, NSNumber, NSPoint,
+    NSPropertyListMutabilityOptions,
     NSPropertyListSerialization, NSRect, NSSet, NSSize, NSString, NSURL, NSUserDefaults,
 };
 use objc2_quartz_core::{CAGradientLayer, CATransaction};
@@ -252,6 +253,11 @@ pub fn allow_holes(_file: &std::fs::File) {}
 
 /// The event loop already comes back on time.
 pub fn wake_at(_when: Option<Instant>) {}
+
+/// The languages of the person, the first one first.
+pub fn system_languages() -> Vec<String> {
+    NSLocale::preferredLanguages().iter().map(|name| name.to_string()).collect()
+}
 
 /// Text printed by the command line already reaches the terminal.
 pub fn attach_console() {}
