@@ -137,7 +137,8 @@ impl WebViewHost {
     }
 
     /// The view of another window comes to this one, with the page in it.
-    pub fn take_in(&self, _window: &Window, view: &WebView) -> wry::Result<()> {
+    pub fn take_in(&self, window: &Window, view: &WebView) -> wry::Result<()> {
+        linux_gtk_gl::draw_with_the_card(window.gtk_window(), true);
         view.reparent(&self.fixed)
     }
 }
@@ -1888,6 +1889,9 @@ impl Engine {
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks, _owner: Owner) {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
+        if let Some(window) = wv.toplevel() {
+            linux_gtk_gl::draw_with_the_card(&window, true);
+        }
         tune_settings(&wv, options);
         leave_room(&wv);
         draw_when_ready(&wv);
@@ -2178,11 +2182,12 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
 }
 
 /// Our own pages are flat, and the top bar is always there. Up to WebKitGTK 2.52 "on demand" meant that
-/// it gets nothing of the graphics card while nothing moves. 2.54 takes that for "always".
+/// it takes nothing of the graphics card while nothing moves. 2.54 takes that for "always", which costs
+/// some 25 MB at rest. Panels and pages of ours share these settings with the top bar; websites don't.
 fn draw_with_the_processor(wv: &webkit2gtk::WebView) {
     // SAFETY: they only read numbers.
     let always = unsafe { (wk::webkit_get_major_version(), wk::webkit_get_minor_version()) } >= (2, 54);
-    if !always || std::env::var_os("MB_TRY_OWN_GPU").is_some() {
+    if !(always || linux_gtk_gl::helped()) || std::env::var_os("MB_TRY_OWN_GPU").is_some() {
         apply_hw_accel_policy(wv);
     } else if let Some(settings) = WebViewExt::settings(wv) {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
@@ -2555,6 +2560,7 @@ fn create_popup(
         let w = window.clone();
         popup.connect_close(move |_| w.close());
         name(popup, &shown.borrow());
+        window.connect_realize(|window| linux_gtk_gl::draw_with_the_card(window, false));
         window.show_all();
         tab_signal(TabSignal::PopupOpened);
     });

@@ -7,9 +7,18 @@
 //! with the processor. So where the answer is "none", the question is asked again with what GTK left out.
 
 use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-type Choose = unsafe extern "C" fn(*mut c_void, *const c_int, *mut *mut c_void, c_int, *mut c_int) -> c_uint;
+use gtk::prelude::*;
 
+type Display = *mut c_void;
+type Config = *mut c_void;
+type Choose = unsafe extern "C" fn(Display, *const c_int, *mut Config, c_int, *mut c_int) -> c_uint;
+type Attribute = unsafe extern "C" fn(Display, Config, c_int, *mut c_int) -> c_uint;
+
+const EGL_FALSE: c_uint = 0;
+const EGL_ALPHA_SIZE: c_int = 0x3021;
+const EGL_RED_SIZE: c_int = 0x3024;
 const EGL_NONE: c_int = 0x3038;
 const EGL_RENDERABLE_TYPE: c_int = 0x3040;
 const EGL_OPENGL_ES2_BIT: c_int = 0x0004;
@@ -20,6 +29,11 @@ const DRAWS_WITH: [c_int; 3] = [EGL_OPENGL_BIT | EGL_OPENGL_ES2_BIT, EGL_OPENGL_
 const LONGEST: usize = 64;
 
 const RTLD_LAZY: c_int = 1;
+
+/// A question had to be asked again, and then had an answer: GTK alone would draw without the card here.
+static HELPED: AtomicBool = AtomicBool::new(false);
+/// The formats that are asked for now are those of a window without a transparent part.
+static OPAQUE: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
@@ -39,29 +53,60 @@ pub fn ask_with_what_gtk_leaves_out() {
     }
 }
 
-/// The function of the driver itself. Not what libepoxy's pointer held before: that is a piece of code
-/// that looks for the function once and then calls what the pointer holds, which is [`choose`].
-fn of_the_driver() -> Option<Choose> {
+/// Whether the card is in use only because of [`choose`]. Known once the first view is there.
+pub fn helped() -> bool {
+    HELPED.load(Ordering::Relaxed)
+}
+
+/// Has GTK draw `window` with the card from its next picture on. WebKit does it with the first picture of
+/// a page, and that is too late on Raspberry Pi OS: its desktop takes what comes from the card for
+/// ordinary memory and writes it over the picture that it has of the window, so all of it becomes thin
+/// stripes until the window gets another size. It looks at the format first: a window whose pictures
+/// from the card are of another one, without the transparency that ours don't use, gets a new picture
+/// there. `opaque` is false for a window with a frame of GTK, which has a shadow: that one has to come
+/// here before anything of it was shown. Nothing happens where GTK does well without us.
+pub fn draw_with_the_card(window: &impl IsA<gtk::Widget>, opaque: bool) {
+    const DONE: &str = "gw-card";
+    let window = window.as_ref();
+    // SAFETY: only this function uses the key, always with this type.
+    if !helped() || unsafe { window.data::<()>(DONE) }.is_some() {
+        return;
+    }
+    let Some(surface) = window.window() else { return };
+    OPAQUE.store(opaque, Ordering::Relaxed);
+    // What counts is the context of the window itself, which GTK makes first and keeps.
+    let made = surface.create_gl_context();
+    OPAQUE.store(false, Ordering::Relaxed);
+    if let Err(e) = made {
+        tracing::warn!("a window stays without the graphics card: {e}");
+        return;
+    }
+    // SAFETY: as above.
+    unsafe { window.set_data(DONE, ()) };
+    window.queue_draw();
+}
+
+/// A function of the driver itself. Not what libepoxy's pointer held before: that is a piece of code that
+/// looks for the function once and then calls what the pointer holds, which is [`choose`].
+///
+/// # Safety
+/// `F` is the type of a pointer to the function `name` of EGL.
+unsafe fn of_the_driver<F>(name: &std::ffi::CStr) -> Option<F> {
+    const { assert!(size_of::<F>() == size_of::<*mut c_void>()) };
     // SAFETY: libepoxy opens the same library by the same name, and never closes it.
     unsafe {
         let library = dlopen(c"libEGL.so.1".as_ptr(), RTLD_LAZY);
         if library.is_null() {
             return None;
         }
-        let found = dlsym(library, c"eglChooseConfig".as_ptr());
-        (!found.is_null()).then(|| std::mem::transmute::<*mut c_void, Choose>(found))
+        let found = dlsym(library, name.as_ptr());
+        (!found.is_null()).then(|| std::mem::transmute_copy::<*mut c_void, F>(&found))
     }
 }
 
-unsafe extern "C" fn choose(
-    display: *mut c_void,
-    asked: *const c_int,
-    configs: *mut *mut c_void,
-    size: c_int,
-    count: *mut c_int,
-) -> c_uint {
-    const EGL_FALSE: c_uint = 0;
-    let Some(driver) = of_the_driver() else { return EGL_FALSE };
+unsafe extern "C" fn choose(display: Display, asked: *const c_int, configs: *mut Config, size: c_int, count: *mut c_int) -> c_uint {
+    // SAFETY: the type is that of the function.
+    let Some(driver) = (unsafe { of_the_driver::<Choose>(c"eglChooseConfig") }) else { return EGL_FALSE };
     // SAFETY: what the caller gave goes on as it came, and the longer lists live until the call ends.
     unsafe {
         let answer = driver(display, asked, configs, size, count);
@@ -70,14 +115,54 @@ unsafe extern "C" fn choose(
         }
         for api in DRAWS_WITH {
             let Some(whole) = with_renderable(asked, api) else { break };
+            if OPAQUE.load(Ordering::Relaxed) && opaque_ones(driver, display, &whole, configs, size, count) {
+                return answer;
+            }
             let again = driver(display, whole.as_ptr(), configs, size, count);
             if again != EGL_FALSE && *count > 0 {
+                HELPED.store(true, Ordering::Relaxed);
                 return again;
             }
         }
         *count = 0;
         answer
     }
+}
+
+/// Answers with the formats of `whole` that have 8 bits for a colour and none for transparency. `false`
+/// when there is none.
+///
+/// # Safety
+/// The same as for the function of EGL: `configs` is null or has room for `size`.
+unsafe fn opaque_ones(driver: Choose, display: Display, whole: &[c_int], configs: *mut Config, size: c_int, count: *mut c_int) -> bool {
+    let mut question = whole.to_vec();
+    for pair in question.chunks_exact_mut(2).filter(|pair| pair[0] == EGL_ALPHA_SIZE) {
+        pair[1] = 0;
+    }
+    let mut all = [std::ptr::null_mut(); 256];
+    let mut found = 0;
+    // SAFETY: `all` has as much room as is said, and the type is that of the function.
+    unsafe {
+        let Some(attribute) = of_the_driver::<Attribute>(c"eglGetConfigAttrib") else { return false };
+        if driver(display, question.as_ptr(), all.as_mut_ptr(), all.len() as c_int, &mut found) == EGL_FALSE {
+            return false;
+        }
+        let is = |config: Config, name: c_int, bits: c_int| {
+            let mut value = -1;
+            attribute(display, config, name, &mut value) != EGL_FALSE && value == bits
+        };
+        let fitting = all.into_iter().take(usize::try_from(found).unwrap_or(0));
+        let fitting: Vec<Config> = fitting.filter(|&c| is(c, EGL_RED_SIZE, 8) && is(c, EGL_ALPHA_SIZE, 0)).collect();
+        let given = if configs.is_null() { fitting.len() } else { fitting.len().min(usize::try_from(size).unwrap_or(0)) };
+        if given == 0 {
+            return false;
+        }
+        if !configs.is_null() {
+            std::ptr::copy_nonoverlapping(fitting.as_ptr(), configs, given);
+        }
+        *count = given as c_int;
+    }
+    true
 }
 
 /// The same question, with the kind of OpenGL. `None` when it says one already.
@@ -102,8 +187,6 @@ unsafe fn with_renderable(asked: *const c_int, api: c_int) -> Option<Vec<c_int>>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const EGL_ALPHA_SIZE: c_int = 0x3021;
 
     #[test]
     fn only_a_question_that_leaves_it_out_gets_the_kind_of_opengl() {
