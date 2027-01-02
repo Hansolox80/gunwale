@@ -553,6 +553,12 @@ pub enum UserEvent {
         window: WindowId,
         event: MachineEvent,
     },
+    /// An extension asked in `window` for a small window with the page of `app`.
+    ExtensionWindow {
+        window: WindowId,
+        app: WebApp,
+        size: Option<(u32, u32)>,
+    },
     /// Of the panel under the button of an extension.
     ExtensionPanel {
         window: WindowId,
@@ -3129,6 +3135,7 @@ impl Browser {
             // main.rs has all the windows.
             UserEvent::OpenWindow { .. }
             | UserEvent::NewWindow
+            | UserEvent::ExtensionWindow { .. }
             | UserEvent::TabLeaves { .. }
             | UserEvent::TabDrag { .. }
             | UserEvent::TabDropHere { .. } => {}
@@ -3351,6 +3358,10 @@ impl Browser {
             return;
         }
         self.tabs.set_loading(tab, !finished);
+        // The bar of a window without tabs was there before its page, and would get what the person types.
+        if self.app.is_some() && self.views.chrome_has_keyboard() && platform::is_active(&self.views.window) {
+            self.focus_active();
+        }
         self.windows.borrow_mut().used(Instant::now());
         if finished && has_page && self.tabs.get(tab).is_some_and(|t| t.title.is_empty()) {
             // The same address again, or a load that was stopped or had nothing to show: the title is

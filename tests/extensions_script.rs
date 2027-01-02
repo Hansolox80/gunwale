@@ -11,7 +11,7 @@ const MARK: &str = "0123456789abcdef0123456789abcdef";
 /// the page behind it window 7, another page window 5.
 const CHROME: &str = r#"
     var self = this, navigator = {}, name = "", sent = [], made = [], listeners = [], clicks = [], created = [], removed = [];
-    var badges = {}, focusing = [], commands = [], waits = [];
+    var badges = {}, updates = [], focusing = [], commands = [], waits = [];
     var setTimeout = function () {}, clearTimeout = function () {};
     function URL(address) { this.href = address; }
     var pages = [{ id: 50, windowId: 5 }, { id: 70, windowId: 7 }, { id: 90, windowId: 9 }], focused = 7;
@@ -40,9 +40,12 @@ const CHROME: &str = r#"
             getCurrent: function () { return Promise.resolve(pages[2]); },
             create: function (info) { made.push(decodeURIComponent(info.url)); return Promise.resolve(); },
             onCreated: event(created),
+            remove: function (ids) { removed.push("tabs " + ids.join()); return Promise.resolve(); },
         },
         windows: {
             WINDOW_ID_CURRENT: -2, create: function () {},
+            remove: function (id) { return Promise.reject(new Error("the engine closes the window of the browser: " + id)); },
+            update: function (id, info) { updates.push([id, JSON.stringify(info)].join()); return Promise.resolve({ id: id }); },
             getLastFocused: function () { return Promise.resolve({ id: focused }); },
             onFocusChanged: event(focusing),
         },
@@ -140,6 +143,48 @@ fn the_browser_opens_what_an_extension_asks_for() {
         "created[0]({ id: 99 })",
     ];
     assert_eq!(run(false, &steps), r##"[".html#-https://a.test/?q=1#x",".html#+o.html",99]"##);
+}
+
+/// Bitwarden asks for a passkey in a window of its own: it came as a tab (1.0-b9).
+#[test]
+fn a_popup_of_an_extension_is_a_small_window() {
+    let steps = [
+        "chrome.windows.create({ url: 'x://ask.html#/a', type: 'popup', width: 380, height: 630 })\
+         .then(function (made) { got.push([made.type, made.id, made.tabs[0].id].join()); })",
+        "chrome.windows.create({ url: ['x://ask.html'], type: 'popup' }, function (made) { got.push(made.type); })",
+        "chrome.windows.create({ url: 'https://a.test/', type: 'popup' }).then(function (made) { got.push(made.type); })",
+        "chrome.windows.create({ url: 'x://ask.html' })",
+        "got.push.apply(got, what())",
+        "created.slice().forEach(function (tell) { tell({ id: 99, windowId: 98 }); })",
+    ];
+    let asked = r##""={\"u\":\"x://ask.html","={\"u\":\"x://ask.html\"}","+https://a.test/","+x://ask.html""##;
+    assert_eq!(run(false, &steps), format!(r#"[{asked},"popup,98,99","popup","normal"]"#));
+    // `what` stops at the "#" of the address: the size comes after it.
+    let whole = [steps[0], "got.push(made[0].split('html#={')[1])"];
+    assert_eq!(run(false, &whole), r##"["\"u\":\"x://ask.html#/a\",\"w\":380,\"h\":630}"]"##);
+}
+
+/// The engine would close the window of the browser, with all its tabs (1.0-b9).
+#[test]
+fn a_window_that_an_extension_closes_is_only_its_page() {
+    let steps = [
+        "removed.length = 0",
+        "chrome.windows.remove(7).then(function () { got.push(removed.join()); })",
+        "chrome.windows.remove(1).catch(function (e) { got.push(e.message); })",
+    ];
+    assert_eq!(run(false, &steps), r#"["tabs 70","the engine closes the window of the browser: 1"]"#);
+}
+
+/// The engine moved the page out of our window, which stayed empty: Bitwarden sets its width at the start.
+#[test]
+fn an_extension_moves_no_page_inside_of_its_window() {
+    let steps = [
+        "chrome.windows.update(7, { width: 480 }, function (window) { got.push(window.id); })",
+        "chrome.windows.update(7, { left: 1, top: 2, height: 3, state: 'fullscreen', focused: true })",
+        "chrome.windows.update(7, { state: 'maximized' })",
+        "got.push.apply(got, updates)",
+    ];
+    assert_eq!(run(false, &steps), r#"[7,"7,{}","7,{\"focused\":true}","7,{\"state\":\"maximized\"}"]"#);
 }
 
 #[test]

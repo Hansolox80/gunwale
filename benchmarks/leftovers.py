@@ -72,7 +72,7 @@ if WINDOWS:
         kernel32.CloseHandle(all_)
         return found
 
-    def windows(process):
+    def windows(process, wider_than=400):
         found = []
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -80,7 +80,7 @@ if WINDOWS:
             owner, box = wintypes.DWORD(), wintypes.RECT()
             user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
             user32.GetWindowRect(window, ctypes.byref(box))
-            if owner.value == process and user32.IsWindowVisible(window) and box.right - box.left > 400:
+            if owner.value == process and user32.IsWindowVisible(window) and box.right - box.left > wider_than:
                 found.append(window)
             return True
 

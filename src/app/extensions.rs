@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 
 use super::overlay::PanelKind;
 use super::windows::News;
@@ -18,6 +19,7 @@ use crate::ipc::{ExtensionAct, StoreAct};
 use crate::prompts::{Ask, OfExtension, Question, hold};
 use crate::protocol::InternalPage;
 use crate::tabs::{Tab, TabId};
+use crate::webapps::WebApp;
 use crate::webview::{LogicalRect, PanelNews};
 use crate::{favicons, platform, private_mode};
 
@@ -844,6 +846,7 @@ impl Browser {
                 }
                 return;
             }
+            Some((id, Asked::Window { address, size })) => return self.window_asked(&id, address, size),
             Some((id, Asked::Side { address, toggle })) => return self.side_asked(&id, address, toggle),
             Some((id, Asked::Back(rights))) => {
                 self.take_back(&id, |right| rights.contains(right));
@@ -857,7 +860,7 @@ impl Browser {
                 let (number, rights) = match asked {
                     Asked::Rights { number, rights } => (number, rights),
                     Asked::Leave { number } => (number, Vec::new()),
-                    Asked::Tab { .. } | Asked::Back(_) | Asked::Badge(_) | Asked::Side { .. } => return,
+                    Asked::Tab { .. } | Asked::Window { .. } | Asked::Back(_) | Asked::Badge(_) | Asked::Side { .. } => return,
                 };
                 let own = opener.filter(|_| owner == Some(&id));
                 if let Some(tab) = own.or(self.tabs.active_id()) {
@@ -875,6 +878,34 @@ impl Browser {
         } else {
             self.open_behind(opener, &target, place);
         }
+    }
+
+    /// The extension wants a small window for a page of its own. It is like that of an installed site: one
+    /// page, and a bar with the name of the extension.
+    fn window_asked(&self, id: &str, url: String, size: Option<(u32, u32)>) {
+        if let Some(Some(name)) = self.extension(id, |e| e.enabled.then(|| e.now.name.clone())) {
+            let app = WebApp { name, url, ..WebApp::default() };
+            let _ = self.proxy.send_event(UserEvent::ExtensionWindow { window: self.window_id(), app, size });
+        }
+    }
+
+    /// This window is the one that an extension asked for in `beside`: as large as it said, in the middle of that.
+    pub fn place_over(&self, beside: &Self, size: Option<(u32, u32)>) {
+        let (own, other) = (&self.views.window, &beside.views.window);
+        let Some((width, height)) = size else { return self.show_beside(beside) };
+        own.set_min_inner_size(None::<LogicalSize<f64>>);
+        let scale = other.scale_factor();
+        let mut size = LogicalSize::new(width, height).to_physical::<u32>(scale);
+        if let Some(screen) = other.current_monitor().map(|monitor| monitor.size()) {
+            size = PhysicalSize::new(size.width.min(screen.width), size.height.min(screen.height));
+        }
+        // A minimized window is nowhere.
+        let corner = other.outer_position().ok().filter(|_| !other.is_minimized()).map(|at| {
+            let around = other.outer_size();
+            let middle = |around: u32, own: u32| (around.saturating_sub(own) / 2) as i32;
+            PhysicalPosition::new(at.x + middle(around.width, size.width), at.y + middle(around.height, size.height))
+        });
+        self.place_window(corner, Some(size));
     }
 
     /// The extension starts again without these.
