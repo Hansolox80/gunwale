@@ -1576,7 +1576,7 @@ impl Browser {
         self.tell_windows(News::Downloads { cleared: true });
         self.tell_windows(News::Scripts(Vec::new()));
         let of_browser = [self.paths.session_file(), self.paths.config_file()];
-        for file in of_browser.into_iter().chain([self.paths.workspaces_file(), self.paths.apps_file()]) {
+        for file in of_browser.into_iter().chain([self.paths.workspaces_file(), self.paths.apps_file(), self.paths.window_file()]) {
             let _ = std::fs::remove_file(crate::config::set_aside(&file));
         }
         self.stats.take_delta();

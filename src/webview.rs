@@ -43,7 +43,7 @@ use crate::codecs::VIDEO_FAILED_SCRIPT;
 use crate::loads::LoadSeq;
 use crate::app::{ScriptKind, UserEvent};
 use crate::branding::PROTOCOL_SCHEME;
-use crate::config::Paths;
+use crate::config::{Paths, WindowPlace};
 use crate::drawer;
 use crate::extensions::id_of_address;
 use crate::favicons::SharedFavicons;
@@ -765,6 +765,7 @@ impl Views {
         switches: EngineSwitches,
         is_private: bool,
         maximized: bool,
+        opens_at: Option<WindowPlace>,
         theme_colors: WindowThemeColors,
         ship: ShipIcon,
         title: &str,
@@ -783,6 +784,13 @@ impl Views {
             .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 360.0))
             .with_theme(Some(if theme_colors.dark { Theme::Dark } else { Theme::Light }))
             .with_background_color(bg_rgba);
+        let opens_at = opens_at.map(platform::free_place);
+        if let Some(at) = opens_at {
+            // Nearly there from the first moment; `put_window` does the rest.
+            wb = wb
+                .with_position(tao::dpi::PhysicalPosition::new(at.left, at.top))
+                .with_inner_size(tao::dpi::PhysicalSize::new(at.width, at.height));
+        }
         wb = platform::configure_window_builder(wb);
         let window = wb.build(target).map_err(ViewError::Window)?;
         let window_id = window.id();
@@ -790,6 +798,9 @@ impl Views {
         platform::set_window_icon(&window, ship, |side| window_icon(ship, side));
         platform::install_window_hooks(&window, tell_window(&proxy, window_id));
         // After the hooks, which follow the state of the window, and before anything is drawn.
+        if let Some(at) = opens_at {
+            platform::put_window(&window, at);
+        }
         if maximized {
             window.set_maximized(true);
         }

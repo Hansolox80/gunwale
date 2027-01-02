@@ -155,6 +155,9 @@ impl Browser {
         }
         let mut session = session_of(&self.tabs, self.restarting, self.maximized);
         session.workspace.clone_from(&self.workspace);
+        // Full screen has no place of its own: the one from before counts.
+        session.place = crate::platform::window_place(&self.views.window)
+            .or_else(|| self.windows.borrow().windows.get(&self.number).and_then(|shown| shown.session.place));
         self.windows.borrow_mut().show(self.number, session);
     }
 
@@ -174,6 +177,19 @@ impl Browser {
             Session::default()
         };
         self.save_file(self.paths.session_file(), &session);
+    }
+
+    /// The next window opens where this one is. `closes`: also when another one wrote its place since.
+    /// A private window opens there too, but writes nothing.
+    pub(super) fn keep_place(&self, closes: bool) {
+        if !self.is_normal() || self.app.is_some() {
+            return;
+        }
+        let Some(place) = crate::platform::window_place(&self.views.window) else { return };
+        if self.kept_place.replace(Some(place)) == Some(place) && !closes {
+            return;
+        }
+        self.save_file(self.paths.window_file(), &place);
     }
 
     /// This window closes for good while others stay: it doesn't come back with them.

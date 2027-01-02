@@ -37,7 +37,7 @@ mod workspaces;
 
 pub use tab_moves::waiting_session;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
@@ -56,7 +56,7 @@ use crate::codecs::Missing;
 use crate::consumption::{self, Consumption};
 use crate::config::{
     Config, LayoutMode, NewTabPage, NewTabPlacement, NewTabPrefs, Paths, Session, SessionGroup, SessionSplit, SessionTab, Search, StartupBehavior, Theme,
-    ToolbarButtons, WebFontSize, WebFonts,
+    ToolbarButtons, WebFontSize, WebFonts, WindowPlace,
 };
 use crate::downloader::DownloadControl;
 use crate::downloads::{self, Downloads};
@@ -786,6 +786,8 @@ pub struct Browser {
     app: Option<WebApp>,
     full_screen: FullScreen,
     maximized: bool,
+    /// What this window last wrote about its place.
+    kept_place: Cell<Option<WindowPlace>>,
     chrome_ready: bool,
     chrome_dirty: bool,
     downloads_dirty: bool,
@@ -1196,7 +1198,18 @@ impl Browser {
             }
         };
         // A restart for an update shows the window as it was.
-        let maximized = session.restart && session.maximized;
+        // A window that comes back goes to its own place, a new one to that of the window it comes from, or of
+        // the last one that closed. The window of an installed site has nothing to do with it.
+        let place = if app.is_some() {
+            None
+        } else {
+            session
+                .place
+                .and_then(WindowPlace::usable)
+                .or_else(|| beside.filter(|b| b.is_normal()).and_then(|b| platform::window_place(&b.views.window)))
+                .or_else(|| WindowPlace::read(&paths.window_file()))
+        };
+        let maximized = if session.restart { session.maximized } else { place.is_some_and(|p| p.maximized) };
         let mut views = Views::new(
             target,
             proxy.clone(),
@@ -1206,6 +1219,7 @@ impl Browser {
             switches,
             is_private,
             maximized,
+            place,
             theme_colors,
             config.appearance.icon,
             &title,
@@ -1327,6 +1341,7 @@ impl Browser {
             app,
             full_screen: FullScreen::default(),
             maximized,
+            kept_place: Cell::new(None),
             chrome_ready: false,
             chrome_dirty: true,
             downloads_dirty: false,
@@ -6613,6 +6628,7 @@ impl Browser {
         }
         self.update_shown();
         self.write_session();
+        self.keep_place(false);
     }
 
     /// Save everything before the window closes. Safe to call twice. The
@@ -6636,6 +6652,7 @@ impl Browser {
         if self.storage_policy.allows_session_write() {
             self.save_session(now);
         }
+        self.keep_place(true);
         if self.saves_sessions() {
             self.commit_session("", false);
         }

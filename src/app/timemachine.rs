@@ -244,7 +244,7 @@ pub(super) fn commit_of(mut session: Session) -> Session {
         tab.url = if is_web(&tab.url) { address::clean_link(&tab.url) } else { tab.url.clone() };
         (tab.omnibox_draft, tab.search_draft, tab.scroll) = (None, None, None);
     }
-    (session.restart, session.maximized, session.workspace) = (false, false, None);
+    (session.restart, session.maximized, session.workspace, session.place) = (false, false, None, None);
     session
 }
 

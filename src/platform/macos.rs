@@ -56,7 +56,7 @@ use super::{
     TitlebarMetrics, WindowEventSignal, WindowThemeColors,
 };
 use crate::adblock::NativeFilter;
-use crate::config::Paths;
+use crate::config::{Paths, WindowPlace};
 use crate::drawer;
 use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
@@ -265,6 +265,17 @@ pub fn activation_token() -> Option<String> {
 pub fn is_on_this_desktop(_window: &Window) -> bool {
     true
 }
+
+/// Only Windows keeps the place of a window yet.
+pub fn window_place(_window: &Window) -> Option<WindowPlace> {
+    None
+}
+
+pub fn free_place(place: WindowPlace) -> WindowPlace {
+    place
+}
+
+pub fn put_window(_window: &Window, _place: WindowPlace) {}
 
 pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
     window.set_inner_size(size);

@@ -90,7 +90,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, CallWindowProcW, DefWindowProcW, EnumWindows, GA_ROOT, GWL_STYLE, GWLP_WNDPROC,
-    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
+    GetAncestor, GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowRect, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, GetWindowLongW, GetWindowPlacement, GetWindowThreadProcessId, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IsIconic, IsWindowVisible, IsZoomed, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
@@ -98,7 +98,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_POWERSETTINGCHANGE, SC_KEYMENU, WM_ACTIVATE, WM_POWERBROADCAST, WM_SETTINGCHANGE,
     WM_APPCOMMAND, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
-    WINDOWPLACEMENT, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
+    WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_THICKFRAME, WindowFromPoint, XBUTTON1, XBUTTON2,
 };
 use serde_json::json;
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
@@ -111,7 +111,7 @@ use super::{
     windows_downloads::Arrival,
 };
 use crate::adblock::ResourceType;
-use crate::config::Paths;
+use crate::config::{Paths, WindowPlace};
 use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
 use crate::loads::{LoadEnd, LoadTracker};
@@ -458,6 +458,89 @@ pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
     // SAFETY: only the size of our own window.
     if let Err(e) = unsafe { SetWindowPos(HWND(window.hwnd() as *mut _), None, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) } {
         tracing::warn!("the window kept its size: {e}");
+    }
+}
+
+/// Where `window` is, or comes back to when it is minimized or fills the screen. Nothing in full screen.
+pub fn window_place(window: &Window) -> Option<WindowPlace> {
+    if window.fullscreen().is_some() {
+        return None;
+    }
+    let hwnd = HWND(window.hwnd() as _);
+    let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: our live window, and structures with their sizes set.
+    unsafe {
+        GetWindowPlacement(hwnd, &mut placement).ok()?;
+        let (minimized, zoomed) = (IsIconic(hwnd).as_bool(), IsZoomed(hwnd).as_bool());
+        let mut rect = placement.rcNormalPosition;
+        if minimized || zoomed {
+            // Counted from the room beside the taskbar, not from the screen.
+            if let Some(info) = monitor_info_at(&rect) {
+                let (x, y) = (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top);
+                rect = RECT { left: rect.left + x, top: rect.top + y, right: rect.right + x, bottom: rect.bottom + y };
+            }
+        } else {
+            // A window at the side of the screen (Snap) has another size than its "normal" one.
+            GetWindowRect(hwnd, &mut rect).ok()?;
+        }
+        Some(WindowPlace {
+            left: rect.left,
+            top: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+            maximized: zoomed || (minimized && placement.flags.contains(WPF_RESTORETOMAXIMIZED)),
+        })
+    }
+}
+
+/// `place` on a screen that is there now, and a little beside a window of ours that has it already.
+pub fn free_place(place: WindowPlace) -> WindowPlace {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::EnumThreadWindows;
+    const BESIDE: i32 = 32;
+
+    unsafe extern "system" fn each(hwnd: HWND, corners: LPARAM) -> BOOL {
+        let mut rect = RECT::default();
+        // SAFETY: a live window of this thread, and the list of the call below, which waits for this one.
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool() && GetWindowRect(hwnd, &mut rect).is_ok() {
+                (*(corners.0 as *mut Vec<(i32, i32)>)).push((rect.left, rect.top));
+            }
+        }
+        true.into()
+    }
+
+    let rect = RECT { left: place.left, top: place.top, right: place.left + place.width, bottom: place.top + place.height };
+    let Some(info) = monitor_info_at(&rect) else { return place };
+    let room = [info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom];
+    let mut place = place.within(room);
+    let mut corners: Vec<(i32, i32)> = Vec::new();
+    // SAFETY: `corners` lives until the call is over.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&raw mut corners as isize)) };
+    for _ in 0..corners.len() {
+        if !corners.contains(&(place.left, place.top)) {
+            break;
+        }
+        place = WindowPlace { left: place.left + BESIDE, top: place.top + BESIDE, ..place }.within(room);
+    }
+    place
+}
+
+pub fn put_window(window: &Window, place: WindowPlace) {
+    let hwnd = HWND(window.hwnd() as _);
+    // Twice when it comes to a screen of another scale: Windows changes the size on the way there.
+    for _ in 0..2 {
+        let mut now = RECT::default();
+        // SAFETY: only the place of our own window.
+        unsafe {
+            if let Err(e) = SetWindowPos(hwnd, None, place.left, place.top, place.width, place.height, SWP_NOZORDER | SWP_NOACTIVATE) {
+                tracing::warn!("the window did not go where it was: {e}");
+                return;
+            }
+            if GetWindowRect(hwnd, &mut now).is_err() || (now.right - now.left, now.bottom - now.top) == (place.width, place.height) {
+                return;
+            }
+        }
     }
 }
 
