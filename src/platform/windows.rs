@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tao::platform::windows::WindowExtWindows;
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{CursorIcon, Icon, Window, WindowBuilder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -241,6 +241,11 @@ pub struct WebViewHost;
 impl WebViewHost {
     pub fn new(_window: &Window) -> Self {
         Self
+    }
+
+    /// The pointer over the bar between two pages.
+    pub fn set_split_cursor(&self, window: &Window, icon: CursorIcon) {
+        window.set_cursor_icon(icon);
     }
 
     pub fn build<'a>(&'a self, window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {

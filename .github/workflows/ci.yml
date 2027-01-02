@@ -236,6 +236,7 @@ jobs:
           for look in '{}' '{"layout":"sidebarLeft"}'; do
             GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" python3 benchmarks/full_screen.py target/debug/gunwale openbox "$look" || true
           done
+          GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" python3 benchmarks/window_edges.py target/debug/gunwale openbox || true
           MB_ENGINE_TESTS=1 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" cargo test --test engine
 
       - name: Verify every locale against en.json

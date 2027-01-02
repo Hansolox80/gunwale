@@ -1743,11 +1743,12 @@ impl Views {
     }
 
     pub fn set_split_cursor(&self, on_bar: bool) {
-        self.window.set_cursor_icon(match self.split {
+        let icon = match self.split {
             Some(sv) if on_bar && sv.orientation == SplitOrientation::Horizontal => CursorIcon::ColResize,
             Some(_) if on_bar => CursorIcon::RowResize,
             _ => CursorIcon::Default,
-        });
+        };
+        self.host.set_split_cursor(&self.window, icon);
     }
 
     /// Asks what the process of a tab takes. False when the tab has no page of its own.

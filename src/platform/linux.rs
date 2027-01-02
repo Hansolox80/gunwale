@@ -29,7 +29,7 @@ use gtk::{gdk, gio, glib};
 use tao::dpi::PhysicalPosition;
 use tao::event_loop::EventLoopWindowTarget;
 use tao::platform::unix::WindowExtUnix;
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{CursorIcon, Icon, Window, WindowBuilder};
 use webkit2gtk::ffi as wk;
 use webkit2gtk::{
     CacheModel, ContextMenuExt, CookieAcceptPolicy, CookieManagerExt, DownloadExt, HardwareAccelerationPolicy,
@@ -43,7 +43,7 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::linux_lists;
+use super::{linux_edges, linux_lists};
 use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
@@ -129,7 +129,20 @@ impl WebViewHost {
             None => tracing::error!("window has no default GTK box; web views cannot be shown"),
         }
         scrolled.show_all();
+        linux_edges::take_the_mouse(window.gtk_window());
         Self { fixed }
+    }
+
+    /// The pointer over the bar between two pages. `tao` gives the window another one with each movement, so it
+    /// is that of the part of the window that holds the pages.
+    pub fn set_split_cursor(&self, _window: &Window, icon: CursorIcon) {
+        let Some(pages) = self.fixed.window() else { return };
+        let name = match icon {
+            CursorIcon::ColResize => "col-resize",
+            CursorIcon::RowResize => "row-resize",
+            _ => return pages.set_cursor(None),
+        };
+        pages.set_cursor(gdk::Cursor::from_name(&pages.display(), name).as_ref());
     }
 
     pub fn build<'a>(&'a self, _window: &'a Window, builder: WebViewBuilder<'a>) -> wry::Result<WebView> {

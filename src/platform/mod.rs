@@ -97,6 +97,8 @@ mod linux_default;
 #[cfg(target_os = "linux")]
 pub use linux_default::{default_browser, make_default_browser};
 #[cfg(target_os = "linux")]
+mod linux_edges;
+#[cfg(target_os = "linux")]
 mod linux_egl;
 #[cfg(target_os = "linux")]
 mod linux_engine_end;
