@@ -238,6 +238,23 @@ const SECOND_STEP_PAGE: &str = "<title>Second step</title><script>opener.postMes
 /// Opens a window without a click.
 const PUSHY_PAGE: &str = "<title>Pushy</title><script>open('/one', 'popup', 'width=300,height=200')</script>";
 
+/// Asks for the animation between two states of itself, as YouTube does when a video opens.
+const ANIMATED_STATE: &str = "<title>before</title><body><h1 id=h>one</h1><script>
+  addEventListener('load', () => setTimeout(() => {
+    const change = () => { h.textContent = 'two' };
+    if (document.startViewTransition) document.startViewTransition(change).finished.finally(() => document.title = 'changed');
+    else { change(); document.title = 'changed' }
+  }, 100));
+</script>";
+/// Asks for the animation to the next page, and replaces the style sheets that scripts added first, as a
+/// page may.
+const ANIMATED_PAGE: &str = "<title>before</title><style>@view-transition { navigation: auto }</style>one<script>
+  addEventListener('load', () => setTimeout(() => { document.adoptedStyleSheets = []; location.href = '/animated-next' }, 100));
+</script>";
+const ANIMATED_NEXT: &str = "<style>@view-transition { navigation: auto }</style>two<script>
+  addEventListener('load', () => setTimeout(() => document.title = 'arrived', 500));
+</script>";
+
 /// The address of a page on a server of this computer. A page without one can't change it.
 fn app_page() -> String {
     use std::io::{Read, Write};
@@ -253,6 +270,9 @@ fn app_page() -> String {
             Some("/sign-in") => ("text/html", SIGN_IN_PAGE),
             Some("/second-step") => ("text/html", SECOND_STEP_PAGE),
             Some("/pushy") => ("text/html", PUSHY_PAGE),
+            Some("/animated-state") => ("text/html", ANIMATED_STATE),
+            Some("/animated-page") => ("text/html", ANIMATED_PAGE),
+            Some("/animated-next") => ("text/html", ANIMATED_NEXT),
             Some("/no-colour") => {
                 std::thread::sleep(Duration::from_secs(1));
                 ("text/html", "a page that names no colour")
@@ -391,6 +411,11 @@ fn main() {
                     tab_card(&page, &mut check);
                     #[cfg(target_os = "linux")]
                     hidden_page(&page, &mut check);
+                    #[cfg(target_os = "linux")]
+                    view_transitions(
+                        &page_of_a_tab(&engine, &host, &window, &mut context, options, failure_hooks(Told::default(), |_| {})),
+                        &mut check,
+                    );
                     drawer(&window, &page, &mut check);
                     later_script(&page, &mut check);
                     drop(page);
@@ -852,6 +877,9 @@ fn picture_in_full_screen(page: &WebView, check: &mut dyn FnMut(&str, &str, &str
     })()";
     page.evaluate_script(FILM).expect("the page runs scripts");
     wait_for(Duration::from_secs(5), || ask(page, "film.videoWidth") == "64");
+    // The browser may have a style sheet of its own in the page: only what comes with the film counts.
+    let around = "document.documentElement.children.length + ' ' + document.adoptedStyleSheets.length";
+    let before = ask(page, around);
     page.evaluate_script("film.requestFullscreen()").expect("the page runs scripts");
     let mut middle = String::new();
     wait_for(Duration::from_secs(5), || {
@@ -863,10 +891,9 @@ fn picture_in_full_screen(page: &WebView, check: &mut dyn FnMut(&str, &str, &str
         ask(page, "document.fullscreenElement === film") == "true" && middle == "[0, 0, 255]"
     });
     check("a film alone on the screen has its picture", &middle, "[0, 0, 255]");
-    let around = "document.documentElement.children.length + ' ' + document.adoptedStyleSheets.length";
     page.evaluate_script(page_scripts::LEAVE_FULL_SCREEN).expect("the page runs scripts");
-    wait_for(Duration::from_secs(5), || ask(page, around) == "\"2 0\"");
-    check("and nothing of it stays in the page", &ask(page, around), "\"2 0\"");
+    wait_for(Duration::from_secs(5), || ask(page, around) == before);
+    check("and nothing of it stays in the page", &ask(page, around), &before);
 }
 
 /// The window without a title bar of its own fills the monitor, and comes back to where it was, also when
@@ -1212,6 +1239,26 @@ fn page_of_a_tab(
     engine.attach_tab(&page, hooks, home(window));
     wait_for(Duration::from_secs(10), || told.try_recv().is_ok());
     page
+}
+
+/// Without compositing the engine has nothing to draw the animation of a page with, and its process ends:
+/// YouTube crashed on a Raspberry Pi 4. To be without it as there, with a graphics card that GTK can't
+/// use, run this with `GDK_GL=disable`.
+#[cfg(target_os = "linux")]
+fn view_transitions(page: &WebView, check: &mut dyn FnMut(&str, &str, &str) -> i32) {
+    let server = app_page();
+    for (name, path, end) in [
+        ("a page that animates a change of itself goes on", "/animated-state", "\"changed\""),
+        ("and one that animates the way to the next page", "/animated-page", "\"arrived\""),
+    ] {
+        page.load_url(&server.replace("/one", path)).expect("the page loads");
+        let mut title = String::new();
+        wait_for(Duration::from_secs(8), || {
+            title = ask(page, "document.title");
+            title == end
+        });
+        check(name, &title, end);
+    }
 }
 
 /// A page that nobody sees gives back what it doesn't need, and stays as it is. The engine itself waits

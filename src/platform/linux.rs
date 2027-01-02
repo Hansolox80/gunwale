@@ -624,14 +624,12 @@ pub fn is_window_maximized(window: &Window) -> bool {
 /// it has.
 pub fn run_at_start(view: &WebView, script: &str) {
     if let Some(manager) = view.webview().user_content_manager() {
-        manager.add_script(&UserScript::new(
-            script,
-            UserContentInjectedFrames::AllFrames,
-            UserScriptInjectionTime::Start,
-            &[],
-            &[],
-        ));
+        add_at_start(&manager, script);
     }
+}
+
+fn add_at_start(manager: &webkit2gtk::UserContentManager, script: &str) {
+    manager.add_script(&UserScript::new(script, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
 }
 
 /// Pages follow GTK, see [`apply_window_theme`].
@@ -2162,13 +2160,27 @@ fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     }
 }
 
+/// Whether the engine has nothing to composite a page with: no graphics card or acceleration off (see
+/// [`prepare_environment`]), or a card that GTK couldn't use for OpenGL, as on a Raspberry Pi 4. Only the
+/// engine knows the last one: it says that its policy is "never".
+fn draws_without_compositing(settings: &webkit2gtk::Settings) -> bool {
+    let set = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
+    set.iter().any(|name| std::env::var_os(name).is_some()) || settings.hardware_acceleration_policy() == HardwareAccelerationPolicy::Never
+}
+
 /// Without compositing, the first animation between two states of a page (`startViewTransition`)
-/// or between two pages (`@view-transition`) ends the whole browser, because WebKit has nothing to
-/// draw it with: <https://bugs.webkit.org/show_bug.cgi?id=324730>. Without them pages just change.
-fn keep_view_transitions_out(settings: &webkit2gtk::Settings) {
-    let without = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
-    if without.iter().any(|name| std::env::var_os(name).is_some()) {
-        set_features(settings, &[c"ViewTransitions", c"CrossDocumentViewTransitions"], false);
+/// or between two pages (`@view-transition`) ends the process that draws it, and before 2.54 the whole
+/// browser, because WebKit has nothing to draw it with: <https://bugs.webkit.org/show_bug.cgi?id=324730>.
+/// Without them pages just change.
+fn keep_view_transitions_out(wv: &webkit2gtk::WebView, settings: &webkit2gtk::Settings) {
+    if !draws_without_compositing(settings) {
+        return;
+    }
+    // WebKitGTK 2.54 no longer lets them be turned off: a script in every page does it there.
+    if !set_features(settings, &[c"ViewTransitions", c"CrossDocumentViewTransitions"], false)
+        && let Some(manager) = wv.user_content_manager()
+    {
+        add_at_start(&manager, crate::page_scripts::NO_VIEW_TRANSITIONS);
     }
 }
 
@@ -2181,9 +2193,9 @@ pub fn darken(view: &WebView, on: bool) {
     }
 }
 
-/// Turn features of WebKit on or off that have no setting of their own. An older engine without them
-/// goes on as it is.
-fn set_features(settings: &webkit2gtk::Settings, names: &[&CStr], on: bool) {
+/// Turn features of WebKit on or off that have no setting of their own. An engine without them goes on
+/// as it is. Whether it had them all.
+fn set_features(settings: &webkit2gtk::Settings, names: &[&CStr], on: bool) -> bool {
     unsafe extern "C" {
         fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     }
@@ -2207,7 +2219,7 @@ fn set_features(settings: &webkit2gtk::Settings, names: &[&CStr], on: bool) {
         ]
         .map(|name| dlsym(std::ptr::null_mut(), name.as_ptr()));
         if functions.iter().any(|function| function.is_null()) {
-            return;
+            return false;
         }
         let [new, length, get, name, set, free] = functions;
         let new: New = std::mem::transmute(new);
@@ -2218,15 +2230,18 @@ fn set_features(settings: &webkit2gtk::Settings, names: &[&CStr], on: bool) {
         let free: Free = std::mem::transmute(free);
         let features = new();
         if features.is_null() {
-            return;
+            return false;
         }
+        let mut found = 0;
         for feature in (0..length(features)).map(|index| get(features, index)) {
             let name = name(feature);
             if !name.is_null() && names.contains(&CStr::from_ptr(name)) {
                 set(settings.as_ptr(), feature, glib::ffi::gboolean::from(on));
+                found += 1;
             }
         }
         free(features);
+        found == names.len()
     }
 }
 
@@ -2271,7 +2286,7 @@ fn tune_settings(wv: &webkit2gtk::WebView, options: Option<EngineOptions>) {
         settings.set_enable_html5_database(options.is_some_and(|opts| opts.site_databases));
         settings.set_enable_offline_web_application_cache(false);
         settings.set_enable_smooth_scrolling(true);
-        keep_view_transitions_out(&settings);
+        keep_view_transitions_out(wv, &settings);
         if let Some(opts) = options {
             settings.set_enable_webgl(!opts.block_webgl);
             settings.set_enable_webrtc(!opts.webrtc_ip_protection);

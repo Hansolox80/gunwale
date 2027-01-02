@@ -442,6 +442,17 @@ if(way)["get","create"].forEach(function(name){var own=way[name];way[name]=funct
 return options&&options.publicKey?Promise.reject(new DOMException("The operation is not supported.","NotSupportedError"))
 :own.apply(this,arguments)}})})()"#;
 
+/// Keeps a page from the animations that an engine without compositing ends on, where it has no setting
+/// for that (WebKitGTK 2.54). A page looks for `startViewTransition` first and changes without it. The way
+/// from one page to the next is animated only when the style of both asks for it: a sheet after all of the
+/// page says no, and is put back after one that the page put there instead.
+pub const NO_VIEW_TRANSITIONS: &str = r#"(function(){"use strict";
+[window.Document,window.Element].forEach(function(kind){if(kind)delete kind.prototype.startViewTransition});
+var none=new CSSStyleSheet();none.replaceSync("@view-transition{navigation:none}");
+function keep(){var all=document.adoptedStyleSheets;if(all[all.length-1]!==none)
+document.adoptedStyleSheets=Array.from(all).filter(function(sheet){return sheet!==none}).concat(none)}
+keep();addEventListener("DOMContentLoaded",keep);if(window.navigation)navigation.addEventListener("navigate",keep)})();"#;
+
 /// WebKit without compositing leaves a `<video>` that fills the screen black: it counts on a layer
 /// that nobody draws then (`RenderVideo::paintReplaced`). An element around a video is drawn, and most
 /// sites use one; the engine's own controls and an address of a video don't. While such a video fills the
