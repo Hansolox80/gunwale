@@ -91,6 +91,8 @@ unsafe extern "C" fn end_view(view: *mut GObject) {
         // With the first settings of all the engine looks whether it can use the card.
         let settings = Settings::new();
         if helped() {
+            // It leaves the context that it tried current, and so in memory (2.5 MB on a Raspberry Pi 4).
+            gtk::gdk::GLContext::clear_current();
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
             // SAFETY: only views have this function. Borrowed: nobody holds this one yet, and it would end with us.
             let view: Borrowed<WebView> = unsafe { from_glib_borrow(view.cast::<webkit2gtk::ffi::WebKitWebView>()) };
