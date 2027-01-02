@@ -103,6 +103,8 @@ mod linux_egl;
 #[cfg(target_os = "linux")]
 mod linux_engine_end;
 #[cfg(target_os = "linux")]
+mod linux_gtk_gl;
+#[cfg(target_os = "linux")]
 mod linux_lists;
 #[cfg(target_os = "linux")]
 mod linux_nvidia;

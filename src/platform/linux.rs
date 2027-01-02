@@ -43,7 +43,7 @@ use webkit2gtk::{
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
-use super::{linux_edges, linux_lists};
+use super::{linux_edges, linux_gtk_gl, linux_lists};
 use super::update::as_launched;
 use super::{
     AddressWatch, ClearKinds, Cut, DownloadHooks, EngineOptions, Enough, FilesDone, LinkClick, MemoryDone, NativeFilterFn, PageText,
@@ -150,7 +150,8 @@ impl WebViewHost {
     }
 
     /// The view of another window comes to this one, with the page in it.
-    pub fn take_in(&self, _window: &Window, view: &WebView) -> wry::Result<()> {
+    pub fn take_in(&self, window: &Window, view: &WebView) -> wry::Result<()> {
+        comes_with_the_card(&view.webview(), window.gtk_window());
         view.reparent(&self.fixed)
     }
 }
@@ -322,10 +323,13 @@ pub fn prepare_environment(hardware_acceleration: bool, data_dir: &Path) {
         // single-threaded, so no other thread can be reading the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1") };
         keep_opengl_out(data_dir, graphics_card);
-    } else if instead.is_some() {
+        return;
+    }
+    if instead.is_some() {
         // SAFETY: as above. NVIDIA's driver, which has just been asked, leaves no thread behind.
         unsafe { std::env::set_var(linux_nvidia::IN_MEMORY, "1") };
     }
+    linux_gtk_gl::ask_with_what_gtk_leaves_out();
 }
 
 /// Without compositing this process only copies finished pictures to the window, yet GTK and
@@ -686,6 +690,7 @@ pub fn configure_builder(builder: WebViewBuilder<'_>, options: EngineOptions) ->
     // Capture options on the GTK UI thread so `attach_tab` can apply native
     // WebKitGTK settings right after `host.build(...)` returns the WebView.
     LAST_OPTIONS.with(|o| o.set(Some(options)));
+    linux_gtk_gl::next_view(options.is_ours);
     builder
 }
 
@@ -1898,6 +1903,9 @@ impl Engine {
     pub fn attach_tab(&self, view: &WebView, hooks: TabHooks, _owner: Owner) {
         let options = LAST_OPTIONS.with(Cell::take);
         let wv = view.webview();
+        if let Some(window) = wv.toplevel() {
+            comes_with_the_card(&wv, &window);
+        }
         tune_settings(&wv, options);
         leave_room(&wv);
         draw_when_ready(&wv);
@@ -2182,14 +2190,23 @@ impl Engine {
 fn apply_hw_accel_policy(wv: &webkit2gtk::WebView) {
     if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
         && let Some(settings) = WebViewExt::settings(wv)
+        // It says "never" where there is nothing to draw with, and in the views of [`linux_gtk_gl::next_view`].
+        && settings.hardware_acceleration_policy() != HardwareAccelerationPolicy::Never
     {
         settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::OnDemand);
     }
 }
 
+/// `wv` is about to be shown in `window`. See [`linux_gtk_gl::draw_with_the_card`].
+fn comes_with_the_card(wv: &webkit2gtk::WebView, window: &impl IsA<gtk::Widget>) {
+    if WebViewExt::settings(wv).is_some_and(|settings| !draws_without_compositing(&settings)) {
+        linux_gtk_gl::draw_with_the_card(window, true);
+    }
+}
+
 /// Whether the engine has nothing to composite a page with: no graphics card or acceleration off (see
-/// [`prepare_environment`]), or a card that GTK couldn't use for OpenGL, as on a Raspberry Pi 4. Only the
-/// engine knows the last one: it says that its policy is "never".
+/// [`prepare_environment`]), or a card that GTK can't use for OpenGL even with [`linux_gtk_gl`]. Only
+/// the engine knows the last one: it says that its policy is "never".
 fn draws_without_compositing(settings: &webkit2gtk::Settings) -> bool {
     let set = ["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"];
     set.iter().any(|name| std::env::var_os(name).is_some()) || settings.hardware_acceleration_policy() == HardwareAccelerationPolicy::Never
@@ -2553,6 +2570,7 @@ fn create_popup(
         let w = window.clone();
         popup.connect_close(move |_| w.close());
         name(popup, &shown.borrow());
+        window.connect_realize(|window| linux_gtk_gl::draw_with_the_card(window, false));
         window.show_all();
         tab_signal(TabSignal::PopupOpened);
     });
