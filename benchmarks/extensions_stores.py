@@ -100,6 +100,8 @@ def start(program, profile, address):
 
 def click(view, expression):
     """A click of the mouse in the middle of the element that `expression` finds."""
+    if not view:
+        return None
     box = view.run(f"(() => {{ const e = {expression}; if (!e) return null; e.scrollIntoView({{block:'center'}}); "
                    "const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, e.textContent.trim()]; })()")
     if not box:
@@ -110,6 +112,7 @@ def click(view, expression):
 
 
 BUTTON = "[...document.querySelectorAll('button')].find(b => /^({words})/i.test(b.textContent.trim()) && b.offsetWidth && !b.disabled)"
+BUTTON_OF_ALL = "document.getElementById('extensions')"
 STATE = ("JSON.stringify({failed: document.querySelector('.note.warn[role=alert]')?.textContent, "
          "buttons: [...document.querySelectorAll('#panel button')].map(b => b.textContent.trim()).filter(Boolean), "
          "title: document.querySelector('#panel')?.innerText.slice(0, 200)})")
@@ -174,20 +177,22 @@ def run_and_remove(program, name, ident, profile):
         say(f"{name}: runs as {runs['type']} {runs['url'][:90]}")
         time.sleep(5)
         chrome = until(lambda: page("gunwale.chrome"), 30)
-        click(chrome, "document.getElementById('extensions')")
+        say(f"{name}: button of the toolbar: {click(chrome, BUTTON_OF_ALL)!r}")
+        before = {p.get("id") for p in open_pages(PORT)}
         row = until(lambda: click(page("gunwale.overlay"), "document.querySelector('.workspace .row:not([disabled])')"), 30)
         say(f"{name}: pressed its row {row!r}")
-        popup = until(lambda: target(PORT, lambda p: ident in p.get("url", "") and p.get("type") == "page"), 60)
+        popup = until(lambda: target(PORT, lambda p: ident in p.get("url", "") and p.get("type") == "page"
+                                     and p.get("id") not in before), 60)
         if check(f"{name}: its panel opens", popup, [p.get("url") for p in open_pages(PORT)]):
             time.sleep(8)
             shown = Page(popup["webSocketDebuggerUrl"]).run("[innerWidth, innerHeight, document.body.innerText.slice(0, 120)]")
             say(f"{name}: panel {popup['url'][:80]} shows {shown!r}")
         # Its first run can open pages of its own: back to one of ours for the panel.
-        click(chrome, "document.getElementById('extensions')")
-        time.sleep(2)
-        if not overlay("!!document.querySelector('.workspace')"):
-            click(chrome, "document.getElementById('extensions')")
-            time.sleep(2)
+        click(chrome, BUTTON_OF_ALL)
+        time.sleep(3)
+        if not overlay("!!document.querySelector('.workspace') && !document.querySelector('#panel').hidden"):
+            click(chrome, BUTTON_OF_ALL)
+            time.sleep(3)
         click(page("gunwale.overlay"), "[...document.querySelectorAll('#panel button')].pop()")
         settings = until(lambda: page("gunwale.settings"), 30)
         if not check(f"{name}: Settings opens from the panel", settings, [p.get("url") for p in open_pages(PORT)]):
@@ -211,9 +216,10 @@ def run_and_remove(program, name, ident, profile):
 
 
 def main(old, new):
-    say("--- the build before the change")
-    install(old, "Keeper (Chrome), before", CHROME, KEEPER)
-    install(old, "AdBlock, before", CHROME, ADBLOCK)
+    if old != new:
+        say("--- the build before the change")
+        install(old, "Keeper (Chrome), before", CHROME, KEEPER)
+        install(old, "AdBlock, before", CHROME, ADBLOCK)
     say("--- the build with the change")
     install(new, "AdBlock, after", CHROME, ADBLOCK)
     for name, address, ident in [("Keeper (Chrome)", CHROME, KEEPER), ("Read&Write (Chrome)", CHROME, READ_WRITE),

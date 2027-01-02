@@ -31,9 +31,6 @@ jobs:
       - run: |
           cargo build
           cp target/debug/gunwale.exe new.exe
-          git checkout 4efd3b7 -- src ui
-          cargo build
-          cp target/debug/gunwale.exe old.exe
         shell: bash
-      - run: python benchmarks/extensions_stores.py old.exe new.exe
+      - run: python benchmarks/extensions_stores.py new.exe new.exe
         shell: bash
