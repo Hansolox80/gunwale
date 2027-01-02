@@ -397,6 +397,8 @@ impl Browser {
                 }
             },
             Answer::BookmarkFolders(folders) => {
+                // The bar has their names, and the answer with the bookmarks can come before this one.
+                self.chrome_dirty |= self.bookmark_folders != folders;
                 self.bookmark_folders = folders.clone();
                 if let Some(QueryTarget::Page(tab, cap)) = target {
                     self.send_to_page(tab, cap, &json!({ "type": "bookmarkFolders", "folders": folders }));

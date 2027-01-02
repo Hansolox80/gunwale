@@ -308,7 +308,7 @@
   // "#new-folder" and "#new-folder=7" come from the menus of the bookmarks bar.
   function route() {
     var asked = /^#new-folder(?:=(\d+))?$/.exec(location.hash);
-    if (!asked || !loaded || isPrivate) return;
+    if (!asked || !loaded) return;
     history.replaceState(null, "", location.pathname);
     var id = Number(asked[1]);
     query.value = text = "";
