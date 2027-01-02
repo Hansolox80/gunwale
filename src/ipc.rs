@@ -1095,6 +1095,9 @@ pub enum ExtensionAct {
     Update,
     Measure,
     Restart,
+    /// A store in a tab of its own, from the buttons of Settings.
+    ChromeStore,
+    EdgeStore,
 }
 
 /// What the button of a store asks for.
@@ -1113,7 +1116,9 @@ impl ExtensionAct {
     fn is_allowed(self, cap: Capability) -> bool {
         match cap {
             Capability::Chrome => matches!(self, Self::Use | Self::Get | Self::CloseSide),
-            Capability::Overlay => !matches!(self, Self::Measure | Self::Update | Self::TakeBack),
+            Capability::Overlay => {
+                !matches!(self, Self::Measure | Self::Update | Self::TakeBack | Self::ChromeStore | Self::EdgeStore)
+            }
             Capability::Settings => !matches!(self, Self::Use | Self::Get | Self::Accept | Self::Decline),
             _ => false,
         }

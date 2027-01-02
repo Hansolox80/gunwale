@@ -2955,8 +2955,9 @@
       setStatus($("extension-update-result"), said ? MB.t("settings.extensions." + said) : "", said === "noAnswer" ? "error" : "");
     }
 
-    onClick("chrome-store", function (e) { MB.openLink(e, "https://chromewebstore.google.com/"); });
-    onClick("edge-store", function (e) { MB.openLink(e, "https://microsoftedge.microsoft.com/addons/"); });
+    // Not a link: only the top bar may send a page somewhere, so the store is asked for by name.
+    onClick("chrome-store", MB.single(function () { act("chromeStore"); }));
+    onClick("edge-store", MB.single(function () { act("edgeStore"); }));
     onClick("extension-file", MB.single(function () { act("getFile"); }));
     onClick("extension-folder", MB.single(function () { act("getFolder"); }));
     onClick("extension-update", MB.single(function () { act("update"); }));

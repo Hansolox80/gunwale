@@ -31,6 +31,10 @@ pub fn store_page(address: &str) -> Option<(Source, String)> {
     Some((source, id.to_string()))
 }
 
+/// The first pages of the two stores.
+pub const CHROME_STORE: &str = "https://chromewebstore.google.com/";
+pub const EDGE_STORE: &str = "https://microsoftedge.microsoft.com/addons/";
+
 /// The store that this page belongs to, whatever it shows.
 pub fn store_of(address: &str) -> Option<Source> {
     let url = Url::parse(address).ok()?;
@@ -337,6 +341,12 @@ mod tests {
 
     fn is_empty(dir: &Path) -> bool {
         dir.read_dir().unwrap().next().is_none()
+    }
+
+    #[test]
+    fn the_buttons_of_settings_open_the_stores() {
+        assert_eq!(store_of(CHROME_STORE), Some(Source::Chrome));
+        assert_eq!(store_of(EDGE_STORE), Some(Source::Edge));
     }
 
     #[test]
