@@ -167,7 +167,7 @@ HTML
 
 # Plain http (#45). The page asks this computer for a picture under several names: macOS has to let the
 # ones of a network of one's own through, and nothing else. The names go to the hosts file, so only on GitHub.
-NAMES=(smoke smoke.lan smoke.home.arpa smoke.internal smoke.local)
+NAMES=(smoke smoke.lan smoke.home.arpa smoke.internal smoke.local smoke.localhost)
 STOPPED=smoke.example
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   echo "127.0.0.1 ${NAMES[*]} ${STOPPED}" | sudo -n tee -a /etc/hosts >/dev/null || fail "no names in the hosts file"
