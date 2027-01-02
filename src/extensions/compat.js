@@ -222,9 +222,10 @@
     });
   });
 
-  // The engine makes the tab and says nothing about it.
-  function open(url, active) {
-    var address = new URL(url || "about:blank", c.runtime.getURL("")).href;
+  function full(url) { return new URL(url || "about:blank", c.runtime.getURL("")).href; }
+
+  // The engine makes the page and says nothing about it.
+  function opened(what) {
     return new Promise(function (resolve) {
       var limit = setTimeout(end, 5000);
       function end(tab) {
@@ -233,14 +234,40 @@
         resolve(tab);
       }
       c.tabs.onCreated.addListener(end);
-      send((active === false ? "-" : "+") + address);
+      send(what);
     });
   }
+  function open(url, active) { return opened((active === false ? "-" : "+") + full(url)); }
   replace(c.tabs, "create", function (info) { return open(info && info.url, info && info.active); });
   replace(c.windows, "create", function (info) {
-    return Promise.all([].concat((info && info.url) || []).map(function (url) { return open(url); })).then(function (tabs) {
+    var urls = [].concat((info && info.url) || []);
+    // A small window with a page of its own, such as the one where Bitwarden asks for a passkey.
+    if (info && (info.type === "popup" || info.type === "panel") && urls.length === 1 && ownPage({ url: full(urls[0]) })) {
+      return opened("=" + JSON.stringify({ u: full(urls[0]), w: info.width, h: info.height })).then(function (tab) {
+        return { id: tab && tab.windowId, tabs: [tab], focused: true, type: "popup" };
+      });
+    }
+    return Promise.all(urls.map(function (url) { return open(url); })).then(function (tabs) {
       return { id: tabs[0] && tabs[0].windowId, tabs: tabs, focused: true, type: "normal" };
     });
+  });
+  // Each page is a window for the engine, and closing that one would end the window of the browser around
+  // it, with all its tabs.
+  var removeWindow = c.windows.remove && c.windows.remove.bind(c.windows);
+  replace(c.windows, "remove", function (id) {
+    return query({ windowId: id }).then(function (tabs) {
+      // None: the engine says what is wrong with this number.
+      return tabs.length ? c.tabs.remove(tabs.map(function (tab) { return tab.id; })) : removeWindow(id);
+    });
+  });
+  // The engine moves the page inside of our window, by the place of that window on the screen too: nothing of
+  // it was left to see (Bitwarden sets its width at the start). Large, small and back work as they should.
+  var update = c.windows.update && c.windows.update.bind(c.windows);
+  replace(c.windows, "update", function (id, info) {
+    var rest = Object.assign({}, info);
+    ["left", "top", "width", "height"].forEach(function (name) { delete rest[name]; });
+    if (rest.state === "fullscreen") delete rest.state;
+    return update(id, rest);
   });
   replace(c.runtime, "openOptionsPage", function () {
     var manifest = c.runtime.getManifest();

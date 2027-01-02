@@ -208,6 +208,61 @@ def picture(window, name):
     print(f"extensions-picture:{name}:{base64.b64encode(png(width, height, seen)).decode()}", flush=True)
 
 
+POPUP = """chrome.windows.create({ url: chrome.runtime.getURL("popup.html?alone"), type: "popup", width: 380, height: 630 })
+  .then(function (made) { self.made = made; return [made.type, !!made.id]; }, function (e) { return "error: " + e.message; })"""
+
+
+# As Bitwarden does at its start, with all that could move the page.
+MOVED = """chrome.windows.update(self.made.id, { width: 500, height: 300 })
+  .then(function () { return chrome.windows.update(self.made.id, { left: 40, top: 50 }); })
+  .then(function () { return chrome.windows.update(self.made.id, { state: "fullscreen" }); })
+  .then(function () { return "done"; }, function (e) { return "error: " + e.message; })"""
+
+
+def pages_in(window):
+    """Where each view is, and where the engine has its page. They are the same, or the page is out of sight."""
+    found = {"WRY_WEBVIEW": [], "Chrome_WidgetWin_1": []}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(child, _):
+        name, box = ctypes.create_unicode_buffer(64), wintypes.RECT()
+        leftovers.user32.GetClassNameW(child, name, 64)
+        leftovers.user32.GetWindowRect(child, ctypes.byref(box))
+        if name.value in found:
+            found[name.value].append((box.left, box.top, box.right, box.bottom))
+        return True
+
+    leftovers.user32.EnumChildWindows(window, look, 0)
+    return [sorted(boxes) for boxes in found.values()]
+
+
+def small_window(browser, worker):
+    """Bitwarden asks for a passkey in a window of its own, and closes it. In 1.0-b9 it was a tab, and
+    `windows.remove` ended the browser."""
+    before = windows(browser.pid, 300)
+    for how in ("chrome.windows.remove(self.made.id)", "chrome.tabs.remove(self.made.tabs[0].id)"):
+        answer = worker.run(POPUP, awaitPromise=True)
+        check("a popup of the extension is made", answer == ["popup", True], answer)
+        new = until(lambda: [w for w in windows(browser.pid, 300) if w not in before], 10)
+        page = until(lambda: page_of("/popup.html?alone"), 10)
+        if not check("it is a window of its own", new and page, addresses()):
+            return
+        inside = devtools.Page(page["webSocketDebuggerUrl"])
+        wide = until(lambda: inside.run("innerWidth") == 380, 10)
+        check("as wide as it was asked for", wide, inside.run("[innerWidth, innerHeight]"))
+        if leftovers.user32.GetForegroundWindow() == new[0]:
+            typing = until(lambda: inside.run("document.hasFocus()"), 5)
+            check("what is typed goes to its page, not to the bar", typing, inside.run("document.hasFocus()"))
+        check("it can ask for another size", (moved := worker.run(MOVED, awaitPromise=True)) == "done", moved)
+        time.sleep(0.5)
+        views, pages = pages_in(new[0])
+        check("and its page stays where it is seen", len(views) == 2 and views == pages, (views, pages))
+        picture(new[0], "popup")
+        worker.run(how, awaitPromise=True)
+        closed = until(lambda: windows(browser.pid, 300) == before and not page_of("/popup.html?alone"), 10)
+        check(f"{how} closes it and nothing else", closed and browser.poll() is None, addresses())
+
+
 def ours(program, at):
     """What the browser does for an extension where the engine does nothing."""
     folder = Path(tempfile.mkdtemp(prefix="gunwale-extensions-"))
@@ -226,6 +281,8 @@ def ours(program, at):
         leftovers.user32.SetForegroundWindow(window)
         bar = devtools.Page(top_bar()["webSocketDebuggerUrl"])
 
+        small_window(browser, worker)
+        leftovers.user32.SetForegroundWindow(window)
         worker.run('chrome.action.setBadgeText({ text: "7" })', awaitPromise=True)
         badge = "(document.querySelector('.extension-btn .badge') || {}).textContent || ''"
         check("the number is on the button", until(lambda: bar.run(badge) == "7", 20), bar.run(badge))

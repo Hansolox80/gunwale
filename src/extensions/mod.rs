@@ -34,6 +34,8 @@ const MOST_GRANTED: usize = 500;
 /// all until the next start.
 const LOOPS_WITHIN: Duration = Duration::from_secs(5);
 const MOST_TIMES: u32 = 3;
+/// How small and how large a window of an extension can be, in logical pixels.
+const WINDOW_SIDES: (u32, u32) = (200, 4096);
 
 /// Our part of an extension: see the file.
 fn compat(mark: &str) -> String {
@@ -177,6 +179,8 @@ impl Badge {
 pub enum Asked {
     /// A new tab with this address, in front or not.
     Tab { address: String, front: bool },
+    /// A small window with this page of its own, and the size that it named (logical pixels).
+    Window { address: String, size: Option<(u32, u32)> },
     /// More rights. `number`: what it calls this question.
     Rights { number: String, rights: Vec<Right> },
     /// It gives these back.
@@ -490,6 +494,12 @@ impl Extensions {
         };
         let asked = match what {
             '+' | '-' if extension.may_open(rest) => Asked::Tab { address: rest.to_string(), front: what == '+' },
+            '=' => {
+                let request = request()?;
+                let address = request["u"].as_str().filter(|address| id_of_address(address) == Some(extension.id.as_str()))?;
+                let side = |name: &str| Some((request[name].as_f64()? as u32).clamp(WINDOW_SIDES.0, WINDOW_SIDES.1));
+                Asked::Window { address: address.to_string(), size: side("w").zip(side("h")) }
+            }
             '?' => request().and_then(|r| Some(Asked::Rights { number: number(&r)?, rights: rights(&r)? }))?,
             '!' => Asked::Back(request().as_ref().and_then(rights)?),
             '*' => Asked::Badge(request().as_ref().and_then(Badge::of)?),
@@ -887,6 +897,15 @@ mod tests {
         assert_eq!(side(&format!("^~{page}")), Some(Asked::Side { address: page.clone(), toggle: true }));
         for odd in [format!("^+chrome-extension://{B}/side.html"), "^+https://a.test/".into(), format!("^!{page}"), "^".into(), "^ü".into()] {
             assert_eq!(side(&odd), None, "{odd}");
+        }
+        // So does a small window of its own.
+        let window = |address: &str, more: &str| ask(&mark, &format!(r#"={{"u":"{address}"{more}}}"#));
+        let asked = |size| Some(Asked::Window { address: page.clone(), size });
+        assert_eq!(window(&page, r#","w":380,"h":630"#), asked(Some((380, 630))));
+        assert_eq!(window(&page, r#","w":1,"h":1e9"#), asked(Some(WINDOW_SIDES)));
+        assert_eq!(window(&page, r#","w":380"#), asked(None));
+        for odd in [format!("chrome-extension://{B}/side.html"), "https://a.test/".into(), "javascript:x".into(), String::new()] {
+            assert_eq!(window(&odd, ""), None, "{odd}");
         }
         // The number goes into a script. Nothing asked for is no question, and neither is all at once.
         let many = json_of_rights(MOST_RIGHTS + 1);

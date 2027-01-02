@@ -683,6 +683,20 @@ fn main() {
                         open_request(target, &mut profile, &mut windows, &mut primary_window_id, &mut focused_window, request);
                     }
                 }
+                UserEvent::ExtensionWindow { window, app, size } => {
+                    if let Some(beside) = windows.get(&window) {
+                        let config = beside.config().clone();
+                        match profile.window(target, config, Session::default(), &[], Some(beside), Some(app)) {
+                            Ok(b) => {
+                                b.place_over(beside, size);
+                                b.raise(None);
+                                focused_window = b.window_id();
+                                windows.insert(focused_window, b);
+                            }
+                            Err(e) => tracing::error!("could not open the window of an extension: {e}"),
+                        }
+                    }
+                }
                 UserEvent::Menu(MenuChoice::Quit) => {
                     // As the close button of every window: one with several tabs may ask first.
                     for id in windows.keys().copied().collect::<Vec<_>>() {
@@ -824,6 +838,7 @@ fn event_window_id(event: &UserEvent) -> Option<WindowId> {
         | UserEvent::DeferredNavigationAbort { window, .. }
         | UserEvent::UninstallStarted { window, .. }
         | UserEvent::ExtensionPanel { window, .. }
+        | UserEvent::ExtensionWindow { window, .. }
         | UserEvent::Extensions { window, .. }
         | UserEvent::TabLeaves { window, .. }
         | UserEvent::FileDropped { window, .. }
