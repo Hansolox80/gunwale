@@ -95,7 +95,8 @@ def close(browser):
 
 def start(program, profile, address):
     env = os.environ | {"MB_PROFILE_DIR": str(profile), "MB_DEBUG_PORT": str(PORT)}
-    return subprocess.Popen([program, address], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log = open(Path(tempfile.gettempdir()) / "panel.log", "a")
+    return subprocess.Popen([program, address], env=env, stdout=log, stderr=log)
 
 
 def click(view, expression):
@@ -194,6 +195,8 @@ def run_and_remove(program, name, ident, profile):
                      "b.width, b.height, innerWidth, innerHeight, typeof window.ipc, raf])); }; "
                      "requestAnimationFrame(() => { raf = 'frame'; say(); }); setTimeout(say, 2000); })")
             say(f"{name}: inside {look.run(state, awaitPromise=True)}")
+            say(f"{name}: where {look.run('location.href')!r}")
+            say(f"{name}: bridge {look.run('''JSON.stringify([typeof window.chrome, typeof window.chrome?.webview, typeof window.chrome?.webview?.postMessage, (() => { try { window.ipc.postMessage('361x581'); return 'sent' } catch (e) { return String(e) } })()])''')}")
             look.run("window.ipc.postMessage('360x580')")
             time.sleep(3)
             say(f"{name}: after telling the size {look.run(state, awaitPromise=True)}")
@@ -237,6 +240,9 @@ def main(old, new):
         profile = install(new, name, address, ident)
         if profile:
             run_and_remove(new, name, ident, profile)
+    for line in (Path(tempfile.gettempdir()) / "panel.log").read_text(errors="replace").splitlines():
+        if "panel-msg" in line:
+            say(line[:400])
     say(f"{len(failures)} failed")
 
 

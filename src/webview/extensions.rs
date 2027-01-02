@@ -120,10 +120,10 @@ impl Views {
             .with_clipboard(true)
             .with_initialization_script_for_main_only(script, true)
             .with_initialization_script_for_main_only(PANEL_SCRIPT, true)
-            .with_ipc_handler(move |request| match request.body().as_str() {
+            .with_ipc_handler(move |request| { eprintln!("panel-msg: {} {:?}", request.uri(), request.body()); match request.body().as_str() {
                 "close" => size(PanelNews::Over(true)),
                 text => size_of(text).into_iter().for_each(&size),
-            })
+            }})
             .with_on_page_load_handler(move |event, _| {
                 if matches!(event, PageLoadEvent::Finished) {
                     loaded(PanelNews::Loaded);

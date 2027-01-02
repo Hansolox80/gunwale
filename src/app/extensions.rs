@@ -793,6 +793,7 @@ impl Browser {
             PanelNews::SideOver => return self.close_side(),
             _ => {}
         }
+        eprintln!("panel-msg: app {:?} first={} open={} size={:?}", news, self.extensions.first.is_some(), self.views.panel().is_some(), self.extensions.size);
         if self.views.panel().is_none() {
             return;
         }
