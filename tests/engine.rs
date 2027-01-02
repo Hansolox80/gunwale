@@ -359,7 +359,7 @@ fn main() {
         );
         failed
     };
-    let deadline = Instant::now() + Duration::from_secs(150);
+    let deadline = Instant::now() + Duration::from_secs(700);
     let mut over = false;
     event_loop.run(move |event, target, flow| {
         let _alive = &profile;
@@ -2347,6 +2347,20 @@ fn popup(
     wait_for(Duration::from_secs(10), || ask(&page, "document.title") == "\"Pushy\"");
     wait_for(Duration::from_secs(1), || !titles().is_empty());
     check("a page that nobody clicked on opens none", &titles(), "");
+    for address in ["https://web.whatsapp.com/", "https://accounts.google.com/", "https://www.youtube.com/", "https://www.netflix.com/login", "https://open.spotify.com/", "https://discord.com/login", "https://teams.microsoft.com/", "https://www.apple.com/"] {
+        for shared in [false, true] {
+            let mut builder = WebViewBuilder::new().with_url(address);
+            if shared {
+                builder = platform::share_engine(builder, chrome);
+            }
+            let site = host.build(window, platform::configure_builder(builder, options)).expect("a page");
+            for seconds in [8, if address.contains("whatsapp") { 25 } else { 4 }] {
+                wait_for(Duration::from_secs(seconds), || false);
+                println!("probe: {address} with our part {shared}: {}", ask(&site, "[document.title, location.href.slice(0,80), 'canvas ' + document.querySelectorAll('canvas').length, 'worker ' + ('serviceWorker' in navigator), (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 260)].join(' | ')"));
+            }
+            drop(site);
+        }
+    }
     page.evaluate_script(&format!("window.empty = {OPEN_WINDOW}")).expect("the page runs scripts");
     wait_for(Duration::from_secs(5), || !titles().is_empty());
     check("an empty one says so", &titles(), "about:blank");

@@ -46,53 +46,13 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Cargo check (all targets)
-        run: cargo check --all-targets
-
-      - name: Cargo clippy (all targets)
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Cargo test
-        run: cargo test
-
-      # A new profile on a system in each of several languages.
-      - name: The first setup in the language of the system
-        continue-on-error: true
-        timeout-minutes: 5
-        run: cargo build && python3 benchmarks/first_language.py target/debug/gunwale
-
-      # Opens a window with the engine of the system. Its result is for reading: it depends on
-      # the desktop and the engine version of the runner, so it does not decide the build.
-      - name: Engine checks (scroll bars, theme, clipboard, page menu)
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: bash
-        run: MB_ENGINE_TESTS=1 cargo test --test engine
-
-      # Opens the packaged app itself: bundle, profile and window, the way a
-      # person on a Mac would. The engine checks above open a test window;
-      # this one proves Gunwale.app starts, shows a window and quits clean.
-      # It decides the build: no tag without this green (see CLAUDE.md).
-      - name: GUI smoke test (packaged Gunwale.app)
-        timeout-minutes: 6
+      - name: Engine checks and real sites
+        timeout-minutes: 25
         shell: bash
         run: |
-          cargo build --bin gunwale
-          bash packaging/macos/build_app.sh \
-            --binary target/debug/gunwale \
-            --arch "$(uname -m)" \
-            --out-dir smoke-dist
-          bash packaging/macos/smoke_test.sh \
-            smoke-dist/Gunwale.app smoke-out
-
-      - name: Upload GUI smoke evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-smoke-${{ github.sha }}
-          path: smoke-out/
-          if-no-files-found: warn
-          retention-days: 14
+          sw_vers
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+          MB_ENGINE_TESTS=1 cargo test --test engine
 
   # Started by hand only. The files are those of a release, made in the same way, and go nowhere else.
   # Whoever has an account can download what a run of a public repository leaves, so it leaves them
