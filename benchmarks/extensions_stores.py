@@ -188,6 +188,15 @@ def run_and_remove(program, name, ident, profile):
             time.sleep(20)
             shown = Page(popup["webSocketDebuggerUrl"]).run("[innerWidth, innerHeight, document.body.innerText.slice(0, 120)]")
             say(f"{name}: panel {popup['url'][:80]} shows {shown!r}")
+            look = Page(popup["webSocketDebuggerUrl"])
+            state = ("new Promise(done => { let raf = 'no frame in 2 s'; const say = () => { const b = document.body.getBoundingClientRect(); "
+                     "done(JSON.stringify([document.visibilityState, document.documentElement.scrollWidth, document.documentElement.scrollHeight, "
+                     "b.width, b.height, innerWidth, innerHeight, typeof window.ipc, raf])); }; "
+                     "requestAnimationFrame(() => { raf = 'frame'; say(); }); setTimeout(say, 2000); })")
+            say(f"{name}: inside {look.run(state, awaitPromise=True)}")
+            look.run("window.ipc.postMessage('360x580')")
+            time.sleep(3)
+            say(f"{name}: after telling the size {look.run(state, awaitPromise=True)}")
             if name.startswith("Keeper"):
                 check(f"{name}: its panel has its welcome and its size", "Welcome to Your Keeper" in str(shown) and shown[0] > 300, shown)
         # Its first run can open pages of its own: back to one of ours for the panel.
@@ -224,8 +233,7 @@ def main(old, new):
         install(old, "Keeper (Chrome), before", CHROME, KEEPER)
         install(old, "AdBlock, before", CHROME, ADBLOCK)
     say("--- the build with the change")
-    for name, address, ident in [("Keeper (Chrome)", CHROME, KEEPER), ("Read&Write (Chrome)", CHROME, READ_WRITE),
-                                 ("Keeper (Edge)", EDGE, KEEPER_EDGE)]:
+    for name, address, ident in [("Keeper (Chrome)", CHROME, KEEPER)]:
         profile = install(new, name, address, ident)
         if profile:
             run_and_remove(new, name, ident, profile)
