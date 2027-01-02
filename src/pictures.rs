@@ -10,6 +10,7 @@ use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 
+use crate::config::PictureFormat;
 use crate::downloads;
 use crate::navigation;
 use crate::stats;
@@ -18,6 +19,8 @@ use crate::tabs::TabId;
 /// The card of a tab is 260 px wide: enough for a sharp picture on most screens.
 pub const CARD: (u32, u32) = (320, 180);
 const CARD_QUALITY: u8 = 70;
+/// Of a picture that is saved: small text stays readable.
+const FILE_QUALITY: u8 = 90;
 /// How many small pictures there are, and what they may take together. The ones that nobody looked at
 /// for the longest time go first.
 const CARDS: usize = 24;
@@ -27,9 +30,20 @@ const RECENT: Duration = Duration::from_secs(4);
 
 /// The top of a page, as small as the card of its tab shows it (JPEG).
 pub fn for_card(picture: &[u8]) -> Option<Vec<u8>> {
-    let small = small(image::load_from_memory(picture).ok()?.into_rgb8());
+    jpeg(&small(image::load_from_memory(picture).ok()?.into_rgb8()), CARD_QUALITY)
+}
+
+/// The picture that a person saves, in the format they chose. The engines give a PNG.
+pub fn for_file(picture: Vec<u8>, format: PictureFormat) -> Option<Vec<u8>> {
+    match format {
+        PictureFormat::Png => Some(picture),
+        PictureFormat::Jpg => jpeg(&image::load_from_memory(&picture).ok()?.into_rgb8(), FILE_QUALITY),
+    }
+}
+
+fn jpeg(picture: &RgbImage, quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    small.write_with_encoder(JpegEncoder::new_with_quality(Cursor::new(&mut out), CARD_QUALITY)).ok()?;
+    picture.write_with_encoder(JpegEncoder::new_with_quality(Cursor::new(&mut out), quality)).ok()?;
     Some(out)
 }
 
@@ -46,7 +60,7 @@ pub fn small(page: RgbImage) -> RgbImage {
 }
 
 /// The name of the file: what the page is, and when.
-pub fn file_name(title: &str, url: &str, local_seconds: i64) -> String {
+pub fn file_name(title: &str, url: &str, local_seconds: i64, format: PictureFormat) -> String {
     let page = match title.trim() {
         "" => navigation::host_of(url).unwrap_or_default(),
         title => title.to_string(),
@@ -61,7 +75,7 @@ pub fn file_name(title: &str, url: &str, local_seconds: i64) -> String {
     );
     // The date stays whole when a long title is cut.
     let short: String = page.chars().take(80).collect();
-    downloads::sanitize_file_name(format!("{} {stamp}.png", short.trim()).trim())
+    downloads::sanitize_file_name(format!("{} {stamp}.{}", short.trim(), format.extension()).trim())
 }
 
 struct Card {
@@ -161,12 +175,26 @@ mod tests {
 
     #[test]
     fn a_picture_is_named_after_its_page() {
+        let file_name = |title: &str, url: &str, at| file_name(title, url, at, PictureFormat::Png);
         let noon = 1_700_000_000 / 86_400 * 86_400 + 12 * 3600 + 5 * 60 + 9;
         assert_eq!(file_name("Rust: a language", "https://rust-lang.org/", noon), "Rust_ a language 2023-11-14 12.05.09.png");
         assert_eq!(file_name("  ", "https://example.com/a?b", noon), "example.com 2023-11-14 12.05.09.png");
         assert_eq!(file_name("", "", noon), "2023-11-14 12.05.09.png");
         let long = file_name(&"é".repeat(400), "https://example.com/", noon);
         assert!(long.ends_with("é 2023-11-14 12.05.09.png") && long.chars().count() < 110, "{long}");
+    }
+
+    #[test]
+    fn a_picture_is_saved_in_the_format_that_was_chosen() {
+        let png = page(1280, 2000);
+        assert_eq!(for_file(png.clone(), PictureFormat::Png).as_ref(), Some(&png), "not written again");
+        let jpg = for_file(png, PictureFormat::Jpg).unwrap();
+        assert_eq!(image::guess_format(&jpg).unwrap(), image::ImageFormat::Jpeg);
+        let drawn = image::load_from_memory(&jpg).unwrap().into_rgb8();
+        assert_eq!(drawn.dimensions(), (1280, 2000), "all of it");
+        assert!(drawn.get_pixel(600, 50).0[0] > 180 && drawn.get_pixel(600, 1900).0[2] > 180, "in its colours");
+        assert!(for_file(b"no picture".to_vec(), PictureFormat::Jpg).is_none());
+        assert!(file_name("A", "", 0, PictureFormat::Jpg).ends_with(" 00.00.00.jpg"));
     }
 
     #[test]
